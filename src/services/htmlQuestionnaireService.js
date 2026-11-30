@@ -756,7 +756,9 @@ async function loadFormMeta({ clientName, caseRef, formKey }) {
     // the edition resolver reads where they came from; nobody else uses it.
     if (obj) return { fields: Array.isArray(obj.fields) ? obj.fields : [], formFile: String(obj.formFile || ''),
       setAside: Array.isArray(obj.setAside) ? obj.setAside : [] };
-    return { fields: [], formFile: '', setAside: [] };
+    // Not readable as JSON: nobody can say what this file holds. `unreadable`
+    // tells the edition resolver's zero-answer rule so (it then never applies).
+    return { fields: [], formFile: '', setAside: [], unreadable: true };
   }
   // Legacy CSV era — real pre-refresh answers with no JSON wrapper.
   try {
@@ -981,12 +983,17 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
   // exact destruction this resolver exists to prevent.
   const slots = ['primary', 'primary-additional', 'additional'];
   let membersListExists = false;
+  let membersListUnclear = false;   // the list file is there but cannot be read as a list
+  let anySubmitted = false;         // the list marks a questionnaire of the case as submitted
   try {
     const buf = await readQFileWithRetry({ clientName, caseRef, subfolder: QUESTIONNAIRE_SUBFOLDER, filename: membersFilename(caseRef) });
     if (buf) {
       membersListExists = true;
       let data = null; try { data = JSON.parse(buf.toString('utf8')); } catch (_) { /* corrupt file = no members */ }
-      for (const m of (data && Array.isArray(data.members)) ? data.members : []) {
+      const listed = (data && Array.isArray(data.members)) ? data.members : null;
+      if (!listed) membersListUnclear = true;
+      else anySubmitted = listed.some((m) => m && m.submittedAt);
+      for (const m of listed || []) {
         if (m && m.key && m.key !== 'primary') { slots.push(m.key, `${m.key}-additional`); }
         if (slots.length >= 12) break;
       }
@@ -1008,9 +1015,10 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
   // stands, and without one the resolution THROWS — "no member files" is
   // never guessed.
   let firstFailure = null;
+  let listedKeys = null;            // every answer file of the case, once the folder has been listed
   if (!membersListExists) {
     let found = [];
-    try { found = await _listQuestionnaireDataKeys({ clientName, caseRef }); }
+    try { found = listedKeys = await _listQuestionnaireDataKeys({ clientName, caseRef }); }
     catch (err) { firstFailure = err; }
     for (const key of found) {
       const memberKey = key.replace(/-additional$/, '');
@@ -1049,6 +1057,9 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
     if (!evidence.has(file)) evidence.set(file, { legacy: false, proof: false, unknown: false });
     return evidence.get(file);
   };
+  // What the zero-answer rule (below, rules forms only) needs to know about
+  // the files read here. Gathered for every form; used only when `rulesSet`.
+  let anyClientAnswers = false, anyKeptAside = false, anyUnreadable = false;
   const settled = await Promise.allSettled(slots.map((slot) => loadFormMeta({ clientName, caseRef, formKey: slot })));
   for (let i = 0; i < settled.length; i++) {
     const s = settled[i];
@@ -1062,10 +1073,14 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
     if (s.status === 'rejected') { if (!firstFailure) firstFailure = s.reason; continue; }
     const meta = s.value;
     const ev = evidenceFor(slotFile || '');
-    if (meta.formFile && legacySet.has(meta.formFile)) { ev.legacy = true; continue; }
-    // Client answers only — prefill-seeded values are OURS, present on brand-new
-    // cases, and must not pin an untouched case to the legacy era (nor prove one).
     const answered = _hasClientAnswers(meta.fields);
+    if (answered) anyClientAnswers = true;
+    if (Array.isArray(meta.setAside) && meta.setAside.length) anyKeptAside = true;
+    if (meta.unreadable) anyUnreadable = true;
+    if (meta.formFile && legacySet.has(meta.formFile)) { ev.legacy = true; continue; }
+    // Client answers only (`answered`, above) — prefill-seeded values are OURS,
+    // present on brand-new cases, and must not pin an untouched case to the
+    // legacy era (nor prove one).
     // Client answers recorded under the CURRENT edition are proof.
     if (meta.formFile && currentSet.has(meta.formFile) && answered) { ev.proof = true; continue; }
     // Kept-aside evidence (2026-11-30, every refreshed form): an answer this
@@ -1107,7 +1122,37 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
     if (ev.legacy || (ev.unknown && !ev.proof)) legacySignal = true;
   }
   if (!legacySignal && firstFailure) throw firstFailure;
-  const result = legacySignal ? mapToLegacy() : formFiles;
+
+  // The zero-answer rule (rules forms only — owner's decision 2026-11-30):
+  // a case the client has typed NOTHING into is served the newer edition even
+  // though pre-fill recorded the older name at case set-up. ALL of these must
+  // hold, judged with the resolver's own "client answers" test (pre-fill is
+  // not an answer):
+  //   • no file of the case holds a client answer — main applicant, second
+  //     form, every family member;
+  //   • nothing is kept aside in any file (a kept-aside answer IS something
+  //     the client typed);
+  //   • no questionnaire of the case is marked submitted;
+  //   • every file could be read and understood — a file or a members list
+  //     that is not readable JSON is doubt, and doubt keeps the older edition;
+  //   • every answer file in the case's folder is one that was read here
+  //     (a file the members list does not name is doubt too).
+  // With all that true the only thing holding the case on the older edition
+  // is the form name pre-fill wrote — there is no answer a newer page could
+  // displace. Any other state → the older edition, exactly as before.
+  // A read that FAILED is neither: the unread file is what decides between
+  // the two editions, so the resolution throws ("temporarily unavailable")
+  // rather than serve either one on a guess.
+  let zeroAnswerCase = false;
+  if (legacySignal && rulesSet && !anyClientAnswers && !anyKeptAside && !anyUnreadable && !membersListUnclear && !anySubmitted) {
+    if (firstFailure) throw firstFailure;
+    if (!listedKeys) listedKeys = await _listQuestionnaireDataKeys({ clientName, caseRef });   // throws err.transient — never guessed
+    zeroAnswerCase = listedKeys.every((key) => slots.includes(key));
+    if (zeroAnswerCase) {
+      console.log(`[HtmlQ] ${caseRef}: no client answer in any questionnaire file — serving the newer edition ("${_logName(versionedCurrent[0])}"); pre-fill had recorded the older one`);
+    }
+  }
+  const result = (legacySignal && !zeroAnswerCase) ? mapToLegacy() : formFiles;
   // Not stored when a save changed this case's record while we were reading
   // (clearEraCache marked this resolution stale) — the answer may predate it.
   if (!flight || !flight.stale) {
@@ -1179,6 +1224,13 @@ function _isEditionRulesSet(versionedCurrent) {
   try { ({ EDITION_RULES_FORMS: RULES } = _editionTables()); } catch (_) { return false; }
   if (!Array.isArray(RULES) || !RULES.length) return false;
   return list.every((f) => RULES.includes(f));
+}
+/** Is any of these names the current or the older file of a rules form that HAS two editions? */
+function _isEditionRulesFile(...names) {
+  let RULES, LEGACY;
+  try { ({ EDITION_RULES_FORMS: RULES, LEGACY_FORM_FILES: LEGACY } = _editionTables()); } catch (_) { return false; }
+  if (!Array.isArray(RULES) || !LEGACY) return false;
+  return RULES.some((f) => LEGACY[f] && names.some((n) => n && (n === f || n === LEGACY[f])));
 }
 /**
  * Does a recorded form name belong to a DIFFERENT form than the ones asked
@@ -1560,7 +1612,15 @@ async function saveFormData({ clientName, caseRef, itemId, formKey, fields, comp
 
     // The file is written: forget the case's cached era when the file is new
     // or its form record changed, and log a changed record (names only).
-    noteFormFileWritten({ caseRef, formKey, before: previous ? previous.formFile : null, after: recorded });
+    // For a form under the zero-answer rule the era also depends on WHETHER
+    // the file holds client answers (or kept-aside ones), which a save changes
+    // without touching the record — the first answers typed on a pre-filled
+    // file. So such a save forgets the cached era as well. (No rules form has
+    // two editions today: this never fires yet. Forms 1 and 2: never.)
+    const eraInputsChanged = !!previous && _isEditionRulesFile(previous.formFile, recorded)
+      && (_hasClientAnswers(previous.fields) !== _hasClientAnswers(fields)
+        || (previous.setAside.length > 0) !== (setAside.length > 0));
+    noteFormFileWritten({ caseRef, formKey, before: previous ? previous.formFile : null, after: recorded, clearAlways: eraInputsChanged });
 
     const filled = fields.filter(f => f.value && f.value.trim()).length;
     console.log(`[HtmlQ] Saved ${fields.length} fields (${filled} non-empty) as JSON for ${caseRef}/${formKey} (${completionPct}%)`);

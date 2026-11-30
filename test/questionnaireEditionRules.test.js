@@ -384,7 +384,7 @@ test('2b: loadFormMeta hands the kept-aside list to the resolver and changes not
   try {
     assert.deepEqual(await svc.loadFormMeta({ clientName: 'T', caseRef, formKey: 'primary' }), { fields: [ANSWER], formFile: AUG1, setAside: [aside(APR1)] });
     assert.deepEqual(await svc.loadFormMeta({ clientName: 'T', caseRef, formKey: 'spouse' }), { fields: [ANSWER], formFile: '', setAside: [] });
-    assert.deepEqual(await svc.loadFormMeta({ clientName: 'T', caseRef, formKey: 'child-1' }), { fields: [], formFile: '', setAside: [] });
+    assert.deepEqual(await svc.loadFormMeta({ clientName: 'T', caseRef, formKey: 'child-1' }), { fields: [], formFile: '', setAside: [], unreadable: true });
     assert.deepEqual(await svc.loadFormMeta({ clientName: 'T', caseRef, formKey: 'child-2' }), { fields: [], formFile: '', missing: true });
   } finally { s.restore(); }
 });
@@ -886,4 +886,396 @@ test('2d (page): the kept copy is its own entry — the page never reads it back
   assert.equal(engine.split("'tdot_form_kept_'").length - 1, 1, 'named in one place');
   assert.ok(!/getItem\([^)]*kept/i.test(engine), 'never read back by the page');
   assert.ok(!/removeItem\([^)]*kept/i.test(engine), 'never removed by the page');
+});
+
+// ─── 2e — the zero-answer rule (rules forms only) ────────────────────────────
+//
+// Owner's decision 2026-11-30: a case already added whose client has typed
+// NOTHING gets the newer edition. Pre-fill recorded the older name at case
+// set-up; that record alone no longer holds the case on the older edition.
+
+const PREFILL2 = { section: 'Pre-filled from intake', label: 'Email Address', key: 'prefill__email-address', value: 'made.up@example.invalid', source: 'prefill' };
+const list = (...members) => JSON.stringify({ members: members.map((m) => (typeof m === 'string' ? { key: m } : m)) });
+
+test('2e: pre-fill only, older name recorded, nothing typed anywhere → the NEWER edition (forms 19 and 20)', async () => {
+  await withTwoEditions(async () => {
+    assert.equal((await served({ primary: file(OLD19, [PREFILL, PREFILL2]) }, set19)).primary, NEW19);
+    assert.equal((await served({ primary: file(OLD20, [PREFILL]) }, set20)).primary, NEW20);
+    // with family: every member's pre-fill file too — members list present, and not yet written
+    assert.equal((await served({ members: list('primary', 'spouse', 'child-1'), primary: file(OLD19, [PREFILL]), spouse: file(OLD19, [PREFILL]), 'child-1': file(OLD19, [PREFILL2]) }, set19)).primary, NEW19);
+    assert.equal((await served({ primary: file(OLD19, [PREFILL]), spouse: file(OLD19, [PREFILL]) }, set19)).primary, NEW19, 'no members list file: the member file is found in the folder');
+    // a file with every box empty, an empty file, a member with no file yet
+    assert.equal((await served({ primary: file(OLD19, [{ ...ANSWER, value: '' }, { ...ANSWER, key: 'k2', value: '   ' }]) }, set19)).primary, NEW19);
+    assert.equal((await served({ members: list('primary', 'spouse'), primary: file(OLD20, []) }, set20)).primary, NEW20);
+  });
+});
+
+test('2e: BEFORE the rule the same cases were held on the older edition by the pre-fill record (control: same tables, rules list empty)', async () => {
+  await withoutTheRules(async () => {
+    assert.equal((await served({ primary: file(OLD19, [PREFILL, PREFILL2]) }, set19)).primary, OLD19);
+    assert.equal((await served({ primary: file(OLD20, []) }, set20)).primary, OLD20);
+  });
+});
+
+// Each line: ONE condition broken, everything else as in the passing case above → the OLDER edition.
+const ZERO = () => ({ members: list('primary', 'spouse'), primary: file(OLD19, [PREFILL]), spouse: file(OLD19, [PREFILL]) });
+const BROKEN = [
+  ['a client answer in the main file',                     (f) => { f.primary = file(OLD19, [PREFILL, ANSWER]); }],
+  ['a client answer in a family member\'s file',           (f) => { f.spouse = file(OLD19, [PREFILL, ANSWER]); }],
+  ['a client answer in the second-form slot',              (f) => { f['primary-additional'] = file('', [ANSWER]); }],
+  ['a client answer in the old standalone second slot',    (f) => { f.additional = file(OLD19, [ANSWER]); }],
+  ['a client answer in a member\'s second-form slot',      (f) => { f['spouse-additional'] = file(OLD19, [ANSWER]); }],
+  ['a client answer in a file that records ANOTHER form',  (f) => { f['primary-additional'] = file(APR1, [ANSWER]); }],
+  ['a pre-fill value whose tag was lost (so it counts as typed)', (f) => { f.primary = file(OLD19, [{ ...PREFILL, source: undefined }]); }],
+  ['an answer carried over from another file (not pre-fill)', (f) => { f.spouse = file(OLD19, [{ ...ANSWER, source: 'carry-over' }]); }],
+  ['the main applicant is marked submitted',               (f) => { f.members = list({ key: 'primary', submittedAt: '2026-11-20T00:00:00.000Z' }, 'spouse'); }],
+  ['a family member is marked submitted',                  (f) => { f.members = list('primary', { key: 'spouse', submittedAt: '2026-11-20T00:00:00.000Z' }); }],
+  ['something kept aside in the main file',                (f) => { f.primary = file(OLD19, [PREFILL], { setAside: [aside(OLD19)] }); }],
+  ['something kept aside from ANOTHER form',               (f) => { f.spouse = file(OLD19, [PREFILL], { setAside: [aside(F6)] }); }],
+  ['something kept aside with no form name',               (f) => { f.spouse = file(OLD19, [PREFILL], { setAside: [aside('')] }); }],
+  ['a kept-aside list with an entry nobody can read',      (f) => { f.primary = file(OLD19, [PREFILL], { setAside: [null] }); }],
+  ['a file that is not readable JSON',                     (f) => { f.spouse = '{ not json'; }],
+  ['a second-form file that is not readable JSON',         (f) => { f['primary-additional'] = 'garbage'; }],
+  ['a members list that is not readable JSON',             (f) => { f.members = '{ not json'; }],
+  ['a members list with no list in it',                    (f) => { f.members = JSON.stringify({ updatedAt: 'x' }); }],
+  ['an answer file in the folder the members list does not name', (f) => { f['child-1'] = file(OLD19, [PREFILL]); }],
+  ['an answer file with an odd name in the folder',        (f) => { f['primary (1)'] = file(OLD19, [PREFILL]); }],
+  ['a legacy .csv answer file',                            (f, ref) => { f[`raw:questionnaire-${ref}-primary-additional.csv`] = 'section,label,key,value\n"A","B","k","typed long ago"\n'; }],
+];
+
+test('2e: each condition alone keeps the OLDER edition — any sign the client typed something, any doubt', async () => {
+  await withTwoEditions(async () => {
+    // The starting point really is a zero-answer case.
+    assert.equal((await served(ZERO(), set19)).primary, NEW19);
+    for (const [name, breakIt] of BROKEN) {
+      const caseRef = freshRef();
+      const files = ZERO();
+      breakIt(files, caseRef);
+      const built = {};
+      for (const [k, v] of Object.entries(files)) built[k.startsWith('raw:') ? k.slice(4) : (k === 'members' ? membersFile(caseRef) : qFile(caseRef, k))] = v;
+      const s = storage(built);
+      try { assert.equal((await resolve(caseRef, set19())).primary, OLD19, name); } finally { s.restore(); }
+    }
+  });
+});
+
+test('2e: a members list that cannot be read as a list keeps the OLDER edition even when the main file is the only file — it may have said "submitted"', async () => {
+  await withTwoEditions(async () => {
+    assert.equal((await served({ members: list('primary'), primary: file(OLD19, [PREFILL]) }, set19)).primary, NEW19, 'a readable list: newer');
+    assert.equal((await served({ members: '{ not json', primary: file(OLD19, [PREFILL]) }, set19)).primary, OLD19);
+    assert.equal((await served({ members: JSON.stringify({ members: 'nobody' }), primary: file(OLD20, [PREFILL]) }, set20)).primary, OLD20);
+    assert.equal((await served({ members: JSON.stringify([{ key: 'primary' }]), primary: file(OLD19, [PREFILL]) }, set19)).primary, OLD19, 'a bare array is not the list file\'s shape');
+    assert.equal((await served({ members: list(), primary: file(OLD19, [PREFILL]) }, set19)).primary, NEW19, 'an empty but readable list: newer');
+  });
+});
+
+test('2e: more family members than are read (six) keeps the OLDER edition — a file that was not read is doubt', async () => {
+  await withTwoEditions(async () => {
+    const files = { primary: file(OLD19, [PREFILL]) };
+    for (let i = 1; i <= 6; i++) files[`child-${i}`] = file(OLD19, [PREFILL]);
+    assert.equal((await served({ ...files }, set19)).primary, OLD19, 'no members list: six member files in the folder');
+    assert.equal((await served({ ...files, members: list('primary', 'child-1', 'child-2', 'child-3', 'child-4', 'child-5', 'child-6') }, set19)).primary, OLD19, 'six members on the list');
+    const five = { primary: file(OLD19, [PREFILL]) };
+    for (let i = 1; i <= 5; i++) five[`child-${i}`] = file(OLD19, [PREFILL]);
+    assert.equal((await served({ ...five }, set19)).primary, NEW19, 'five are all read → newer');
+  });
+});
+
+test('2e: a failed read THROWS "temporarily unavailable" — the unread file decides, so neither edition is served on a guess', async () => {
+  await withTwoEditions(async () => {
+    const transient = (err) => err.transient === true && /temporarily unavailable/.test(err.message);
+    // a member's file cannot be read
+    await assert.rejects(served(ZERO(), set19, { failRead: (n) => n.endsWith('-spouse.json') }), transient);
+    // the second-form slot cannot be read
+    await assert.rejects(served(ZERO(), set19, { failRead: (n) => n.endsWith('-primary-additional.json') }), transient);
+    // the members list cannot be read
+    await assert.rejects(served(ZERO(), set19, { failRead: (n) => n.includes('questionnaire-members-') }), transient);
+    // the folder cannot be listed — with a members list (listed to be sure nothing is unread) and without one
+    await assert.rejects(served(ZERO(), set19, { failList: true }), transient);
+    await assert.rejects(served({ primary: file(OLD19, [PREFILL]) }, set19, { failList: true }), transient);
+  });
+});
+
+test('2e: a failed read does NOT throw when the readable files already settle it — the client typed something → older edition', async () => {
+  await withTwoEditions(async () => {
+    const files = { ...ZERO(), primary: file(OLD19, [PREFILL, ANSWER]) };
+    assert.equal((await served(files, set19, { failRead: (n) => n.endsWith('-spouse.json') })).primary, OLD19);
+    assert.equal((await served(files, set19, { failList: true })).primary, OLD19, 'the folder is not even listed: the answer is known');
+  });
+});
+
+test('2e: nothing is remembered from a failed attempt — once storage answers, the case is worked out', async () => {
+  await withTwoEditions(async () => {
+    const caseRef = freshRef();
+    const s = storage({ [qFile(caseRef, 'primary')]: file(OLD19, [PREFILL]), [membersFile(caseRef)]: list('primary') }, { failList: true });
+    try {
+      await assert.rejects(resolve(caseRef, set19()), (err) => err.transient === true);
+      s.state.failList = false;
+      await quiet(async () => { assert.equal((await resolve(caseRef, set19())).primary, NEW19); });
+    } finally { s.restore(); }
+  });
+});
+
+test('2e: with a members list the folder is listed only when the rule is about to apply — an answered case costs no extra call', async () => {
+  await withTwoEditions(async () => {
+    const answered = freshRef();
+    const s1 = storage({ [membersFile(answered)]: list('primary'), [qFile(answered, 'primary')]: file(OLD19, [ANSWER]) });
+    try { assert.equal((await resolve(answered, set19())).primary, OLD19); assert.equal(s1.log.filter((l) => l.startsWith('list ')).length, 0); } finally { s1.restore(); }
+    const fresh = freshRef();
+    const s2 = storage({ [membersFile(fresh)]: list('primary'), [qFile(fresh, 'primary')]: file(NEW19, [ANSWER]) });
+    try { assert.equal((await resolve(fresh, set19())).primary, NEW19); assert.equal(s2.log.filter((l) => l.startsWith('list ')).length, 0); } finally { s2.restore(); }
+    const zero = freshRef();
+    const s3 = storage({ [membersFile(zero)]: list('primary'), [qFile(zero, 'primary')]: file(OLD19, [PREFILL]) });
+    try { await quiet(async () => { assert.equal((await resolve(zero, set19())).primary, NEW19); }); assert.equal(s3.log.filter((l) => l.startsWith('list ')).length, 1); } finally { s3.restore(); }
+  });
+});
+
+test('2e: one log line says the case was moved — the case reference and the form file name, nothing else', async () => {
+  await withTwoEditions(async () => {
+    const caseRef = freshRef();
+    const s = storage({ [qFile(caseRef, 'primary')]: file(OLD19, [PREFILL, PREFILL2]) });
+    try {
+      const lines = await quiet(async () => { await resolve(caseRef, set19()); });
+      const moved = lines.filter((l) => l.includes('no client answer in any questionnaire file'));
+      assert.equal(moved.length, 1);
+      assert.ok(moved[0].includes(caseRef) && moved[0].includes(NEW19));
+      assert.ok(!moved[0].includes('Made Up') && !moved[0].includes('example.invalid'), 'no pre-filled value');
+    } finally { s.restore(); }
+  });
+});
+
+test('2e: forms 1 and 2 are untouched — pre-fill with the April name recorded still holds the case on April, and no folder is listed for it', async () => {
+  for (const tables of [null, twoEditionTables()]) {
+    const run = async () => {
+      for (const [set, apr] of [[set1, APR1], [set2, APR2]]) {
+        const caseRef = freshRef();
+        const s = storage({ [membersFile(caseRef)]: list('primary', 'spouse'), [qFile(caseRef, 'primary')]: file(apr, [PREFILL]), [qFile(caseRef, 'spouse')]: file(apr, [PREFILL]) });
+        try {
+          assert.equal((await resolve(caseRef, set())).primary, apr);
+          assert.equal(s.log.filter((l) => l.startsWith('list ')).length, 0);
+        } finally { s.restore(); }
+      }
+      // a failed read beside an April pre-fill record: April, exactly as before — never "temporarily unavailable"
+      assert.equal((await served({ members: list('primary', 'spouse'), primary: file(APR1, [PREFILL]) }, set1, { failRead: (n) => n.endsWith('-spouse.json') })).primary, APR1);
+    };
+    if (tables) await withTables(tables, run); else await run();
+  }
+});
+
+test('2e: a form set that also holds a refreshed form outside the rules list keeps the older edition', async () => {
+  await withTwoEditions(async () => {
+    const out = await served({ primary: file(OLD19, [PREFILL]) }, { primary: NEW19, additional: AUG1, memberTypes: [] });
+    assert.equal(out.primary, OLD19);
+  });
+});
+
+// What the client then sees and saves.
+const restoreEngine = vm.runInNewContext(svc.RESTORE_MATCH_JS + '\n;({ planRestoreValues })');
+const fold = (t) => (t || '').replace(/[‘’ʼ]/g, "'").trim().toLowerCase();   // the client engine's normLbl
+function form19Boxes() {
+  const html = fs.readFileSync(path.join(formMap.FORMS_DIR, OLD19), 'utf8');
+  const main = html.slice(0, html.indexOf('Dependent (If Accompanying)'));
+  const labels = [...main.matchAll(/<div class="form-group[^"]*"><label>([^<]+)<\/label>/g)].map((m) => m[1].replace(/&rsquo;/g, '’').replace(/&amp;/g, '&').trim());
+  const seen = new Set();
+  return labels.filter((l) => (seen.has(l) ? false : seen.add(l))).map((label, i) => ({ section: 'Main Applicant › Section 1 — Profile Details', label, key: `ma-s1-${i}-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}` }));
+}
+
+test('2e: the pre-filled details appear on the newer page exactly as on the older one — pre-fill is placed by LABEL, not by the recorded form', () => {
+  const olderPage = form19Boxes();
+  assert.ok(olderPage.length > 20, 'the real form-19 boxes were read');
+  // The newer page: every box of the older page, plus boxes only the newer edition has.
+  const newerPage = [...olderPage.slice(0, 12),
+    { section: olderPage[0].section, label: 'PNP enrollment number', key: 'new-pnp' }, { section: olderPage[0].section, label: 'PIN number', key: 'new-pin' },
+    ...olderPage.slice(12),
+    { section: 'Main Applicant › Section 2', label: 'Are you currently a member of a union that represents your work in the job offer NOC?', key: 'new-union' }];
+  const want = ['Family Name (Surname)', 'Given Name', 'Mobile Number', 'Email Address', 'Spouse\'s Given Name'];   // labels pre-fill writes (straight apostrophe) that form 19 has
+  const prefill = want.map((label, i) => ({ section: 'Pre-filled from intake', label, key: 'prefill__' + label.toLowerCase().replace(/[^a-z0-9]+/g, '-'), value: `made-up-${i}`, source: 'prefill' }));
+  prefill.push({ section: 'Pre-filled from intake', label: 'A Detail No Form-19 Box Asks For', key: 'prefill__nobox', value: 'no-box', source: 'prefill' });
+  const place = (page) => {
+    const planned = Array.from(restoreEngine.planRestoreValues(page, prefill, fold));
+    const byLabel = {};
+    page.forEach((b, i) => { if (planned[i]) byLabel[fold(b.label)] = planned[i]; });
+    return byLabel;
+  };
+  const onOlder = place(olderPage);
+  const onNewer = place(newerPage);
+  for (let i = 0; i < want.length; i++) assert.equal(onOlder[fold(want[i])], `made-up-${i}`, `older page: ${want[i]}`);
+  assert.deepEqual(onNewer, onOlder, 'the newer page shows the same pre-filled details in the same boxes');
+  assert.ok(!Object.values(onNewer).includes('no-box'), 'a pre-fill detail no box asks for is shown on neither page (as on any new case)');
+  for (const k of ['pnp enrollment number', 'pin number']) assert.equal(onNewer[k], undefined, 'the new boxes start empty');
+});
+
+test('2e: the FIRST save from the newer page records the newer name; nothing pre-filled is kept aside; the case then stays on the newer edition', async () => {
+  await withTwoEditions(async () => {
+    const caseRef = freshRef();
+    const s = storage({ [qFile(caseRef, 'primary')]: file(OLD19, [PREFILL, PREFILL2, { ...PREFILL, label: 'A Detail No Box Asks For', key: 'prefill__nobox', value: 'no-box' }]) });
+    try {
+      const lines = await quiet(async () => {
+        const now = await resolve(caseRef, set19());
+        assert.equal(now.primary, NEW19);
+        // The page sends every box: the pre-filled details it showed, and what the client typed.
+        const pageFields = [
+          { section: 'Main Applicant', label: 'Given Name', key: 'ma-given-name', value: 'Made Up' },
+          { section: 'Main Applicant', label: 'Email Address', key: 'ma-email', value: 'made.up@example.invalid' },
+          { section: 'Main Applicant', label: 'PIN number', key: 'ma-pin', value: '0000' },
+        ];
+        await saveFrom(caseRef, 'primary', svc.validSaveFormFile(now, 'primary', NEW19), svc.formFileForKey(now, 'primary'), pageFields);
+        assert.equal((await resolve(caseRef, set19())).primary, NEW19, 'answers under the newer name → newer, for good');
+      });
+      const saved = JSON.parse(s.store[qFile(caseRef, 'primary')]);
+      assert.equal(saved.formFile, NEW19, 'the newer name is recorded');
+      assert.equal(saved.setAside, undefined, 'nothing kept aside — pre-fill is ours and is never kept aside');
+      assert.deepEqual(saved.fields.map((f) => f.value), ['Made Up', 'made.up@example.invalid', '0000'], 'the pre-filled details the page showed are saved with the client\'s answers');
+      assert.ok(lines.some((l) => l.includes(`form record changed for ${caseRef}/primary: "${OLD19}" -> "${NEW19}"`)), 'the change of record is logged');
+    } finally { s.restore(); }
+  });
+});
+
+test('2e: an older-edition page still open saves FIRST → the case has answers under the older name and stays on the older edition for good', async () => {
+  await withTwoEditions(async () => {
+    const caseRef = freshRef();
+    const s = storage({ [qFile(caseRef, 'primary')]: file(OLD19, [PREFILL]) });
+    try {
+      await quiet(async () => {
+        const now = await resolve(caseRef, set19());
+        assert.equal(now.primary, NEW19, 'nothing typed yet → newer (and remembered for a minute)');
+        // The page opened before the newer edition existed says "older"; the case is served "newer"; the file records "older" with no client answer.
+        await saveFrom(caseRef, 'primary', svc.validSaveFormFile(now, 'primary', OLD19), svc.formFileForKey(now, 'primary'));
+        const saved = JSON.parse(s.store[qFile(caseRef, 'primary')]);
+        assert.equal(saved.formFile, OLD19);
+        assert.equal(saved.fields[0].value, 'typed on the stale page', 'the save is accepted — nothing typed on the newer edition is at stake');
+        // The record did not change (older → older): the remembered answer must be forgotten all the same.
+        const readsBefore = s.reads().length;
+        const after = await resolve(caseRef, set19());
+        assert.equal(after.primary, OLD19, 'AT ONCE the older edition — not the remembered "newer" for the rest of the minute');
+        assert.ok(s.reads().length > readsBefore, 'worked out from storage again');
+        // A newer-edition page opened in that short window now tries to save: refused, the older-edition answers are safe.
+        await assert.rejects(saveFrom(caseRef, 'primary', svc.validSaveFormFile(after, 'primary', NEW19), svc.formFileForKey(after, 'primary'), [{ ...PAGE_FIELDS[0], value: 'from the newer page' }]), isStale);
+        assert.equal(JSON.parse(s.store[qFile(caseRef, 'primary')]).fields[0].value, 'typed on the stale page');
+        assert.equal((await resolve(caseRef, set19())).primary, OLD19);
+      });
+    } finally { s.restore(); }
+  });
+});
+
+test('2e: the newer page saves FIRST → the older-edition page still open is refused and the case stays on the newer edition', async () => {
+  await withTwoEditions(async () => {
+    const caseRef = freshRef();
+    const s = storage({ [qFile(caseRef, 'primary')]: file(OLD20, [PREFILL]) });
+    try {
+      await quiet(async () => {
+        const now = await resolve(caseRef, set20());
+        assert.equal(now.primary, NEW20);
+        await saveFrom(caseRef, 'primary', NEW20, NEW20, [{ ...PAGE_FIELDS[0], value: 'from the newer page' }]);
+        const served2 = await resolve(caseRef, set20());
+        assert.equal(served2.primary, NEW20);
+        await assert.rejects(saveFrom(caseRef, 'primary', svc.validSaveFormFile(served2, 'primary', OLD20), NEW20), isStale);
+      });
+      const saved = JSON.parse(s.store[qFile(caseRef, 'primary')]);
+      assert.equal(saved.formFile, NEW20);
+      assert.equal(saved.fields[0].value, 'from the newer page');
+    } finally { s.restore(); }
+  });
+});
+
+test('2e: a save that lands while the edition is being worked out — the answer of that moment is not remembered', async () => {
+  await withTwoEditions(async () => {
+    const caseRef = freshRef();
+    const store = { [qFile(caseRef, 'primary')]: file(OLD19, [PREFILL]) };
+    let gate; const held = new Promise((r) => { gate = r; });
+    let holdReads = true;
+    const restores = [
+      stub(oneDrive, 'readFile', async (a) => {
+        const seen = store[a.filename] != null ? Buffer.from(store[a.filename]) : null;   // what storage held when the read was made
+        if (holdReads && !a.filename.includes('members')) await held;
+        return seen;
+      }),
+      stub(oneDrive, 'listFiles', async () => Object.keys(store).map((name) => ({ name }))),
+      stub(oneDrive, 'uploadFile', async (a) => { store[a.filename] = a.buffer.toString('utf8'); }),
+      stub(oneDrive, 'ensureClientFolder', async () => {}),
+    ];
+    try {
+      await quiet(async () => {
+        const early = resolve(caseRef, set19());                 // starts reading: pre-fill only
+        await new Promise((r) => setTimeout(r, 10));
+        holdReads = false;
+        await saveFrom(caseRef, 'primary', OLD19, NEW19);        // an older-edition page saves the first answers (record unchanged)
+        gate();
+        assert.equal((await early).primary, NEW19, 'the question asked before the save gets the answer of that moment');
+        assert.equal((await resolve(caseRef, set19())).primary, OLD19, 'but it was not remembered: the next question sees the answers');
+      });
+    } finally { restores.forEach((r) => r()); }
+  });
+});
+
+test('2e: a save forgets the remembered edition when the first client answers arrive, when the last ones go, and when the kept-aside list appears — rules forms only', async () => {
+  const resolutions = (s, caseRef) => s.log.filter((l) => l === `read ${membersFile(caseRef)}`).length;
+  await withTwoEditions(async () => {
+    const caseRef = freshRef();
+    const s = storage({ [qFile(caseRef, 'primary')]: file(NEW19, [PREFILL]) });
+    try {
+      await quiet(async () => {
+        await resolve(caseRef, set19());
+        assert.equal(resolutions(s, caseRef), 1);
+        await saveFrom(caseRef, 'primary', NEW19, NEW19);                                        // first answers
+        await resolve(caseRef, set19());
+        assert.equal(resolutions(s, caseRef), 2, 'first client answers → worked out again');
+        await saveFrom(caseRef, 'primary', NEW19, NEW19, [{ ...PAGE_FIELDS[0], value: 'changed' }]);   // an ordinary autosave
+        await resolve(caseRef, set19());
+        assert.equal(resolutions(s, caseRef), 2, 'answers before and after → the remembered answer is kept (autosaves stay cheap)');
+        await saveFrom(caseRef, 'primary', NEW19, NEW19, [{ ...PAGE_FIELDS[0], value: '' }]);         // the client clears the box
+        await resolve(caseRef, set19());
+        assert.equal(resolutions(s, caseRef), 3, 'last client answer gone → worked out again');
+        await saveFrom(caseRef, 'primary', NEW19, NEW19, [{ section: 'X', label: 'Y', key: 'another-box', value: '' }]);   // nothing to keep aside (the box was empty)
+        await resolve(caseRef, set19());
+        assert.equal(resolutions(s, caseRef), 3);
+      });
+    } finally { s.restore(); }
+  });
+  // Forms 1 and 2: the first answers on a pre-filled file do NOT clear the remembered answer — exactly as before.
+  const caseRef = freshRef();
+  const s = storage({ [qFile(caseRef, 'primary')]: file(AUG1, [PREFILL]) });
+  try {
+    await quiet(async () => {
+      await resolve(caseRef, set1());
+      await saveFrom(caseRef, 'primary', AUG1, AUG1);
+      await resolve(caseRef, set1());
+    });
+    assert.equal(resolutions(s, caseRef), 1);
+  } finally { s.restore(); }
+});
+
+test('2e: the era audit of such a case reads cleanly — served the newer edition, not "flipped", nothing to attend to', async () => {
+  await withTwoEditions(async () => {
+    const flags = svc.eraAuditFlags({
+      forms: { primary: NEW19, additional: null }, resolved: { primary: NEW19, additional: null },
+      slots: [{ formKey: 'primary', formFile: NEW19, recorded: OLD19, verdict: 'unknown', clientAnswers: 0, keptAside: 0 }],
+    });
+    assert.deepEqual(flags, { servedEdition: NEW19, flipped: false, unrecordedAnswers: 0, keptAside: 0, slotsWithAnswers: [], severity: 'none' });
+  });
+});
+
+// ─── Around the rules: what a save may record once forms 19 and 20 have two editions ─
+
+test('two editions: a save may record only the two names of its own form; a save with no edition keeps the record it found', async () => {
+  await withTwoEditions(async () => {
+    for (const [cur, old, other] of [[NEW19, OLD19, NEW20], [NEW20, OLD20, OLD19]]) {
+      for (const served of [cur, old]) {
+        const ff = { primary: served, additional: null };
+        for (const key of ['primary', 'spouse', 'child-1']) {
+          assert.equal(svc.validSaveFormFile(ff, key, cur), cur);
+          assert.equal(svc.validSaveFormFile(ff, key, old), old);
+          for (const bad of [other, F6, AUG1, UNKNOWN, '', '../x.html']) assert.equal(svc.validSaveFormFile(ff, key, bad), '', `${key}: "${bad}" is not recordable`);
+        }
+      }
+      // A page that sends no edition (an engine older than 2026-09-16) over older-edition answers: the older record stays.
+      const caseRef = freshRef();
+      const s = storage({ [qFile(caseRef, 'primary')]: file(old, [ANSWER]) });
+      try {
+        await quiet(() => svc.saveFormData({ clientName: 'T', caseRef, itemId: '1', formKey: 'primary', fields: [{ ...ANSWER, value: 'changed' }], completionPct: 10, formFile: '', servedFormFile: old }));
+        assert.equal(JSON.parse(s.store[qFile(caseRef, 'primary')]).formFile, old);
+        assert.equal((await resolve(caseRef, { primary: cur, additional: null, memberTypes: [] })).primary, old);
+      } finally { s.restore(); }
+    }
+  });
 });
