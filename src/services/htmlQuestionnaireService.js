@@ -810,10 +810,27 @@ async function lookupCase(caseRef) {
  * unrecorded-but-started data means the case began on the pre-refresh form;
  * untouched cases get the current files. Non-versioned forms pass through.
  */
+// ─── The edition tables — ONE reading point (2026-11-30) ────────────────────
+// Every edition decision in this file reads the form map's tables through
+// _editionTables(). In production that is the config module itself, nothing
+// else. A test of a rule that only bites once a form has two editions swaps in
+// a two-edition copy for the length of that test — the real tables are never
+// edited. The swap refuses to work outside the node test runner.
+let _editionTablesOverride = null;
+function _editionTables() {
+  return _editionTablesOverride || require('../../config/questionnaireFormMap');
+}
+function _setEditionTablesForTest(tables) {
+  if (!process.env.NODE_TEST_CONTEXT) throw new Error('the edition tables can only be replaced inside the test runner');
+  _editionTablesOverride = tables || null;
+  _eraCache.clear();
+  _eraInFlight.clear();
+}
+
 async function versionFormFilesForCase({ clientName, caseRef, formFiles }) {
   if (!formFiles) return formFiles;
   let LEGACY;
-  try { ({ LEGACY_FORM_FILES: LEGACY } = require('../../config/questionnaireFormMap')); } catch (_) { return formFiles; }
+  try { ({ LEGACY_FORM_FILES: LEGACY } = _editionTables()); } catch (_) { return formFiles; }
   const versionedCurrent = [formFiles.primary, formFiles.additional].filter((f) => f && LEGACY[f]);
   if (!versionedCurrent.length) return formFiles;
 
@@ -891,7 +908,7 @@ function _editionLabel(label) {
 }
 function editionFromLabels(fields, currentFile) {
   let MARKERS;
-  try { ({ FORM_EDITION_MARKERS: MARKERS } = require('../../config/questionnaireFormMap')); } catch (_) { return 'unknown'; }
+  try { ({ FORM_EDITION_MARKERS: MARKERS } = _editionTables()); } catch (_) { return 'unknown'; }
   const m = MARKERS && MARKERS[currentFile];
   if (!m) return 'unknown';
   const cur = new Set((m.current || []).map(_editionLabel));
@@ -915,6 +932,11 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
   const mapToLegacy = () => ({ ...formFiles,
     primary:    legacyOf(formFiles.primary)    || formFiles.primary,
     additional: formFiles.additional ? (legacyOf(formFiles.additional) || formFiles.additional) : formFiles.additional });
+  // The extra rules of config EDITION_RULES_FORMS (the Workforce Priority
+  // forms) apply only when EVERY refreshed form of this form set is in that
+  // list. Forms 1 and 2 are not: for them `rulesSet` is false and every line
+  // below that tests it does nothing.
+  const rulesSet = _isEditionRulesSet(versionedCurrent);
 
   // Scan EVERY slot real answers can live in — anchoring on one slot misses
   // legacy cases whose only answers sit on a spouse/child form (multi-member
@@ -988,6 +1010,14 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
     // cases, and must not pin an untouched case to the legacy era (nor prove one).
     const answered = meta.fields.some((f) => f && f.value && String(f.value).trim() && f.source !== 'prefill');
     if (meta.formFile && currentSet.has(meta.formFile)) { if (answered) ev.proof = true; continue; }
+    // The sub-type rule (rules forms only, owner 2026-11-30): a file that
+    // records a KNOWN file of a DIFFERENT form — the case was moved here from
+    // another case type or sub-type — was typed on that other form. It says
+    // nothing about which edition of THIS form the case is on, so it is no
+    // evidence either way (before: its labels were read as if they were this
+    // form's, which always came out "older edition"). The check above for
+    // this form's OWN older name has already run, case-wide, and still wins.
+    if (rulesSet && _recordsAnotherForm(meta.formFile, currentSet, legacySet)) continue;
     if (!answered) continue;
     // Unrecorded answers (Submit sent no era before 2026-09-16; anything saved
     // before the refresh) are placed by their own labels. A slot with no form of
@@ -1011,6 +1041,34 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
   }
   return result;
 }
+/**
+ * Do the extra edition rules (config EDITION_RULES_FORMS) apply to this form
+ * set? Only when the set has a refreshed form at all and EVERY refreshed form
+ * of the set is in the list. `versionedCurrent` = the set's current files that
+ * have an older edition.
+ */
+function _isEditionRulesSet(versionedCurrent) {
+  const list = Array.isArray(versionedCurrent) ? versionedCurrent : [];
+  if (!list.length) return false;
+  let RULES;
+  try { ({ EDITION_RULES_FORMS: RULES } = _editionTables()); } catch (_) { return false; }
+  if (!Array.isArray(RULES) || !RULES.length) return false;
+  return list.every((f) => RULES.includes(f));
+}
+/**
+ * Does a recorded form name belong to a DIFFERENT form than the ones asked
+ * about? True only for a name this build knows (any form's current or older
+ * file) that is neither edition of the forms asked about. No record, or a
+ * name this build does not know, is NOT "another form" — those keep the
+ * cautious rules.
+ */
+function _recordsAnotherForm(recorded, currentSet, legacySet) {
+  const name = String(recorded == null ? '' : recorded).trim();
+  if (!name || currentSet.has(name) || legacySet.has(name)) return false;
+  let isKnown;
+  try { ({ isKnownFormFile: isKnown } = _editionTables()); } catch (_) { return false; }
+  return typeof isKnown === 'function' && isKnown(name) === true;
+}
 const _eraCache = new Map();      // key (_eraCacheKey) → { at, result, caseRef }
 const _eraInFlight = new Map();   // key (_eraCacheKey) → { caseRef, stale, promise }
 
@@ -1029,7 +1087,7 @@ function _isUnknownRecordedFormFile(recorded) {
   const name = String(recorded == null ? '' : recorded).trim();
   if (!name) return false;                      // no record ≠ unknown
   let isKnown;
-  try { ({ isKnownFormFile: isKnown } = require('../../config/questionnaireFormMap')); } catch (_) { return false; }
+  try { ({ isKnownFormFile: isKnown } = _editionTables()); } catch (_) { return false; }
   if (typeof isKnown !== 'function') return false;
   return !isKnown(name);
 }
@@ -1117,7 +1175,7 @@ function validSaveFormFile(formFiles, formKey, echoed) {
   const e = String(echoed || '').trim();
   if (!e) return '';
   let LEGACY;
-  try { ({ LEGACY_FORM_FILES: LEGACY } = require('../../config/questionnaireFormMap')); } catch (_) { return ''; }
+  try { ({ LEGACY_FORM_FILES: LEGACY } = _editionTables()); } catch (_) { return ''; }
   const slot = formFileForKey(formFiles, formKey);
   const allowed = new Set([slot]);
   if (LEGACY[slot]) allowed.add(LEGACY[slot]);
@@ -1347,7 +1405,7 @@ async function saveFormData({ clientName, caseRef, itemId, formKey, fields, comp
  */
 function eraAuditFlags({ forms, resolved, slots }) {
   let LEGACY;
-  try { ({ LEGACY_FORM_FILES: LEGACY } = require('../../config/questionnaireFormMap')); } catch (_) { LEGACY = {}; }
+  try { ({ LEGACY_FORM_FILES: LEGACY } = _editionTables()); } catch (_) { LEGACY = {}; }
   const list = Array.isArray(slots) ? slots : [];
   const versioned = list.filter((s) => s && s.formFile && LEGACY[s.formFile]);
   const withAnswers = versioned.filter((s) => s.clientAnswers > 0);
@@ -1416,7 +1474,7 @@ function _recordWithoutEcho(previousFormFile, incomingFields) {
   const prev = String(previousFormFile || '');
   if (!prev) return '';
   let LEGACY;
-  try { ({ LEGACY_FORM_FILES: LEGACY } = require('../../config/questionnaireFormMap')); } catch (_) { return prev; }
+  try { ({ LEGACY_FORM_FILES: LEGACY } = _editionTables()); } catch (_) { return prev; }
   const current = LEGACY[prev] ? prev : Object.keys(LEGACY).find((cur) => LEGACY[cur] === prev);
   if (!current) return prev;
   const verdict = editionFromLabels(incomingFields, current);
@@ -6623,6 +6681,7 @@ module.exports = {
   loadFormData,
   loadFormMeta,
   versionFormFilesForCase,
+  _setEditionTablesForTest,   // tests only: swap the edition tables for one test — refuses outside the node test runner
   clearEraCache,          // forget one case's cached era (a file was written new / with a changed form record / restored)
   noteFormFileWritten,    // the bookkeeping after a questionnaire file write: cache clear + the one "form record changed" log line
   recordedFormFileOf,     // the form file name a saved file's text records ('' when none)

@@ -87,6 +87,22 @@ const F17 = 'USA Visa  -  Questionnaire - April 2025.html';
 const F19 = '19. Express Entry Profile Creation + EOI OINP - Questionnaire - Aug 2026.html';
 const F20 = '20. EOI OINP- Existing Client - Questionnaire.html';
 
+// Forms whose editions follow two extra rules in htmlQuestionnaireService
+// (_resolveEra), decided by the owner on 2026-11-30 for the Workforce Priority
+// forms ONLY — forms 1 and 2 are deliberately not in this list and keep their
+// rules exactly:
+//   • a questionnaire file that records a known file of a DIFFERENT form (the
+//     case was moved from another case type or sub-type) says nothing about
+//     which edition of THIS form the case is on;
+//   • a case whose files for this form hold NO client answer at all (pre-fill
+//     only, nothing submitted, nothing kept aside, every file read) is served
+//     the newer edition even though pre-fill recorded the older name.
+// The list names the CURRENT file of each form (the constant), so it follows
+// the constant when a newer edition is added. A form in this list that has no
+// entry in LEGACY_FORM_FILES has one edition only — both rules then do
+// nothing at all (that is the state of forms 19 and 20 today).
+const EDITION_RULES_FORMS = [F19, F20];
+
 // ─── Primary mapping: canonical case type → form file(s) ─────────────────────
 // { primary: filename, additional?: filename }
 // "additional" is only set for case types that require two forms shown side-by-side.
@@ -301,5 +317,5 @@ function isKnownFormFile(name) {
 }
 
 module.exports = {
-  LEGACY_FORM_FILES, FORM_EDITION_MARKERS, FORMS_DIR, resolveForm, resolveMemberTypes, formEmbedsMembers,
+  LEGACY_FORM_FILES, FORM_EDITION_MARKERS, EDITION_RULES_FORMS, FORMS_DIR, resolveForm, resolveMemberTypes, formEmbedsMembers,
   knownFormFiles, isKnownFormFile, MEMBER_TYPE: { SPOUSE, CHILD, SPONSOR, WORKER_SP, PARENT, SIBLING } };
