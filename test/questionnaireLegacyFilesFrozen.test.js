@@ -52,7 +52,7 @@ const FROZEN = {
   // documents of 2026-11-19). Pinned from their first day: the next change to either
   // form is again a NEW dated file.
   '19. Express Entry Profile Creation + EOI OINP - Questionnaire - Nov 2026.html':
-    '5a52102938a997421aa754aeffe19c47b794d014a8d380e54029edebc948ccdd',
+    '43a0a82a1167edbb01858f921741568ad19a8f867fa85d1d7f4d3dc85986577a',
   '20. EOI OINP- Existing Client - Questionnaire - Nov 2026.html':
     'c0a13799779c670dc2473b35ffddc9031e89936201c0329a0353efa5f61d1c5b',
 };

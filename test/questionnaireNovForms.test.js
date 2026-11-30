@@ -1199,6 +1199,7 @@ test('form 19 November file = the August file + exactly the agreed changes — n
   const changes = [
     [rows(I, [G_JOB, G_PNP], [G_EML, G_PIN], [G_EXP, G_SIN]), rows(I, [G_JOB_AUG, G_EML], [G_SIN]), 'the OINP rows: hint under Job Offer ID, PNP number, PIN, PIN expiry, in the firm\'s order'],
     [yesNo('          ', CERT) + yesNo('          ', L_UNION), yesNo('          ', CERT), 'the union question, after the certificate question'],
+    ['Ensure all dates are in DD/MM/YYYY format, except the Expiry Date of PIN (yyyy/mm/dd).', 'Ensure all dates are in DD/MM/YYYY format.', 'the top notice names the one date that is written year first (owner, 2026-11-30)'],
   ];
   const back = undoAgreedChanges(readForm(NOV19), changes);
   assert.ok(back === readForm(AUG19), 'with the agreed changes taken out, the November file is the August file');
