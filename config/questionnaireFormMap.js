@@ -26,6 +26,16 @@ const FORMS_DIR = path.join(__dirname, '..', 'Questionnair Documents');
 // predecessor, and htmlQuestionnaireService serves the predecessor to any case
 // whose questionnaire data predates the refresh (recorded formFile, or
 // unrecorded data = started on the old form). New/untouched cases get these.
+//
+// THE RULE (case 2026-CEC-EE-077; pinned by
+// test/questionnaireLegacyFilesFrozen.test.js): NEVER edit a served form in
+// place — not a label, not a box, not a column, not a space. A case that has
+// answers saved keeps the file it started on, and a save rewrites the whole
+// answer file from the boxes on the page: a box removed or renamed in place
+// moves that answer out of the form for every such case. To change a form,
+// add a NEW dated file beside the old one, point the constant at the new
+// file, and add the old name to LEGACY_FORM_FILES below. The old file then
+// stays on disk byte for byte, for good.
 const F1  = '1. Express Entry - PNP - PR Application -  Questionnaire - August 2026.html';
 const F2  = '2. Work Permit Application Inside Canada (PGWP -SOWP- BOWP -LMIA - EXTENSION  - Questionnaire - August 2026.html';
 const F1_LEGACY = '1. Express Entry - PNP - PR Application -  Questionnaire - April 2025.html';
