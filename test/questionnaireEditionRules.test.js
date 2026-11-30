@@ -793,6 +793,8 @@ function pageHarness({ multi = false } = {}) {
     function getActiveMemberKeys() { return ['primary', 'spouse']; }
     function getSerializableFields() { return __fields(); }
     function getSerializableFieldsForMember() { return __fields(); }
+    function noBackupBoxes() { return null; }            /* this made-up page marks no box "never kept on the device" (form 20's login box is tested in questionnaireNovForms) */
+    function withoutNoBackup(data) { return data; }
     function getProgress() { return { pct: 90, filled: 9, total: 10 }; }
     function getProgressForMember() { return { pct: 90, filled: 9, total: 10 }; }
     function collectMissingFieldsForMember() { return { sections: [] }; }

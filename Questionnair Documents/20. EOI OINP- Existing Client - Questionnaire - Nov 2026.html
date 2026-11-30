@@ -173,21 +173,21 @@
       <div class="sub-accordion-body open">
 
         <div class="form-row">
-          <div class="form-group"><label>Job Offer ID</label><input type="text"><div class="hint">Received by email from OINP, e.g. JO-OWPH- 123456</div></div>
+          <div class="form-group"><label>Job Offer ID</label><input type="text" autocapitalize="none" autocorrect="off" spellcheck="false"><div class="hint">Received by email from OINP, e.g. JO-OWPH- 123456</div></div>
           <div class="form-group"><label>SIN number</label><input type="text"></div>
         </div>
         <div class="form-row">
           <div class="form-group"><label>Email id associated with OINP</label><input type="email"></div>
-          <div class="form-group"><label>PIN number</label><input type="text"><div class="hint">4 digits, received by email from OINP</div><div class="hint">If you have not received it yet, write: Not received</div></div>
+          <div class="form-group"><label>PIN number</label><input type="text" autocapitalize="none" autocorrect="off" spellcheck="false"><div class="hint">4 digits, received by email from OINP</div><div class="hint">If you have not received it yet, write: Not received</div></div>
         </div>
         <div class="form-row">
           <div class="form-group"><label>Expiry Date of PIN</label><input type="text" placeholder="yyyy/mm/dd"><div class="hint">yyyy/mm/dd</div><div class="hint">If you have not received it yet, write: Not received</div></div>
-          <div class="form-group"><label>PNP enrollment number</label><input type="text"><div class="hint">Received by email from OINP, e.g. pnp1234567973</div><div class="hint">If you have not received it yet, write: Not received</div></div>
+          <div class="form-group"><label>PNP enrollment number</label><input type="text" autocapitalize="none" autocorrect="off" spellcheck="false"><div class="hint">Received by email from OINP, e.g. pnp1234567973</div><div class="hint">If you have not received it yet, write: Not received</div></div>
         </div>
         <div class="form-row">
           <div class="form-group full">
             <label>Have you ever created an OINP account?</label>
-            <select onchange="toggleConditional(this, 'ma-oinp-account')">
+            <select autocomplete="off" onchange="toggleConditional(this, 'ma-oinp-account')">
               <option value="">-- Select --</option>
               <option value="no">No</option>
               <option value="yes">Yes</option>
@@ -196,7 +196,7 @@
         </div>
         <div id="ma-oinp-account" class="conditional">
           <div class="form-row">
-            <div class="form-group full"><label>OINP account login details</label><textarea rows="2" onchange="emptyIfHidden(this)"></textarea></div>
+            <div class="form-group full"><label>OINP account login details</label><textarea rows="2" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" data-no-backup="1" onchange="emptyIfHidden(this)"></textarea></div>
           </div>
         </div>
         <div class="form-row">
@@ -282,6 +282,20 @@ function emptyBoxesIn(block) {
 function emptyIfHidden(box) {
   const block = box.closest('.conditional');
   if (block && !block.classList.contains('visible')) box.value = '';
+}
+// A browser can put a chosen answer back by itself (Back / Forward, a tab the
+// phone restored) without telling the page. Every follow-up block then follows
+// its question again: a box that holds text is never left hidden, and a hidden
+// box never holds text.
+function syncFollowUps() {
+  const selects = document.querySelectorAll('select');
+  for (let i = 0; i < selects.length; i++) {
+    const hit = /toggleConditional\(this,\s*'([^']+)'\)/.exec(selects[i].getAttribute('onchange') || '');
+    if (hit) toggleConditional(selects[i], hit[1]);
+  }
+}
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('pageshow', function () { setTimeout(syncFollowUps, 0); });
 }
 function addRow(tableId, colDefs) {
   const tbody = document.getElementById(tableId).querySelector('tbody');

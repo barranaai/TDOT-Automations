@@ -977,3 +977,289 @@ for (const f of FORMS) {
     } finally { restores.forEach((r) => r()); s.restore(); }
   });
 }
+
+// ─── Review fixes: the login box and the device's own copies (sensitive-1) ───
+//
+// The page keeps a backup of every box in the browser, and when the page opens
+// a backup that holds MORE answers than the saved file replaces it. A backup
+// that still said "Yes" + login therefore put a removed login back by itself.
+// The login box is marked data-no-backup: it lives in the saved file only.
+
+/** The client page's own backup + restore code around the REAL November form 20 file. */
+function devicePage({ serverFields, local = {} }) {
+  const html = readForm(NOV20);
+  const dom = parseHtml(html);
+  const pageHtml = svc.buildFormPage({ formFile: NOV20, caseRef: '2026-NV-PAGE', token: 'tok', formKey: 'primary', formTitle: 'Made Up', hasAdditionalForm: false, overviewUrl: '' });
+  const engine = [...pageHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((t) => t.includes('async function doSave(silent)'));
+  assert.ok(engine, 'the client engine script is in the page');
+  const cut = (from, to) => { const a = engine.indexOf(from); const b = engine.indexOf(to, a); assert.ok(a >= 0 && b > a, `engine part "${from.trim().slice(0, 40)}"`); return engine.slice(a, b); };
+  const keptPart    = cut('  function keepRefusedCopies() {', '  /* The server answered 409');
+  const backupPart  = cut('  function backupToLocal() {', '  /* Read back from localStorage.');
+  const restorePart = cut('  async function prefillMemberSection(memberKey, sectionEl) {', '  /* ── Multi-member DOM setup ── */');
+  // the form file's own script, and each box's inline onchange run when the page code fires "change" at it
+  const own = vm.createContext({ document: dom.document, Array, console });
+  vm.runInContext(/<script>([\s\S]*?)<\/script>/.exec(html)[1], own);
+  for (const el of dom.document.querySelectorAll('input, select, textarea')) {
+    if (el.tag === 'select') el.options = el.querySelectorAll('option').map((o) => ({ value: o.getAttribute('value') != null ? o.getAttribute('value') : o.textContent }));
+    el.dispatchEvent = (ev) => {
+      const oc = el.getAttribute('onchange');
+      if (ev && ev.type === 'change' && oc) { own.__el = el; vm.runInContext('(function () { ' + oc + ' }).call(__el)', own); }
+      return true;
+    };
+  }
+  const sandbox = {
+    console: { log() {}, warn() {}, error() {} }, Event: dom.Event, encodeURIComponent, JSON, Math, Array, Date, String,
+    document: dom.document, window: dom.window,
+    localStorage: { setItem: (k, v) => { local[k] = String(v); }, getItem: (k) => (k in local ? local[k] : null), removeItem: (k) => { delete local[k]; } },
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({ fields: JSON.parse(JSON.stringify(serverFields)) }) }),
+  };
+  const prelude = `
+    var CASE_REF = '2026-NV-PAGE', TOKEN = 'tok', FORM_KEY = 'primary', FORM_KEY_SUFFIX = '', FORM_FILE = ${JSON.stringify(NOV20)};
+    var _LS_KEY = 'tdot_form_' + CASE_REF + '_' + FORM_KEY;
+    var _hydrating = false, _serverLoadSettled = false, _serverLoadFailed = false, _localNewerThanServer = false, _prefillSeen = false, _isDirty = false;
+    function markDirty() { if (_hydrating) return; _isDirty = true; }
+    function invalidateCache() { _cacheStale = true; }
+    async function expandTableRows() {}
+    function showServerLoadFailedBanner() {}
+    function showPrefillBanner() {}
+    function updateProgressUI() {}
+    function getMemberKeyForEl() { return 'primary'; }
+    function getActiveMemberKeys() { return ['primary']; }
+  `;
+  vm.createContext(sandbox);
+  vm.runInContext(prelude + ENGINE.slice(0, ENGINE.lastIndexOf(';({ collectFields')) + svc.LEGACY_STRIP_JS + svc.STALE_EDITION_JS + keptPart + backupPart + restorePart
+    + '\n;this.__api = { load: loadAndPrefill, backup: backupToLocal, keep: keepRefusedCopies, payload: getSerializableFields, dirty: function () { return _isDirty; } };', sandbox);
+  const api = sandbox.__api;
+  const value = (label) => api.payload().find((x) => x.label === label).value;
+  const type = (label, v) => { const el = [...dom.document.querySelectorAll('.form-group')].find((g) => g.querySelector('label').textContent.trim() === label).querySelector('input, select, textarea'); el.value = v; el.dispatchEvent({ type: 'change' }); };
+  return { local, api, value, type };
+}
+const LS = 'tdot_form_2026-NV-PAGE_primary', LS_KEPT = 'tdot_form_kept_2026-NV-PAGE_primary';
+const asSaved = (boxes, changes = {}) => boxes.map((x) => ({ section: x.section, label: x.label, key: x.key, value: Object.prototype.hasOwnProperty.call(changes, x.label) ? changes[x.label] : x.value }));
+
+test('form 20: a login that was REMOVED does not come back from an old copy on the device — the box stays empty and nothing is saved', async () => {
+  const full = answeredPage(NOV20).boxes();                       // every box answered, question = yes, login typed
+  assert.equal(full.find((x) => x.label === L_LOGIN).value, FAKE[L_LOGIN]);
+  // the saved file: the question was changed to No on another device (or by the firm) — the login is gone
+  const server = asSaved(full, { [L_ACCOUNT]: 'no', [L_LOGIN]: '' });
+  // this device still holds the old copy: Yes + the login — ONE more answer than the saved file
+  for (const backup of [{ ts: 1, formFile: NOV20, fields: asSaved(full) }, { ts: 1, fields: asSaved(full) }]) {
+    const h = devicePage({ serverFields: server, local: { [LS]: JSON.stringify(backup) } });
+    await h.api.load();
+    assert.equal(h.value(L_ACCOUNT), 'no', 'the question shows what the saved file says');
+    assert.equal(h.value(L_LOGIN), '', 'the login box is empty');
+    assert.ok(!JSON.stringify(h.api.payload()).includes('not-a-real-password'), 'the login is nowhere in what the page would send');
+    assert.equal(h.api.dirty(), false, 'the page is not marked changed — no autosave follows');
+  }
+  // the same old copy under ANOTHER box id (a label match): ignored too
+  const moved = asSaved(full).map((x) => x.label === L_LOGIN ? { ...x, key: 'some-older-box-id' } : x);
+  const h2 = devicePage({ serverFields: server, local: { [LS]: JSON.stringify({ ts: 1, formFile: NOV20, fields: moved }) } });
+  await h2.api.load();
+  assert.equal(h2.value(L_LOGIN), '');
+  assert.equal(h2.api.dirty(), false);
+});
+
+test('form 20: the device\'s own copies never hold the login — the backup and the copy made at a refused save store the box empty', () => {
+  const h = devicePage({ serverFields: [] });
+  h.type(L_ACCOUNT, 'yes');
+  h.type(L_LOGIN, FAKE[L_LOGIN]);
+  h.type('SIN number', '000-000-000');
+  assert.equal(h.value(L_LOGIN), FAKE[L_LOGIN], 'the save itself carries the login — the saved file is where it lives');
+  h.api.backup();
+  h.api.keep();
+  for (const k of [LS, LS_KEPT]) {
+    assert.ok(h.local[k], `${k} was written`);
+    assert.ok(!h.local[k].includes('not-a-real-password') && !h.local[k].includes('made-up-login'), `${k}: no login text`);
+    const fields = JSON.parse(h.local[k]).fields;
+    assert.equal(fields.find((x) => x.label === L_LOGIN).value, '', 'the box is there, empty');
+    assert.equal(fields.find((x) => x.label === L_ACCOUNT).value, 'yes', 'every other answer is kept as before');
+    assert.equal(fields.find((x) => x.label === 'SIN number').value, '000-000-000');
+  }
+});
+
+test('form 20: when the device copy wins (it holds more answers), the login box still shows what the SAVED FILE holds', async () => {
+  const full = answeredPage(NOV20).boxes();
+  // saved file: Yes + login, three other answers missing; device copy (written by this build: login empty): everything else
+  const server = asSaved(full, { 'SIN number': '', [L_PIN]: '', [L_PNP]: '' });
+  const device = asSaved(full, { [L_LOGIN]: '' });
+  const h = devicePage({ serverFields: server, local: { [LS]: JSON.stringify({ ts: 1, formFile: NOV20, fields: device }) } });
+  await h.api.load();
+  assert.equal(h.value('SIN number'), full.find((x) => x.label === 'SIN number').value, 'the device copy\'s answers are back');
+  assert.equal(h.value(L_ACCOUNT), 'yes');
+  assert.equal(h.value(L_LOGIN), FAKE[L_LOGIN], 'the login comes from the saved file — it is not blanked by the device copy');
+  assert.equal(h.api.dirty(), true, 'the recovered answers are saved, as before');
+  // …and when the winning device copy says No, the saved file's login goes into a hidden box and is emptied
+  const h2 = devicePage({ serverFields: server, local: { [LS]: JSON.stringify({ ts: 1, formFile: NOV20, fields: asSaved(full, { [L_ACCOUNT]: 'no', [L_LOGIN]: '' }) }) } });
+  await h2.api.load();
+  assert.equal(h2.value(L_ACCOUNT), 'no');
+  assert.equal(h2.value(L_LOGIN), '');
+  // the login does not count in the contest: a saved file whose only extra answer is the login does not "win" or "lose" by it
+  const h3 = devicePage({ serverFields: asSaved(full), local: { [LS]: JSON.stringify({ ts: 1, formFile: NOV20, fields: device }) } });
+  await h3.api.load();
+  assert.equal(h3.value(L_LOGIN), FAKE[L_LOGIN]);
+  assert.equal(h3.api.dirty(), false, 'same answers on both sides → the saved file is shown, nothing to sync');
+});
+
+test('only form 20\'s login box is kept out of the device copies — no other form file marks a box that way', () => {
+  const marked = fs.readdirSync(FORMS_DIR).filter((n) => /\.html$/i.test(n) && readForm(n).includes('data-no-backup'));
+  assert.deepEqual(marked, [NOV20]);
+  assert.equal(readForm(NOV20).split('data-no-backup').length - 1, 1);
+  assert.equal(openPage(NOV20).box(L_LOGIN).getAttribute('data-no-backup'), '1');
+});
+
+// ─── Review fixes: what a browser or a phone keyboard does to the new boxes (sensitive-2, page-2) ──
+
+test('both November files: the code boxes and the login box switch off the phone keyboard\'s capital letter, auto-correct and spell check', () => {
+  for (const f of [NOV19, NOV20]) {
+    const page = openPage(f);
+    for (const l of [L_JOB, L_PNP, L_PIN, ...(f === NOV20 ? [L_LOGIN] : [])]) {
+      const el = page.box(l);
+      assert.deepEqual([el.getAttribute('autocapitalize'), el.getAttribute('autocorrect'), el.getAttribute('spellcheck')], ['none', 'off', 'false'], `${f}: ${l}`);
+    }
+    // nothing else gained such a switch (the August boxes are as they were)
+    const html = readForm(f);
+    assert.equal(html.split('autocapitalize="none" autocorrect="off" spellcheck="false"').length - 1, f === NOV20 ? 4 : 3);
+    assert.equal(html.split('autocapitalize').length - 1, f === NOV20 ? 4 : 3);
+  }
+});
+
+test('form 20: the browser is told not to put the account answer and the login back by itself, and after a page is shown every follow-up block follows its question', () => {
+  const html = readForm(NOV20);
+  const dom = parseHtml(html);
+  const handlers = {};
+  const ctx = vm.createContext({ document: dom.document, Array, console, setTimeout: (fn) => fn(),
+    window: { addEventListener: (type, fn) => { handlers[type] = fn; } } });
+  vm.runInContext(/<script>([\s\S]*?)<\/script>/.exec(html)[1], ctx);
+  const group = (label) => [...dom.document.querySelectorAll('.form-group')].find((g) => g.querySelector('label').textContent.trim() === label);
+  const select = group(L_ACCOUNT).querySelector('select'), login = group(L_LOGIN).querySelector('textarea');
+  assert.equal(select.getAttribute('autocomplete'), 'off');
+  assert.equal(login.getAttribute('autocomplete'), 'off');
+  assert.equal(html.split('autocomplete=').length - 1, 2, 'only these two boxes');
+  assert.equal(typeof handlers.pageshow, 'function', 'the form listens for "the page is shown"');
+  const block = dom.document.getElementById('ma-oinp-account');
+  const shown = () => dom.window.getComputedStyle(block).display !== 'none';
+  // Back / Forward, or a tab the phone restored: the browser puts Yes and the text back and tells nobody
+  select.value = 'yes'; login.value = FAKE[L_LOGIN];
+  assert.equal(shown(), false, 'before: the box holds a login and is hidden');
+  handlers.pageshow();
+  assert.equal(shown(), true, 'the block is open again — the client sees what would be saved');
+  assert.equal(login.value, FAKE[L_LOGIN]);
+  // the text came back but the answer did not: the hidden box is emptied
+  select.value = ''; block.classList.remove('visible'); block.style.display = ''; login.value = FAKE[L_LOGIN];
+  handlers.pageshow();
+  assert.equal(shown(), false);
+  assert.equal(login.value, '');
+  // the same with No
+  select.value = 'no'; login.value = FAKE[L_LOGIN];
+  handlers.pageshow();
+  assert.equal(login.value, '');
+  // a fresh page: nothing to do, nothing opened
+  const fresh = parseHtml(html); const h2 = {};
+  vm.runInContext(/<script>([\s\S]*?)<\/script>/.exec(html)[1], vm.createContext({ document: fresh.document, Array, console, setTimeout: (fn) => fn(), window: { addEventListener: (t, fn) => { h2[t] = fn; } } }));
+  h2.pageshow();
+  assert.equal(fresh.window.getComputedStyle(fresh.document.getElementById('ma-oinp-account')).display, 'none');
+  // form 19 has no such listener (its script is the August one, untouched)
+  assert.ok(!readForm(NOV19).includes('pageshow'));
+});
+
+// ─── Review fixes: the November files are the August files + ONLY the agreed changes (tests-2, tests-3) ──
+//
+// The byte-for-byte pin proves "not edited since"; this proves "built as
+// decided": every agreed change is written out here, and taking them back out
+// of the November file must give the August file exactly — style, the top
+// notice, headings, hints, placeholders, box types and the form's own script
+// included. Anything else that differs turns this red.
+
+const KB = ' autocapitalize="none" autocorrect="off" spellcheck="false"';
+const hintDiv = (t) => `<div class="hint">${t}</div>`;
+const H_JOB = 'Received by email from OINP, e.g. JO-OWPH- 123456', H_PNP = 'Received by email from OINP, e.g. pnp1234567973', H_PIN = '4 digits, received by email from OINP';
+const G_JOB_AUG = '<div class="form-group"><label>Job Offer ID</label><input type="text"></div>';
+const G_EML = '<div class="form-group"><label>Email id associated with OINP</label><input type="email"></div>';
+const G_SIN = '<div class="form-group"><label>SIN number</label><input type="text"></div>';
+const G_JOB = `<div class="form-group"><label>Job Offer ID</label><input type="text"${KB}>${hintDiv(H_JOB)}</div>`;
+const G_PNP = `<div class="form-group"><label>PNP enrollment number</label><input type="text"${KB}>${hintDiv(H_PNP)}${hintDiv(NOT_RECEIVED)}</div>`;
+const G_PIN = `<div class="form-group"><label>PIN number</label><input type="text"${KB}>${hintDiv(H_PIN)}${hintDiv(NOT_RECEIVED)}</div>`;
+const G_EXP = `<div class="form-group"><label>Expiry Date of PIN</label><input type="text" placeholder="yyyy/mm/dd">${hintDiv('yyyy/mm/dd')}${hintDiv(NOT_RECEIVED)}</div>`;
+const CERT = 'Do you have a certificate, training or other credential related to your employment in this occupation (NOC)?';
+const CLOSING_NOTE = 'Please ensure you provide us with the most recent updated documents for your passport, permits, education history and work history.';
+const rows = (indent, ...pairs) => pairs.map((p) => `${indent}<div class="form-row">\n${p.map((g) => `${indent}  ${g}\n`).join('')}${indent}</div>\n`).join('');
+const yesNo = (indent, label) => `${indent}<div class="form-row">\n${indent}  <div class="form-group full">\n${indent}    <label>${label}</label>\n${indent}    <select><option value="">-- Select --</option><option>No</option><option>Yes</option></select>\n${indent}  </div>\n${indent}</div>\n`;
+/** Take each agreed change back out: [what the November file holds, what the August file holds there]. Each must be found exactly once. */
+function undoAgreedChanges(novText, changes) {
+  let text = novText;
+  for (const [nov, aug, what] of changes) {
+    assert.equal(text.split(nov).length - 1, 1, `agreed change found exactly once: ${what}`);
+    text = text.replace(nov, () => aug);
+  }
+  return text;
+}
+
+test('form 19 November file = the August file + exactly the agreed changes — nothing else differs, byte for byte', () => {
+  const I = '        ';
+  const changes = [
+    [rows(I, [G_JOB, G_PNP], [G_EML, G_PIN], [G_EXP, G_SIN]), rows(I, [G_JOB_AUG, G_EML], [G_SIN]), 'the OINP rows: hint under Job Offer ID, PNP number, PIN, PIN expiry, in the firm\'s order'],
+    [yesNo('          ', CERT) + yesNo('          ', L_UNION), yesNo('          ', CERT), 'the union question, after the certificate question'],
+  ];
+  const back = undoAgreedChanges(readForm(NOV19), changes);
+  assert.ok(back === readForm(AUG19), 'with the agreed changes taken out, the November file is the August file');
+  // said once more in plain checks, so a failure names the part
+  const part = (html, re) => re.exec(html)[0];
+  assert.equal(part(readForm(NOV19), /<style>[\s\S]*?<\/style>/), part(readForm(AUG19), /<style>[\s\S]*?<\/style>/), 'the stylesheet');
+  assert.equal(part(readForm(NOV19), /<script>[\s\S]*?<\/script>/), part(readForm(AUG19), /<script>[\s\S]*?<\/script>/), 'the form\'s own script');
+  assert.ok(!readForm(NOV19).includes(CLOSING_NOTE), 'form 19 has no closing note');
+});
+
+test('form 20 November file = the August file + exactly the agreed changes — rows, the closing note and four additions to its script; nothing else differs', () => {
+  const I = '        ';
+  const incomeAug = `${I}<div class="form-row">\n${I}  <div class="form-group full">\n${I}    <label>${L_INCOME_AUG}</label>\n${I}    <input type="text" placeholder="e.g. CAD 65,000">\n${I}  </div>\n${I}</div>\n`;
+  const incomeNov = incomeAug.replace(L_INCOME_AUG, L_INCOME_NOV);
+  const G_YEAR = '<div class="form-group"><label>Please specify the tax year</label><input type="text" placeholder="e.g. 2024"></div>';
+  const G_LINE = `<div class="form-group"><label>${L_LINE}</label><input type="text"></div>`;
+  const account =
+      `${I}<div class="form-row">\n${I}  <div class="form-group full">\n${I}    <label>${L_ACCOUNT}</label>\n`
+    + `${I}    <select autocomplete="off" onchange="toggleConditional(this, 'ma-oinp-account')">\n`
+    + `${I}      <option value="">-- Select --</option>\n${I}      <option value="no">No</option>\n${I}      <option value="yes">Yes</option>\n${I}    </select>\n${I}  </div>\n${I}</div>\n`
+    + `${I}<div id="ma-oinp-account" class="conditional">\n${I}  <div class="form-row">\n`
+    + `${I}    <div class="form-group full"><label>${L_LOGIN}</label><textarea rows="2" autocomplete="off"${KB} data-no-backup="1" onchange="emptyIfHidden(this)"></textarea></div>\n`
+    + `${I}  </div>\n${I}</div>\n`;
+  const noteLine = `${I}<div class="important-note">${CLOSING_NOTE}</div>\n`;
+  const augRows = rows(I, [G_JOB_AUG, G_EML], [G_SIN]) + incomeAug + rows(I, [G_YEAR, G_LINE]) + yesNo(I, CERT);
+  const novRows = rows(I, [G_JOB, G_SIN], [G_EML, G_PIN], [G_EXP, G_PNP]) + account + incomeNov + rows(I, [G_YEAR]) + yesNo(I, CERT) + yesNo(I, L_UNION) + '\n' + noteLine;
+  // the form's own script
+  const S_HIDE = `        target.classList.remove('visible');\n        target.style.display = 'none';\n`;
+  const scriptAug = `${S_HIDE}      }\n    }\n  }\n}\n`;
+  const scriptNov = `${S_HIDE}        emptyBoxesIn(target);\n      }\n    }\n`
+    + `  } else if (!(targetId.includes('exp') || targetId.includes('foreign'))) {\n`
+    + `    // Back on "-- Select --": the follow-up is hidden again, like on "No"\n`
+    + `    target.classList.remove('visible');\n    target.style.display = 'none';\n    emptyBoxesIn(target);\n  }\n}\n`
+    + `// A follow-up box that is hidden must not keep its text: the page saves every\n// box it holds, shown or not. So a hidden follow-up block is emptied.\n`
+    + `function emptyBoxesIn(block) {\n  const boxes = block.querySelectorAll('input, select, textarea');\n  for (let i = 0; i < boxes.length; i++) boxes[i].value = '';\n}\n`
+    + `// The same for a box that receives a value while its block is hidden (a saved\n// answer put back into the page after the question was changed to "No").\n`
+    + `function emptyIfHidden(box) {\n  const block = box.closest('.conditional');\n  if (block && !block.classList.contains('visible')) box.value = '';\n}\n`
+    + `// A browser can put a chosen answer back by itself (Back / Forward, a tab the\n// phone restored) without telling the page. Every follow-up block then follows\n`
+    + `// its question again: a box that holds text is never left hidden, and a hidden\n// box never holds text.\n`
+    + `function syncFollowUps() {\n  const selects = document.querySelectorAll('select');\n  for (let i = 0; i < selects.length; i++) {\n`
+    + `    const hit = /toggleConditional\\(this,\\s*'([^']+)'\\)/.exec(selects[i].getAttribute('onchange') || '');\n`
+    + `    if (hit) toggleConditional(selects[i], hit[1]);\n  }\n}\n`
+    + `if (typeof window !== 'undefined' && window.addEventListener) {\n  window.addEventListener('pageshow', function () { setTimeout(syncFollowUps, 0); });\n}\n`;
+  const nov = readForm(NOV20), aug = readForm(AUG20);
+  const back = undoAgreedChanges(nov, [
+    [novRows, augRows, 'the rows: new order, PIN / expiry / PNP, the account question + login box, one income box, the union question, the closing note'],
+    [scriptNov, scriptAug, 'the script: a hidden follow-up is emptied, "-- Select --" hides it, a box filled while hidden is emptied, blocks follow their question when the page is shown'],
+  ]);
+  assert.ok(back === aug, 'with the agreed changes taken out, the November file is the August file');
+  const part = (html, re) => re.exec(html)[0];
+  assert.equal(part(nov, /<style>[\s\S]*?<\/style>/), part(aug, /<style>[\s\S]*?<\/style>/), 'the stylesheet');
+  assert.ok(nov.includes('  .conditional { display: none; }\n  .conditional.visible { display: block; }\n'), 'the stylesheet hides a follow-up block until it is opened (the test page models this rule; here it is read from the file)');
+  // the closing note: once, the last thing in the section, after the union question — and not on form 19
+  assert.equal(nov.split(CLOSING_NOTE).length - 1, 1, 'the closing note is there exactly once');
+  assert.equal(nov.split('class="important-note"').length - 1, aug.split('class="important-note"').length - 1 + 1, 'one note more than the August file');
+  assert.ok(nov.indexOf(noteLine) > nov.indexOf(`<label>${L_UNION}</label>`), 'after the union question');
+  const dom = parseHtml(nov);
+  const note = dom.body.querySelectorAll('.important-note').find((n) => n.textContent.trim() === CLOSING_NOTE);
+  const siblings = note.parentElement.children;
+  assert.equal(siblings[siblings.length - 1], note, 'the last thing in the section');
+  const before = siblings[siblings.length - 2];
+  assert.ok(before.classList.contains('form-row') && before.querySelector('label').textContent.trim() === L_UNION, 'right after the union question\'s row');
+  assert.ok(!note.querySelector('input, select, textarea'), 'it is text, not a box');
+});

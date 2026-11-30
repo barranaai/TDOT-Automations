@@ -3647,10 +3647,10 @@ ${hasAdditionalForm ? `
       if (IS_MULTI) {
         var keptKeys = getActiveMemberKeys();
         for (var kk = 0; kk < keptKeys.length; kk++) {
-          keepRefusedCopy(localStorage, CASE_REF, keptKeys[kk] + FORM_KEY_SUFFIX, FORM_FILE, getSerializableFieldsForMember(keptKeys[kk]), Date.now());
+          keepRefusedCopy(localStorage, CASE_REF, keptKeys[kk] + FORM_KEY_SUFFIX, FORM_FILE, withoutNoBackup(getSerializableFieldsForMember(keptKeys[kk]), noBackupBoxes(keptKeys[kk])), Date.now());
         }
       } else {
-        keepRefusedCopy(localStorage, CASE_REF, FORM_KEY, FORM_FILE, getSerializableFields(), Date.now());
+        keepRefusedCopy(localStorage, CASE_REF, FORM_KEY, FORM_FILE, withoutNoBackup(getSerializableFields(), noBackupBoxes(null)), Date.now());
       }
     } catch (e) { /* storage quota or private mode — the ordinary backup has already run */ }
   }
@@ -3702,17 +3702,61 @@ ${hasAdditionalForm ? `
         var memberKeys = getActiveMemberKeys();
         for (var i = 0; i < memberKeys.length; i++) {
           var mk = memberKeys[i];
-          var data = getSerializableFieldsForMember(mk);
+          var data = withoutNoBackup(getSerializableFieldsForMember(mk), noBackupBoxes(mk));
           if (data && data.length) {
             localStorage.setItem('tdot_form_' + CASE_REF + '_' + mk + FORM_KEY_SUFFIX,
               JSON.stringify({ ts: Date.now(), formFile: FORM_FILE, fields: data }));
           }
         }
       } else {
-        var data = getSerializableFields ? getSerializableFields() : null;
+        var data = getSerializableFields ? withoutNoBackup(getSerializableFields(), noBackupBoxes(null)) : null;
         if (data) localStorage.setItem(_LS_KEY, JSON.stringify({ ts: Date.now(), formFile: FORM_FILE, fields: data }));
       }
     } catch (e) { /* storage quota or private mode — ignore */ }
+  }
+
+  /* Boxes whose text is NEVER stored on this device and never taken from it: a
+     box its form file marks data-no-backup — the OINP account login of form
+     20 (review 2026-11-30). Before, the device backup held the login like
+     any other answer, and a backup that held MORE answers than the saved file
+     replaced it when the page opened: a login the client (or the firm) had
+     removed came back by itself from an old copy on another device and was
+     saved again a minute later. Such a box lives in the saved file only:
+       - the device backup and the second copy made at a refused save store
+         it empty;
+       - when the page opens, anything a device copy holds for it is ignored,
+         it does not count in the "which copy holds more answers" contest,
+         and the box always shows what the saved file holds.
+     No other form marks a box this way, so nothing changes for them.
+     noBackupBoxes: { keys, labels } of the marked boxes (of one member on a
+     family page), or null when the page has none. */
+  function noBackupBoxes(memberKey) {
+    var keys = {}, labels = {}, any = false;
+    var all = collectFields();
+    for (var i = 0; i < all.length; i++) {
+      var f = all[i];
+      if (!f || !f.el || !f.el.getAttribute || f.el.getAttribute('data-no-backup') === null) continue;
+      if (memberKey != null && getMemberKeyForEl(f.el) !== memberKey) continue;
+      if (f.key) keys['k:' + f.key] = true;
+      labels['l:' + String(f.label || '').trim().toLowerCase()] = true;
+      any = true;
+    }
+    return any ? { keys: keys, labels: labels } : null;
+  }
+  function isNoBackupAnswer(f, marked) {
+    if (!marked || !f) return false;
+    if (f.key && marked.keys['k:' + f.key] === true) return true;
+    return marked.labels['l:' + String(f.label || '').trim().toLowerCase()] === true;
+  }
+  /* The same answers with every marked box EMPTY — what a device copy may hold. */
+  function withoutNoBackup(data, marked) {
+    if (!marked || !data) return data;
+    var out = [];
+    for (var i = 0; i < data.length; i++) {
+      var d = data[i];
+      out.push(isNoBackupAnswer(d, marked) ? { section: d.section, label: d.label, key: d.key, value: '' } : d);
+    }
+    return out;
   }
 
   /* Read back from localStorage. Returns [] if nothing stored. */
@@ -4704,7 +4748,16 @@ ${hasAdditionalForm ? `
       }
     } catch (e) {}
 
-    var serverFilled = serverFields.filter(function(f) { return f.value && f.value.trim(); }).length;
+    /* A box the form marks data-no-backup (the OINP account login) is never
+       taken from this device and does not count in the contest below — see
+       noBackupBoxes. null on every page that has no such box: then every
+       line here does exactly what it did before. */
+    var marked = noBackupBoxes(sectionEl ? memberKey : null);
+    if (marked) localFields = localFields.filter(function(f) { return !isNoBackupAnswer(f, marked); });
+    var serverFilledAll = serverFields.filter(function(f) { return f.value && f.value.trim(); }).length;
+    var serverFilled = marked
+      ? serverFields.filter(function(f) { return f.value && f.value.trim() && !isNoBackupAnswer(f, marked); }).length
+      : serverFilledAll;
     var localFilled  = localFields.filter(function(f) { return f.value && f.value.trim(); }).length;
     var sourceFields;
     var otherEditionRecovered = 0;
@@ -4719,6 +4772,13 @@ ${hasAdditionalForm ? `
       }
     } else if (localFilled > serverFilled) {
       sourceFields = localFields;
+      /* The device copy wins — but a marked box still shows what the saved
+         file holds (the device copy holds nothing for it). */
+      if (marked) {
+        for (var ni = 0; ni < serverFields.length; ni++) {
+          if (isNoBackupAnswer(serverFields[ni], marked)) sourceFields.push(serverFields[ni]);
+        }
+      }
     } else {
       sourceFields = serverFields;
       if (localFilled > 0 && serverFilled > 0) {
@@ -4742,7 +4802,7 @@ ${hasAdditionalForm ? `
         }
       }
     }
-    var sourceFilled = localOtherEdition ? (serverFilled + otherEditionRecovered) : Math.max(serverFilled, localFilled);
+    var sourceFilled = localOtherEdition ? (serverFilledAll + otherEditionRecovered) : Math.max(serverFilledAll, localFilled);
     if (!sourceFilled) return;
 
     console.log('[TDOT] Pre-filling ' + memberKey + ': ' + sourceFilled + ' non-empty fields.');
