@@ -17,11 +17,17 @@
 //      any file is served the newer edition even though pre-fill recorded the
 //      older name.
 //
-// Forms 19 and 20 have ONE edition until stage 3, so the rules limited to them
-// do nothing in production today. They are proven here with a two-edition copy
-// of the edition tables swapped in for one test (svc._setEditionTablesForTest)
-// — the real tables are never edited. Fakes only: storage is an in-memory
-// map; no live service is called. All case references and answers are made up.
+// These tests were written while forms 19 and 20 had ONE edition (stage 2):
+// the rules are proven with a copy of the edition tables swapped in for one
+// test (svc._setEditionTablesForTest) in which each of the two forms gets a
+// made-up NEWER edition on top of the file it is served from — the real
+// tables are never edited. Since stage 3 (2026-11-30) the forms have two real
+// editions (November 2026 over August 2026), so in the copy the made-up
+// edition sits on top of the November file; the rules are the same whichever
+// two editions they compare. The rules on the REAL tables and the real files
+// are tested in questionnaireNovForms.test.js. Fakes only: storage is an
+// in-memory map; no live service is called. All case references and answers
+// are made up.
 
 const test   = require('node:test');
 const assert = require('node:assert/strict');
