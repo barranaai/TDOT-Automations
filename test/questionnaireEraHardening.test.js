@@ -6,7 +6,8 @@
 //      AND the form files asked about — an answer for one form set is never
 //      handed to a question about another;
 //  1b  a save that writes a NEW file, or changes the file's form record, forgets
-//      the case's cached era at once (so does an admin restore);
+//      the case's cached era at once (so does an admin restore) — and so does a
+//      write that REPORTS a failure, because it may have landed all the same;
 //  1c  a file that records a form name this build does not know is never saved
 //      over and never loaded into the client's page — "temporarily unavailable",
 //      nothing written. A file with no record, or with any name this build
@@ -41,6 +42,8 @@ let N = 0;
 const freshRef = () => `2026-EH-${String(++N).padStart(3, '0')}`;   // unique per test — the era cache is per case
 const qFile = (caseRef, key) => `questionnaire-${caseRef}-${key}.json`;
 const ANSWER = { section: 'Main Applicant', label: 'Given Name', key: 'ma-given-name', value: 'Made Up' };
+const SECRETS = [{ section: 'Main Applicant', label: 'Given Name', key: 'ma-given-name', value: 'Zyxwv-Answer-One' }, { section: 'Main Applicant', label: 'SIN number', key: 'ma-sin', value: '999-888-777' }];
+const FILE_KEYS = ['primary', 'primary-additional', 'spouse', 'child-1-additional'];   // main applicant, second form, member, member's second form
 
 // In-memory storage. store[filename] = text. log = every storage call, in order.
 function storage(initial = {}, { readDelayMs = 0 } = {}) {
@@ -115,10 +118,26 @@ test('1a: the second form of a set is part of the key (same first form, differen
   const caseRef = freshRef();
   const s = storage({ [qFile(caseRef, 'primary-additional')]: JSON.stringify({ formFile: APR1, fields: [ANSWER] }) });
   try {
+    // Two sets that share the FIRST form and differ only in the second.
+    const withForm1 = await resolve(caseRef, { primary: F6, additional: AUG1 });
+    assert.equal(withForm1.primary, F6);
+    assert.equal(withForm1.additional, APR1, 'the April record pins form 1');
+    assert.equal(s.resolutions(caseRef), 1);
+    const withForm2 = await resolve(caseRef, { primary: F6, additional: AUG2 });
+    assert.equal(withForm2.primary, F6);
+    assert.ok(withForm2.additional === AUG2 || withForm2.additional === APR2, 'the answer is about form 2 — never the form-1 answer of the other set');
+    assert.equal(s.resolutions(caseRef), 2, 'the second set was worked out from storage, not handed the first set\'s cached answer');
+  } finally { s.restore(); }
+});
+
+test('1a: a single-form question never gets a two-form answer', async () => {
+  const caseRef = freshRef();
+  const s = storage({ [qFile(caseRef, 'primary-additional')]: JSON.stringify({ formFile: APR1, fields: [ANSWER] }) });
+  try {
     const withForm1 = await resolve(caseRef, { primary: F6, additional: AUG1 });
     assert.equal(withForm1.additional, APR1);
     const alone = await resolve(caseRef, { primary: AUG1, additional: null });
-    assert.equal(alone.additional, null, 'a single-form question never gets a two-form answer');
+    assert.equal(alone.additional, null);
     assert.ok(alone.primary === AUG1 || alone.primary === APR1);
   } finally { s.restore(); }
 });
@@ -156,6 +175,79 @@ test('1b: no file → resolve → save recording the older edition → resolve A
     await quiet(() => save(caseRef, 'primary', [ANSWER], APR1));   // an April page still open in a browser saves first
     assert.equal(JSON.parse(s.store[qFile(caseRef, 'primary')]).formFile, APR1);
     assert.equal((await resolve(caseRef, ff)).primary, APR1, 'the very next question follows the file — not the minute-old cache');
+  } finally { s.restore(); }
+});
+
+test('1b: a NEW file that records no form name still clears the cache (an unrecorded file pins the older edition)', async () => {
+  const caseRef = freshRef();
+  const s = storage({});
+  try {
+    const ff = { primary: AUG1, additional: null };
+    assert.equal((await resolve(caseRef, ff)).primary, AUG1, 'no file yet: the current edition (now cached)');
+    assert.equal(s.resolutions(caseRef), 1);
+    await quiet(() => save(caseRef, 'primary', [ANSWER], ''));   // no form name came with the save
+    assert.ok(!JSON.parse(s.store[qFile(caseRef, 'primary')]).formFile, 'the new file records no form');
+    assert.equal((await resolve(caseRef, ff)).primary, APR1, 'the very next question follows the file');
+    assert.equal(s.resolutions(caseRef), 2, 'worked out from storage again — the file being NEW is what cleared the cache');
+  } finally { s.restore(); }
+});
+
+test('1b: a save clears EVERY cached form set of the case, not just one', async () => {
+  const caseRef = freshRef();
+  const s = storage({});
+  try {
+    const setA = { primary: AUG1, additional: null };
+    const setB = { primary: AUG1, additional: AUG2 };
+    assert.equal((await resolve(caseRef, setA)).primary, AUG1);
+    assert.equal((await resolve(caseRef, setB)).primary, AUG1);
+    assert.equal(s.resolutions(caseRef), 2, 'both sets are cached');
+    await quiet(() => save(caseRef, 'primary', [ANSWER], APR1));
+    // asked in the other order than they were cached
+    assert.equal((await resolve(caseRef, setB)).primary, APR1, 'set B follows the file');
+    assert.equal((await resolve(caseRef, setA)).primary, APR1, 'set A follows the file');
+    assert.equal(s.resolutions(caseRef), 4, 'both were worked out again');
+  } finally { s.restore(); }
+});
+
+// Storage whose NEXT upload lands (the file is stored) but reports a failure.
+function landsThenFails(initial = {}) {
+  const s = storage(initial);
+  let failNext = true;
+  const restoreUpload = stub(oneDrive, 'uploadFile', async (a) => {
+    s.log.push(`upload ${a.filename}`);
+    s.store[a.filename] = a.buffer.toString('utf8');
+    if (failNext) { failNext = false; throw new Error('gateway error (after the write landed)'); }
+  });
+  return { ...s, restore: () => { restoreUpload(); s.restore(); } };
+}
+
+test('1b: a write that LANDS but reports a failure still clears the cache — the retry would find nothing to clear', async () => {
+  const caseRef = freshRef();
+  const s = landsThenFails({});
+  try {
+    const ff = { primary: AUG1, additional: null };
+    assert.equal((await resolve(caseRef, ff)).primary, AUG1, 'no file yet: the current edition (now cached)');
+    assert.equal(s.resolutions(caseRef), 1);
+    const lines = await withConsole(async () => {
+      await assert.rejects(save(caseRef, 'primary', [ANSWER], APR1), /gateway error/, 'the failure reaches the caller unchanged');
+      assert.equal(JSON.parse(s.store[qFile(caseRef, 'primary')]).formFile, APR1, 'yet the file is there, recording the older edition');
+      await save(caseRef, 'primary', [ANSWER], APR1);            // the page retries: file exists, same record
+    });
+    assert.equal(lines.filter((l) => /form record changed/.test(l)).length, 0, 'no "record changed" line: neither save knew of a change');
+    assert.equal((await resolve(caseRef, ff)).primary, APR1, 'the next question follows the file — not the minute-old cache');
+    assert.equal(s.resolutions(caseRef), 2, 'storage was read again');
+  } finally { s.restore(); }
+});
+
+test('1b: a failed write clears the cache even when the retry never comes', async () => {
+  const caseRef = freshRef();
+  const s = landsThenFails({ [qFile(caseRef, 'primary')]: JSON.stringify({ formFile: AUG1, fields: [ANSWER] }) });
+  try {
+    const ff = { primary: AUG1, additional: null };
+    assert.equal((await resolve(caseRef, ff)).primary, AUG1);
+    await quiet(() => assert.rejects(save(caseRef, 'primary', [ANSWER], APR1)));
+    assert.equal((await resolve(caseRef, ff)).primary, APR1, 'the record that landed is followed at once');
+    assert.equal(s.resolutions(caseRef), 2);
   } finally { s.restore(); }
 });
 
@@ -236,39 +328,111 @@ test('1b: a resolution still reading when the save lands does not put its old an
     await new Promise((r) => setTimeout(r, 10));
     holdReads = false;                                         // the save's own read is not held
     await quiet(() => save(caseRef, 'primary', [ANSWER], APR1));   // the file is written, recording April
+    const late = resolve(caseRef, ff);                         // asked AFTER the save, while the early resolution is still reading
+    await new Promise((r) => setTimeout(r, 10));
     gate();                                                    // the early resolution now finishes on what it read: "no file"
     assert.equal((await early).primary, AUG1, 'the caller that asked before the save gets the answer of that moment');
+    assert.equal((await late).primary, APR1, 'a question asked after the save does not join the resolution that started before it');
     assert.equal((await resolve(caseRef, ff)).primary, APR1, 'but that answer was not cached — the next question reads the file');
   } finally { restores.forEach((r) => r()); }
 });
 
-test('1b: the admin restore clears the case\'s cached era after it writes (and logs a changed record)', async () => {
+const restoreWrite = (caseRef, formKey, writtenText, currentText) => svc.writeRestoredFile({
+  clientName: 'T', caseRef, formKey, filename: qFile(caseRef, formKey), buffer: Buffer.from(writtenText, 'utf8'), currentText,
+});
+
+test('1b: an admin restore of a version recording another edition — the next question follows the restored file at once', async () => {
+  const caseRef = freshRef();
+  const current = JSON.stringify({ formFile: AUG1, fields: SECRETS });
+  const version = JSON.stringify({ formFile: APR1, fields: SECRETS });
+  const s = storage({ [qFile(caseRef, 'primary')]: current });
+  try {
+    const ff = { primary: AUG1, additional: null };
+    assert.equal((await resolve(caseRef, ff)).primary, AUG1);
+    assert.equal(s.resolutions(caseRef), 1);
+    let out;
+    const lines = await withConsole(async () => { out = await restoreWrite(caseRef, 'primary', version, current); });
+    assert.deepEqual(out, { isNew: false, changed: true });
+    assert.equal(s.store[qFile(caseRef, 'primary')], version, 'exactly the given bytes were written');
+    assert.deepEqual(s.writes(), [`upload ${qFile(caseRef, 'primary')}`], 'one upload, nothing else written');
+    assert.deepEqual(lines, [`[HtmlQ] form record changed for ${caseRef}/primary: "${AUG1}" -> "${APR1}"`], 'one line, carrying the real case reference and the two form names');
+    assert.ok(!lines.join('\n').includes('Zyxwv') && !lines.join('\n').includes('999-888'), 'no answer in the log');
+    assert.equal((await resolve(caseRef, ff)).primary, APR1, 'the restored record is followed at once');
+    assert.equal(s.resolutions(caseRef), 2);
+  } finally { s.restore(); }
+});
+
+test('1b: an admin restore ALWAYS clears the case\'s cache — same record, no record, no current file, a member file', async () => {
+  for (const [label, formKey, currentText, writtenText, expectOut, expectLine] of [
+    ['same record',     'primary', JSON.stringify({ formFile: AUG1, fields: [ANSWER] }), JSON.stringify({ formFile: AUG1, fields: [] }), { isNew: false, changed: false }, null],
+    ['record removed',  'primary', JSON.stringify({ formFile: AUG1, fields: [ANSWER] }), JSON.stringify([ANSWER]),                       { isNew: false, changed: true },  '"AUG" -> (none)'],
+    ['no current file', 'primary', null,                                                 JSON.stringify({ formFile: AUG1, fields: [ANSWER] }), { isNew: true, changed: true }, '(new file) -> "AUG"'],
+    ['member file',     'spouse',  JSON.stringify({ formFile: AUG1, fields: [ANSWER] }), JSON.stringify({ formFile: AUG1, fields: [ANSWER] }), { isNew: false, changed: false }, null],
+  ]) {
+    const caseRef = freshRef();
+    const s = storage(currentText == null ? {} : { [qFile(caseRef, formKey)]: currentText });
+    try {
+      const ff = { primary: AUG1, additional: null };
+      await resolve(caseRef, ff);
+      assert.equal(s.resolutions(caseRef), 1, label);
+      let out;
+      const lines = await withConsole(async () => { out = await restoreWrite(caseRef, formKey, writtenText, currentText); });
+      assert.deepEqual(out, expectOut, label);
+      assert.deepEqual(lines, expectLine ? [`[HtmlQ] form record changed for ${caseRef}/${formKey}: ${expectLine.replace('AUG', AUG1)}`] : [], label);
+      await resolve(caseRef, ff);
+      assert.equal(s.resolutions(caseRef), 2, `${label}: the cache was cleared`);
+    } finally { s.restore(); }
+  }
+});
+
+test('1b: an admin restore whose write lands but reports a failure still clears the cache, and logs no change', async () => {
+  const caseRef = freshRef();
+  const current = JSON.stringify({ formFile: AUG1, fields: [ANSWER] });
+  const version = JSON.stringify({ formFile: APR1, fields: [ANSWER] });
+  const s = landsThenFails({ [qFile(caseRef, 'primary')]: current });
+  try {
+    const ff = { primary: AUG1, additional: null };
+    assert.equal((await resolve(caseRef, ff)).primary, AUG1);
+    const lines = await withConsole(() => assert.rejects(restoreWrite(caseRef, 'primary', version, current), /gateway error/));
+    assert.deepEqual(lines, [], 'nothing logged by the helper — the route reports the failure');
+    assert.equal((await resolve(caseRef, ff)).primary, APR1, 'the version that landed is followed at once');
+    assert.equal(s.resolutions(caseRef), 2);
+  } finally { s.restore(); }
+});
+
+test('1b: the admin restore route writes through that helper — after the dry-run answer, with the case\'s own reference', () => {
   const src = fs.readFileSync(require.resolve('../src/server.js'), 'utf8');
   const i = src.indexOf("app.post('/admin/questionnaire/:caseRef/restore'");
   const block = src.slice(i, src.indexOf('\n});', i));
-  const up = block.indexOf('await oneDrive.uploadFile(');
-  const note = block.indexOf('svc.noteFormFileWritten(');
-  assert.ok(up > 0 && note > up, 'the bookkeeping runs after the file is written');
-  assert.ok(block.indexOf('if (dryRun)') < note, 'and never on a dry run');
-  const call = block.slice(note, block.indexOf('});', note));
-  assert.match(call, /clearAlways: true/, 'a restore always clears (its answers change even when the record does not)');
-  assert.match(call, /before: currentText == null \? null : svc\.recordedFormFileOf\(currentText\)/);
-  assert.match(call, /after:\s+svc\.recordedFormFileOf\(plan\.rewritten \? plan\.text : buf\.toString\('utf8'\)\)/);
+  const code = block.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');   // comments do not count
+  assert.doesNotMatch(code, /oneDrive\.uploadFile\(/, 'the route has no write of its own that could skip the bookkeeping');
+  assert.equal((code.match(/svc\.writeRestoredFile\(/g) || []).length, 1);
+  const call = code.indexOf('await svc.writeRestoredFile({');
+  assert.ok(call > 0, 'the write is awaited');
+  assert.ok(code.indexOf('if (dryRun) return res.json(') > 0 && code.indexOf('if (dryRun) return res.json(') < call, 'a dry run answers before the write');
+  assert.ok(call < code.indexOf('RESTORED'), 'and "RESTORED" is logged only after it');
+  const args = code.slice(call, code.indexOf('});', call));
+  assert.match(args, /\{\s*clientName, caseRef, formKey, filename, currentText,\s*buffer: plan\.rewritten \? Buffer\.from\(plan\.text, 'utf8'\) : buf,\s*$/);
+  // every line that leads to the write is live code: nothing like "if (false)" in front of it
+  const line = code.slice(code.lastIndexOf('\n', call) + 1, call);
+  assert.match(line, /^\s*$/, 'the call starts its own statement');
 
   // the helper itself: clearAlways clears even when the record is the same
   const caseRef = freshRef();
   const s = storage({ [qFile(caseRef, 'primary')]: JSON.stringify({ formFile: AUG1, fields: [ANSWER] }) });
-  try {
-    const ff = { primary: AUG1, additional: null };
-    await resolve(caseRef, ff);
-    const lines = await withConsole(() => {
-      const r = svc.noteFormFileWritten({ caseRef, formKey: 'primary', before: AUG1, after: AUG1, clearAlways: true });
-      assert.deepEqual(r, { isNew: false, changed: false });
-    });
-    assert.equal(lines.length, 0, 'same record: nothing logged');
-    await resolve(caseRef, ff);
-    assert.equal(s.resolutions(caseRef), 2, 'the cache was cleared');
-  } finally { s.restore(); }
+  return (async () => {
+    try {
+      const ff = { primary: AUG1, additional: null };
+      await resolve(caseRef, ff);
+      const lines = await withConsole(() => {
+        const r = svc.noteFormFileWritten({ caseRef, formKey: 'primary', before: AUG1, after: AUG1, clearAlways: true });
+        assert.deepEqual(r, { isNew: false, changed: false });
+      });
+      assert.equal(lines.length, 0, 'same record: nothing logged');
+      await resolve(caseRef, ff);
+      assert.equal(s.resolutions(caseRef), 2, 'the cache was cleared');
+    } finally { s.restore(); }
+  })();
 });
 
 test('1b: recordedFormFileOf reads the record of a saved file\'s text, and nothing else', () => {
@@ -309,44 +473,47 @@ test('1c: "known" = every form file named in the form map tables, of any form; n
   assert.equal(isKnownFormFile(`  ${AUG1} `), true);
 });
 
-test('1c: SAVE over a file that records an unknown form is refused — transient, nothing written, the file untouched', async () => {
-  const caseRef = freshRef();
-  const original = JSON.stringify({ fields: [ANSWER, { section: 'S', label: 'PIN number', key: 'pin', value: '0000' }], completionPct: 40, savedAt: '2026-11-30T10:00:00.000Z', formFile: UNKNOWN }, null, 2);
-  const s = storage({ [qFile(caseRef, 'primary')]: original });
-  try {
-    const lines = await withConsole(async () => {
-      await assert.rejects(
-        save(caseRef, 'primary', [{ ...ANSWER, value: 'typed on an older page' }], F19),
-        (e) => e.transient === true && e.unknownFormFile === true && !/token|not found|missing/i.test(e.message),
-        'a retry-later failure whose message cannot be mistaken for an access denial');
-      // an echo-less save (old engine) is refused the same way
-      await assert.rejects(save(caseRef, 'primary', [ANSWER], ''), (e) => e.transient === true);
-    });
-    assert.equal(s.store[qFile(caseRef, 'primary')], original, 'the file is byte for byte what it was');
-    assert.deepEqual(s.writes(), [], 'no upload, no folder call');
-    assert.deepEqual(s.log, [`read ${qFile(caseRef, 'primary')}`, `read ${qFile(caseRef, 'primary')}`], 'one read per attempt — the read the save always made, no extra one');
-    const refused = lines.filter((l) => /REFUSED/.test(l));
-    assert.equal(refused.length, 2);
-    assert.ok(refused[0].includes(caseRef) && refused[0].includes(UNKNOWN), 'the server log names the case and the unknown form');
-    assert.ok(!lines.join('\n').includes('typed on an older page') && !lines.join('\n').includes('0000') && !lines.join('\n').includes('Made Up'), 'no answer in any log line');
-  } finally { s.restore(); }
-});
+for (const formKey of FILE_KEYS) {
+  test(`1c: SAVE over a file that records an unknown form is refused — transient, nothing written, the file untouched [${formKey}]`, async () => {
+    const caseRef = freshRef();
+    const original = JSON.stringify({ fields: [ANSWER, { section: 'S', label: 'PIN number', key: 'pin', value: '0000' }], completionPct: 40, savedAt: '2026-11-30T10:00:00.000Z', formFile: UNKNOWN }, null, 2);
+    const s = storage({ [qFile(caseRef, formKey)]: original });
+    try {
+      const lines = await withConsole(async () => {
+        await assert.rejects(
+          save(caseRef, formKey, [{ ...ANSWER, value: 'typed on an older page' }], F19),
+          (e) => e.transient === true && e.unknownFormFile === true && !/token|not found|missing/i.test(e.message),
+          'a retry-later failure whose message cannot be mistaken for an access denial');
+        // an echo-less save (old engine) is refused the same way
+        await assert.rejects(save(caseRef, formKey, [ANSWER], ''), (e) => e.transient === true && e.unknownFormFile === true);
+      });
+      assert.equal(s.store[qFile(caseRef, formKey)], original, 'the file is byte for byte what it was');
+      assert.deepEqual(Object.keys(s.store), [qFile(caseRef, formKey)], 'and no other file appeared');
+      assert.deepEqual(s.writes(), [], 'no upload, no folder call');
+      assert.deepEqual(s.log, [`read ${qFile(caseRef, formKey)}`, `read ${qFile(caseRef, formKey)}`], 'one read per attempt — the read the save always made, no extra one');
+      const refused = lines.filter((l) => /REFUSED/.test(l));
+      assert.equal(refused.length, 2);
+      assert.ok(refused[0].includes(`${caseRef}/${formKey}`) && refused[0].includes(UNKNOWN), 'the server log names the case, the file key and the unknown form');
+      assert.ok(!lines.join('\n').includes('typed on an older page') && !lines.join('\n').includes('0000') && !lines.join('\n').includes('Made Up'), 'no answer in any log line');
+    } finally { s.restore(); }
+  });
 
-test('1c: LOAD for the client page refuses the same file; a caller that did not ask for the check loads as before', async () => {
-  const caseRef = freshRef();
-  const s = storage({ [qFile(caseRef, 'primary')]: JSON.stringify({ formFile: UNKNOWN, fields: [ANSWER] }) });
-  try {
-    await quiet(async () => {
-      await assert.rejects(
-        svc.loadFormData({ clientName: 'T', caseRef, formKey: 'primary', refuseUnknownFormFile: true }),
-        (e) => e.transient === true && e.unknownFormFile === true && !/token|not found|missing/i.test(e.message));
-      assert.deepEqual(s.log, [`read ${qFile(caseRef, 'primary')}`], 'checked on the one read the load already makes');
-      const fields = await svc.loadFormData({ clientName: 'T', caseRef, formKey: 'primary' });
-      assert.deepEqual(fields, [ANSWER], 'staff pages, PDFs and every other reader are unchanged');
-    });
-    assert.deepEqual(s.writes(), []);
-  } finally { s.restore(); }
-});
+  test(`1c: LOAD for the client page refuses the same file; a caller that did not ask for the check loads as before [${formKey}]`, async () => {
+    const caseRef = freshRef();
+    const s = storage({ [qFile(caseRef, formKey)]: JSON.stringify({ formFile: UNKNOWN, fields: [ANSWER] }) });
+    try {
+      await quiet(async () => {
+        await assert.rejects(
+          svc.loadFormData({ clientName: 'T', caseRef, formKey, refuseUnknownFormFile: true }),
+          (e) => e.transient === true && e.unknownFormFile === true && !/token|not found|missing/i.test(e.message));
+        assert.deepEqual(s.log, [`read ${qFile(caseRef, formKey)}`], 'checked on the one read the load already makes');
+        const fields = await svc.loadFormData({ clientName: 'T', caseRef, formKey });
+        assert.deepEqual(fields, [ANSWER], 'staff pages, PDFs and every other reader are unchanged');
+      });
+      assert.deepEqual(s.writes(), []);
+    } finally { s.restore(); }
+  });
+}
 
 test('1c: a file that records ANY form this build knows is never refused — save and load, on any slot', async () => {
   const names = [...knownFormFiles()];
@@ -466,17 +633,22 @@ test('1c: GET /q/:caseRef/data answers 503 "temporarily unavailable" for an unkn
   const caseRef = freshRef();
   const s = storage({
     [qFile(caseRef, 'primary')]: JSON.stringify({ formFile: UNKNOWN, fields: [ANSWER] }),
+    [qFile(caseRef, 'primary-additional')]: JSON.stringify({ formFile: UNKNOWN, fields: [ANSWER] }),
+    [qFile(caseRef, 'child-1')]: JSON.stringify({ formFile: UNKNOWN, fields: [ANSWER] }),
+    [qFile(caseRef, 'child-1-additional')]: JSON.stringify({ formFile: UNKNOWN, fields: [ANSWER] }),
     [qFile(caseRef, 'spouse')]:  JSON.stringify({ formFile: F20, fields: [ANSWER] }),
   });
   const restoreAccess = stub(svc, 'validateAccess', async () => ({ clientName: 'T', itemId: '1', formFiles: { primary: F19, additional: null } }));
   try {
     const handle = routeHandler('get', '/:caseRef/data');
     await quiet(async () => {
-      const refused = fakeRes();
-      await handle({ params: { caseRef }, query: { t: 'x', formKey: 'primary' } }, refused);
-      assert.equal(refused.statusCode, 503);
-      assert.deepEqual(refused.body, { error: 'Saved answers are temporarily unavailable. Please try again shortly.', retriable: true });
-      assert.ok(!JSON.stringify(refused.body).includes('Made Up'), 'no answer is sent');
+      for (const formKey of ['primary', 'primary-additional', 'child-1', 'child-1-additional']) {
+        const refused = fakeRes();
+        await handle({ params: { caseRef }, query: { t: 'x', formKey } }, refused);
+        assert.equal(refused.statusCode, 503, formKey);
+        assert.deepEqual(refused.body, { error: 'Saved answers are temporarily unavailable. Please try again shortly.', retriable: true }, formKey);
+        assert.ok(!JSON.stringify(refused.body).includes('Made Up'), 'no answer is sent');
+      }
 
       const ok = fakeRes();
       await handle({ params: { caseRef }, query: { t: 'x', formKey: 'spouse' } }, ok);
@@ -490,18 +662,22 @@ test('1c: GET /q/:caseRef/data answers 503 "temporarily unavailable" for an unkn
 test('1c: POST /q/:caseRef/save and /submit answer 503 "temporarily unavailable" for an unknown-form file and write nothing', async () => {
   const caseRef = freshRef();
   const original = JSON.stringify({ formFile: UNKNOWN, fields: [ANSWER] });
-  const s = storage({ [qFile(caseRef, 'primary')]: original });
+  const keys = ['primary', 'spouse', 'primary-additional', 'child-1-additional'];
+  const s = storage(Object.fromEntries(keys.map((k) => [qFile(caseRef, k), original])));
   const restoreAccess = stub(svc, 'validateAccess', async () => ({ clientName: 'T', itemId: '1', caseType: 'OINP', caseSubType: 'Workforce Priority Stream + CEC Profile (New Client)', formFiles: { primary: F19, additional: null } }));
   try {
     await quiet(async () => {
       for (const at of ['/:caseRef/save', '/:caseRef/submit']) {
-        const res = fakeRes();
-        await routeHandler('post', at)({ params: { caseRef }, body: { token: 'x', formKey: 'primary', fields: [{ ...ANSWER, value: 'Other' }], completionPct: 100, formFile: F19 } }, res);
-        assert.equal(res.statusCode, 503, at);
-        assert.deepEqual(res.body, { error: 'Temporarily unavailable — please try again in a few minutes.', retriable: true }, at);
+        for (const formKey of keys) {
+          const res = fakeRes();
+          await routeHandler('post', at)({ params: { caseRef }, body: { token: 'x', formKey, fields: [{ ...ANSWER, value: 'Other' }], completionPct: 100, formFile: F19 } }, res);
+          assert.equal(res.statusCode, 503, `${at} ${formKey}`);
+          assert.deepEqual(res.body, { error: 'Temporarily unavailable — please try again in a few minutes.', retriable: true }, `${at} ${formKey}`);
+        }
       }
     });
-    assert.equal(s.store[qFile(caseRef, 'primary')], original, 'the file is untouched');
+    for (const k of keys) assert.equal(s.store[qFile(caseRef, k)], original, `the ${k} file is untouched`);
+    assert.deepEqual(Object.keys(s.store).sort(), keys.map((k) => qFile(caseRef, k)).sort(), 'no other file appeared');
     assert.deepEqual(s.writes(), [], 'nothing was written');
   } finally { restoreAccess(); s.restore(); }
 });

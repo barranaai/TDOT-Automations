@@ -1080,6 +1080,32 @@ function noteFormFileWritten({ caseRef, formKey, before, after, clearAlways = fa
 }
 
 /**
+ * The WRITE of an admin restore, with its bookkeeping (src/server.js, the
+ * questionnaire version restore). A restore can change which form edition the
+ * case is on — the old version carries its own form record, or none — and it
+ * changes the answers even when the record is the same, so the case's cached
+ * era is ALWAYS forgotten: after the write, and also when the write reports a
+ * failure (it may have landed all the same). A changed record is logged (case
+ * reference, file key and form file names only).
+ *  - `buffer` = exactly what is written; `currentText` = the text of the file
+ *    being replaced (null = there was none).
+ * @returns {{ isNew: boolean, changed: boolean }}
+ */
+async function writeRestoredFile({ clientName, caseRef, formKey, filename, buffer, currentText }) {
+  try {
+    await oneDrive.uploadFile({ clientName, caseRef, category: QUESTIONNAIRE_SUBFOLDER, filename, buffer, mimeType: 'application/json' });
+  } catch (uploadErr) {
+    clearEraCache(caseRef);
+    throw uploadErr;
+  }
+  return noteFormFileWritten({
+    caseRef, formKey, clearAlways: true,
+    before: currentText == null ? null : recordedFormFileOf(currentText),
+    after:  recordedFormFileOf(buffer.toString('utf8')),
+  });
+}
+
+/**
  * The save routes record the era the CLIENT actually had on screen: the served
  * file is embedded in the page and echoed back with each save. Only the exact
  * current or legacy filename for that slot is ever accepted — anything else
@@ -1279,14 +1305,25 @@ async function saveFormData({ clientName, caseRef, itemId, formKey, fields, comp
     // Ensure the client folder exists (safe to call even if it was already created)
     await oneDrive.ensureClientFolder({ clientName, caseRef });
 
-    await oneDrive.uploadFile({
-      clientName,
-      caseRef,
-      category: QUESTIONNAIRE_SUBFOLDER,
-      filename,
-      buffer,
-      mimeType: 'application/json',
-    });
+    try {
+      await oneDrive.uploadFile({
+        clientName,
+        caseRef,
+        category: QUESTIONNAIRE_SUBFOLDER,
+        filename,
+        buffer,
+        mimeType: 'application/json',
+      });
+    } catch (uploadErr) {
+      // A write that reports a failure may still have LANDED (a gateway error
+      // or a dropped connection after storage took the file). The retry would
+      // then find the record already in place — "not new, not changed" — and
+      // clear nothing, leaving a stale cached era. So a failed write always
+      // forgets the case's cached era; the next question reads storage again.
+      // No "record changed" line: this save does not know that it changed.
+      clearEraCache(caseRef);
+      throw uploadErr;
+    }
 
     // The file is written: forget the case's cached era when the file is new
     // or its form record changed, and log a changed record (names only).
@@ -6589,6 +6626,7 @@ module.exports = {
   clearEraCache,          // forget one case's cached era (a file was written new / with a changed form record / restored)
   noteFormFileWritten,    // the bookkeeping after a questionnaire file write: cache clear + the one "form record changed" log line
   recordedFormFileOf,     // the form file name a saved file's text records ('' when none)
+  writeRestoredFile,      // the write of an admin restore + its bookkeeping (cache always cleared, also when the write reports a failure)
   formFileForKey,
   validSaveFormFile,
   loadFormFile,
