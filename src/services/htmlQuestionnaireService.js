@@ -721,9 +721,12 @@ async function loadFormMeta({ clientName, caseRef, formKey }) {
   }
   if (buf) {
     let obj; try { obj = JSON.parse(buf.toString('utf8')); } catch (_) { obj = null; }
-    if (Array.isArray(obj)) return { fields: obj, formFile: '' };
-    if (obj) return { fields: Array.isArray(obj.fields) ? obj.fields : [], formFile: String(obj.formFile || '') };
-    return { fields: [], formFile: '' };
+    if (Array.isArray(obj)) return { fields: obj, formFile: '', setAside: [] };
+    // setAside: the answers a later save had no box for (computeSetAside) —
+    // the edition resolver reads where they came from; nobody else uses it.
+    if (obj) return { fields: Array.isArray(obj.fields) ? obj.fields : [], formFile: String(obj.formFile || ''),
+      setAside: Array.isArray(obj.setAside) ? obj.setAside : [] };
+    return { fields: [], formFile: '', setAside: [] };
   }
   // Legacy CSV era — real pre-refresh answers with no JSON wrapper.
   try {
@@ -1009,22 +1012,40 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
     // Client answers only — prefill-seeded values are OURS, present on brand-new
     // cases, and must not pin an untouched case to the legacy era (nor prove one).
     const answered = meta.fields.some((f) => f && f.value && String(f.value).trim() && f.source !== 'prefill');
-    if (meta.formFile && currentSet.has(meta.formFile)) { if (answered) ev.proof = true; continue; }
+    // Client answers recorded under the CURRENT edition are proof.
+    if (meta.formFile && currentSet.has(meta.formFile) && answered) { ev.proof = true; continue; }
+    // Kept-aside evidence (2026-11-30, every refreshed form): an answer this
+    // file once held and a later save had no box for is kept aside WITH the
+    // name of the form it was typed on (computeSetAside, fromFormFile). One
+    // that came from this form's OLDER edition means the client typed on the
+    // older edition — so the file is older-edition evidence even though its
+    // own record now names something else (a case moved to another form and
+    // back: its older-edition answers sit aside, and an admin restore of them
+    // must land on the page they were typed on).
+    // It only ever ADDS an "older" verdict, and only for a file that does not
+    // itself PROVE the current edition: client answers under a current record
+    // (above) or with current-edition labels (below) stay proof, so a client
+    // who is filling in the current form is never moved back by a kept-aside
+    // answer from long ago (the files repaired after 2026-CEC-EE-077 hold
+    // exactly that: August answers, April answers kept aside).
+    const asideOlder = _keptAsideFromOlderEdition(meta.setAside, legacySet);
+    if (meta.formFile && currentSet.has(meta.formFile)) { if (asideOlder) ev.legacy = true; continue; }
     // The sub-type rule (rules forms only, owner 2026-11-30): a file that
     // records a KNOWN file of a DIFFERENT form — the case was moved here from
-    // another case type or sub-type — was typed on that other form. It says
-    // nothing about which edition of THIS form the case is on, so it is no
-    // evidence either way (before: its labels were read as if they were this
-    // form's, which always came out "older edition"). The check above for
-    // this form's OWN older name has already run, case-wide, and still wins.
-    if (rulesSet && _recordsAnotherForm(meta.formFile, currentSet, legacySet)) continue;
-    if (!answered) continue;
+    // another case type or sub-type — was typed on that other form. Its own
+    // answers and labels say nothing about which edition of THIS form the
+    // case is on, so they are no evidence either way (before: its labels were
+    // read as if they were this form's, which always came out "older
+    // edition"). The check above for this form's OWN older name has already
+    // run, case-wide, and still wins.
+    if (rulesSet && _recordsAnotherForm(meta.formFile, currentSet, legacySet)) { if (asideOlder) ev.legacy = true; continue; }
+    if (!answered) { if (asideOlder) ev.legacy = true; continue; }
     // Unrecorded answers (Submit sent no era before 2026-09-16; anything saved
     // before the refresh) are placed by their own labels. A slot with no form of
     // its own (the old standalone 'additional' key) keeps the conservative rule.
     const verdict = slotFile ? editionFromLabels(meta.fields, slotFile) : 'legacy';
     if (verdict === 'current') ev.proof = true;
-    else if (verdict === 'legacy') ev.legacy = true;
+    else if (verdict === 'legacy' || asideOlder) ev.legacy = true;
     else ev.unknown = true;
   }
   let legacySignal = false;
@@ -1040,6 +1061,12 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
     if (_eraCache.size > 500) _eraCache.delete(_eraCache.keys().next().value);
   }
   return result;
+}
+/** Does a kept-aside list hold an answer that was typed on one of these older-edition files? */
+function _keptAsideFromOlderEdition(setAside, legacySet) {
+  if (!Array.isArray(setAside) || !legacySet || !legacySet.size) return false;
+  return setAside.some((e) => e && typeof e === 'object' && _asideText(e.value) !== ''
+    && typeof e.fromFormFile === 'string' && legacySet.has(e.fromFormFile));
 }
 /**
  * Do the extra edition rules (config EDITION_RULES_FORMS) apply to this form

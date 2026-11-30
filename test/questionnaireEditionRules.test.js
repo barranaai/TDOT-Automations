@@ -273,3 +273,118 @@ test('2a + 2e change NOTHING for forms 1 and 2 — same answers with the real ta
     assert.equal(off,  F12_EXPECTED[i], `${name}: rules list empty`);
   }
 });
+
+// ─── 2b — kept-aside evidence (every refreshed form) ─────────────────────────
+
+const aside = (fromFormFile, more = {}) => ({ section: 'Main Applicant', label: 'Job Offer ID', key: 'ma-job-offer-id', value: 'made-up-offer', setAsideAt: '2026-11-02T00:00:00.000Z', ...(fromFormFile ? { fromFormFile } : {}), ...more });
+const AUG_LABELLED = { section: 'Section 3', label: 'NOC Code (if known)', key: 's3-noc', value: '00000' };   // a label only the August edition of forms 1 and 2 has
+const set1 = () => ({ primary: AUG1, additional: null, memberTypes: [] });
+const set2 = () => ({ primary: AUG2, additional: null, memberTypes: [] });
+
+test('2b: there and back — a form-19 case moved to form 20 and back keeps the OLDER form 19: its older-edition answers sit aside', async () => {
+  await withTwoEditions(async () => {
+    // The file now records form 20's newer edition; the form-19 answers typed before the move are kept aside.
+    const moved = file(NEW20, [ANSWER], { setAside: [aside(OLD19)] });
+    assert.equal((await served({ primary: moved }, set19)).primary, OLD19);
+    // The same file with nothing kept aside is no evidence (2a) → newer edition.
+    assert.equal((await served({ primary: file(NEW20, [ANSWER]) }, set19)).primary, NEW19);
+    // Form 20, the other way round.
+    assert.equal((await served({ primary: file(NEW19, [ANSWER], { setAside: [aside(OLD20)] }) }, set20)).primary, OLD20);
+  });
+});
+
+test('2b: there and back with the REAL save — the older answers go aside with their form name, and the way back is the older edition', async () => {
+  await withTwoEditions(async () => {
+    const caseRef = freshRef();
+    const s = storage({ [qFile(caseRef, 'primary')]: file(OLD19, [{ section: 'Main Applicant', label: 'Only On Form 19', key: 'ma-only-19', value: 'typed on the older form 19' }]) });
+    try {
+      await quiet(async () => {
+        assert.equal((await resolve(caseRef, set19())).primary, OLD19, 'answered on the older form 19');
+        // Staff move the case to "Existing Client": form 20, newer edition (2a).
+        const as20 = await resolve(caseRef, set20());
+        assert.equal(as20.primary, NEW20);
+        // The client saves on the form-20 page.
+        await svc.saveFormData({ clientName: 'T', caseRef, itemId: '1', formKey: 'primary', completionPct: 10,
+          fields: [{ section: 'Main Applicant', label: 'Only On Form 20', key: 'ma-only-20', value: 'typed on form 20' }],
+          formFile: svc.validSaveFormFile(as20, 'primary', NEW20) });
+        const saved = JSON.parse(s.store[qFile(caseRef, 'primary')]);
+        assert.equal(saved.formFile, NEW20);
+        assert.equal(saved.setAside.length, 1);
+        assert.equal(saved.setAside[0].value, 'typed on the older form 19');
+        assert.equal(saved.setAside[0].fromFormFile, OLD19);
+        // Staff move it back to "New Client".
+        assert.equal((await resolve(caseRef, set19())).primary, OLD19, 'the client typed on the older form 19 → the older form 19');
+      });
+    } finally { s.restore(); }
+  });
+});
+
+test('2b: counted in ANY slot — a member file, the second-form slot — and beside a main file that says nothing', async () => {
+  await withTwoEditions(async () => {
+    const list = JSON.stringify({ members: [{ key: 'primary' }, { key: 'spouse' }] });
+    assert.equal((await served({ members: list, spouse: file(NEW20, [], { setAside: [aside(OLD19)] }) }, set19)).primary, OLD19);
+    assert.equal((await served({ 'primary-additional': file(F6, [ANSWER], { setAside: [aside(OLD20)] }) }, set20)).primary, OLD20);
+    assert.equal((await served({ primary: file('', [], { setAside: [aside(OLD19)] }) }, set19)).primary, OLD19, 'a file with no record and no answer');
+  });
+});
+
+test('2b: only an answer kept aside FROM THIS FORM\'S OLDER EDITION counts — nothing else in a kept-aside list is evidence', async () => {
+  await withTwoEditions(async () => {
+    const none = [aside(''), aside(NEW19), aside(OLD20), aside(F6), aside(UNKNOWN), aside(OLD19, { value: '   ' }), null, 'text', { fromFormFile: OLD19 }, { fromFormFile: 19, value: 'x' }];
+    assert.equal((await served({ primary: file(NEW20, [ANSWER], { setAside: none }) }, set19)).primary, NEW19);
+    assert.equal((await served({ primary: file(NEW19, [], { setAside: none }) }, set19)).primary, NEW19);
+    assert.equal((await served({ primary: file(NEW19, [], { setAside: 'not a list' }) }, set19)).primary, NEW19);
+  });
+  assert.equal((await served({ primary: file(AUG1, [], { setAside: [aside(''), aside(AUG1), aside(APR2), aside(F6)] }) }, set1)).primary, AUG1);
+});
+
+test('2b: it can only ADD an "older" verdict — a file that PROVES the current edition is never moved back by a kept-aside answer', async () => {
+  // Forms 1 and 2, as served today (the files repaired after 2026-CEC-EE-077 look like this).
+  assert.equal((await served({ primary: file(AUG1, [ANSWER], { setAside: [aside(APR1)] }) }, set1)).primary, AUG1, 'August record + client answers');
+  assert.equal((await served({ primary: file('', [AUG_LABELLED], { setAside: [aside(APR1)] }) }, set1)).primary, AUG1, 'no record, answers with August-only labels');
+  assert.equal((await served({ primary: file(AUG2, [ANSWER], { setAside: [aside(APR2)] }) }, set2)).primary, AUG2);
+  assert.equal((await served({ 'primary-additional': file(AUG1, [ANSWER], { setAside: [aside(APR1)] }) }, { primary: F6, additional: AUG1 })).additional, AUG1);
+  await withTwoEditions(async () => {
+    assert.equal((await served({ primary: file(NEW19, [ANSWER], { setAside: [aside(OLD19)] }) }, set19)).primary, NEW19);
+    assert.equal((await served({ primary: file('', [{ ...ANSWER, label: 'PNP enrollment number' }], { setAside: [aside(OLD20)] }) }, set20)).primary, NEW20);
+  });
+});
+
+test('2b: forms 1 and 2 — the situations whose answer changes (each was the August form before, and is the April form now)', async () => {
+  // (i) the file records August but holds NO client answer, and April answers sit aside
+  assert.equal((await served({ primary: file(AUG1, [], { setAside: [aside(APR1)] }) }, set1)).primary, APR1);
+  assert.equal((await served({ primary: file(AUG1, [PREFILL], { setAside: [aside(APR1)] }) }, set1)).primary, APR1);
+  assert.equal((await served({ primary: file(AUG2, [{ ...ANSWER, value: '' }], { setAside: [aside(APR2)] }) }, set2)).primary, APR2);
+  // (ii) no record (or another form's record), no client answer, April answers aside
+  assert.equal((await served({ primary: file('', [], { setAside: [aside(APR1)] }) }, set1)).primary, APR1);
+  assert.equal((await served({ primary: file(AUG2, [], { setAside: [aside(APR1)] }) }, set1)).primary, APR1);
+  // (iii) answers whose labels say nothing, April answers aside — and ANOTHER file of the case proves August
+  const list = JSON.stringify({ members: [{ key: 'primary' }, { key: 'spouse' }] });
+  assert.equal((await served({ members: list, primary: file('', [ANSWER], { setAside: [aside(APR1)] }), spouse: file(AUG1, [ANSWER]) }, set1)).primary, APR1);
+  // Without the kept-aside answers each of these is the August form, as before.
+  assert.equal((await served({ primary: file(AUG1, [PREFILL]) }, set1)).primary, AUG1);
+  assert.equal((await served({ primary: file(AUG2, []) }, set1)).primary, AUG1);
+  assert.equal((await served({ members: list, primary: file('', [ANSWER]), spouse: file(AUG1, [ANSWER]) }, set1)).primary, AUG1);
+});
+
+test('2b: a failed read with no older-edition evidence still throws; with kept-aside evidence in a readable file the case is the older edition', async () => {
+  const failSpouse = { failRead: (name) => name.endsWith('-spouse.json') };
+  const list = JSON.stringify({ members: [{ key: 'primary' }, { key: 'spouse' }] });
+  await assert.rejects(served({ members: list, primary: file(AUG1, [ANSWER]) }, set1, failSpouse), (err) => err.transient === true);
+  assert.equal((await served({ members: list, primary: file(AUG1, [], { setAside: [aside(APR1)] }) }, set1, failSpouse)).primary, APR1);
+});
+
+test('2b: loadFormMeta hands the kept-aside list to the resolver and changes nothing else it returns', async () => {
+  const caseRef = freshRef();
+  const s = storage({
+    [qFile(caseRef, 'primary')]: file(AUG1, [ANSWER], { setAside: [aside(APR1)] }),
+    [qFile(caseRef, 'spouse')]:  JSON.stringify([ANSWER]),
+    [qFile(caseRef, 'child-1')]: 'not json',
+  });
+  try {
+    assert.deepEqual(await svc.loadFormMeta({ clientName: 'T', caseRef, formKey: 'primary' }), { fields: [ANSWER], formFile: AUG1, setAside: [aside(APR1)] });
+    assert.deepEqual(await svc.loadFormMeta({ clientName: 'T', caseRef, formKey: 'spouse' }), { fields: [ANSWER], formFile: '', setAside: [] });
+    assert.deepEqual(await svc.loadFormMeta({ clientName: 'T', caseRef, formKey: 'child-1' }), { fields: [], formFile: '', setAside: [] });
+    assert.deepEqual(await svc.loadFormMeta({ clientName: 'T', caseRef, formKey: 'child-2' }), { fields: [], formFile: '', missing: true });
+  } finally { s.restore(); }
+});
