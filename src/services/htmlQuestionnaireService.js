@@ -1116,7 +1116,19 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
     // A file found ONLY by the folder listing (no members list names it) may
     // add an older-edition sign, never proof of the current edition.
     const mayProve = !listOnly.has(slots[i]);
-    if (answered) anyClientAnswers = true;
+    // A case MOVED here from another form (rules forms only — owner's rule
+    // 2026-11-30, "a moved case gets the newer edition of the form it was
+    // moved onto"): the client's answers in a file that records a KNOWN file
+    // of a DIFFERENT form were typed on that other form. For the pre-fill rule
+    // below they are not "the client typed on THIS form" — the same reading
+    // the sub-type rule gives the file further down (no evidence either way).
+    // Only the answers are left out. Everything else about such a file still
+    // counts as doubt and keeps the older edition: anything kept aside in it,
+    // a questionnaire marked submitted, a file that cannot be read. A file
+    // with NO record, or one that records a name this build does not know, is
+    // not "another form" and counts as before.
+    const answeredOnAnotherForm = answered && rulesSet && _recordsAnotherForm(meta.formFile, currentSet, legacySet);
+    if (answered && !answeredOnAnotherForm) anyClientAnswers = true;
     if (meta.unreadable) anyUnreadable = true;
     const kind = (() => {
       // This form's OWN older name, first and case-wide. For a rules form a
@@ -1199,8 +1211,10 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
   //     that is not readable JSON is doubt, and doubt keeps the older edition;
   //   • nothing is kept aside in a file that does not itself prove the newer
   //     edition (a kept-aside answer IS something the client typed);
-  //   • without proof of the newer edition: no file holds a client answer and
-  //     no questionnaire of the case is marked submitted;
+  //   • without proof of the newer edition: no file holds a client answer
+  //     typed on THIS form (answers in a file that records another form — a
+  //     case moved here — are not counted, see above) and no questionnaire of
+  //     the case is marked submitted;
   //   • every answer file in the case's folder is one that was read here
   //     (a file the members list does not name, or one with a name the app
   //     never writes, is doubt too).

@@ -927,7 +927,8 @@ const BROKEN = [
   ['a client answer in the second-form slot',              (f) => { f['primary-additional'] = file('', [ANSWER]); }],
   ['a client answer in the old standalone second slot',    (f) => { f.additional = file(OLD19, [ANSWER]); }],
   ['a client answer in a member\'s second-form slot',      (f) => { f['spouse-additional'] = file(OLD19, [ANSWER]); }],
-  ['a client answer in a file that records ANOTHER form',  (f) => { f['primary-additional'] = file(APR1, [ANSWER]); }],
+  // (A client answer in a file that records ANOTHER form was in this list until stage 3. It is no longer a reason
+  //  for the older edition — the owner's rule "a moved case gets the newer edition"; see the moved-case test below.)
   ['a pre-fill value whose tag was lost (so it counts as typed)', (f) => { f.primary = file(OLD19, [{ ...PREFILL, source: undefined }]); }],
   ['an answer carried over from another file (not pre-fill)', (f) => { f.spouse = file(OLD19, [{ ...ANSWER, source: 'carry-over' }]); }],
   ['the main applicant is marked submitted',               (f) => { f.members = list({ key: 'primary', submittedAt: '2026-11-20T00:00:00.000Z' }, 'spouse'); }],
@@ -958,6 +959,31 @@ test('2e: each condition alone keeps the OLDER edition — any sign the client t
       const s = storage(built);
       try { assert.equal((await resolve(caseRef, set19())).primary, OLD19, name); } finally { s.restore(); }
     }
+  });
+});
+
+test('2e, moved case (stage 3, owner\'s rule 2026-11-30): client answers ONLY in a file that records ANOTHER form do not hold a pre-fill-only case on the older edition — everything else about that file still does', async () => {
+  await withTwoEditions(async () => {
+    const moved = (other, more) => { const f = ZERO(); f['primary-additional'] = file(other, [ANSWER], more); return f; };
+    // answers typed on another form — whichever known form — beside this form's pre-fill-only files → the NEWER edition
+    for (const other of [APR1, AUG1, F6, OLD20, NEW20]) assert.equal((await served(moved(other), set19)).primary, NEW19, other);
+    assert.equal((await served({ members: list('primary', 'spouse'), primary: file(OLD19, [ANSWER]), spouse: file(OLD20, [PREFILL]) }, set20)).primary, NEW20, 'form 20 the same way');
+    // …but not when the name is unknown, missing, or this form's own older name
+    assert.equal((await served(moved(UNKNOWN), set19)).primary, OLD19, 'a name this build does not know is not "another form"');
+    assert.equal((await served(moved(''), set19)).primary, OLD19, 'no recorded name');
+    assert.equal((await served(moved(OLD19), set19)).primary, OLD19, 'this form\'s own older name: typed on the older edition');
+    // …and the file's other signs of doubt still count
+    assert.equal((await served(moved(F6, { setAside: [aside(F6)] }), set19)).primary, OLD19, 'something kept aside in it');
+    assert.equal((await served(moved(F6, { setAside: [aside(OLD19)] }), set19)).primary, OLD19, 'kept aside from this form\'s older edition');
+    const submitted = moved(F6); submitted.members = list({ key: 'primary', submittedAt: '2026-11-20T00:00:00.000Z' }, 'spouse');
+    assert.equal((await served(submitted, set19)).primary, OLD19, 'a questionnaire of the case is marked submitted');
+    const twoFiles = moved(F6); twoFiles.spouse = file(OLD19, [PREFILL, ANSWER]);
+    assert.equal((await served(twoFiles, set19)).primary, OLD19, 'an answer typed on THIS form\'s older edition beside it');
+  });
+  // The same tables with the rules list empty (the rules off): the older edition, as before stage 2.
+  await withoutTheRules(async () => {
+    const f = ZERO(); f['primary-additional'] = file(F6, [ANSWER]);
+    assert.equal((await served(f, set19)).primary, OLD19);
   });
 });
 
@@ -1421,7 +1447,7 @@ test('pre-fill rule: ANY hard sign of the older edition still wins — and any d
     ['an answer file the members list does not name',              { primary: proof, members: list('primary', 'spouse'), spouse: soft, 'child-7': file(NEW19, [PREFILL]) }],
     ['a copy with a name the app never writes',                    { primary: proof, members, spouse: soft, 'primary - Copy': file(NEW19, [PREFILL]) }],
     ['unrecorded answers that prove nothing, and no proof',        { primary: file('', [NEUTRAL]), members, spouse: soft }],
-    ['answers on ANOTHER form and no proof (2a: no evidence)',     { primary: file(OLD20, [ANSWER]), members, spouse: soft }],
+    // ('answers on ANOTHER form and no proof' was in this list until stage 3 — now the newer edition, see the controls below.)
     ['no members list: the proving file is found only by listing', { primary: soft, spouse: proof }],
   ];
   await withTwoEditions(async () => {
@@ -1433,6 +1459,8 @@ test('pre-fill rule: ANY hard sign of the older edition still wins — and any d
       assert.equal((await served({ primary: proof, members, spouse: soft, 'child-1': soft }, set19)).primary, NEW19);
       assert.equal((await served({ primary: proof, members: list('primary', { key: 'spouse', submittedAt: '2026-11-20T00:00:00Z' }), spouse: soft }, set19)).primary, NEW19, 'submitted, and the answers prove the newer edition');
       assert.equal((await served({ primary: file(NEW19, [NEWER_ANSWER], { setAside: [{ ...ANSWER, fromFormFile: F6 }] }), members, spouse: soft }, set19)).primary, NEW19, 'kept-aside in the file that itself proves the newer edition');
+      // Stage 3 (owner's rule, a moved case): answers typed on ANOTHER form are not answers on this form — with only a pre-fill record for the older edition the case gets the newer one.
+      assert.equal((await served({ primary: file(OLD20, [ANSWER]), members, spouse: soft }, set19)).primary, NEW19, 'answers on ANOTHER form and no proof');
     });
   });
 });
