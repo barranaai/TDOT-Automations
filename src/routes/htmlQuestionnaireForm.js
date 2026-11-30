@@ -904,6 +904,23 @@ router.post('/:caseRef/submit-all', async (req, res) => {
 
     const formTitle = (formFiles?.primary || '').replace(/^\d+\.\s*/, '').replace(/\s*-\s*Questionnaire?.*$/i, '').trim();
 
+    // Decide BEFORE anything is written (review 2026-11-30): a page showing an
+    // edition of the form the case is no longer on is refused as a whole. Until
+    // now each member was judged as it was saved, so a member whose own file
+    // held no answers was written — recording the stale page's edition and
+    // moving the case — while the answer was still 409. A refusal here throws
+    // err.staleEdition (→ 409 below); a failed read throws err.transient (→ 503).
+    const editionChecked = new Set();
+    for (const sub of memberSubmissions) {
+      if (!Array.isArray(sub.fields)) continue;
+      const checkKey = sanitiseFormKey(sub.formKey);
+      const echoed   = svc.validSaveFormFile(formFiles, checkKey, sub.formFile || (req.body || {}).formFile);
+      const servedNow = svc.formFileForKey(formFiles, checkKey);
+      if (editionChecked.has(`${echoed}\n${servedNow}`)) continue;
+      editionChecked.add(`${echoed}\n${servedNow}`);
+      await svc.assertSaveNotStale({ clientName, caseRef, formKey: checkKey, formFile: echoed, servedFormFile: servedNow });
+    }
+
     // Save each member's form data first — all must succeed before marking submitted
     const saveErrors = [];
     let saveTransient = false;
@@ -924,7 +941,9 @@ router.post('/:caseRef/submit-all', async (req, res) => {
         console.error(`[/q] Failed to save member ${sub.formKey}:`, saveErr.message);
         saveErrors.push(sub.formKey);
         if (saveErr && saveErr.transient) saveTransient = true;
-        if (saveErr && saveErr.staleEdition) saveStale = true;
+        // Another page saved between the check above and this save: stop at
+        // once — no later member is written after a refusal.
+        if (saveErr && saveErr.staleEdition) { saveStale = true; break; }
       }
     }
     // The page shows an edition of the form the case is no longer on: the

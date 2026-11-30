@@ -1788,8 +1788,13 @@ app.get('/admin/questionnaire/:caseRef/era-audit', async (req, res) => {
     const manifest = await readJson(`questionnaire-members-${caseRef}.json`);
     const memberKeys = (manifest && Array.isArray(manifest.members) ? manifest.members : [])
       .map((m) => m && m.key).filter((k) => k && k !== 'primary').slice(0, 8);
-    const slotKeys = ['primary', 'primary-additional', 'additional'];
-    for (const k of memberKeys) slotKeys.push(k, `${k}-additional`);
+    // The slots are gathered the way the edition resolver gathers them
+    // (review 2026-11-30): with no members list file — and always for a form
+    // under the extra edition rules — the member files found in the folder are
+    // shown too, so the file that explains the served edition is in the list.
+    const gathered = await svc.eraAuditSlotKeys({ clientName: v.clientName, caseRef, forms, memberKeys,
+      membersListExists: !!manifest });
+    const slotKeys = gathered.slotKeys;
 
     const slots = [];
     for (const formKey of slotKeys) {
@@ -1808,6 +1813,7 @@ app.get('/admin/questionnaire/:caseRef/era-audit', async (req, res) => {
         keptAsideLabels: setAside.slice(0, 5).map((e) => e && e.label),
         savedAt: (!Array.isArray(file) && file.savedAt) || null,
         unreadable: !!(file && file.unreadable),
+        ...(gathered.notInMembersList.includes(formKey) ? { notInMembersList: true } : {}),
       });
     }
     // What the client would be served right now (era resolution is read-only).
@@ -1816,7 +1822,8 @@ app.get('/admin/questionnaire/:caseRef/era-audit', async (req, res) => {
     catch (err) { resolveError = err.message; }
     res.json({ caseRef, caseType: v.caseType, caseSubType: v.caseSubType, forms, resolved, resolveError,
       versioned: Boolean(LEGACY_FORM_FILES[forms.primary] || (forms.additional && LEGACY_FORM_FILES[forms.additional])),
-      slots, ...svc.eraAuditFlags({ forms, resolved, slots }) });
+      slots, filesNeverRead: gathered.oddFiles, listError: gathered.listError,
+      ...svc.eraAuditFlags({ forms, resolved, slots }) });
   } catch (err) {
     console.error(`[QEraAudit] failed for ${caseRef}:`, err.message);
     const notFound = /not found|no case/i.test(err.message || '');

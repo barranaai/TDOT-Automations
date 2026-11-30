@@ -175,6 +175,20 @@ const LEGACY_STRIP_JS = `
 //     the form it was typed on, that NO later page writes over — so an answer
 //     typed in a box the other edition does not have is still on the device
 //     after the reload, when the ordinary backup has been rewritten.
+// The reloaded page (review 2026-11-30):
+//   • every ordinary backup now says which form it was typed on. A backup
+//     typed on the OTHER edition never replaces the server's copy on the
+//     reloaded page (the "device copy wins when it holds more answers" rule
+//     is for the same edition only): the server's answers go into their
+//     boxes, and the backup only fills boxes the server copy has EMPTY — by
+//     box and label, or by label. Before, the stale page's fuller backup
+//     replaced the server copy and the next autosave blanked the answers
+//     typed on the served edition. A backup with no form name (a page opened
+//     before this went live) counts as "other edition" when the kept copy
+//     beside it names another form;
+//   • the kept copy is removed after a successful Submit, and one older than
+//     30 days is removed when the page opens — the client's answers do not
+//     stay in the browser for good.
 // Plain string (no backticks, no ${}, no backslashes) interpolated into the
 // client template literal; tests run these functions as they are.
 const STALE_EDITION_JS = `
@@ -190,6 +204,68 @@ const STALE_EDITION_JS = `
       store.setItem(keptCopyKey(caseRef, fullKey), JSON.stringify({ ts: now, formFile: formFile, fields: fields }));
       return true;
     } catch (e) { return false; }
+  }
+  var KEPT_COPY_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+  function dropKeptCopy(store, caseRef, fullKey) {
+    try { if (store) store.removeItem(keptCopyKey(caseRef, fullKey)); } catch (e) {}
+  }
+  /* The kept copy of this box set, or null. One older than 30 days (or not
+     readable) is removed and reported as none. */
+  function readKeptCopy(store, caseRef, fullKey, now) {
+    try {
+      if (!store) return null;
+      var raw = store.getItem(keptCopyKey(caseRef, fullKey));
+      if (!raw) return null;
+      var obj = null;
+      try { obj = JSON.parse(raw); } catch (e2) { obj = null; }
+      var ts = obj && typeof obj.ts === 'number' ? obj.ts : 0;
+      if (!obj || !ts || now - ts > KEPT_COPY_MAX_AGE_MS) { dropKeptCopy(store, caseRef, fullKey); return null; }
+      return obj;
+    } catch (e) { return null; }
+  }
+  /* Was this ordinary backup typed on ANOTHER edition than the page shows?
+     Its own form name decides; a backup without one (written by a page opened
+     before 2026-11-30) is the other edition's when the kept copy beside it
+     names another form. */
+  function backupIsOtherEdition(backup, kept, pageFormFile) {
+    if (!backup || !pageFormFile) return false;
+    var own = typeof backup.formFile === 'string' ? backup.formFile : '';
+    if (own) return own !== pageFormFile;
+    var k = kept && typeof kept.formFile === 'string' ? kept.formFile : '';
+    return !!k && k !== pageFormFile;
+  }
+  /* Fill the server copy from a backup typed on the other edition — only
+     where the server copy has NOTHING: a box both hold (same box id AND the
+     same label) that the server has empty, or an answer the server copy does
+     not hold at all — neither its box id nor a filled answer with the same
+     section and label. A server answer is never replaced. Returns how many
+     were recovered. */
+  function overlayOtherEditionBackup(serverFields, localFields) {
+    function txt(v) { return v == null ? '' : String(v).trim(); }
+    function lbl(v) { return txt(v).toLowerCase(); }
+    function spot(f) { return 's:' + txt(f.section) + '|l:' + lbl(f.label); }
+    var byKey = {}, filledSpot = {}, recovered = 0;
+    for (var i = 0; i < serverFields.length; i++) {
+      var sf = serverFields[i];
+      if (!sf) continue;
+      if (sf.key) byKey['k:' + sf.key] = sf;
+      if (txt(sf.value)) filledSpot[spot(sf)] = true;
+    }
+    for (var j = 0; j < localFields.length; j++) {
+      var lf = localFields[j];
+      if (!lf || !txt(lf.value)) continue;
+      var hit = lf.key ? byKey['k:' + lf.key] : null;
+      if (hit) {
+        if (!txt(hit.value) && lbl(hit.label) === lbl(lf.label)) { hit.value = lf.value; recovered++; }
+        continue;
+      }
+      if (filledSpot[spot(lf)] === true) continue;
+      var added = { section: lf.section, label: lf.label, key: lf.key || '', value: lf.value };
+      serverFields.push(added);
+      if (added.key) byKey['k:' + added.key] = added;
+      recovered++;
+    }
+    return recovered;
   }
 `;
 
@@ -981,7 +1057,246 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
   // decide the era on the base slots alone — and a legacy case whose only
   // answers live on a spouse/child form would be served the Aug form, the
   // exact destruction this resolver exists to prevent.
+  const scan = await _scanCaseSlots({ clientName, caseRef });   // throws err.transient when the members list cannot be read
+  const { slots, listOnly, membersListUnclear, anySubmitted } = scan;
+  let firstFailure = scan.listFailure;   // a failed folder listing is a failed read like any other
+  let listing = scan.listing;            // every answer file of the case, once the folder has been listed
+
+  // ANY legacy signal pins the case to the legacy era: an explicit legacy
+  // record, OR unrecorded client answers (which can only predate the refresh —
+  // every post-refresh save records its era). When signals conflict, serving
+  // the April form can only under-show a few relabeled fields; serving the Aug
+  // form can DESTROY April answers on the next wholesale save. Asymmetric
+  // harm → asymmetric rule.
+  // All slots read in PARALLEL — a cold resolution costs one Graph round-trip,
+  // not one per slot. allSettled applies the asymmetric-harm rule to failures
+  // too: a legacy signal in ANY readable slot pins legacy immediately (a
+  // failed slot can never un-pin it), while a failure with NO legacy signal
+  // found still THROWS — the unread slot might hold the only April answers,
+  // and guessing "current" is the one unrecoverable outcome.
+  // Evidence is gathered per refreshed form file across ALL its slots, then
+  // decided (review 2026-09-16): a family member's form can hide the very
+  // sections that carry the edition markers (a Dependent Child on F2 keeps no
+  // education/employment table), so a slot whose labels say nothing must not
+  // pin April when another slot's CLIENT answers prove August.
+  //   legacy  — an explicit April record, or unrecorded client answers whose
+  //             labels say April (or a slot with no form of its own);
+  //   proof   — client answers under an August record, or unrecorded client
+  //             answers whose labels say August;
+  //   unknown — unrecorded client answers whose labels say nothing.
+  // April when legacy, or unknown without proof. Asymmetric harm still holds:
+  // any legacy evidence wins, and a failed read with no April verdict throws.
+  const evidence = new Map();
+  const evidenceFor = (file) => {
+    if (!evidence.has(file)) evidence.set(file, { legacy: false, proof: false, unknown: false });
+    return evidence.get(file);
+  };
+  // What the pre-fill rule (below, rules forms only) needs to know about the
+  // files read here. Gathered for every form; used only when `rulesSet`.
+  //   anySoft          — a file that records this form's OLDER name and holds
+  //                      nothing the client typed (pre-fill only);
+  //   asideOutsideProof — something is kept aside in a file that does not
+  //                      itself prove the current edition.
+  let anyClientAnswers = false, anyUnreadable = false, anySoft = false, asideOutsideProof = false;
+  const settled = await Promise.allSettled(slots.map((slot) => loadFormMeta({ clientName, caseRef, formKey: slot })));
+  for (let i = 0; i < settled.length; i++) {
+    const s = settled[i];
+    // The form this slot is saved against. A slot that belongs to a form with
+    // NO April/August editions — the Express Entry profile form (F6) that the
+    // PNP / Federal PR / CEC-profile case types fill alongside F1 — says
+    // nothing about F1's era: until 2026-09-16 its answers pinned F1 to April,
+    // so F1 answers typed on the August form were wiped by the next save.
+    const slotFile = formFileForKey(formFiles, slots[i]);
+    if (slotFile && !LEGACY[slotFile]) continue;
+    if (s.status === 'rejected') { if (!firstFailure) firstFailure = s.reason; continue; }
+    const meta = s.value;
+    const ev = evidenceFor(slotFile || '');
+    const answered = _hasClientAnswers(meta.fields);
+    const hasAside = Array.isArray(meta.setAside) && meta.setAside.length > 0;
+    // A file found ONLY by the folder listing (no members list names it) may
+    // add an older-edition sign, never proof of the current edition.
+    const mayProve = !listOnly.has(slots[i]);
+    if (answered) anyClientAnswers = true;
+    if (meta.unreadable) anyUnreadable = true;
+    const kind = (() => {
+      // This form's OWN older name, first and case-wide. For a rules form a
+      // file that records it but holds NOTHING the client typed — pre-fill
+      // only, nothing kept aside, readable — is a "soft" sign: the name is
+      // what pre-fill wrote at case set-up, not something the client did
+      // (decided below). For every other form, and for a file with any client
+      // answer or kept-aside answer, it is the older edition, as always.
+      if (meta.formFile && legacySet.has(meta.formFile)) {
+        return (rulesSet && !answered && !hasAside && !meta.unreadable) ? 'soft' : 'legacy';
+      }
+      // Client answers only (`answered`, above) — prefill-seeded values are OURS,
+      // present on brand-new cases, and must not pin an untouched case to the
+      // legacy era (nor prove one).
+      // Client answers recorded under the CURRENT edition are proof.
+      if (meta.formFile && currentSet.has(meta.formFile) && answered) return mayProve ? 'proof' : 'none';
+      // Kept-aside evidence (2026-11-30, every refreshed form): an answer this
+      // file once held and a later save had no box for is kept aside WITH the
+      // name of the form it was typed on (computeSetAside, fromFormFile). One
+      // that came from this form's OLDER edition means the client typed on the
+      // older edition — so the file is older-edition evidence even though its
+      // own record now names something else (a case moved to another form and
+      // back: its older-edition answers sit aside, and an admin restore of them
+      // must land on the page they were typed on).
+      // It only ever ADDS an "older" verdict, and only for a file that does not
+      // itself PROVE the current edition: client answers under a current record
+      // (above) or with current-edition labels (below) stay proof, so a client
+      // who is filling in the current form is never moved back by a kept-aside
+      // answer from long ago (the files repaired after 2026-CEC-EE-077 hold
+      // exactly that: August answers, April answers kept aside).
+      const asideOlder = _keptAsideFromOlderEdition(meta.setAside, legacySet);
+      if (meta.formFile && currentSet.has(meta.formFile)) return asideOlder ? 'legacy' : 'none';
+      // The sub-type rule (rules forms only, owner 2026-11-30): a file that
+      // records a KNOWN file of a DIFFERENT form — the case was moved here from
+      // another case type or sub-type — was typed on that other form. Its own
+      // answers and labels say nothing about which edition of THIS form the
+      // case is on, so they are no evidence either way (before: its labels were
+      // read as if they were this form's, which always came out "older
+      // edition"). The check above for this form's OWN older name has already
+      // run, case-wide, and still wins.
+      if (rulesSet && _recordsAnotherForm(meta.formFile, currentSet, legacySet)) return asideOlder ? 'legacy' : 'none';
+      if (!answered) return asideOlder ? 'legacy' : 'none';
+      // Unrecorded answers (Submit sent no era before 2026-09-16; anything saved
+      // before the refresh) are placed by their own labels. A slot with no form of
+      // its own (the old standalone 'additional' key) keeps the conservative rule.
+      const verdict = slotFile ? editionFromLabels(meta.fields, slotFile) : 'legacy';
+      if (verdict === 'current') return mayProve ? 'proof' : 'none';
+      return (verdict === 'legacy' || asideOlder) ? 'legacy' : 'unknown';
+    })();
+    if (kind === 'proof') ev.proof = true;
+    else if (kind === 'legacy') ev.legacy = true;
+    else if (kind === 'unknown') ev.unknown = true;
+    else if (kind === 'soft') anySoft = true;
+    if (hasAside && kind !== 'proof') asideOutsideProof = true;
+  }
+  let legacySignal = false, anyProof = false;
+  for (const ev of evidence.values()) {
+    if (ev.legacy || (ev.unknown && !ev.proof)) legacySignal = true;
+    if (ev.proof) anyProof = true;
+  }
+  if (!legacySignal && firstFailure) throw firstFailure;
+
+  // The pre-fill rule (rules forms only — owner's decision 2026-11-30): the
+  // form name PRE-FILL wrote at case set-up does not by itself hold a case on
+  // the older edition. It covers two states, and in both there is no answer
+  // typed on the older edition that a newer page could displace:
+  //   (a) the client has typed NOTHING anywhere — the case is served the
+  //       newer edition;
+  //   (b) the client's answers PROVE the newer edition (typed on the newer
+  //       page), and another file of the case — a family member's pre-fill
+  //       file the page has not saved yet — still records the older name.
+  //       Without (b) the first save from the newer page moved the case back
+  //       to the older edition (review 2026-11-30).
+  // It applies only when there is NO hard older-edition sign (`legacySignal`:
+  // a client answer under the older name, an answer kept aside from the older
+  // edition, unrecorded answers that prove nothing) and ALL of these hold,
+  // judged with the resolver's own "client answers" test (pre-fill is not an
+  // answer):
+  //   • every file could be read and understood — a file or a members list
+  //     that is not readable JSON is doubt, and doubt keeps the older edition;
+  //   • nothing is kept aside in a file that does not itself prove the newer
+  //     edition (a kept-aside answer IS something the client typed);
+  //   • without proof of the newer edition: no file holds a client answer and
+  //     no questionnaire of the case is marked submitted;
+  //   • every answer file in the case's folder is one that was read here
+  //     (a file the members list does not name, or one with a name the app
+  //     never writes, is doubt too).
+  // Any other state → the older edition, exactly as before.
+  // A read that FAILED is neither: the unread file is what decides between
+  // the two editions, so the resolution has already thrown above
+  // ("temporarily unavailable") rather than serve either one on a guess.
+  let heldByPrefillOnly = false;
+  if (!legacySignal && rulesSet && anySoft) {
+    let clear = !anyUnreadable && !membersListUnclear && !asideOutsideProof
+      && (anyProof || (!anyClientAnswers && !anySubmitted));
+    if (clear) {
+      if (!listing) listing = await _listQuestionnaireDataKeys({ clientName, caseRef });   // throws err.transient — never guessed
+      clear = listing.odd.length === 0 && listing.keys.every((key) => slots.includes(key));
+    }
+    if (clear) {
+      console.log(anyProof
+        ? `[HtmlQ] ${caseRef}: the client's answers are on the newer edition ("${_logName(versionedCurrent[0])}") — a pre-fill file that still records the older one does not move the case back`
+        : `[HtmlQ] ${caseRef}: no client answer in any questionnaire file — serving the newer edition ("${_logName(versionedCurrent[0])}"); pre-fill had recorded the older one`);
+    } else {
+      heldByPrefillOnly = true;   // doubt → the older edition
+    }
+  }
+  const result = (legacySignal || heldByPrefillOnly) ? mapToLegacy() : formFiles;
+  // Not stored when a save changed this case's record while we were reading
+  // (clearEraCache marked this resolution stale) — the answer may predate it.
+  if (!flight || !flight.stale) {
+    _eraCache.set(cacheKey, { at: Date.now(), result, caseRef: String(caseRef) });
+    if (_eraCache.size > 500) _eraCache.delete(_eraCache.keys().next().value);
+  }
+  return result;
+}
+/**
+ * The questionnaire ANSWER files in the case's Questionnaire folder:
+ * `questionnaire-<caseRef>-<key>.json` (or the legacy `.csv`).
+ *   keys — the file keys the app itself writes ('primary', 'spouse',
+ *          'child-1-additional', …): a lower-case letter, then letters,
+ *          digits and hyphens (the member-key rule of addMember);
+ *   odd  — the file names of answer files with any OTHER key: a copy made by
+ *          hand ("…-primary - Copy.json"), a sync conflict copy
+ *          ("…-primary 1.json"). The app never wrote them and never reads
+ *          them (as before 2026-11-30); the pre-fill rule treats their
+ *          presence as doubt.
+ * The members list, the staff flags files (`…-flags.json`), PDFs and anything
+ * else are not answer files. An absent folder is two empty lists. A failed
+ * listing THROWS err.transient (one retry first, like the file reads) — never
+ * "no files".
+ */
+const _APP_WRITTEN_KEY = /^[a-z][a-z0-9-]{0,60}$/;
+async function _listQuestionnaireDataKeys({ clientName, caseRef }) {
+  const args = { clientName, caseRef, subfolder: QUESTIONNAIRE_SUBFOLDER };
+  let files;
+  try {
+    try { files = await oneDrive.listFiles(args); }
+    catch (_) {
+      await new Promise((r) => setTimeout(r, 350));
+      files = await oneDrive.listFiles(args);
+    }
+    if (!Array.isArray(files)) throw new Error('the folder listing did not come back as a list');
+  } catch (err) {
+    const e = new Error(`questionnaire storage temporarily unavailable (${err.message})`);
+    e.transient = true;
+    throw e;
+  }
+  const prefix = `questionnaire-${caseRef}-`;
+  const keys = [], odd = [];
+  for (const f of files) {
+    const name = String((f && f.name) || '');
+    const ext = /\.(json|csv)$/i.exec(name);
+    if (!ext || !name.startsWith(prefix)) continue;
+    const key = name.slice(prefix.length, name.length - ext[0].length);
+    if (!key || /-flags$/i.test(key)) continue;
+    if (!_APP_WRITTEN_KEY.test(key)) { if (!odd.includes(name)) odd.push(name); continue; }
+    if (!keys.includes(key)) keys.push(key);
+  }
+  return { keys, odd };
+}
+/**
+ * Every slot of a case real answers can live in — ONE enumeration, used by the
+ * edition resolver, by the stale-page check of a save and by the era audit.
+ *   • the three base slots;
+ *   • every member the members list file names (STRICT: a failed read of the
+ *     list THROWS err.transient — never "no members");
+ *   • when there is NO members list file: the member answer files found in
+ *     the case's Questionnaire folder (see below). A failed listing is handed
+ *     back as `listFailure` — the caller decides (the resolver lets an
+ *     older-edition verdict from a readable file stand, and throws otherwise).
+ * `listOnly` = the slots found ONLY by the folder listing. The resolver lets
+ * such a file ADD an older-edition sign but never count as proof of the
+ * current edition (review 2026-11-30): the live code never read a file the
+ * members list does not name, and a leftover or copied file must not move a
+ * case toward the newer edition.
+ */
+async function _scanCaseSlots({ clientName, caseRef }) {
   const slots = ['primary', 'primary-additional', 'additional'];
+  const listOnly = new Set();
   let membersListExists = false;
   let membersListUnclear = false;   // the list file is there but cannot be read as a list
   let anySubmitted = false;         // the list marks a questionnaire of the case as submitted
@@ -1014,187 +1329,19 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
   // other here: an older-edition verdict from a file that CAN be read still
   // stands, and without one the resolution THROWS — "no member files" is
   // never guessed.
-  let firstFailure = null;
-  let listedKeys = null;            // every answer file of the case, once the folder has been listed
+  let listing = null, listFailure = null;
   if (!membersListExists) {
-    let found = [];
-    try { found = listedKeys = await _listQuestionnaireDataKeys({ clientName, caseRef }); }
-    catch (err) { firstFailure = err; }
-    for (const key of found) {
+    try { listing = await _listQuestionnaireDataKeys({ clientName, caseRef }); }
+    catch (err) { listFailure = err; }
+    for (const key of (listing ? listing.keys : [])) {
       const memberKey = key.replace(/-additional$/, '');
       if (!memberKey || memberKey === 'primary' || memberKey === 'additional' || slots.includes(memberKey)) continue;
       if (slots.length >= 12) break;                    // the same ceiling as the list above
       slots.push(memberKey, `${memberKey}-additional`);
+      listOnly.add(memberKey); listOnly.add(`${memberKey}-additional`);
     }
   }
-
-  // ANY legacy signal pins the case to the legacy era: an explicit legacy
-  // record, OR unrecorded client answers (which can only predate the refresh —
-  // every post-refresh save records its era). When signals conflict, serving
-  // the April form can only under-show a few relabeled fields; serving the Aug
-  // form can DESTROY April answers on the next wholesale save. Asymmetric
-  // harm → asymmetric rule.
-  // All slots read in PARALLEL — a cold resolution costs one Graph round-trip,
-  // not one per slot. allSettled applies the asymmetric-harm rule to failures
-  // too: a legacy signal in ANY readable slot pins legacy immediately (a
-  // failed slot can never un-pin it), while a failure with NO legacy signal
-  // found still THROWS — the unread slot might hold the only April answers,
-  // and guessing "current" is the one unrecoverable outcome.
-  // Evidence is gathered per refreshed form file across ALL its slots, then
-  // decided (review 2026-09-16): a family member's form can hide the very
-  // sections that carry the edition markers (a Dependent Child on F2 keeps no
-  // education/employment table), so a slot whose labels say nothing must not
-  // pin April when another slot's CLIENT answers prove August.
-  //   legacy  — an explicit April record, or unrecorded client answers whose
-  //             labels say April (or a slot with no form of its own);
-  //   proof   — client answers under an August record, or unrecorded client
-  //             answers whose labels say August;
-  //   unknown — unrecorded client answers whose labels say nothing.
-  // April when legacy, or unknown without proof. Asymmetric harm still holds:
-  // any legacy evidence wins, and a failed read with no April verdict throws.
-  const evidence = new Map();
-  const evidenceFor = (file) => {
-    if (!evidence.has(file)) evidence.set(file, { legacy: false, proof: false, unknown: false });
-    return evidence.get(file);
-  };
-  // What the zero-answer rule (below, rules forms only) needs to know about
-  // the files read here. Gathered for every form; used only when `rulesSet`.
-  let anyClientAnswers = false, anyKeptAside = false, anyUnreadable = false;
-  const settled = await Promise.allSettled(slots.map((slot) => loadFormMeta({ clientName, caseRef, formKey: slot })));
-  for (let i = 0; i < settled.length; i++) {
-    const s = settled[i];
-    // The form this slot is saved against. A slot that belongs to a form with
-    // NO April/August editions — the Express Entry profile form (F6) that the
-    // PNP / Federal PR / CEC-profile case types fill alongside F1 — says
-    // nothing about F1's era: until 2026-09-16 its answers pinned F1 to April,
-    // so F1 answers typed on the August form were wiped by the next save.
-    const slotFile = formFileForKey(formFiles, slots[i]);
-    if (slotFile && !LEGACY[slotFile]) continue;
-    if (s.status === 'rejected') { if (!firstFailure) firstFailure = s.reason; continue; }
-    const meta = s.value;
-    const ev = evidenceFor(slotFile || '');
-    const answered = _hasClientAnswers(meta.fields);
-    if (answered) anyClientAnswers = true;
-    if (Array.isArray(meta.setAside) && meta.setAside.length) anyKeptAside = true;
-    if (meta.unreadable) anyUnreadable = true;
-    if (meta.formFile && legacySet.has(meta.formFile)) { ev.legacy = true; continue; }
-    // Client answers only (`answered`, above) — prefill-seeded values are OURS,
-    // present on brand-new cases, and must not pin an untouched case to the
-    // legacy era (nor prove one).
-    // Client answers recorded under the CURRENT edition are proof.
-    if (meta.formFile && currentSet.has(meta.formFile) && answered) { ev.proof = true; continue; }
-    // Kept-aside evidence (2026-11-30, every refreshed form): an answer this
-    // file once held and a later save had no box for is kept aside WITH the
-    // name of the form it was typed on (computeSetAside, fromFormFile). One
-    // that came from this form's OLDER edition means the client typed on the
-    // older edition — so the file is older-edition evidence even though its
-    // own record now names something else (a case moved to another form and
-    // back: its older-edition answers sit aside, and an admin restore of them
-    // must land on the page they were typed on).
-    // It only ever ADDS an "older" verdict, and only for a file that does not
-    // itself PROVE the current edition: client answers under a current record
-    // (above) or with current-edition labels (below) stay proof, so a client
-    // who is filling in the current form is never moved back by a kept-aside
-    // answer from long ago (the files repaired after 2026-CEC-EE-077 hold
-    // exactly that: August answers, April answers kept aside).
-    const asideOlder = _keptAsideFromOlderEdition(meta.setAside, legacySet);
-    if (meta.formFile && currentSet.has(meta.formFile)) { if (asideOlder) ev.legacy = true; continue; }
-    // The sub-type rule (rules forms only, owner 2026-11-30): a file that
-    // records a KNOWN file of a DIFFERENT form — the case was moved here from
-    // another case type or sub-type — was typed on that other form. Its own
-    // answers and labels say nothing about which edition of THIS form the
-    // case is on, so they are no evidence either way (before: its labels were
-    // read as if they were this form's, which always came out "older
-    // edition"). The check above for this form's OWN older name has already
-    // run, case-wide, and still wins.
-    if (rulesSet && _recordsAnotherForm(meta.formFile, currentSet, legacySet)) { if (asideOlder) ev.legacy = true; continue; }
-    if (!answered) { if (asideOlder) ev.legacy = true; continue; }
-    // Unrecorded answers (Submit sent no era before 2026-09-16; anything saved
-    // before the refresh) are placed by their own labels. A slot with no form of
-    // its own (the old standalone 'additional' key) keeps the conservative rule.
-    const verdict = slotFile ? editionFromLabels(meta.fields, slotFile) : 'legacy';
-    if (verdict === 'current') ev.proof = true;
-    else if (verdict === 'legacy' || asideOlder) ev.legacy = true;
-    else ev.unknown = true;
-  }
-  let legacySignal = false;
-  for (const ev of evidence.values()) {
-    if (ev.legacy || (ev.unknown && !ev.proof)) legacySignal = true;
-  }
-  if (!legacySignal && firstFailure) throw firstFailure;
-
-  // The zero-answer rule (rules forms only — owner's decision 2026-11-30):
-  // a case the client has typed NOTHING into is served the newer edition even
-  // though pre-fill recorded the older name at case set-up. ALL of these must
-  // hold, judged with the resolver's own "client answers" test (pre-fill is
-  // not an answer):
-  //   • no file of the case holds a client answer — main applicant, second
-  //     form, every family member;
-  //   • nothing is kept aside in any file (a kept-aside answer IS something
-  //     the client typed);
-  //   • no questionnaire of the case is marked submitted;
-  //   • every file could be read and understood — a file or a members list
-  //     that is not readable JSON is doubt, and doubt keeps the older edition;
-  //   • every answer file in the case's folder is one that was read here
-  //     (a file the members list does not name is doubt too).
-  // With all that true the only thing holding the case on the older edition
-  // is the form name pre-fill wrote — there is no answer a newer page could
-  // displace. Any other state → the older edition, exactly as before.
-  // A read that FAILED is neither: the unread file is what decides between
-  // the two editions, so the resolution throws ("temporarily unavailable")
-  // rather than serve either one on a guess.
-  let zeroAnswerCase = false;
-  if (legacySignal && rulesSet && !anyClientAnswers && !anyKeptAside && !anyUnreadable && !membersListUnclear && !anySubmitted) {
-    if (firstFailure) throw firstFailure;
-    if (!listedKeys) listedKeys = await _listQuestionnaireDataKeys({ clientName, caseRef });   // throws err.transient — never guessed
-    zeroAnswerCase = listedKeys.every((key) => slots.includes(key));
-    if (zeroAnswerCase) {
-      console.log(`[HtmlQ] ${caseRef}: no client answer in any questionnaire file — serving the newer edition ("${_logName(versionedCurrent[0])}"); pre-fill had recorded the older one`);
-    }
-  }
-  const result = (legacySignal && !zeroAnswerCase) ? mapToLegacy() : formFiles;
-  // Not stored when a save changed this case's record while we were reading
-  // (clearEraCache marked this resolution stale) — the answer may predate it.
-  if (!flight || !flight.stale) {
-    _eraCache.set(cacheKey, { at: Date.now(), result, caseRef: String(caseRef) });
-    if (_eraCache.size > 500) _eraCache.delete(_eraCache.keys().next().value);
-  }
-  return result;
-}
-/**
- * The file keys of every questionnaire ANSWER file in the case's Questionnaire
- * folder: `questionnaire-<caseRef>-<key>.json` (or the legacy `.csv`) → key
- * ('primary', 'spouse', 'child-1-additional', …). The members list, the staff
- * flags files (`…-flags.json`), PDFs and anything else are not answer files.
- * An absent folder is an empty list. A failed listing THROWS err.transient
- * (one retry first, like the file reads) — never "no files".
- */
-async function _listQuestionnaireDataKeys({ clientName, caseRef }) {
-  const args = { clientName, caseRef, subfolder: QUESTIONNAIRE_SUBFOLDER };
-  let files;
-  try {
-    try { files = await oneDrive.listFiles(args); }
-    catch (_) {
-      await new Promise((r) => setTimeout(r, 350));
-      files = await oneDrive.listFiles(args);
-    }
-    if (!Array.isArray(files)) throw new Error('the folder listing did not come back as a list');
-  } catch (err) {
-    const e = new Error(`questionnaire storage temporarily unavailable (${err.message})`);
-    e.transient = true;
-    throw e;
-  }
-  const prefix = `questionnaire-${caseRef}-`;
-  const keys = [];
-  for (const f of files) {
-    const name = String((f && f.name) || '');
-    const ext = /\.(json|csv)$/i.exec(name);
-    if (!ext || !name.startsWith(prefix)) continue;
-    const key = name.slice(prefix.length, name.length - ext[0].length);
-    if (!key || /-flags$/i.test(key)) continue;
-    if (!keys.includes(key)) keys.push(key);
-  }
-  return keys;
+  return { slots, listOnly, membersListExists, membersListUnclear, anySubmitted, listing, listFailure };
 }
 /**
  * The edition resolver's test for "the client typed something": any non-empty
@@ -1302,16 +1449,55 @@ function _unknownFormFileError({ caseRef, formKey, recorded, during }) {
 // under the page's own edition, is saved exactly as before (that is how a
 // page of the older edition, left open on a case that has no answers yet,
 // keeps the case on the older edition).
+//
+// Case-wide (review 2026-11-30): the same refusal when ANOTHER file of the
+// case holds client answers recorded under the served edition. A stale page
+// saving into a slot whose own file is absent or pre-fill only was accepted,
+// recorded its edition WITH answers, and so moved the whole case — the
+// answers typed on the served edition in the other file lost their boxes on
+// the next save. The other files are read fresh inside the save (never from
+// the remembered resolution), only when the page's edition is not the served
+// one; a failed read there THROWS "temporarily unavailable" — never accepted
+// on a guess. When no file of the case holds client answers under the served
+// edition the save goes through as before.
 const STALE_EDITION_MESSAGE = 'This form was updated \u2014 please reload the page. Your answers on this device are kept.';
-function _isStaleEditionSave({ echoed, served, previous }) {
+/** Are the page's edition and the served edition the two editions of ONE form, and different? */
+function _isOtherEditionPage(echoed, served) {
   const page = String(echoed || '');
   const now  = String(served || '');
   if (!page || !now || page === now) return false;
   let LEGACY;
   try { ({ LEGACY_FORM_FILES: LEGACY } = _editionTables()); } catch (_) { return false; }
-  if (!LEGACY || (LEGACY[page] !== now && LEGACY[now] !== page)) return false;   // not the two editions of one form
-  if (!previous || String(previous.formFile || '') !== now) return false;
+  return !!LEGACY && (LEGACY[page] === now || LEGACY[now] === page);
+}
+function _isStaleEditionSave({ echoed, served, previous }) {
+  if (!_isOtherEditionPage(echoed, served)) return false;
+  if (!previous || String(previous.formFile || '') !== String(served || '')) return false;
   return _hasClientAnswers(previous.fields);
+}
+/**
+ * Does any file of the case (every slot the resolver scans; `exceptKey` left
+ * out) hold client answers recorded under this edition? Read fresh. A failed
+ * read or listing THROWS err.transient.
+ */
+async function _caseHoldsAnswersOnEdition({ clientName, caseRef, edition, exceptKey }) {
+  const scan = await _scanCaseSlots({ clientName, caseRef });
+  if (scan.listFailure) throw scan.listFailure;
+  const keys = scan.slots.filter((k) => k !== exceptKey);
+  const metas = await Promise.all(keys.map((k) => loadFormMeta({ clientName, caseRef, formKey: k })));
+  return metas.some((m) => m && String(m.formFile || '') === String(edition) && _hasClientAnswers(m.fields));
+}
+/**
+ * The stale-page check on its own, with nothing written: throws
+ * err.staleEdition when a save of this slot from this page would be refused.
+ * The submit-all route asks for every member BEFORE it saves the first one,
+ * so a refused family submit writes no file at all.
+ */
+async function assertSaveNotStale({ clientName, caseRef, formKey, formFile, servedFormFile }) {
+  if (!_isOtherEditionPage(formFile, servedFormFile)) return;
+  if (await _caseHoldsAnswersOnEdition({ clientName, caseRef, edition: servedFormFile })) {
+    throw _staleEditionError({ caseRef, formKey, echoed: formFile, served: servedFormFile });
+  }
 }
 function _staleEditionError({ caseRef, formKey, echoed, served }) {
   console.warn(`[HtmlQ] ${caseRef}/${formKey}: save REFUSED — the page shows "${_logName(echoed)}" but the case is now on "${_logName(served)}" and its file holds answers typed there; nothing was written`);
@@ -1574,6 +1760,12 @@ async function saveFormData({ clientName, caseRef, itemId, formKey, fields, comp
     if (_isStaleEditionSave({ echoed: formFile, served: servedFormFile, previous })) {
       throw _staleEditionError({ caseRef, formKey, echoed: formFile, served: servedFormFile });
     }
+    // The same page over answers typed on the served edition in ANOTHER file
+    // of the case (see above). Extra reads only on this rare path.
+    if (_isOtherEditionPage(formFile, servedFormFile)
+        && await _caseHoldsAnswersOnEdition({ clientName, caseRef, edition: servedFormFile, exceptKey: formKey })) {
+      throw _staleEditionError({ caseRef, formKey, echoed: formFile, served: servedFormFile });
+    }
 
     // Era record: the validated echo wins. An ABSENT echo — a page opened
     // before 2026-09-16, when Submit sent none — keeps the file's existing
@@ -1626,6 +1818,44 @@ async function saveFormData({ clientName, caseRef, itemId, formKey, fields, comp
     console.log(`[HtmlQ] Saved ${fields.length} fields (${filled} non-empty) as JSON for ${caseRef}/${formKey} (${completionPct}%)`);
     if (added) console.warn(`[HtmlQ] ${caseRef}/${formKey}: kept ${added} answer(s) aside that this save had no box for (${setAside.length} held aside in total)`);
   });
+}
+
+/**
+ * The slots the era audit shows for one case — gathered the way the edition
+ * resolver gathers them, so the audit can always show the file that explains
+ * the edition served. Read-only (one folder listing at most; never seeds a
+ * members list).
+ *   memberKeys       — the member keys the members list file names;
+ *   membersListExists — is there a members list file at all.
+ * The folder is listed when there is NO members list file (the resolver then
+ * reads the member files it finds there) and always for a form set under the
+ * extra rules (config EDITION_RULES_FORMS: a file the list does not name keeps
+ * such a case on the older edition).
+ * @returns {{ slotKeys: string[], notInMembersList: string[], oddFiles: string[], listError: string|null }}
+ *   notInMembersList — slot keys found only in the folder;
+ *   oddFiles — answer-file names the app never writes (copies), never read;
+ *   listError — the listing failed (the shorter list is then NOT the whole story).
+ */
+async function eraAuditSlotKeys({ clientName, caseRef, forms, memberKeys, membersListExists }) {
+  const slotKeys = ['primary', 'primary-additional', 'additional'];
+  for (const k of (Array.isArray(memberKeys) ? memberKeys : [])) {
+    if (k && !slotKeys.includes(k)) slotKeys.push(k, `${k}-additional`);
+  }
+  let LEGACY = {};
+  try { ({ LEGACY_FORM_FILES: LEGACY } = _editionTables()); } catch (_) { /* no table = no versioned form */ }
+  const versionedCurrent = [forms && forms.primary, forms && forms.additional].filter((f) => f && LEGACY[f]);
+  const out = { slotKeys, notInMembersList: [], oddFiles: [], listError: null };
+  if (membersListExists && !_isEditionRulesSet(versionedCurrent)) return out;
+  try {
+    const listing = await _listQuestionnaireDataKeys({ clientName, caseRef });
+    out.oddFiles = listing.odd.slice(0, 20);
+    for (const key of listing.keys) {
+      if (slotKeys.includes(key) || slotKeys.length >= 40) continue;
+      slotKeys.push(key);
+      out.notInMembersList.push(key);
+    }
+  } catch (err) { out.listError = err.message; }
+  return out;
 }
 
 /**
@@ -3432,12 +3662,12 @@ ${hasAdditionalForm ? `
           var data = getSerializableFieldsForMember(mk);
           if (data && data.length) {
             localStorage.setItem('tdot_form_' + CASE_REF + '_' + mk + FORM_KEY_SUFFIX,
-              JSON.stringify({ ts: Date.now(), fields: data }));
+              JSON.stringify({ ts: Date.now(), formFile: FORM_FILE, fields: data }));
           }
         }
       } else {
         var data = getSerializableFields ? getSerializableFields() : null;
-        if (data) localStorage.setItem(_LS_KEY, JSON.stringify({ ts: Date.now(), fields: data }));
+        if (data) localStorage.setItem(_LS_KEY, JSON.stringify({ ts: Date.now(), formFile: FORM_FILE, fields: data }));
       }
     } catch (e) { /* storage quota or private mode — ignore */ }
   }
@@ -3984,10 +4214,13 @@ ${hasAdditionalForm ? `
 
       /* Clear local backup */
       try { localStorage.removeItem(_LS_KEY); } catch (e) {}
+      /* ...and the copy kept after a refused save: submitted, it is no longer needed on this device */
+      dropKeptCopy(localStorage, CASE_REF, FORM_KEY);
       if (IS_MULTI) {
         var mKeys = getActiveMemberKeys();
         for (var k = 0; k < mKeys.length; k++) {
           try { localStorage.removeItem('tdot_form_' + CASE_REF + '_' + mKeys[k] + FORM_KEY_SUFFIX); } catch (e) {}
+          dropKeptCopy(localStorage, CASE_REF, mKeys[k] + FORM_KEY_SUFFIX);
         }
       }
 
@@ -4412,16 +4645,36 @@ ${hasAdditionalForm ? `
     /* Local backup */
     var localKey = 'tdot_form_' + CASE_REF + '_' + fullKey;
     var localFields = [];
+    /* True when the backup was typed on the OTHER edition of this form (a
+       page whose save was refused, then reloaded): it must never replace the
+       server's copy — see STALE_EDITION_JS. */
+    var localOtherEdition = false;
     try {
+      /* Also drops a kept copy older than 30 days. */
+      var keptCopy = readKeptCopy(localStorage, CASE_REF, fullKey, Date.now());
       var raw = localStorage.getItem(localKey);
       /* The backup may have been written by the OLD engine: drop its statutory placeholder pairs. */
-      if (raw) { var obj = JSON.parse(raw); localFields = stripLegacyStatutoryPairs(Array.isArray(obj.fields) ? obj.fields : []); }
+      if (raw) {
+        var obj = JSON.parse(raw);
+        localFields = stripLegacyStatutoryPairs(Array.isArray(obj.fields) ? obj.fields : []);
+        localOtherEdition = backupIsOtherEdition(obj, keptCopy, FORM_FILE);
+      }
     } catch (e) {}
 
     var serverFilled = serverFields.filter(function(f) { return f.value && f.value.trim(); }).length;
     var localFilled  = localFields.filter(function(f) { return f.value && f.value.trim(); }).length;
     var sourceFields;
-    if (localFilled > serverFilled) {
+    var otherEditionRecovered = 0;
+    var serverOnlyFields = null;   /* the server copy as it came, before anything from the other edition's backup was added */
+    if (localOtherEdition) {
+      /* The server copy is the source; the other edition's backup only fills
+         what the server copy has empty. No count contest. */
+      sourceFields = serverFields;
+      if (localFilled > 0) {
+        serverOnlyFields = JSON.parse(JSON.stringify(serverFields));
+        otherEditionRecovered = overlayOtherEditionBackup(serverFields, localFields);
+      }
+    } else if (localFilled > serverFilled) {
       sourceFields = localFields;
     } else {
       sourceFields = serverFields;
@@ -4446,7 +4699,7 @@ ${hasAdditionalForm ? `
         }
       }
     }
-    var sourceFilled = Math.max(serverFilled, localFilled);
+    var sourceFilled = localOtherEdition ? (serverFilled + otherEditionRecovered) : Math.max(serverFilled, localFilled);
     if (!sourceFilled) return;
 
     console.log('[TDOT] Pre-filling ' + memberKey + ': ' + sourceFilled + ' non-empty fields.');
@@ -4471,6 +4724,19 @@ ${hasAdditionalForm ? `
        blank box can never be filled with another person's answer; ambiguous
        pre-2026-08-19 keys and intake pre-fill still place by label. */
     var planned = planRestoreValues(memberFields, sourceFields, normLbl);
+    if (localOtherEdition && otherEditionRecovered) {
+      /* Did a box actually receive an answer from the other edition's backup?
+         Only then is there something to sync — a backup that found no box
+         must not make the page save (a save of an untouched pre-filled page
+         would turn our pre-fill into "client answers"). */
+      var plannedServerOnly = planRestoreValues(memberFields, serverOnlyFields, normLbl);
+      var boxesRecovered = 0;
+      for (var pi = 0; pi < planned.length; pi++) { if (planned[pi] !== plannedServerOnly[pi]) boxesRecovered++; }
+      if (boxesRecovered) {
+        console.log('[TDOT] Restored ' + boxesRecovered + ' answer(s) from this device that were typed on the other edition of the form.');
+        _localNewerThanServer = true; /* sync the recovered values on the next save */
+      }
+    }
 
     var matched = 0;
     for (var fi = 0; fi < memberFields.length; fi++) {
@@ -4491,7 +4757,7 @@ ${hasAdditionalForm ? `
       }
     }
     console.log('[TDOT] Pre-fill ' + memberKey + ': ' + matched + ' fields matched.');
-    if (localFilled > serverFilled) _localNewerThanServer = true;
+    if (localFilled > serverFilled && !localOtherEdition) _localNewerThanServer = true;
   }
 
   async function loadAndPrefill() {
@@ -7001,6 +7267,8 @@ module.exports = {
   versionFormFilesForCase,
   STALE_EDITION_MESSAGE,      // the words of the 409 a save from a page showing the other edition gets
   _setEditionTablesForTest,   // tests only: swap the edition tables for one test — refuses outside the node test runner
+  assertSaveNotStale,     // the stale-page check alone, nothing written (submit-all asks before its first save)
+  eraAuditSlotKeys,       // the slots the era audit shows — gathered the way the resolver gathers them
   clearEraCache,          // forget one case's cached era (a file was written new / with a changed form record / restored)
   noteFormFileWritten,    // the bookkeeping after a questionnaire file write: cache clear + the one "form record changed" log line
   recordedFormFileOf,     // the form file name a saved file's text records ('' when none)
