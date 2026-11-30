@@ -163,6 +163,36 @@ const LEGACY_STRIP_JS = `
   }
 `;
 
+// ─── A refused save: this page shows the other edition (client engine) ──────
+//
+// The server answers 409 when a save comes from a page that shows an edition
+// of the form the case is no longer on (saveFormData, _isStaleEditionSave).
+// The page then stops sending, says so in plain words with a Reload button,
+// and keeps what was typed on the device. Two copies are kept:
+//   • the ordinary local backup (written before every save attempt) — the
+//     reloaded page reads it and puts back every answer it has a box for;
+//   • a second copy under its own name ("tdot_form_kept_…"), with the name of
+//     the form it was typed on, that NO later page writes over — so an answer
+//     typed in a box the other edition does not have is still on the device
+//     after the reload, when the ordinary backup has been rewritten.
+// Plain string (no backticks, no ${}, no backslashes) interpolated into the
+// client template literal; tests run these functions as they are.
+const STALE_EDITION_JS = `
+  var STALE_EDITION_TEXT = 'This form was updated — please reload the page. Your answers on this device are kept.';
+  function staleEditionText(body) {
+    var t = (body && typeof body.error === 'string') ? body.error.trim() : '';
+    return t || STALE_EDITION_TEXT;
+  }
+  function keptCopyKey(caseRef, fullKey) { return 'tdot_form_kept_' + caseRef + '_' + fullKey; }
+  function keepRefusedCopy(store, caseRef, fullKey, formFile, fields, now) {
+    try {
+      if (!store || !fields || !fields.length) return false;
+      store.setItem(keptCopyKey(caseRef, fullKey), JSON.stringify({ ts: now, formFile: formFile, fields: fields }));
+      return true;
+    } catch (e) { return false; }
+  }
+`;
+
 // ─── Restore matcher shared by BOTH injected scripts (client + review) ───────
 //
 // Decides which saved answer each box on the page receives when a form opens.
@@ -1035,7 +1065,7 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
     if (meta.formFile && legacySet.has(meta.formFile)) { ev.legacy = true; continue; }
     // Client answers only — prefill-seeded values are OURS, present on brand-new
     // cases, and must not pin an untouched case to the legacy era (nor prove one).
-    const answered = meta.fields.some((f) => f && f.value && String(f.value).trim() && f.source !== 'prefill');
+    const answered = _hasClientAnswers(meta.fields);
     // Client answers recorded under the CURRENT edition are proof.
     if (meta.formFile && currentSet.has(meta.formFile) && answered) { ev.proof = true; continue; }
     // Kept-aside evidence (2026-11-30, every refreshed form): an answer this
@@ -1121,6 +1151,15 @@ async function _listQuestionnaireDataKeys({ clientName, caseRef }) {
   }
   return keys;
 }
+/**
+ * The edition resolver's test for "the client typed something": any non-empty
+ * value that is not intake pre-fill (source "prefill" — ours, present on a
+ * brand-new case). ONE definition, used by the resolver and by the stale-page
+ * check of a save.
+ */
+function _hasClientAnswers(fields) {
+  return (Array.isArray(fields) ? fields : []).some((f) => f && f.value && String(f.value).trim() && f.source !== 'prefill');
+}
 /** Does a kept-aside list hold an answer that was typed on one of these older-edition files? */
 function _keptAsideFromOlderEdition(setAside, legacySet) {
   if (!Array.isArray(setAside) || !legacySet || !legacySet.size) return false;
@@ -1189,6 +1228,43 @@ function _unknownFormFileError({ caseRef, formKey, recorded, during }) {
   const e = new Error('questionnaire temporarily unavailable (the saved answers were recorded on a form edition this version of the app does not have)');
   e.transient = true;
   e.unknownFormFile = true;
+  return e;
+}
+// ─── A save from a page showing the OTHER edition (2026-11-30) ──────────────
+//
+// A page left open in a second tab or on a second device can show an edition
+// of the form the case is no longer on. Its save used to be accepted: it
+// rewrote the file from ITS boxes, recorded ITS edition, and so moved the case
+// to that edition — the answers typed meanwhile on the edition the case is
+// really on lost their boxes (kept aside) or, for boxes both editions have,
+// were replaced by whatever the stale page held (often nothing).
+// Refused now — 409, nothing written — when ALL of these hold:
+//   • the page's edition (the validated echo) and the edition the case is
+//     served NOW are the two editions of one form, and differ;
+//   • the file this save would replace records the SERVED edition;
+//   • and that file holds client answers (the resolver's own test).
+// Deliberately NOT "the echo differs from the file's record": a case held on
+// the older edition by ANOTHER file is served the older page over a file that
+// records the newer one — comparing with the record alone would refuse every
+// save of that case for good. And a file with no client answers, or recorded
+// under the page's own edition, is saved exactly as before (that is how a
+// page of the older edition, left open on a case that has no answers yet,
+// keeps the case on the older edition).
+const STALE_EDITION_MESSAGE = 'This form was updated \u2014 please reload the page. Your answers on this device are kept.';
+function _isStaleEditionSave({ echoed, served, previous }) {
+  const page = String(echoed || '');
+  const now  = String(served || '');
+  if (!page || !now || page === now) return false;
+  let LEGACY;
+  try { ({ LEGACY_FORM_FILES: LEGACY } = _editionTables()); } catch (_) { return false; }
+  if (!LEGACY || (LEGACY[page] !== now && LEGACY[now] !== page)) return false;   // not the two editions of one form
+  if (!previous || String(previous.formFile || '') !== now) return false;
+  return _hasClientAnswers(previous.fields);
+}
+function _staleEditionError({ caseRef, formKey, echoed, served }) {
+  console.warn(`[HtmlQ] ${caseRef}/${formKey}: save REFUSED — the page shows "${_logName(echoed)}" but the case is now on "${_logName(served)}" and its file holds answers typed there; nothing was written`);
+  const e = new Error(STALE_EDITION_MESSAGE);
+  e.staleEdition = true;
   return e;
 }
 /** The form file name a saved questionnaire file records ('' when none, or when the text is not such a file). */
@@ -1419,8 +1495,12 @@ async function loadFormData({ clientName, caseRef, formKey, refuseUnknownFormFil
  *
  * @param {{ clientName, caseRef, itemId, formKey, fields, completionPct }} params
  *   fields: [{ section, label, key, value }]
+ *   formFile: the edition the saving page showed (validated echo) — recorded.
+ *   servedFormFile: the edition this slot is served NOW (the client save
+ *     routes pass it). With it, a save from a page showing the other edition
+ *     over answers typed on the served one throws err.staleEdition (→ 409).
  */
-async function saveFormData({ clientName, caseRef, itemId, formKey, fields, completionPct, formFile }) {
+async function saveFormData({ clientName, caseRef, itemId, formKey, fields, completionPct, formFile, servedFormFile }) {
   const filename = dataFilename(caseRef, formKey);
   // One save per file at a time (in this process): each save reads the file
   // it replaces, so two overlapping saves must not both build on the same copy.
@@ -1432,6 +1512,15 @@ async function saveFormData({ clientName, caseRef, itemId, formKey, fields, comp
     // or written. Checked on the read this save already makes.
     if (previous && _isUnknownRecordedFormFile(previous.formFile)) {
       throw _unknownFormFileError({ caseRef, formKey, recorded: previous.formFile, during: 'save' });
+    }
+
+    // A page showing the OTHER edition of the form than the case is served
+    // now, over a file that holds answers typed on the served edition: refuse
+    // (see _isStaleEditionSave). Only the client save routes pass
+    // servedFormFile; checked on the read this save already makes, inside the
+    // one-save-at-a-time queue, before anything is built or written.
+    if (_isStaleEditionSave({ echoed: formFile, served: servedFormFile, previous })) {
+      throw _staleEditionError({ caseRef, formKey, echoed: formFile, served: servedFormFile });
     }
 
     // Era record: the validated echo wins. An ABSENT echo — a page opened
@@ -3191,6 +3280,58 @@ ${hasAdditionalForm ? `
      the load finished (localStorage backup runs regardless). */
   var _serverLoadSettled = false;
 
+  /* True once the server refused a save because this page shows an edition
+     of the form the case is no longer on (409). Nothing more is sent from
+     this page: a save would put this page's boxes over the answers typed on
+     the other edition. Everything typed stays on this device (local backup +
+     the kept copy) and the client is asked to reload. */
+  var _staleEdition     = false;
+  var _staleEditionText = STALE_EDITION_TEXT;
+
+  function showStaleEditionBanner() {
+    if (document.getElementById('tdot-stale-edition-banner')) return;
+    var b = document.createElement('div');
+    b.id = 'tdot-stale-edition-banner';
+    b.style.cssText = 'position:sticky;top:0;z-index:9999;background:#fef3cd;border-bottom:2px solid #d97706;color:#7c2d12;padding:12px 16px;font-size:14px;line-height:1.5;display:flex;gap:10px;align-items:flex-start;';
+    var msg = document.createElement('div');
+    var strong = document.createElement('strong');
+    strong.textContent = _staleEditionText;
+    msg.appendChild(strong);
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = 'Reload now';
+    btn.style.cssText = 'margin-left:12px;flex-shrink:0;background:#d97706;color:#fff;border:none;border-radius:6px;padding:6px 14px;font-size:13px;font-weight:600;cursor:pointer;';
+    btn.onclick = function(){ window.location.reload(); };
+    b.appendChild(msg);
+    b.appendChild(btn);
+    if (document.body && document.body.firstChild) document.body.insertBefore(b, document.body.firstChild);
+    else if (document.body) document.body.appendChild(b);
+  }
+
+  /* The second, never-overwritten copy of what this page holds (see STALE_EDITION_JS). */
+  function keepRefusedCopies() {
+    try {
+      if (IS_MULTI) {
+        var keptKeys = getActiveMemberKeys();
+        for (var kk = 0; kk < keptKeys.length; kk++) {
+          keepRefusedCopy(localStorage, CASE_REF, keptKeys[kk] + FORM_KEY_SUFFIX, FORM_FILE, getSerializableFieldsForMember(keptKeys[kk]), Date.now());
+        }
+      } else {
+        keepRefusedCopy(localStorage, CASE_REF, FORM_KEY, FORM_FILE, getSerializableFields(), Date.now());
+      }
+    } catch (e) { /* storage quota or private mode — the ordinary backup has already run */ }
+  }
+
+  /* The server answered 409 to a save or submit from this page. */
+  async function noteStaleEdition(res) {
+    var body = null;
+    try { body = await res.json(); } catch (e) {}
+    _staleEditionText = staleEditionText(body);
+    _staleEdition = true;
+    keepRefusedCopies();
+    showStaleEditionBanner();
+  }
+
   function showServerLoadFailedBanner() {
     if (document.getElementById('tdot-load-failed-banner')) return;
     var b = document.createElement('div');
@@ -3261,6 +3402,7 @@ ${hasAdditionalForm ? `
   ${STATIC_TABLE_COLLECTOR_JS}
   ${STAT_Q_COLLECTOR_JS}
   ${LEGACY_STRIP_JS}
+  ${STALE_EDITION_JS}
   ${RESTORE_MATCH_JS}
 
   function collectFields() {
@@ -3523,6 +3665,19 @@ ${hasAdditionalForm ? `
       return;
     }
 
+    /* This page shows an edition of the form the case is no longer on (the
+       server said so, 409). Nothing more is sent from here; the local backup
+       above has run, and the kept copy is refreshed with anything typed since. */
+    if (_staleEdition) {
+      keepRefusedCopies();
+      showStaleEditionBanner();
+      if (!silent) {
+        if (saveBtn) saveBtn.disabled = false;
+        alert(_staleEditionText);
+      }
+      return;
+    }
+
     if (IS_MULTI) {
       /* ── Multi-member save: save each member separately ── */
       var memberKeys = getActiveMemberKeys();
@@ -3577,6 +3732,7 @@ ${hasAdditionalForm ? `
             headers: { 'Content-Type': 'application/json' },
             body:    JSON.stringify(body),
           });
+          if (res.status === 409) { await noteStaleEdition(res); anyFailed = true; break; }
           if (!res.ok) throw new Error('Save failed for ' + mk);
         } catch (err) {
           console.error('[TDOT] Save error for ' + mk + ':', err);
@@ -3586,7 +3742,7 @@ ${hasAdditionalForm ? `
       if (!anyFailed) _isDirty = false; /* keep dirty so auto-save retries the failed member(s) */
       if (msg) {
         if (anyFailed) {
-          msg.textContent = '⚠ Some sections failed to save';
+          msg.textContent = _staleEdition ? _staleEditionText : '⚠ Some sections failed to save';
           msg.style.color = '#fca5a5';
         } else {
           msg.textContent = '✓ Saved at ' + new Date().toLocaleTimeString('en-CA', { hour: '2-digit', minute: '2-digit' });
@@ -3627,6 +3783,11 @@ ${hasAdditionalForm ? `
           formFile:        FORM_FILE,
         }),
       });
+      if (res.status === 409) {
+        await noteStaleEdition(res);
+        if (msg) { msg.textContent = _staleEditionText; msg.style.color = '#fca5a5'; }
+        return;
+      }
       if (!res.ok) throw new Error('Save failed (' + res.status + ')');
       _isDirty = false;
       if (msg) {
@@ -3656,6 +3817,14 @@ ${hasAdditionalForm ? `
       showServerLoadFailedBanner();
       backupToLocal();
       alert('Submitting is paused: we could not load your previously saved answers (temporary server issue).\\n\\nYour work is kept safely on this device. Please refresh the page in a few minutes and submit again.');
+      return;
+    }
+
+    if (_staleEdition) {
+      backupToLocal();
+      keepRefusedCopies();
+      showStaleEditionBanner();
+      alert(_staleEditionText);
       return;
     }
 
@@ -3716,6 +3885,7 @@ ${hasAdditionalForm ? `
           headers: { 'Content-Type': 'application/json' },
           body:    JSON.stringify({ token: TOKEN, members: memberSubs, formFile: FORM_FILE }),
         });
+        if (res.status === 409) { backupToLocal(); await noteStaleEdition(res); throw new Error(_staleEditionText); }
         if (!res.ok) {
           /* Surface the server's own message (e.g. the 503 'temporarily
              unavailable — try again shortly') instead of a bare status code. */
@@ -3739,6 +3909,7 @@ ${hasAdditionalForm ? `
             formFile:        FORM_FILE,
           }),
         });
+        if (res.status === 409) { backupToLocal(); await noteStaleEdition(res); throw new Error(_staleEditionText); }
         if (!res.ok) {
           /* Surface the server's own message (e.g. the 503 'temporarily
              unavailable — try again shortly') instead of a bare status code. */
@@ -3769,7 +3940,8 @@ ${hasAdditionalForm ? `
         '</div>';
     } catch (err) {
       console.error('[TDOT] Submit error:', err);
-      alert('Submission failed. Please try again or contact your consultant.\\n\\nError: ' + err.message);
+      if (_staleEdition) alert(_staleEditionText);
+      else alert('Submission failed. Please try again or contact your consultant.\\n\\nError: ' + err.message);
       if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = '✅ Submit Questionnaire'; }
     }
   }
@@ -6767,6 +6939,7 @@ module.exports = {
   loadFormData,
   loadFormMeta,
   versionFormFilesForCase,
+  STALE_EDITION_MESSAGE,      // the words of the 409 a save from a page showing the other edition gets
   _setEditionTablesForTest,   // tests only: swap the edition tables for one test — refuses outside the node test runner
   clearEraCache,          // forget one case's cached era (a file was written new / with a changed form record / restored)
   noteFormFileWritten,    // the bookkeeping after a questionnaire file write: cache clear + the one "form record changed" log line
@@ -6794,6 +6967,7 @@ module.exports = {
   STAT_Q_COLLECTOR_JS,
   LEGACY_STRIP_JS,
   RESTORE_MATCH_JS,
+  STALE_EDITION_JS,
   WRAP_CELLS_JS,
   computeSetAside,
   buildRestoreContent,

@@ -524,3 +524,366 @@ test('2c: a case with no file at all, or with no Questionnaire folder, is still 
   const restore = stub(oneDrive, 'listFiles', async () => []);   // an absent folder lists as empty
   try { assert.equal((await resolve(caseRef, set2())).primary, AUG2); } finally { restore(); s.restore(); }
 });
+
+// ─── 2d — a save from a page showing the OTHER edition (every refreshed form) ─
+
+const STALE_WORDS = 'This form was updated — please reload the page. Your answers on this device are kept.';
+const PAGE_FIELDS = [{ section: 'Main Applicant', label: 'Given Name', key: 'ma-given-name', value: 'typed on the stale page' }];
+const saveFrom = (caseRef, formKey, pageEdition, servedEdition, fields = PAGE_FIELDS) =>
+  svc.saveFormData({ clientName: 'T', caseRef, itemId: '1', formKey, fields, completionPct: 10, formFile: pageEdition, servedFormFile: servedEdition });
+const isStale = (err) => err.staleEdition === true && err.transient !== true && err.message === STALE_WORDS;
+
+test('2d: the words of the refusal are the agreed plain words', () => {
+  assert.equal(svc.STALE_EDITION_MESSAGE, STALE_WORDS);
+});
+
+test('2d: refused in BOTH directions — the file holds answers typed on the served edition and the page shows the other one; nothing is written', async () => {
+  const pairs = [
+    ['form 1: an April page over August answers', APR1, AUG1],
+    ['form 1: an August page over April answers', AUG1, APR1],
+    ['form 2: an April page over August answers', APR2, AUG2],
+    ['form 2: an August page over April answers', AUG2, APR2],
+  ];
+  for (const formKey of ['primary', 'spouse', 'child-1']) {
+    for (const [name, page, servedNow] of pairs) {
+      const caseRef = freshRef();
+      const original = file(servedNow, [ANSWER]);
+      const s = storage({ [qFile(caseRef, formKey)]: original });
+      try {
+        const lines = await quiet(async () => { await assert.rejects(saveFrom(caseRef, formKey, page, servedNow), isStale, `${name} (${formKey})`); });
+        assert.equal(s.store[qFile(caseRef, formKey)], original, `${name}: the file is untouched`);
+        assert.deepEqual(s.writes(), [], `${name}: no folder call, no upload`);
+        const line = lines.filter((l) => l.includes('REFUSED'));
+        assert.equal(line.length, 1);
+        assert.ok(line[0].includes(caseRef) && line[0].includes(page) && line[0].includes(servedNow), 'the log line names the case and the two form files');
+        assert.ok(!line[0].includes('typed on the stale page') && !line[0].includes(ANSWER.value), 'and no answer');
+      } finally { s.restore(); }
+    }
+  }
+  // The second form of a two-form case, and the Workforce Priority forms once they have two editions.
+  const ref2 = freshRef();
+  const s2 = storage({ [qFile(ref2, 'primary-additional')]: file(APR1, [ANSWER]) });
+  try { await quiet(() => assert.rejects(saveFrom(ref2, 'primary-additional', AUG1, APR1), isStale)); assert.deepEqual(s2.writes(), []); } finally { s2.restore(); }
+  await withTwoEditions(async () => {
+    for (const [page, servedNow] of [[OLD19, NEW19], [NEW19, OLD19], [OLD20, NEW20], [NEW20, OLD20]]) {
+      const caseRef = freshRef();
+      const s = storage({ [qFile(caseRef, 'primary')]: file(servedNow, [ANSWER]) });
+      try { await quiet(() => assert.rejects(saveFrom(caseRef, 'primary', page, servedNow), isStale)); assert.deepEqual(s.writes(), []); } finally { s.restore(); }
+    }
+  });
+});
+
+test('2d: a case held on the older edition by ANOTHER file is still saved — the echo is compared with the served edition, never with the file\'s record alone', async () => {
+  const caseRef = freshRef();
+  const s = storage({
+    [membersFile(caseRef)]: JSON.stringify({ members: [{ key: 'primary' }, { key: 'spouse' }] }),
+    [qFile(caseRef, 'primary')]: file(AUG1, [ANSWER]),          // the main file records August, with answers
+    [qFile(caseRef, 'spouse')]:  file(APR1, [ANSWER]),          // the spouse's file pins the case to April
+  });
+  try {
+    const now = await resolve(caseRef, set1());
+    assert.equal(now.primary, APR1, 'the case is served the April form');
+    // The April page (what the client was served) saves the main applicant's section: page = served ≠ the file's record.
+    await quiet(() => saveFrom(caseRef, 'primary', svc.validSaveFormFile(now, 'primary', APR1), svc.formFileForKey(now, 'primary')));
+    const saved = JSON.parse(s.store[qFile(caseRef, 'primary')]);
+    assert.equal(saved.formFile, APR1);
+    assert.equal(saved.fields[0].value, 'typed on the stale page');
+    assert.equal(saved.setAside[0].value, ANSWER.value, 'the August answer with no box on this page is kept aside, as before');
+  } finally { s.restore(); }
+});
+
+test('2d: saved exactly as before when ANY of the three conditions is missing', async () => {
+  const accepted = async (name, initial, page, servedNow, expectRecord) => {
+    const caseRef = freshRef();
+    const s = storage(initial == null ? {} : { [qFile(caseRef, 'primary')]: initial });
+    try {
+      await quiet(() => saveFrom(caseRef, 'primary', page, servedNow));
+      const saved = JSON.parse(s.store[qFile(caseRef, 'primary')]);
+      assert.equal(saved.fields[0].value, 'typed on the stale page', name);
+      assert.equal(saved.formFile || '', expectRecord, name);
+    } finally { s.restore(); }
+  };
+  await accepted('the page shows the served edition', file(AUG1, [ANSWER]), AUG1, AUG1, AUG1);
+  await accepted('the file records the PAGE\'s edition (the page is not behind the file)', file(APR1, [ANSWER]), APR1, AUG1, APR1);
+  await accepted('the file records the served edition but holds no client answer (pre-fill only)', file(AUG1, [PREFILL]), APR1, AUG1, APR1);
+  await accepted('the file records the served edition and every box is empty', file(AUG1, [{ ...ANSWER, value: '  ' }]), APR1, AUG1, APR1);
+  await accepted('the file has answers but no record', file('', [ANSWER]), APR1, AUG1, APR1);
+  await accepted('the file records another form', file(F6, [ANSWER]), APR1, AUG1, APR1);
+  await accepted('there is no file', null, APR1, AUG1, APR1);
+  await accepted('the page sent no edition (an engine older than 2026-09-16): the record is kept', file(AUG1, [ANSWER]), '', AUG1, AUG1);
+  await accepted('the caller names no served edition (pre-fill, carry-over)', file(AUG1, [ANSWER]), APR1, undefined, APR1);
+  await accepted('the two names are not the two editions of one form', file(AUG1, [ANSWER]), AUG2, AUG1, AUG2);
+  await accepted('a form with one edition', file(F6, [ANSWER]), F6, F6, F6);
+});
+
+test('2d: the check sits on the read the save already makes — after the unknown-name guard, before anything is built or written', () => {
+  const src = fs.readFileSync(require.resolve('../src/services/htmlQuestionnaireService'), 'utf8');
+  const fn = src.slice(src.indexOf('async function saveFormData'), src.indexOf('function eraAuditFlags'));
+  const read   = fn.indexOf('const previous = await _readFileForSave(');
+  const guard  = fn.indexOf('_isUnknownRecordedFormFile(previous.formFile)');
+  const stale  = fn.indexOf('_isStaleEditionSave({ echoed: formFile, served: servedFormFile, previous })');
+  const build  = fn.indexOf('computeSetAside(');
+  const ensure = fn.indexOf('oneDrive.ensureClientFolder(');
+  const up     = fn.indexOf('oneDrive.uploadFile(');
+  assert.ok(read > 0 && guard > read && stale > guard, 'after the read and the unknown-name guard');
+  assert.ok(stale < build && stale < ensure && stale < up, 'before the kept-aside list is built, the folder call and the upload');
+  assert.equal((fn.match(/_readFileForSave\(/g) || []).length, 1, 'one read, as before');
+  assert.ok(fn.indexOf('_serialiseSave(') < read, 'inside the one-save-at-a-time queue');
+});
+
+test('2d: two pages racing — the save that arrives second is judged against what the first one wrote', async () => {
+  const caseRef = freshRef();
+  const s = storage({ [qFile(caseRef, 'primary')]: file(AUG1, [PREFILL]) });   // pre-fill only: either page may save first
+  try {
+    await quiet(async () => {
+      const results = await Promise.allSettled([
+        saveFrom(caseRef, 'primary', AUG1, AUG1, [{ ...PAGE_FIELDS[0], value: 'from the current page' }]),
+        saveFrom(caseRef, 'primary', APR1, AUG1, [{ ...PAGE_FIELDS[0], value: 'from the stale page' }]),
+      ]);
+      assert.equal(results[0].status, 'fulfilled');
+      assert.equal(results[1].status, 'rejected', 'the stale page lost the race and is refused');
+      assert.ok(isStale(results[1].reason));
+    });
+    assert.equal(JSON.parse(s.store[qFile(caseRef, 'primary')]).fields[0].value, 'from the current page');
+  } finally { s.restore(); }
+});
+
+// The three client save routes.
+function routeHandler(method, at) {
+  const router = require('../src/routes/htmlQuestionnaireForm');
+  const layer = router.stack.find((l) => l.route && l.route.path === at && l.route.methods[method]);
+  assert.ok(layer, `route ${method} ${at} exists`);
+  return layer.route.stack[layer.route.stack.length - 1].handle;
+}
+function fakeRes() {
+  const res = { statusCode: 200, body: undefined };
+  res.status = (c) => { res.statusCode = c; return res; };
+  res.json = (b) => { res.body = b; return res; };
+  res.type = () => res;
+  res.send = (b) => { res.body = b; return res; };
+  return res;
+}
+
+test('2d: POST /q/:caseRef/save, /submit and /submit-all answer 409 with the plain words, write nothing and mark nothing submitted', async () => {
+  const caseRef = freshRef();
+  const original = file(AUG1, [ANSWER]);
+  const s = storage({ [qFile(caseRef, 'primary')]: original, [qFile(caseRef, 'spouse')]: original });
+  const called = [];
+  const restores = [
+    stub(svc, 'validateAccess', async () => ({ clientName: 'T', itemId: '1', caseType: 'PGWP', caseSubType: '', formFiles: { primary: AUG1, additional: null } })),   // the case is served August
+    stub(svc, 'markSubmitted', async () => { called.push('markSubmitted'); }),
+    stub(svc, 'markAllSubmitted', async () => { called.push('markAllSubmitted'); }),
+    stub(svc, 'syncProgressToMonday', () => { called.push('sync'); }),
+  ];
+  try {
+    await quiet(async () => {
+      for (const formKey of ['primary', 'spouse']) {
+        const save = fakeRes();
+        await routeHandler('post', '/:caseRef/save')({ params: { caseRef }, body: { token: 'x', formKey, fields: PAGE_FIELDS, completionPct: 50, formFile: APR1 } }, save);
+        assert.equal(save.statusCode, 409, `save ${formKey}`);
+        assert.deepEqual(save.body, { error: STALE_WORDS, reload: true });
+        const submit = fakeRes();
+        await routeHandler('post', '/:caseRef/submit')({ params: { caseRef }, body: { token: 'x', formKey, fields: PAGE_FIELDS, completionPct: 100, formFile: APR1 } }, submit);
+        assert.equal(submit.statusCode, 409, `submit ${formKey}`);
+        assert.deepEqual(submit.body, { error: STALE_WORDS, reload: true });
+      }
+      const all = fakeRes();
+      await routeHandler('post', '/:caseRef/submit-all')({ params: { caseRef }, body: { token: 'x', formFile: APR1,
+        members: [{ formKey: 'primary', fields: PAGE_FIELDS, completionPct: 100, filled: 1, total: 1 }, { formKey: 'spouse', fields: PAGE_FIELDS, completionPct: 100, filled: 1, total: 1, formFile: APR1 }] } }, all);
+      assert.equal(all.statusCode, 409);
+      assert.deepEqual(all.body, { error: STALE_WORDS, reload: true });
+    });
+    assert.equal(s.store[qFile(caseRef, 'primary')], original);
+    assert.equal(s.store[qFile(caseRef, 'spouse')], original);
+    assert.deepEqual(s.writes(), [], 'nothing was written');
+    assert.deepEqual(called, [], 'nothing was marked submitted, no progress was sent');
+  } finally { restores.forEach((r) => r()); s.restore(); }
+});
+
+test('2d: the routes pass the served edition of the slot being saved, and still RECORD only the validated echo', () => {
+  const r = fs.readFileSync(require.resolve('../src/routes/htmlQuestionnaireForm'), 'utf8');
+  const calls = [...r.matchAll(/svc\.saveFormData\(\{[\s\S]{0,700}?\}\);/g)].map((m) => m[0]);
+  assert.equal(calls.length, 3, 'the three client save routes');
+  for (const c of calls) {
+    assert.match(c, /formFile:\s+svc\.validSaveFormFile\(formFiles, (savedKey|key|subKey), /);
+    assert.match(c, /servedFormFile:\s+svc\.formFileForKey\(formFiles, (savedKey|key|subKey)\)/);
+  }
+  assert.equal((r.match(/if \(err\.staleEdition\) return res\.status\(409\)\.json\(\{ error: svc\.STALE_EDITION_MESSAGE, reload: true \}\);/g) || []).length, 3);
+});
+
+test('2d: a save the page\'s own edition allows goes through the route as before (200)', async () => {
+  const caseRef = freshRef();
+  const s = storage({ [qFile(caseRef, 'primary')]: file(AUG1, [ANSWER]) });
+  const restores = [
+    stub(svc, 'validateAccess', async () => ({ clientName: 'T', itemId: '1', caseType: 'PGWP', caseSubType: '', formFiles: { primary: AUG1, additional: null } })),
+    stub(svc, 'syncProgressToMonday', () => {}),
+    stub(require('../src/services/questionnairePdfService'), 'scheduleDraftPdf', () => {}),
+  ];
+  try {
+    const res = fakeRes();
+    await quiet(() => routeHandler('post', '/:caseRef/save')({ params: { caseRef }, body: { token: 'x', formKey: 'primary', fields: PAGE_FIELDS, completionPct: 50, formFile: AUG1 } }, res));
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body, { ok: true });
+    assert.equal(JSON.parse(s.store[qFile(caseRef, 'primary')]).fields[0].value, 'typed on the stale page');
+  } finally { restores.forEach((r) => r()); s.restore(); }
+});
+
+// The page: what the client's browser does with the 409.
+const vm = require('vm');
+function clientScript() {
+  const html = svc.buildFormPage({ formFile: AUG2, caseRef: '2026-ER-PAGE', token: 'tok', formKey: 'primary', formTitle: 'Made Up', hasAdditionalForm: false, overviewUrl: '' });
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  const engine = scripts.find((t) => t.includes('async function doSave(silent)'));
+  assert.ok(engine, 'the client engine script is in the page');
+  return engine;
+}
+// The engine's own doSave / doSubmit and stale-page functions, run with a made-up page around them.
+function pageHarness({ multi = false } = {}) {
+  const engine = clientScript();
+  const cut = (from, to) => { const a = engine.indexOf(from); const b = engine.indexOf(to, a); assert.ok(a >= 0 && b > a, `engine part "${from.trim().slice(0, 40)}"`); return engine.slice(a, b); };
+  const stalePart = cut('  var _staleEdition     = false;', '  function showServerLoadFailedBanner() {');
+  const savePart  = cut('  async function doSave(silent) {', '  /* ── Flags (correction notes from consultant) ── */');
+  const local = {};
+  const page = { fetches: [], alerts: [], responses: [], els: {}, typed: 'typed text' };
+  const el = (id) => (page.els[id] = page.els[id] || { id, style: {}, textContent: '', disabled: false, appendChild() {}, setAttribute() {}, removeAttribute() {} });
+  const sandbox = {
+    console: { log() {}, warn() {}, error() {} },
+    setTimeout: () => 0, clearInterval() {}, confirm: () => true,
+    alert: (t) => page.alerts.push(String(t)),
+    localStorage: { setItem: (k, v) => { local[k] = String(v); }, getItem: (k) => (k in local ? local[k] : null), removeItem: (k) => { delete local[k]; } },
+    document: {
+      getElementById: (id) => (id === 'tdot-stale-edition-banner' ? (page.els[id] || null) : el(id)),
+      createElement: () => ({ style: {}, appendChild(c) { (this.kids = this.kids || []).push(c); }, set id(v) { this._id = v; page.els[v] = this; }, get id() { return this._id; } }),
+      createTextNode: (t) => ({ text: t }),
+      body: { firstChild: null, appendChild() {}, insertBefore() {}, set innerHTML(v) { page.replaced = v; } },
+    },
+    window: { location: { reload() { page.reloaded = true; } } },
+    fetch: async (url, init) => {
+      page.fetches.push({ url, body: JSON.parse(init.body) });
+      const r = page.responses.shift() || { status: 200, body: { ok: true } };
+      return { ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => r.body };
+    },
+    Date, JSON, encodeURIComponent, Error, Promise,
+  };
+  const fieldsNow = () => [{ section: 'S', label: 'L', key: 'k', value: page.typed }];
+  const prelude = `
+    var CASE_REF = '2026-ER-PAGE', TOKEN = 'tok', FORM_KEY = 'primary', FORM_KEY_SUFFIX = '', FORM_FILE = 'the-stale-edition.html';
+    var IS_MULTI = ${multi ? 'true' : 'false'}, MEMBERS = [{ key: 'primary', label: 'Main' }, { key: 'spouse', label: 'Spouse' }], SUBMIT_THRESHOLD_PCT = 80;
+    var _serverLoadSettled = true, _serverLoadFailed = false, _isDirty = true, _autoSaveTimer = null, _LS_KEY = 'tdot_form_' + CASE_REF + '_' + FORM_KEY;
+    function showServerLoadFailedBanner() {}
+    function getActiveMemberKeys() { return ['primary', 'spouse']; }
+    function getSerializableFields() { return __fields(); }
+    function getSerializableFieldsForMember() { return __fields(); }
+    function getProgress() { return { pct: 90, filled: 9, total: 10 }; }
+    function getProgressForMember() { return { pct: 90, filled: 9, total: 10 }; }
+    function collectMissingFieldsForMember() { return { sections: [] }; }
+    function backupToLocal() {
+      if (IS_MULTI) { var ks = getActiveMemberKeys(); for (var i = 0; i < ks.length; i++) localStorage.setItem('tdot_form_' + CASE_REF + '_' + ks[i], JSON.stringify({ ts: 1, fields: __fields() })); }
+      else localStorage.setItem(_LS_KEY, JSON.stringify({ ts: 1, fields: __fields() }));
+    }
+  `;
+  sandbox.__fields = fieldsNow;
+  vm.createContext(sandbox);
+  vm.runInContext(prelude + svc.STALE_EDITION_JS + stalePart + savePart + '\n;this.__api = { doSave: doSave, doSubmit: doSubmit, state: function () { return { stale: _staleEdition, dirty: _isDirty }; } };', sandbox);
+  return { page, local, api: sandbox.__api };
+}
+
+test('2d (page): the client page parses, carries the stale-page functions once, and they hold no backtick, no ${ and no backslash', () => {
+  const engine = clientScript();
+  new vm.Script(engine);
+  assert.equal(engine.split('function keepRefusedCopy(').length - 1, 1);
+  assert.equal(engine.split('async function noteStaleEdition(').length - 1, 1);
+  const js = svc.STALE_EDITION_JS;
+  assert.ok(!js.includes('`') && !js.includes('${') && !js.includes('\\'));
+  assert.ok(js.includes(`'${STALE_WORDS}'`), 'the page\'s fallback words are the server\'s words');
+  // The review page does not save answers — it does not carry them.
+  const src = fs.readFileSync(require.resolve('../src/services/htmlQuestionnaireService'), 'utf8');
+  assert.equal(src.split('${STALE_EDITION_JS}').length - 1, 1);
+});
+
+test('2d (page): a refused autosave shows the words, keeps the typed text on the device (two copies) and sends nothing more', async () => {
+  const { page, local, api } = pageHarness();
+  page.responses.push({ status: 409, body: { error: STALE_WORDS, reload: true } });
+  await api.doSave(true);                                   // the 60-second autosave
+  assert.equal(page.fetches.length, 1);
+  assert.equal(page.fetches[0].body.formFile, 'the-stale-edition.html', 'the page said which edition it shows');
+  assert.equal(api.state().stale, true);
+  assert.equal(api.state().dirty, true, 'the page still knows it holds unsaved text');
+  assert.equal(page.els['tdot-saved-msg'].textContent, STALE_WORDS);
+  assert.ok(page.els['tdot-stale-edition-banner'], 'the banner with the Reload button is on the page');
+  assert.deepEqual(page.alerts, [], 'an autosave does not pop up a dialog');
+  const backup = JSON.parse(local['tdot_form_2026-ER-PAGE_primary']);
+  const kept   = JSON.parse(local['tdot_form_kept_2026-ER-PAGE_primary']);
+  assert.equal(backup.fields[0].value, 'typed text');
+  assert.equal(kept.fields[0].value, 'typed text');
+  assert.equal(kept.formFile, 'the-stale-edition.html', 'the kept copy says which form it was typed on');
+
+  // The client keeps typing; the next autosave and a click on Save send NOTHING, and both copies follow the typing.
+  page.typed = 'typed more';
+  await api.doSave(true);
+  await api.doSave(false);
+  assert.equal(page.fetches.length, 1, 'no further request');
+  assert.deepEqual(page.alerts, [STALE_WORDS], 'a click on Save says why');
+  assert.equal(JSON.parse(local['tdot_form_2026-ER-PAGE_primary']).fields[0].value, 'typed more');
+  assert.equal(JSON.parse(local['tdot_form_kept_2026-ER-PAGE_primary']).fields[0].value, 'typed more');
+  assert.equal(page.els['tdot-save-btn'].disabled, false, 'the Save button is not left greyed out');
+
+  // Submit is stopped the same way.
+  await api.doSubmit();
+  assert.equal(page.fetches.length, 1);
+  assert.deepEqual(page.alerts, [STALE_WORDS, STALE_WORDS]);
+  assert.equal(page.replaced, undefined, 'the page is not replaced by "Submitted"');
+});
+
+test('2d (page): a refused Submit shows the words — not "Submission failed" — keeps both copies and does not show "Submitted"', async () => {
+  const { page, local, api } = pageHarness();
+  page.responses.push({ status: 409, body: { error: STALE_WORDS } });
+  await api.doSubmit();
+  assert.equal(page.fetches.length, 1);
+  assert.ok(page.fetches[0].url.endsWith('/submit'));
+  assert.deepEqual(page.alerts, [STALE_WORDS]);
+  assert.equal(page.replaced, undefined);
+  assert.equal(api.state().stale, true);
+  assert.ok(local['tdot_form_2026-ER-PAGE_primary'], 'the ordinary backup is NOT cleared');
+  assert.ok(local['tdot_form_kept_2026-ER-PAGE_primary']);
+});
+
+test('2d (page): a family page stops at the first refused member and keeps every member\'s text', async () => {
+  const { page, local, api } = pageHarness({ multi: true });
+  page.responses.push({ status: 409, body: {} });           // no words in the answer → the page's own
+  await api.doSave(false);
+  assert.equal(page.fetches.length, 1, 'the second member is not sent');
+  assert.equal(page.els['tdot-saved-msg'].textContent, STALE_WORDS);
+  for (const k of ['primary', 'spouse']) {
+    assert.ok(local[`tdot_form_2026-ER-PAGE_${k}`], `backup ${k}`);
+    assert.ok(local[`tdot_form_kept_2026-ER-PAGE_${k}`], `kept copy ${k}`);
+  }
+  await api.doSubmit();
+  assert.equal(page.fetches.length, 1);
+});
+
+test('2d (page): every other answer is handled as before — 200 saves, 503 says "backed up locally" and tries again later', async () => {
+  const ok = pageHarness();
+  await ok.api.doSave(true);
+  assert.equal(ok.api.state().stale, false);
+  assert.equal(ok.api.state().dirty, false);
+  assert.ok(ok.page.els['tdot-saved-msg'].textContent.startsWith('✓ Saved at'));
+  assert.equal(ok.local['tdot_form_kept_2026-ER-PAGE_primary'], undefined, 'no kept copy on an ordinary save');
+
+  const down = pageHarness();
+  down.page.responses.push({ status: 503, body: { error: 'Temporarily unavailable', retriable: true } });
+  await down.api.doSave(true);
+  assert.equal(down.api.state().stale, false);
+  assert.equal(down.api.state().dirty, true);
+  assert.equal(down.page.els['tdot-saved-msg'].textContent, '⚠ Save failed — your data is backed up locally');
+  await down.api.doSave(true);                              // the next autosave tries again and succeeds
+  assert.equal(down.page.fetches.length, 2);
+  assert.equal(down.api.state().dirty, false);
+});
+
+test('2d (page): the kept copy is its own entry — the page never reads it back and never writes over it with an ordinary backup', () => {
+  const engine = clientScript();
+  assert.equal(engine.split("'tdot_form_kept_'").length - 1, 1, 'named in one place');
+  assert.ok(!/getItem\([^)]*kept/i.test(engine), 'never read back by the page');
+  assert.ok(!/removeItem\([^)]*kept/i.test(engine), 'never removed by the page');
+});

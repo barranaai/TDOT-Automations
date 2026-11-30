@@ -728,10 +728,15 @@ router.post('/:caseRef/save', async (req, res) => {
   try {
     const { itemId, clientName, formFiles } = await svc.validateAccess(caseRef, token);
     const savedKey = sanitiseFormKey(formKey || 'primary');
+    // servedFormFile = the edition the case is served NOW: a save from a page
+    // left open on the OTHER edition, over answers typed on this one, is
+    // refused with 409 (svc._isStaleEditionSave). What is RECORDED is still
+    // only the validated echo.
     await svc.saveFormData({ clientName, caseRef, itemId, formKey: savedKey, fields, completionPct: completionPct || 0,
       // The era the client was actually LOOKING at (validated echo) — never a
       // save-time server guess, which can diverge from the served page.
-      formFile: svc.validSaveFormFile(formFiles, savedKey, echoedFormFile) });
+      formFile: svc.validSaveFormFile(formFiles, savedKey, echoedFormFile),
+      servedFormFile: svc.formFileForKey(formFiles, savedKey) });
 
     // Fire-and-forget: keep the Client Master "Q Readiness" % and "Q Completion
     // Status" current (Working on it) so the board, cockpit and portal show
@@ -786,6 +791,7 @@ router.post('/:caseRef/save', async (req, res) => {
     return res.json({ ok: true });
   } catch (err) {
     console.error(`[/q] Save error for ${caseRef}:`, err.message);
+    if (err.staleEdition) return res.status(409).json({ error: svc.STALE_EDITION_MESSAGE, reload: true });
     if (err.transient) return res.status(503).json({ error: 'Temporarily unavailable — please try again in a few minutes.', retriable: true });
     return res.status(err.message.includes('token') ? 403 : 500).json({ error: err.message });
   }
@@ -822,7 +828,8 @@ router.post('/:caseRef/submit', async (req, res) => {
       : (formFiles?.primary || '').replace(/^\d+\.\s*/, '').replace(/\s*-\s*Questionnaire?.*$/i, '').trim();
 
     await svc.saveFormData({ clientName, caseRef, itemId, formKey: key, fields, completionPct: completionPct || 0,
-      formFile: svc.validSaveFormFile(formFiles, key, (req.body || {}).formFile) });
+      formFile: svc.validSaveFormFile(formFiles, key, (req.body || {}).formFile),
+      servedFormFile: svc.formFileForKey(formFiles, key) });
     await svc.markSubmitted({ itemId, caseRef, caseType, caseSubType, formKey: key, formLabel: formTitle, completionPct: completionPct || 0, clientName, formFiles });
 
     // Fire-and-forget: on submit, always email if there are missing fields (no throttle)
@@ -838,6 +845,7 @@ router.post('/:caseRef/submit', async (req, res) => {
     return res.json({ ok: true });
   } catch (err) {
     console.error(`[/q] Submit error for ${caseRef}:`, err.message);
+    if (err.staleEdition) return res.status(409).json({ error: svc.STALE_EDITION_MESSAGE, reload: true });
     if (err.transient) return res.status(503).json({ error: 'Temporarily unavailable — please try again in a few minutes.', retriable: true });
     return res.status(err.message.includes('token') ? 403 : 500).json({ error: err.message });
   }
@@ -899,6 +907,7 @@ router.post('/:caseRef/submit-all', async (req, res) => {
     // Save each member's form data first — all must succeed before marking submitted
     const saveErrors = [];
     let saveTransient = false;
+    let saveStale = false;
     for (const sub of memberSubmissions) {
       if (!Array.isArray(sub.fields)) continue;
       try {
@@ -909,12 +918,19 @@ router.post('/:caseRef/submit-all', async (req, res) => {
           fields:        sub.fields,
           completionPct: sub.completionPct || 0,
           formFile:      svc.validSaveFormFile(formFiles, subKey, sub.formFile || (req.body || {}).formFile),
+          servedFormFile: svc.formFileForKey(formFiles, subKey),
         });
       } catch (saveErr) {
         console.error(`[/q] Failed to save member ${sub.formKey}:`, saveErr.message);
         saveErrors.push(sub.formKey);
         if (saveErr && saveErr.transient) saveTransient = true;
+        if (saveErr && saveErr.staleEdition) saveStale = true;
       }
+    }
+    // The page shows an edition of the form the case is no longer on: the
+    // client must reload — nothing is marked submitted.
+    if (saveErrors.length && saveStale) {
+      return res.status(409).json({ error: svc.STALE_EDITION_MESSAGE, reload: true });
     }
     // A storage blip is "try again", not a hard failure — the page keeps the
     // client's answers and the next attempt normally succeeds.
@@ -947,6 +963,7 @@ router.post('/:caseRef/submit-all', async (req, res) => {
     return res.json({ ok: true });
   } catch (err) {
     console.error(`[/q] Submit-all error for ${caseRef}:`, err.message);
+    if (err.staleEdition) return res.status(409).json({ error: svc.STALE_EDITION_MESSAGE, reload: true });
     if (err.transient) return res.status(503).json({ error: 'Temporarily unavailable — please try again in a few minutes.', retriable: true });
     return res.status(err.message.includes('token') ? 403 : 500).json({ error: err.message });
   }
