@@ -7,11 +7,11 @@
 // rename one box inside a file that cases are already being served, and the
 // next save of every such case moves that answer out of the form.
 //
-// So the files below are pinned byte for byte. Exactly these four:
+// So the files below are pinned byte for byte. Exactly these six:
 //   - the older editions listed in LEGACY_FORM_FILES (the April 2025 files of
-//     forms 1 and 2), and
-//   - the current files of forms 19 and 20, which are about to get a newer
-//     edition.
+//     forms 1 and 2, the August 2026 files of forms 19 and 20), and
+//   - the November 2026 files of forms 19 and 20 — the current editions,
+//     pinned from the day they are first served.
 // The August 2026 files of forms 1 and 2 (the current editions, served to
 // every case that started after the refresh) fall under the same rule but are
 // NOT pinned here — an in-place edit of those two is not caught by this test.
@@ -42,12 +42,19 @@ const FROZEN = {
     '5cd2caab10d853579a2faf9983f240ea5ab1fa94047541b704b053edc22ee107',
   '2. Work Permit Application Inside Canada (PGWP -SOWP- BOWP -LMIA - EXTENSION  - Questionnair - April 2025.html':
     'a21268eaf4336f216aaa00a1f9ec650a5adf3adc5b0c840bbfe047e7f0616851',
-  // The August 2026 files of forms 19 and 20 — served today, and the files existing
-  // Workforce Priority Stream cases keep once those forms get a newer edition.
+  // The August 2026 files of forms 19 and 20 — the older editions: Workforce Priority
+  // Stream cases with answers typed on them keep them.
   '19. Express Entry Profile Creation + EOI OINP - Questionnaire - Aug 2026.html':
     '7fbbe7eb254cc4f6e1f651a451a2c96f9d908a6e8c5fb36c1e217fcc5b29714a',
   '20. EOI OINP- Existing Client - Questionnaire.html':
     'c027519aa5d8a5fd5ccda227d3f22e41254c07d65325db1913d3aafcf7f1b439',
+  // The November 2026 files of forms 19 and 20 — the current editions (the firm's
+  // documents of 2026-11-19). Pinned from their first day: the next change to either
+  // form is again a NEW dated file.
+  '19. Express Entry Profile Creation + EOI OINP - Questionnaire - Nov 2026.html':
+    '5a52102938a997421aa754aeffe19c47b794d014a8d380e54029edebc948ccdd',
+  '20. EOI OINP- Existing Client - Questionnaire - Nov 2026.html':
+    'c0a13799779c670dc2473b35ffddc9031e89936201c0329a0353efa5f61d1c5b',
 };
 
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
