@@ -1057,7 +1057,9 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
   // decide the era on the base slots alone — and a legacy case whose only
   // answers live on a spouse/child form would be served the Aug form, the
   // exact destruction this resolver exists to prevent.
-  const scan = await _scanCaseSlots({ clientName, caseRef });   // throws err.transient when the members list cannot be read
+  // For a rules form EVERY listed member is read (`allMembers`), not only the
+  // first five: see _scanCaseSlots.
+  const scan = await _scanCaseSlots({ clientName, caseRef, allMembers: rulesSet });   // throws err.transient when the members list cannot be read
   const { slots, listOnly, membersListUnclear, anySubmitted } = scan;
   let firstFailure = scan.listFailure;   // a failed folder listing is a failed read like any other
   let listing = scan.listing;            // every answer file of the case, once the folder has been listed
@@ -1215,9 +1217,10 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
   //     typed on THIS form (answers in a file that records another form — a
   //     case moved here — are not counted, see above) and no questionnaire of
   //     the case is marked submitted;
-  //   • every answer file in the case's folder is one that was read here
-  //     (a file the members list does not name, or one with a name the app
-  //     never writes, is doubt too).
+  //   • without proof of the newer edition: every answer file in the case's
+  //     folder is one that was read here (a file the members list does not
+  //     name, or one with a name the app never writes, is doubt too). With
+  //     proof this one check does not decide — see below.
   // Any other state → the older edition, exactly as before.
   // A read that FAILED is neither: the unread file is what decides between
   // the two editions, so the resolution has already thrown above
@@ -1226,13 +1229,30 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
   if (!legacySignal && rulesSet && anySoft) {
     let clear = !anyUnreadable && !membersListUnclear && !asideOutsideProof
       && (anyProof || (!anyClientAnswers && !anySubmitted));
+    let folderUnclear = false;
     if (clear) {
       if (!listing) listing = await _listQuestionnaireDataKeys({ clientName, caseRef });   // throws err.transient — never guessed
-      clear = listing.odd.length === 0 && listing.keys.every((key) => slots.includes(key));
+      folderUnclear = !(listing.odd.length === 0 && listing.keys.every((key) => slots.includes(key)));
+      // The folder check alone does not move a case back whose answers PROVE
+      // the newer edition (review 2026-11-30). A file the members list does
+      // not name, or a copy with a name the app never writes, is a file NO
+      // page reads or writes — and with proof there is no answer typed on the
+      // older edition in any file that was read (`legacySignal` is false). So
+      // the newer page can displace nothing, while the older page has no box
+      // for the client's answers: it would hide them from the client, the
+      // review page and the PDF, and the next save from it would keep them
+      // aside and hold the case on the older edition for good. That is what
+      // happened when the client removed a family member on the page —
+      // removeMember takes the member off the list and leaves the member's
+      // file in the folder. It is also what the very same folder gives when
+      // no pre-fill file records the older name. Every OTHER doubt (above)
+      // still keeps the older edition, with or without proof; and without
+      // proof the folder check keeps it too.
+      if (folderUnclear && !anyProof) clear = false;
     }
     if (clear) {
       console.log(anyProof
-        ? `[HtmlQ] ${caseRef}: the client's answers are on the newer edition ("${_logName(versionedCurrent[0])}") — a pre-fill file that still records the older one does not move the case back`
+        ? `[HtmlQ] ${caseRef}: the client's answers are on the newer edition ("${_logName(versionedCurrent[0])}") — a pre-fill file that still records the older one does not move the case back${folderUnclear ? ' (nor does a file in the folder that no page reads)' : ''}`
         : `[HtmlQ] ${caseRef}: no client answer in any questionnaire file — serving the newer edition ("${_logName(versionedCurrent[0])}"); pre-fill had recorded the older one`);
     } else {
       heldByPrefillOnly = true;   // doubt → the older edition
@@ -1308,7 +1328,16 @@ async function _listQuestionnaireDataKeys({ clientName, caseRef }) {
  * members list does not name, and a leftover or copied file must not move a
  * case toward the newer edition.
  */
-async function _scanCaseSlots({ clientName, caseRef }) {
+async function _scanCaseSlots({ clientName, caseRef, allMembers = false }) {
+  // How many slots are read. 12 = the three base slots + the first five
+  // family members — the long-standing limit, unchanged for every form
+  // outside config EDITION_RULES_FORMS. For a rules form (`allMembers`) the
+  // sixth and later members are read too (review 2026-11-30): forms 19 and 20
+  // now have two real editions, and an answer typed on the older one in the
+  // sixth member's file was never read — the case was served the newer
+  // edition, which has no box for some of those answers. 40 = nineteen family
+  // members; a longer list is still cut there.
+  const ceiling = allMembers ? 40 : 12;
   const slots = ['primary', 'primary-additional', 'additional'];
   const listOnly = new Set();
   let membersListExists = false;
@@ -1324,7 +1353,7 @@ async function _scanCaseSlots({ clientName, caseRef }) {
       else anySubmitted = listed.some((m) => m && m.submittedAt);
       for (const m of listed || []) {
         if (m && m.key && m.key !== 'primary') { slots.push(m.key, `${m.key}-additional`); }
-        if (slots.length >= 12) break;
+        if (slots.length >= ceiling) break;
       }
     }
   } catch (err) {
@@ -1350,7 +1379,7 @@ async function _scanCaseSlots({ clientName, caseRef }) {
     for (const key of (listing ? listing.keys : [])) {
       const memberKey = key.replace(/-additional$/, '');
       if (!memberKey || memberKey === 'primary' || memberKey === 'additional' || slots.includes(memberKey)) continue;
-      if (slots.length >= 12) break;                    // the same ceiling as the list above
+      if (slots.length >= ceiling) break;               // the same ceiling as the list above
       slots.push(memberKey, `${memberKey}-additional`);
       listOnly.add(memberKey); listOnly.add(`${memberKey}-additional`);
     }
@@ -1495,7 +1524,7 @@ function _isStaleEditionSave({ echoed, served, previous }) {
  * read or listing THROWS err.transient.
  */
 async function _caseHoldsAnswersOnEdition({ clientName, caseRef, edition, exceptKey }) {
-  const scan = await _scanCaseSlots({ clientName, caseRef });
+  const scan = await _scanCaseSlots({ clientName, caseRef, allMembers: _isEditionRulesFile(edition) });
   if (scan.listFailure) throw scan.listFailure;
   const keys = scan.slots.filter((k) => k !== exceptKey);
   const metas = await Promise.all(keys.map((k) => loadFormMeta({ clientName, caseRef, formKey: k })));

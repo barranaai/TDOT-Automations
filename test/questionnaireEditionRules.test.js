@@ -163,21 +163,34 @@ test('today: the rules list names exactly the files forms 19 and 20 are served f
   for (const f of [AUG1, APR1, AUG2, APR2, F6]) assert.ok(!formMap.EDITION_RULES_FORMS.includes(f));
 });
 
-test('today: a rules form with ONE edition is served as is and nothing is read from storage — whatever the files hold', async () => {
-  for (const form of formMap.EDITION_RULES_FORMS) {
-    if (formMap.LEGACY_FORM_FILES[form]) continue;   // stage 3 gives the form a second edition; the rules are then proven by the tests below
-    const caseRef = freshRef();
-    const s = storage({
-      [qFile(caseRef, 'primary')]: file(form === OLD19 ? OLD20 : OLD19, [ANSWER]),
-      [qFile(caseRef, 'spouse')]:  file(form, [PREFILL]),
-      [qFile(caseRef, 'child-1')]: file(F6, [ANSWER], { setAside: [{ ...ANSWER, fromFormFile: form }] }),
-    });
-    try {
-      const out = await resolve(caseRef, { primary: form, additional: null, memberTypes: [] });
-      assert.deepEqual(out, { primary: form, additional: null, memberTypes: [] });
-      assert.deepEqual(s.log, [], 'no read, no listing, no write');
-    } finally { s.restore(); }
-  }
+test('a rules form with ONE edition is served as is and nothing is read from storage — whatever the files hold', async () => {
+  // Since stage 3 forms 19 and 20 both have two editions, so the real tables no longer hold a one-edition rules form
+  // (until the review of 2026-11-30 this test looped over the real list, skipped both forms and asserted nothing).
+  // The path is still there for the next form put on the rules list, so it is checked on a made-up one: a rules form
+  // that has NO older edition in the tables.
+  const ONE = '98. A Made-Up Rules Form With One Edition - Questionnaire.html';
+  const tables = { ...formMap, EDITION_RULES_FORMS: [...formMap.EDITION_RULES_FORMS, ONE],
+    isKnownFormFile: (n) => formMap.isKnownFormFile(n) || String(n == null ? '' : n).trim() === ONE };
+  assert.equal(tables.LEGACY_FORM_FILES[ONE], undefined, 'the made-up form has no older edition');
+  let checked = 0;
+  await withTables(tables, async () => {
+    for (const form of tables.EDITION_RULES_FORMS) {
+      if (tables.LEGACY_FORM_FILES[form]) continue;   // two editions: proven by the tests below
+      const caseRef = freshRef();
+      const s = storage({
+        [qFile(caseRef, 'primary')]: file(OLD19, [ANSWER]),
+        [qFile(caseRef, 'spouse')]:  file(form, [PREFILL]),
+        [qFile(caseRef, 'child-1')]: file(F6, [ANSWER], { setAside: [{ ...ANSWER, fromFormFile: form }] }),
+      });
+      try {
+        const out = await resolve(caseRef, { primary: form, additional: null, memberTypes: [] });
+        assert.deepEqual(out, { primary: form, additional: null, memberTypes: [] });
+        assert.deepEqual(s.log, [], 'no read, no listing, no write');
+        checked++;
+      } finally { s.restore(); }
+    }
+  });
+  assert.equal(checked, 1, 'the one-edition path was really exercised');
 });
 
 // ─── 2a — the sub-type rule (rules forms only) ───────────────────────────────
@@ -1003,15 +1016,38 @@ test('2e: a members list that cannot be read as a list keeps the OLDER edition e
   });
 });
 
-test('2e: more family members than are read (six) keeps the OLDER edition — a file that was not read is doubt', async () => {
+test('2e: a rules form reads EVERY listed family member, not only the first five — the sixth member\'s older-edition answer pins the case', async () => {
+  // Until the review of 2026-11-30 only five members were read: six pre-fill files were "doubt" (older edition), and an
+  // answer typed on the older edition in the SIXTH member's file, with no pre-fill file beside it, was never seen (newer).
   await withTwoEditions(async () => {
+    const kids = (n) => Array.from({ length: n }, (_, i) => `child-${i + 1}`);
     const files = { primary: file(OLD19, [PREFILL]) };
-    for (let i = 1; i <= 6; i++) files[`child-${i}`] = file(OLD19, [PREFILL]);
-    assert.equal((await served({ ...files }, set19)).primary, OLD19, 'no members list: six member files in the folder');
-    assert.equal((await served({ ...files, members: list('primary', 'child-1', 'child-2', 'child-3', 'child-4', 'child-5', 'child-6') }, set19)).primary, OLD19, 'six members on the list');
-    const five = { primary: file(OLD19, [PREFILL]) };
-    for (let i = 1; i <= 5; i++) five[`child-${i}`] = file(OLD19, [PREFILL]);
-    assert.equal((await served({ ...five }, set19)).primary, NEW19, 'five are all read → newer');
+    for (const k of kids(6)) files[k] = file(OLD19, [PREFILL]);
+    assert.equal((await served({ ...files }, set19)).primary, NEW19, 'no members list: six pre-fill files in the folder are all read → newer');
+    assert.equal((await served({ ...files, members: list('primary', ...kids(6)) }, set19)).primary, NEW19, 'six members on the list, nothing typed → newer');
+    // the sixth member typed on the older edition
+    assert.equal((await served({ 'child-6': file(OLD19, [ANSWER]), members: list('primary', ...kids(6)) }, set19)).primary, OLD19, 'the only answer is in the sixth member\'s file, no other file');
+    assert.equal((await served({ ...files, 'child-6': file(OLD19, [ANSWER]), members: list('primary', ...kids(6)) }, set19)).primary, OLD19, 'the same beside pre-fill files');
+    assert.equal((await served({ 'child-6': file(OLD19, [ANSWER]) }, set19)).primary, OLD19, 'the same before the members list exists');
+    assert.equal((await served({ 'child-6': file(OLD20, [ANSWER]), members: list('primary', ...kids(6)) }, set20)).primary, OLD20, 'form 20 alike');
+    // the reading still has an end (nineteen family members): a file beyond it is not read, and beside a pre-fill file that is doubt
+    const many = { primary: file(OLD19, [PREFILL]) };
+    for (const k of kids(20)) many[k] = file(OLD19, [PREFILL]);
+    const nineteen = { ...many }; delete nineteen['child-20'];
+    assert.equal((await served({ ...nineteen, members: list('primary', ...kids(19)) }, set19)).primary, NEW19, 'nineteen members are all read');
+    assert.equal((await served({ ...many, members: list('primary', ...kids(20)) }, set19)).primary, OLD19, 'twenty members: one file is not read → doubt → older');
+  });
+});
+
+test('2e: forms outside the rules list keep the old reading — the first five family members only', async () => {
+  await withoutTheRules(async () => {
+    const kids = Array.from({ length: 6 }, (_, i) => `child-${i + 1}`);
+    const caseRef = freshRef();
+    const s = storage({ [membersFile(caseRef)]: list('primary', ...kids), [qFile(caseRef, 'child-6')]: file(OLD19, [ANSWER]) });
+    try {
+      assert.equal((await resolve(caseRef, set19())).primary, NEW19, 'as before: the sixth member is not read');
+      assert.ok(s.log.includes(`read ${qFile(caseRef, 'child-5')}`) && !s.log.includes(`read ${qFile(caseRef, 'child-6')}`));
+    } finally { s.restore(); }
   });
 });
 
@@ -1439,7 +1475,7 @@ test('pre-fill rule: the first answers typed in a MEMBER\'s section — the main
   });
 });
 
-test('pre-fill rule: ANY hard sign of the older edition still wins — and any doubt keeps the older edition', async () => {
+test('pre-fill rule: ANY hard sign of the older edition still wins — and any doubt about a file a page reads keeps the older edition', async () => {
   const proof = file(NEW19, [NEWER_ANSWER]);
   const soft  = file(OLD19, [PREFILL]);
   const members = list('primary', 'spouse', 'child-1');
@@ -1450,8 +1486,12 @@ test('pre-fill rule: ANY hard sign of the older edition still wins — and any d
     ['something kept aside (any origin) in a file that is not proof', { primary: proof, members, spouse: soft, 'child-1': file('', [], { setAside: [{ ...ANSWER, fromFormFile: F6 }] }) }],
     ['a file that cannot be read as JSON',                         { primary: proof, members, spouse: soft, 'child-1': '{ not json' }],
     ['a members list that cannot be read as a list',               { primary: proof, members: '{ not json', additional: soft }],
-    ['an answer file the members list does not name',              { primary: proof, members: list('primary', 'spouse'), spouse: soft, 'child-7': file(NEW19, [PREFILL]) }],
-    ['a copy with a name the app never writes',                    { primary: proof, members, spouse: soft, 'primary - Copy': file(NEW19, [PREFILL]) }],
+    // (until the review of 2026-11-30 two more rows stood here, beside PROOF of the newer edition: 'an answer file the
+    //  members list does not name' and 'a copy with a name the app never writes'. No page reads or writes such a file, and
+    //  holding the case on the older edition hid the client's newer-edition answers — see the controls below. WITHOUT
+    //  proof both still keep the older edition:)
+    ['no proof: an answer file the members list does not name',   { primary: soft, members: list('primary', 'spouse'), spouse: soft, 'child-7': file(NEW19, [PREFILL]) }],
+    ['no proof: a copy with a name the app never writes',         { primary: soft, members, spouse: soft, 'primary - Copy': file(NEW19, [PREFILL]) }],
     ['unrecorded answers that prove nothing, and no proof',        { primary: file('', [NEUTRAL]), members, spouse: soft }],
     // ('answers on ANOTHER form and no proof' was in this list until stage 3 — now the newer edition, see the controls below.)
     ['no members list: the proving file is found only by listing', { primary: soft, spouse: proof }],
@@ -1467,6 +1507,10 @@ test('pre-fill rule: ANY hard sign of the older edition still wins — and any d
       assert.equal((await served({ primary: file(NEW19, [NEWER_ANSWER], { setAside: [{ ...ANSWER, fromFormFile: F6 }] }), members, spouse: soft }, set19)).primary, NEW19, 'kept-aside in the file that itself proves the newer edition');
       // Stage 3 (owner's rule, a moved case): answers typed on ANOTHER form are not answers on this form — with only a pre-fill record for the older edition the case gets the newer one.
       assert.equal((await served({ primary: file(OLD20, [ANSWER]), members, spouse: soft }, set19)).primary, NEW19, 'answers on ANOTHER form and no proof');
+      // Review 2026-11-30: beside PROOF of the newer edition, a file in the folder that no page reads does not move the case back.
+      assert.equal((await served({ primary: proof, members: list('primary', 'spouse'), spouse: soft, 'child-7': file(NEW19, [PREFILL]) }, set19)).primary, NEW19, 'proof + an answer file the members list does not name');
+      assert.equal((await served({ primary: proof, members: list('primary', 'spouse'), spouse: soft, 'child-7': file(OLD19, [PREFILL]) }, set19)).primary, NEW19, 'proof + a removed member\'s pre-fill file under the older name');
+      assert.equal((await served({ primary: proof, members, spouse: soft, 'primary - Copy': file(NEW19, [PREFILL]) }, set19)).primary, NEW19, 'proof + a copy with a name the app never writes');
     });
   });
 });

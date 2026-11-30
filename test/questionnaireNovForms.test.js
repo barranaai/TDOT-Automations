@@ -864,3 +864,116 @@ test('a November file shown on the August review page (a case held on August by 
     for (const l of SENSITIVE) { const v = (novFields.find((x) => x.label === l) || {}).value; if (v) assert.ok(!planned.includes(v), `${l}: no box on the August page`); }
   }
 });
+
+// ─── Review fixes, 2026-11-30 ────────────────────────────────────────────────
+//
+// edition-1: a client who has typed on the November form is not moved to the
+//            August page by a file in the folder that no page reads;
+// edition-2: forms 19 and 20 read every listed family member, not only five;
+// tests-1:   a file with NO recorded form name (or an unknown one) is not
+//            "another form".
+
+const CHILD = { key: 'child-1', type: 'Dependent Child', label: 'Made-Up Child' };
+const NOV_ANSWER = { ...ANSWER, label: L_PIN, key: 'main-applicant-section-1-profile-details-pin-number', value: FAKE[L_PIN] };
+
+for (const f of FORMS) {
+  const set = () => setOf(f);
+  const proof = () => file(f.nov, [ANSWER, NOV_ANSWER]);
+  const soft  = () => file(f.aug, [PREFILL]);
+
+  test(`form ${f.n}: answers typed on the November form + a family member's August pre-fill file + a file in the folder that NO page reads → still November`, async () => {
+    const base = () => ({ primary: proof(), spouse: soft(), members: members([SPOUSE]) });
+    assert.equal(await served(base(), set()), f.nov, 'control: no doubt');
+    assert.equal(await served({ ...base(), 'child-1': soft() }, set()), f.nov, 'a removed member\'s pre-fill file (the list no longer names it)');
+    assert.equal(await served({ ...base(), 'child-1': file(f.nov, [PREFILL]) }, set()), f.nov, 'the same, recorded under the November name');
+    assert.equal(await served({ ...base(), 'raw:questionnaire-{ref}-primary - Copy.json': proof() }, set()), f.nov, 'a hand-made copy in the folder');
+    assert.equal(await served({ ...base(), 'raw:questionnaire-{ref}-primary 1.json': soft() }, set()), f.nov, 'a sync conflict copy');
+    // …the folder listing is still asked for, and a listing that FAILS still throws — never a guess
+    await assert.rejects(() => served(base(), set(), { failList: true }), (e) => e.transient === true);
+  });
+
+  test(`form ${f.n}: beside November answers every OTHER doubt still keeps August — and without November answers the folder check does too`, async () => {
+    const base = () => ({ primary: proof(), spouse: soft(), members: members([SPOUSE, CHILD]) });
+    assert.equal(await served({ ...base(), 'child-1': '{ not json' }, set()), f.aug, 'a listed file that cannot be understood');
+    assert.equal(await served({ ...base(), 'child-1': file('', [], { setAside: [{ ...ANSWER, fromFormFile: F6 }] }) }, set()), f.aug, 'something kept aside in a file that does not prove November');
+    assert.equal(await served({ primary: proof(), additional: soft(), members: '{ not json' }, set()), f.aug, 'a members list that cannot be understood');
+    assert.equal(await served({ ...base(), 'child-1': file(f.aug, [ANSWER]) }, set()), f.aug, 'an answer typed on the August form in a listed file');
+    // no proof: the folder check keeps August, as before
+    assert.equal(await served({ primary: soft(), spouse: soft(), 'child-1': soft(), members: members([SPOUSE]) }, set()), f.aug, 'nothing typed + a file the list does not name');
+    assert.equal(await served({ primary: soft(), 'raw:questionnaire-{ref}-primary - Copy.json': proof(), members: members([]) }, set()), f.aug, 'nothing typed in a file a page reads + a hand-made copy');
+  });
+
+  test(`form ${f.n}: every listed family member is read — an August answer in the SIXTH member's file keeps August (it was never read before)`, async () => {
+    const kids = Array.from({ length: 6 }, (_, i) => ({ key: `child-${i + 1}`, type: 'Dependent Child', label: `Made-Up Child ${i + 1}` }));
+    assert.equal(await served({ 'child-6': file(f.aug, [ANSWER]), members: members(kids) }, set()), f.aug, 'the only answer of the case is in the sixth member\'s file');
+    assert.equal(await served({ primary: file('', []), 'child-6': file(f.aug, [ANSWER]), members: members(kids) }, set()), f.aug, 'the same beside an empty main file');
+    assert.equal(await served({ 'child-6': file(f.aug, [ANSWER]) }, set()), f.aug, 'the same before the members list exists');
+    const zero = { primary: soft() };
+    for (const k of kids) zero[k.key] = soft();
+    assert.equal(await served({ ...zero, members: members(kids) }, set()), f.nov, 'a family of seven that typed nothing gets the November form');
+    assert.equal(await served({ ...zero, 'child-6': file(f.nov, [ANSWER, NOV_ANSWER]), members: members(kids) }, set()), f.nov, 'the sixth member\'s November answers are proof like anyone\'s');
+  });
+
+  test(`form ${f.n}: a file with NO recorded form name, or an unknown one, is not "another form" — its answers still keep August beside a pre-fill file`, async () => {
+    // The spouse file is found ONLY by the folder listing (no members list yet), so its November-only label cannot
+    // prove November; what keeps August is that it holds answers. Counting such a file as "answers typed on another
+    // form" (the moved-case rule) would serve November over answers of unknown origin.
+    const pre = file(f.aug, [PREFILL]);
+    const pinOnly = [{ ...ANSWER, label: L_PIN, key: 'k-pin', value: FAKE[L_PIN] }];
+    assert.equal(await served({ primary: pre, spouse: file('', pinOnly) }, set()), f.aug, 'no recorded name');
+    assert.equal(await served({ primary: pre, spouse: file('20. A Form This Build Does Not Know - Questionnaire - 2098.html', pinOnly) }, set()), f.aug, 'a name this build does not know');
+    assert.equal(await served({ primary: pre, spouse: file('', [ANSWER]) }, set()), f.aug, 'no recorded name, a label both editions have');
+    // control: the SAME spouse file recorded under a KNOWN file of another form is the moved case → November
+    assert.equal(await served({ primary: pre, spouse: file(f.otherAug, pinOnly) }, set()), f.nov, 'control: recorded under the other Workforce Priority form');
+  });
+
+  test(`form ${f.n}, through the routes: the client saves on the November page, then removes a family member — the case stays on the November form`, async () => {
+    const router = require('../src/routes/htmlQuestionnaireForm');
+    const handler = (method, routePath) => {
+      const layer = router.stack.find((l) => l.route && l.route.path === routePath && l.route.methods[method]);
+      assert.ok(layer, `route ${method} ${routePath}`);
+      return layer.route.stack[layer.route.stack.length - 1].handle;
+    };
+    const call = async (method, routePath, caseRef, body) => {
+      const out = { status: 200, body: null };
+      const res = { status(c) { out.status = c; return res; }, json(b) { out.body = b; return res; }, send(b) { out.body = b; return res; }, set() { return res; }, setHeader() {} };
+      await handler(method, routePath)({ params: { caseRef }, body, query: {}, headers: {}, get() { return ''; } }, res);
+      return out;
+    };
+    const caseRef = freshRef();
+    // a case set up before go-live: three pre-fill files that record the August name, nothing typed
+    const s = storage({
+      [membersFile(caseRef)]: members([SPOUSE, CHILD]),
+      [qFile(caseRef, 'primary')]: file(f.aug, [PREFILL]), [qFile(caseRef, 'spouse')]: file(f.aug, [PREFILL]), [qFile(caseRef, 'child-1')]: file(f.aug, [PREFILL]),
+    });
+    // the case lookup is the only thing replaced: the edition is worked out by the real code, as validateAccess does
+    const access = async () => ({ itemId: '1', clientName: 'T', caseRef,
+      formFiles: await svc.versionFormFilesForCase({ clientName: 'T', caseRef, formFiles: resolveForm('OINP', f.sub) }) });
+    const restores = [
+      stub(svc, 'validateAccess', access),
+      stub(svc, 'syncProgressToMonday', () => {}),
+      stub(pdf, 'scheduleDraftPdf', () => {}),
+    ];
+    try {
+      await quiet(async () => {
+        assert.equal((await access()).formFiles.primary, f.nov, 'nothing typed → the November page');
+        const saved = await call('post', '/:caseRef/save', caseRef, { token: 't', formKey: 'primary', fields: [ANSWER, NOV_ANSWER], completionPct: 10, formFile: f.nov });
+        assert.deepEqual([saved.status, saved.body], [200, { ok: true }]);
+        assert.equal(JSON.parse(s.store[qFile(caseRef, 'primary')]).formFile, f.nov);
+        const removed = await call('post', '/:caseRef/remove-member', caseRef, { token: 't', memberKey: 'child-1' });
+        assert.deepEqual([removed.status, removed.body], [200, { ok: true }]);
+        assert.ok(!JSON.parse(s.store[membersFile(caseRef)]).members.some((m) => m.key === 'child-1'), 'the child is off the list');
+        assert.ok(s.store[qFile(caseRef, 'child-1')], 'the child\'s file is still in the folder — that is what the app does');
+        svc.clearEraCache(caseRef);   // the remembered edition lasts a minute; ask afresh
+        assert.equal((await access()).formFiles.primary, f.nov, 'still the November page (before the fix: August, which has no box for the PIN)');
+        // and the next save from the November page is accepted and keeps the November answer in its box
+        const again = await call('post', '/:caseRef/save', caseRef, { token: 't', formKey: 'primary', fields: [ANSWER, NOV_ANSWER], completionPct: 10, formFile: f.nov });
+        assert.equal(again.status, 200);
+        const file2 = JSON.parse(s.store[qFile(caseRef, 'primary')]);
+        assert.equal(file2.formFile, f.nov);
+        assert.equal(file2.fields.find((x) => x.label === L_PIN).value, FAKE[L_PIN]);
+        assert.ok(!(file2.setAside || []).length, 'nothing kept aside');
+      });
+    } finally { restores.forEach((r) => r()); s.restore(); }
+  });
+}
