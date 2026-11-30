@@ -21,6 +21,12 @@ const AUG1 = '1. Express Entry - PNP - PR Application -  Questionnaire - August 
 const APR1 = '1. Express Entry - PNP - PR Application -  Questionnaire - April 2025.html';
 const AUG2 = '2. Work Permit Application Inside Canada (PGWP -SOWP- BOWP -LMIA - EXTENSION  - Questionnaire - August 2026.html';
 const APR2 = '2. Work Permit Application Inside Canada (PGWP -SOWP- BOWP -LMIA - EXTENSION  - Questionnair - April 2025.html';
+// Forms 19 and 20 (Workforce Priority Stream) were refreshed in November 2026: the November files are served to new
+// cases, the August files stay for cases with answers typed on them (their own rules: questionnaireNovForms.test.js).
+const NOV19 = '19. Express Entry Profile Creation + EOI OINP - Questionnaire - Nov 2026.html';
+const AUG19 = '19. Express Entry Profile Creation + EOI OINP - Questionnaire - Aug 2026.html';
+const NOV20 = '20. EOI OINP- Existing Client - Questionnaire - Nov 2026.html';
+const AUG20 = '20. EOI OINP- Existing Client - Questionnaire.html';
 
 // Stage 2 (2026-11-30): when a case has NO members list file the era resolver
 // lists the case's Questionnaire folder to find member files. The storage of
@@ -50,8 +56,8 @@ async function resolveWith(byFilename, formFiles) {
   } finally { restores.forEach((r) => r()); }
 }
 
-test('the legacy map covers exactly the two refreshed forms', () => {
-  assert.deepEqual(LEGACY_FORM_FILES, { [AUG1]: APR1, [AUG2]: APR2 });
+test('the legacy map covers exactly the four refreshed forms — 1 and 2 (August 2026 over April 2025), 19 and 20 (November 2026 over August 2026)', () => {
+  assert.deepEqual(LEGACY_FORM_FILES, { [AUG1]: APR1, [AUG2]: APR2, [NOV19]: AUG19, [NOV20]: AUG20 });
 });
 
 test('an untouched case gets the refreshed form', async () => {
@@ -246,13 +252,15 @@ test('the portal routes actually pass the auth-only flag (all four call sites)',
   for (const c of calls) assert.match(c, /skipFormVersioning:\s*true/, `${c} must be auth-only`);
 });
 
-test('all four form files exist on disk (both eras stay servable)', () => {
+test('all eight form files exist on disk (both eras of every refreshed form stay servable)', () => {
   const fs = require('fs');
   const path = require('path');
   const { FORMS_DIR } = require('../config/questionnaireFormMap');
-  for (const f of [AUG1, AUG2, APR1, APR2]) {
+  for (const f of [AUG1, AUG2, APR1, APR2, NOV19, AUG19, NOV20, AUG20]) {
     assert.ok(fs.existsSync(path.join(FORMS_DIR, f)), `${f} must exist on disk`);
   }
+  // and nothing else: every file the legacy map names, on either side, is in the list above
+  assert.deepEqual([...Object.keys(LEGACY_FORM_FILES), ...Object.values(LEGACY_FORM_FILES)].sort(), [AUG1, AUG2, APR1, APR2, NOV19, AUG19, NOV20, AUG20].sort());
 });
 
 test('ASYMMETRIC HARM ON FAILURES: a legacy record pins legacy even when another slot is down', async () => {

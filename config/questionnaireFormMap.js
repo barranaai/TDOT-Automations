@@ -41,7 +41,19 @@ const F1  = '1. Express Entry - PNP - PR Application -  Questionnaire - August 2
 const F2  = '2. Work Permit Application Inside Canada (PGWP -SOWP- BOWP -LMIA - EXTENSION  - Questionnaire - August 2026.html';
 const F1_LEGACY = '1. Express Entry - PNP - PR Application -  Questionnaire - April 2025.html';
 const F2_LEGACY = '2. Work Permit Application Inside Canada (PGWP -SOWP- BOWP -LMIA - EXTENSION  - Questionnair - April 2025.html';
-const LEGACY_FORM_FILES = { [F1]: F1_LEGACY, [F2]: F2_LEGACY };
+// OINP Workforce Priority Stream (client mapping Excel, 2026-08-12). The
+// dependent's questions live INSIDE F19 (one form, per the client's document —
+// the Excel's "Additional Questionnaire" column is deliberately blank).
+// November-2026 refresh (the firm's documents of 2026-11-19): PNP enrollment
+// number, PIN number and its expiry date, a union question; form 20 also asks
+// about an OINP account, has one income box and a new order. The August-2026
+// files STAY on disk (THE RULE above) and are the older editions below: a
+// case with answers typed on them keeps them.
+const F19 = '19. Express Entry Profile Creation + EOI OINP - Questionnaire - Nov 2026.html';
+const F20 = '20. EOI OINP- Existing Client - Questionnaire - Nov 2026.html';
+const F19_LEGACY = '19. Express Entry Profile Creation + EOI OINP - Questionnaire - Aug 2026.html';
+const F20_LEGACY = '20. EOI OINP- Existing Client - Questionnaire.html';
+const LEGACY_FORM_FILES = { [F1]: F1_LEGACY, [F2]: F2_LEGACY, [F19]: F19_LEGACY, [F20]: F20_LEGACY };
 // Edition markers (2026-09-16, case 2026-CEC-EE-077): question labels that
 // exist on ONE edition of a refreshed form and appear NOWHERE in the other
 // (not as a label, header, cell or any other text). A saved file that carries
@@ -67,6 +79,34 @@ const FORM_EDITION_MARKERS = {
     current: ['City (Address with Postal Code)', 'NOC Code (if known)'],
     legacy: ['City'],
   },
+  // Forms 19 and 20: "current" = the November-2026 file, "legacy" = the
+  // August-2026 file. Form 19 only GAINED questions, so no label proves its
+  // older edition — an unrecorded file without a November label stays on the
+  // older edition by the safe default.
+  [F19]: {
+    current: [
+      'Are you currently a member of a union that represents your work in the job offer NOC?',
+      'Expiry Date of PIN',
+      'PIN number',
+      'PNP enrollment number',
+    ],
+    legacy: [],
+  },
+  [F20]: {
+    current: [
+      'Are you currently a member of a union that represents your work in the job offer NOC?',
+      'Expiry Date of PIN',
+      'Have you ever created an OINP account?',
+      'OINP account login details',
+      'PIN number',
+      'PNP enrollment number',
+      'What was your total highest pre-tax income as stated on your Canada Revenue Agency Notice of Assessment in any one of the last 5 years? Total income (Line 15000)',
+    ],
+    legacy: [
+      'Total income (Line 15000)',
+      'What was your total highest pre-tax income as stated on your Canada Revenue Agency Notice of Assessment in any one of the last 5 years?',
+    ],
+  },
 };
 const F3  = '3. Work Permit Outside Canada (SOWP - LMIA )- Questionnaires - April 2025.html';
 const F4  = '4. Citizenship - Questionnaires - April 2025.html';
@@ -81,11 +121,6 @@ const F12 = '12. Visitor Visa Extension - Questionnair - April 2025.html';
 const F13 = '13. TRV - Questionnair - April 2025.html';
 const F14 = 'Indian Passport Surrender Application.html';
 const F17 = 'USA Visa  -  Questionnaire - April 2025.html';
-// OINP Workforce Priority Stream (client mapping Excel, 2026-08-12). The
-// dependent's questions live INSIDE F19 (one form, per the client's document —
-// the Excel's "Additional Questionnaire" column is deliberately blank).
-const F19 = '19. Express Entry Profile Creation + EOI OINP - Questionnaire - Aug 2026.html';
-const F20 = '20. EOI OINP- Existing Client - Questionnaire.html';
 
 // Forms whose editions follow two extra rules in htmlQuestionnaireService
 // (_resolveEra), decided by the owner on 2026-11-30 for the Workforce Priority
@@ -100,7 +135,8 @@ const F20 = '20. EOI OINP- Existing Client - Questionnaire.html';
 // The list names the CURRENT file of each form (the constant), so it follows
 // the constant when a newer edition is added. A form in this list that has no
 // entry in LEGACY_FORM_FILES has one edition only — both rules then do
-// nothing at all (that is the state of forms 19 and 20 today).
+// nothing at all. Forms 19 and 20 have two editions since the November-2026
+// refresh, so both rules are in force for them.
 const EDITION_RULES_FORMS = [F19, F20];
 
 // ─── Primary mapping: canonical case type → form file(s) ─────────────────────
