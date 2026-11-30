@@ -29,6 +29,13 @@ const AUG2 = '2. Work Permit Application Inside Canada (PGWP -SOWP- BOWP -LMIA -
 const APR2 = '2. Work Permit Application Inside Canada (PGWP -SOWP- BOWP -LMIA - EXTENSION  - Questionnair - April 2025.html';
 const F6   = '6. Express Entry Profile - PNP Profile Creation - Questionnair - July 2025.html';
 
+// Stage 2 (2026-11-30): when a case has NO members list file the era resolver
+// lists the case's Questionnaire folder to find member files. The storage of
+// these tests is a name → content table with no folder to list, and none of
+// them keeps a member file outside a members list — so the folder lists
+// nothing. (The listing itself is tested in questionnaireEditionRules.test.js.)
+oneDrive.listFiles = async () => [];
+
 let N = 0;
 const freshRef = () => `2026-ER-${String(++N).padStart(3, '0')}`;
 async function resolveWith(byFilename, formFiles) {

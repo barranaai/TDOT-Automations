@@ -22,6 +22,13 @@ const APR1 = '1. Express Entry - PNP - PR Application -  Questionnaire - April 2
 const AUG2 = '2. Work Permit Application Inside Canada (PGWP -SOWP- BOWP -LMIA - EXTENSION  - Questionnaire - August 2026.html';
 const APR2 = '2. Work Permit Application Inside Canada (PGWP -SOWP- BOWP -LMIA - EXTENSION  - Questionnair - April 2025.html';
 
+// Stage 2 (2026-11-30): when a case has NO members list file the era resolver
+// lists the case's Questionnaire folder to find member files. The storage of
+// these tests is a name → content table with no folder to list, and none of
+// them keeps a member file outside a members list — so the folder lists
+// nothing. (The listing itself is tested in questionnaireEditionRules.test.js.)
+oneDrive.listFiles = async () => [];
+
 let CASE_N = 0;
 const freshRef = () => `2026-VT-${String(++CASE_N).padStart(3, '0')}`;   // unique per test — the era cache is per case
 

@@ -950,9 +950,11 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
   // answers live on a spouse/child form would be served the Aug form, the
   // exact destruction this resolver exists to prevent.
   const slots = ['primary', 'primary-additional', 'additional'];
+  let membersListExists = false;
   try {
     const buf = await readQFileWithRetry({ clientName, caseRef, subfolder: QUESTIONNAIRE_SUBFOLDER, filename: membersFilename(caseRef) });
     if (buf) {
+      membersListExists = true;
       let data = null; try { data = JSON.parse(buf.toString('utf8')); } catch (_) { /* corrupt file = no members */ }
       for (const m of (data && Array.isArray(data.members)) ? data.members : []) {
         if (m && m.key && m.key !== 'primary') { slots.push(m.key, `${m.key}-additional`); }
@@ -963,6 +965,29 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
     const e = new Error(`questionnaire storage temporarily unavailable (${err.message})`);
     e.transient = true;
     throw e;
+  }
+  // No members list file yet (2026-11-30, every refreshed form). The list is
+  // written the first time the questionnaire page is opened with family on
+  // the board — but pre-fill writes each member's OWN file at case set-up,
+  // before that. Deciding on the three base slots alone then served the
+  // current edition first and the older one a page-load later, once the list
+  // existed and the member's file (older name recorded) was finally read. So
+  // when there is no list, the member files are found where they are: in the
+  // case's Questionnaire folder. A failed listing is a failed read like any
+  // other here: an older-edition verdict from a file that CAN be read still
+  // stands, and without one the resolution THROWS — "no member files" is
+  // never guessed.
+  let firstFailure = null;
+  if (!membersListExists) {
+    let found = [];
+    try { found = await _listQuestionnaireDataKeys({ clientName, caseRef }); }
+    catch (err) { firstFailure = err; }
+    for (const key of found) {
+      const memberKey = key.replace(/-additional$/, '');
+      if (!memberKey || memberKey === 'primary' || memberKey === 'additional' || slots.includes(memberKey)) continue;
+      if (slots.length >= 12) break;                    // the same ceiling as the list above
+      slots.push(memberKey, `${memberKey}-additional`);
+    }
   }
 
   // ANY legacy signal pins the case to the legacy era: an explicit legacy
@@ -989,7 +1014,6 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
   //   unknown — unrecorded client answers whose labels say nothing.
   // April when legacy, or unknown without proof. Asymmetric harm still holds:
   // any legacy evidence wins, and a failed read with no April verdict throws.
-  let firstFailure = null;
   const evidence = new Map();
   const evidenceFor = (file) => {
     if (!evidence.has(file)) evidence.set(file, { legacy: false, proof: false, unknown: false });
@@ -1061,6 +1085,41 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
     if (_eraCache.size > 500) _eraCache.delete(_eraCache.keys().next().value);
   }
   return result;
+}
+/**
+ * The file keys of every questionnaire ANSWER file in the case's Questionnaire
+ * folder: `questionnaire-<caseRef>-<key>.json` (or the legacy `.csv`) → key
+ * ('primary', 'spouse', 'child-1-additional', …). The members list, the staff
+ * flags files (`…-flags.json`), PDFs and anything else are not answer files.
+ * An absent folder is an empty list. A failed listing THROWS err.transient
+ * (one retry first, like the file reads) — never "no files".
+ */
+async function _listQuestionnaireDataKeys({ clientName, caseRef }) {
+  const args = { clientName, caseRef, subfolder: QUESTIONNAIRE_SUBFOLDER };
+  let files;
+  try {
+    try { files = await oneDrive.listFiles(args); }
+    catch (_) {
+      await new Promise((r) => setTimeout(r, 350));
+      files = await oneDrive.listFiles(args);
+    }
+    if (!Array.isArray(files)) throw new Error('the folder listing did not come back as a list');
+  } catch (err) {
+    const e = new Error(`questionnaire storage temporarily unavailable (${err.message})`);
+    e.transient = true;
+    throw e;
+  }
+  const prefix = `questionnaire-${caseRef}-`;
+  const keys = [];
+  for (const f of files) {
+    const name = String((f && f.name) || '');
+    const ext = /\.(json|csv)$/i.exec(name);
+    if (!ext || !name.startsWith(prefix)) continue;
+    const key = name.slice(prefix.length, name.length - ext[0].length);
+    if (!key || /-flags$/i.test(key)) continue;
+    if (!keys.includes(key)) keys.push(key);
+  }
+  return keys;
 }
 /** Does a kept-aside list hold an answer that was typed on one of these older-edition files? */
 function _keptAsideFromOlderEdition(setAside, legacySet) {

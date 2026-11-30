@@ -388,3 +388,139 @@ test('2b: loadFormMeta hands the kept-aside list to the resolver and changes not
     assert.deepEqual(await svc.loadFormMeta({ clientName: 'T', caseRef, formKey: 'child-2' }), { fields: [], formFile: '', missing: true });
   } finally { s.restore(); }
 });
+
+// ─── 2c — member files when there is no members list file (every refreshed form) ─
+
+test('2c: a member\'s pre-fill file (older name recorded) and NO members list file → the older edition on the FIRST question', async () => {
+  // Forms 1 and 2 today: BEFORE, the first question read the three base slots only and answered "August".
+  assert.equal((await served({ spouse: file(APR1, [PREFILL]) }, set1)).primary, APR1);
+  assert.equal((await served({ 'child-1': file(APR2, [PREFILL]) }, set2)).primary, APR2);
+  assert.equal((await served({ 'spouse-additional': file(APR1, [ANSWER]) }, { primary: F6, additional: AUG1 })).additional, APR1, 'a member\'s second-form file');
+  assert.equal((await served({ spouse: file('', [ANSWER]) }, set1)).primary, APR1, 'a member file with answers and no record');
+  await withTwoEditions(async () => {
+    assert.equal((await served({ spouse: file(OLD19, [ANSWER]) }, set19)).primary, OLD19);
+    assert.equal((await served({ 'child-2': file(OLD20, [ANSWER]) }, set20)).primary, OLD20);
+  });
+});
+
+test('2c: first question and later questions agree — the answer no longer changes once the members list file appears', async () => {
+  const caseRef = freshRef();
+  const s = storage({ [qFile(caseRef, 'spouse')]: file(APR1, [PREFILL]) });
+  try {
+    assert.equal((await resolve(caseRef, set1())).primary, APR1, 'no list file yet');
+    svc.clearEraCache(caseRef);
+    s.store[membersFile(caseRef)] = JSON.stringify({ members: [{ key: 'primary' }, { key: 'spouse' }] });   // the page was opened: the list now exists
+    assert.equal((await resolve(caseRef, set1())).primary, APR1, 'with the list file');
+  } finally { s.restore(); }
+});
+
+test('2c: the folder is listed ONLY when there is no members list file — one listing, before the files are read', async () => {
+  const noList = freshRef();
+  const s1 = storage({ [qFile(noList, 'spouse')]: file(AUG1, [ANSWER]) });
+  try {
+    await resolve(noList, set1());
+    // The slot reads run in parallel and each absent JSON file is followed by a CSV read — the answer files are compared as a set.
+    assert.equal(s1.log[0], `read ${membersFile(noList)}`);
+    assert.equal(s1.log[1], 'list Questionnaire');
+    assert.equal(s1.log.filter((l) => l.startsWith('list ')).length, 1);
+    const read = s1.log.slice(2).filter((l) => l.endsWith('.json')).sort();
+    assert.deepEqual(read, ['primary', 'primary-additional', 'additional', 'spouse', 'spouse-additional'].map((k) => `read ${qFile(noList, k)}`).sort());
+  } finally { s1.restore(); }
+
+  const withList = freshRef();
+  const s2 = storage({
+    [membersFile(withList)]: JSON.stringify({ members: [{ key: 'primary' }] }),
+    [qFile(withList, 'spouse')]: file(APR1, [ANSWER]),     // a file the list does not name (a removed member)
+  });
+  try {
+    assert.equal((await resolve(withList, set1())).primary, AUG1, 'with a members list file the list decides, exactly as before');
+    assert.equal(s2.log.filter((l) => l.startsWith('list ')).length, 0, 'no listing');
+    assert.ok(!s2.log.includes(`read ${qFile(withList, 'spouse')}`));
+  } finally { s2.restore(); }
+});
+
+test('2c: only answer files of THIS case count — the members list, flags files, PDFs, other names and the base slots add nothing', async () => {
+  const caseRef = freshRef();
+  const s = storage({
+    [qFile(caseRef, 'primary')]: file(AUG1, [ANSWER]),
+    [`questionnaire-${caseRef}-spouse-flags.json`]: file(APR1, [ANSWER]),
+    [`questionnaire-${caseRef}-primary-flags.json`]: '{}',
+    [`questionnaire-${caseRef}-spouse.pdf`]: 'pdf',
+    [`questionnaire-${caseRef}0-spouse.json`]: file(APR1, [ANSWER]),          // another case reference
+    [`Questionnaire-${caseRef}-child-1.docx`]: 'x',
+    ['email-throttle.json']: '{}',
+    [`questionnaire-${caseRef}-.json`]: file(APR1, [ANSWER]),                  // no key
+  });
+  try {
+    assert.equal((await resolve(caseRef, set1())).primary, AUG1);
+    const read = s.log.filter((l) => l.startsWith('read ') && l.endsWith('.json')).map((l) => l.slice(5)).sort();
+    assert.deepEqual(read, [membersFile(caseRef), ...['primary', 'primary-additional', 'additional'].map((k) => qFile(caseRef, k))].sort(), 'only the list file and the three base slots were read');
+  } finally { s.restore(); }
+});
+
+test('2c: a member\'s second-form file alone brings in both of that member\'s slots; a legacy .csv answer file is found too', async () => {
+  const caseRef = freshRef();
+  const s = storage({ [`questionnaire-${caseRef}-parent-2-additional.json`]: file(AUG1, [ANSWER]), [`questionnaire-${caseRef}-sibling-1.csv`]: 'section,label,key,value\n"A","B","k","typed long ago"\n' });
+  try {
+    const out = await resolve(caseRef, { primary: F6, additional: AUG1 });
+    assert.equal(out.additional, AUG1, 'the sibling\'s slot belongs to form 6 (not refreshed) — it says nothing about form 1');
+    for (const k of ['parent-2', 'parent-2-additional', 'sibling-1', 'sibling-1-additional']) assert.ok(s.log.includes(`read ${qFile(caseRef, k)}`), k);
+  } finally { s.restore(); }
+  // The same .csv on a single-form case IS that form's answers, with no record → the older edition.
+  const ref2 = freshRef();
+  const s2 = storage({ [`questionnaire-${ref2}-sibling-1.csv`]: 'section,label,key,value\n"A","B","k","typed long ago"\n' });
+  try { assert.equal((await resolve(ref2, set2())).primary, APR2); } finally { s2.restore(); }
+});
+
+test('2c: at most five members are read, the same ceiling as with a members list file', async () => {
+  const caseRef = freshRef();
+  const files = {};
+  for (let i = 1; i <= 8; i++) files[qFile(caseRef, `child-${i}`)] = file(AUG2, [ANSWER]);
+  const s = storage(files);
+  try {
+    await resolve(caseRef, set2());
+    const members = new Set(s.log.filter((l) => /-child-\d+\.json$/.test(l)).map((l) => l.match(/child-\d+/)[0]));
+    assert.equal(members.size, 5);
+  } finally { s.restore(); }
+});
+
+test('2c: a failed listing THROWS "temporarily unavailable" — never "no member files"; one blip is retried', async () => {
+  const caseRef = freshRef();
+  const s = storage({ [qFile(caseRef, 'primary')]: file(AUG1, [ANSWER]) }, { failList: true });
+  try {
+    await assert.rejects(resolve(caseRef, set1()), (err) => err.transient === true && /temporarily unavailable/.test(err.message) && !/token|missing|not found/i.test(err.message));
+    assert.equal(s.log.filter((l) => l.startsWith('list ')).length, 2, 'tried twice');
+    assert.deepEqual(s.writes(), []);
+    // Nothing was cached: once storage answers, the question is worked out.
+    s.state.failList = false;
+    assert.equal((await resolve(caseRef, set1())).primary, AUG1);
+  } finally { s.restore(); }
+
+  // One blip: the second try answers.
+  const ref2 = freshRef();
+  const s2 = storage({ [qFile(ref2, 'spouse')]: file(APR1, [PREFILL]) });
+  let calls = 0;
+  const restore = stub(oneDrive, 'listFiles', async () => { if (++calls === 1) throw new Error('blip'); return Object.keys(s2.store).map((name) => ({ name })); });
+  try { assert.equal((await resolve(ref2, set1())).primary, APR1); assert.equal(calls, 2); }
+  finally { restore(); s2.restore(); }
+
+  // A listing that is not a list is a failure too.
+  const ref3 = freshRef();
+  const s3 = storage({});
+  const restore3 = stub(oneDrive, 'listFiles', async () => null);
+  try { await assert.rejects(resolve(ref3, set1()), (err) => err.transient === true); }
+  finally { restore3(); s3.restore(); }
+});
+
+test('2c: a failed listing never un-pins — an older-edition record in a readable file still answers "older"', async () => {
+  assert.equal((await served({ primary: file(APR1, [ANSWER]) }, set1, { failList: true })).primary, APR1);
+  assert.equal((await served({ 'primary-additional': file(APR1, []) }, { primary: F6, additional: AUG1 }, { failList: true })).additional, APR1);
+});
+
+test('2c: a case with no file at all, or with no Questionnaire folder, is still the current edition', async () => {
+  assert.equal((await served({}, set1)).primary, AUG1);
+  const caseRef = freshRef();
+  const s = storage({});
+  const restore = stub(oneDrive, 'listFiles', async () => []);   // an absent folder lists as empty
+  try { assert.equal((await resolve(caseRef, set2())).primary, AUG2); } finally { restore(); s.restore(); }
+});

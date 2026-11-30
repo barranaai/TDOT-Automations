@@ -57,6 +57,9 @@ function storage(initial = {}, { readDelayMs = 0 } = {}) {
     }),
     stub(oneDrive, 'uploadFile', async (a) => { log.push(`upload ${a.filename}`); store[a.filename] = a.buffer.toString('utf8'); }),
     stub(oneDrive, 'ensureClientFolder', async () => { log.push('ensureFolder'); }),
+    // Stage 2 (2026-11-30): with no members list file the era resolver lists the
+    // folder to find member files — the listing is the store's own file names.
+    stub(oneDrive, 'listFiles', async () => { log.push('list'); return Object.keys(store).map((name) => ({ name })); }),
   ];
   return {
     store, log,
@@ -322,6 +325,7 @@ test('1b: a resolution still reading when the save lands does not put its old an
     }),
     stub(oneDrive, 'uploadFile', async (a) => { store[a.filename] = a.buffer.toString('utf8'); }),
     stub(oneDrive, 'ensureClientFolder', async () => {}),
+    stub(oneDrive, 'listFiles', async () => Object.keys(store).map((name) => ({ name }))),   // stage 2: no members list → the folder is listed (not held)
   ];
   try {
     const early = resolve(caseRef, ff);                        // starts reading: no file yet
