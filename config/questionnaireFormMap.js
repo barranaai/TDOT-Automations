@@ -27,8 +27,9 @@ const FORMS_DIR = path.join(__dirname, '..', 'Questionnair Documents');
 // whose questionnaire data predates the refresh (recorded formFile, or
 // unrecorded data = started on the old form). New/untouched cases get these.
 //
-// THE RULE (case 2026-CEC-EE-077; pinned by
-// test/questionnaireLegacyFilesFrozen.test.js): NEVER edit a served form in
+// THE RULE (case 2026-CEC-EE-077; the older editions and the files of forms
+// 19 and 20 are pinned by test/questionnaireLegacyFilesFrozen.test.js — the
+// rule covers EVERY served form, pinned or not): NEVER edit a served form in
 // place — not a label, not a box, not a column, not a space. A case that has
 // answers saved keeps the file it started on, and a save rewrites the whole
 // answer file from the boxes on the page: a box removed or renamed in place

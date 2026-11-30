@@ -7,8 +7,15 @@
 // rename one box inside a file that cases are already being served, and the
 // next save of every such case moves that answer out of the form.
 //
-// So the files below — every form file that has an older/newer edition, or is
-// about to get one — are pinned byte for byte. To change a form: add a NEW
+// So the files below are pinned byte for byte. Exactly these four:
+//   - the older editions listed in LEGACY_FORM_FILES (the April 2025 files of
+//     forms 1 and 2), and
+//   - the current files of forms 19 and 20, which are about to get a newer
+//     edition.
+// The August 2026 files of forms 1 and 2 (the current editions, served to
+// every case that started after the refresh) fall under the same rule but are
+// NOT pinned here — an in-place edit of those two is not caught by this test.
+// To change a form: add a NEW
 // dated file beside the old one, point the constant in
 // config/questionnaireFormMap.js at it, and list the old name in
 // LEGACY_FORM_FILES. Then add the old file here. Never "fix" a hash below to
