@@ -820,22 +820,58 @@ async function versionFormFilesForCase({ clientName, caseRef, formFiles }) {
   // Era resolution is a few OneDrive reads; page loads fire many validateAccess
   // calls (page + /data + /flags + /members + per-member saves). A short cache
   // keeps that to one resolution per case per minute — the era only moves via
-  // our own saves, which record it explicitly.
-  const cacheKey = `${clientName}::${caseRef}`;
+  // our own saves, which record it explicitly (and clear this cache when the
+  // record is new or changes — clearEraCache).
+  // The key names the form files being asked about (2026-11-30): the cached
+  // answer is a whole form set, so an answer worked out for one set of forms
+  // must never be handed to a question about another — a case whose type or
+  // sub-type was just corrected is asked about different files.
+  const cacheKey = _eraCacheKey(clientName, caseRef, formFiles);
   const hit = _eraCache.get(cacheKey);
   if (hit && Date.now() - hit.at < 60_000) return hit.result;
 
   // A page load fires the page GET plus /data and /flags concurrently, each
-  // hitting a cold cache — collapse them into ONE resolution per case.
+  // hitting a cold cache — collapse them into ONE resolution per case (and
+  // per form set: the same key as the cache).
   const inflight = _eraInFlight.get(cacheKey);
-  if (inflight) return inflight;
-  const resolution = _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey });
-  _eraInFlight.set(cacheKey, resolution);
+  if (inflight) return inflight.promise;
+  // `stale` is set by clearEraCache when a save changes the record while this
+  // resolution is still reading: its answer is then returned to the callers
+  // already waiting for it, but never stored.
+  const flight = { caseRef: String(caseRef), stale: false, promise: null };
+  flight.promise = _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, flight });
+  _eraInFlight.set(cacheKey, flight);
   try {
-    return await resolution;
+    return await flight.promise;
   } finally {
-    _eraInFlight.delete(cacheKey);
+    if (_eraInFlight.get(cacheKey) === flight) _eraInFlight.delete(cacheKey);
   }
+}
+
+/** Cache key of one era resolution: the case AND the form files asked about. */
+function _eraCacheKey(clientName, caseRef, formFiles) {
+  return [clientName, caseRef, (formFiles && formFiles.primary) || '', (formFiles && formFiles.additional) || ''].join('::');
+}
+
+/**
+ * Forget every cached era answer of one case (all form sets), and stop any
+ * resolution of that case still in flight from storing its answer. Called when
+ * a questionnaire file of the case is written NEW or with a CHANGED form
+ * record, and after an admin restore — the two moments the era can move. The
+ * next question about the case reads storage again.
+ * @returns {number} cached answers removed
+ */
+function clearEraCache(caseRef) {
+  const ref = String(caseRef == null ? '' : caseRef);
+  if (!ref) return 0;
+  let removed = 0;
+  for (const [key, entry] of _eraCache) {
+    if (entry && entry.caseRef === ref) { _eraCache.delete(key); removed++; }
+  }
+  for (const [key, flight] of _eraInFlight) {
+    if (flight && flight.caseRef === ref) { flight.stale = true; _eraInFlight.delete(key); }
+  }
+  return removed;
 }
 
 /**
@@ -871,7 +907,7 @@ function editionFromLabels(fields, currentFile) {
   return 'unknown';
 }
 
-async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey }) {
+async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, flight }) {
   const versionedCurrent = [formFiles.primary, formFiles.additional].filter((f) => f && LEGACY[f]);
   const legacyOf = (f) => LEGACY[f];
   const currentSet = new Set(versionedCurrent);
@@ -967,12 +1003,52 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey })
   }
   if (!legacySignal && firstFailure) throw firstFailure;
   const result = legacySignal ? mapToLegacy() : formFiles;
-  _eraCache.set(cacheKey, { at: Date.now(), result });
-  if (_eraCache.size > 500) _eraCache.delete(_eraCache.keys().next().value);
+  // Not stored when a save changed this case's record while we were reading
+  // (clearEraCache marked this resolution stale) — the answer may predate it.
+  if (!flight || !flight.stale) {
+    _eraCache.set(cacheKey, { at: Date.now(), result, caseRef: String(caseRef) });
+    if (_eraCache.size > 500) _eraCache.delete(_eraCache.keys().next().value);
+  }
   return result;
 }
-const _eraCache = new Map();
-const _eraInFlight = new Map();
+const _eraCache = new Map();      // key (_eraCacheKey) → { at, result, caseRef }
+const _eraInFlight = new Map();   // key (_eraCacheKey) → { caseRef, stale, promise }
+
+/** A form file name made safe for one log line (it is a file name of ours, never an answer). */
+function _logName(name) {
+  return String(name == null ? '' : name).replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, 160);
+}
+/** The form file name a saved questionnaire file records ('' when none, or when the text is not such a file). */
+function recordedFormFileOf(text) {
+  let obj = null;
+  try { obj = JSON.parse(String(text == null ? '' : text)); } catch (_) { return ''; }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return '';
+  return String(obj.formFile || '');
+}
+
+/**
+ * Bookkeeping after a questionnaire file has been WRITTEN (a save, an admin
+ * restore). `before` = the form name the replaced file recorded ('' = it
+ * recorded none; null = there was no file); `after` = the name the written
+ * file records ('' = none).
+ *  - new file, or the record changed → the case's cached era is forgotten;
+ *  - the record changed (a first record on a new file included) → ONE log
+ *    line: case reference, file key and the two form file names. Never an
+ *    answer, never a client name, never a link key.
+ * @returns {{ isNew: boolean, changed: boolean }}
+ */
+function noteFormFileWritten({ caseRef, formKey, before, after, clearAlways = false }) {
+  const isNew = before == null;
+  const was = isNew ? '' : String(before || '');
+  const now = String(after || '');
+  const changed = was !== now;
+  if (isNew || changed || clearAlways) clearEraCache(caseRef);
+  if (changed) {
+    const show = (n) => (n ? `"${_logName(n)}"` : '(none)');
+    console.log(`[HtmlQ] form record changed for ${caseRef}/${formKey}: ${isNew ? '(new file)' : show(was)} -> ${show(now)}`);
+  }
+  return { isNew, changed };
+}
 
 /**
  * The save routes record the era the CLIENT actually had on screen: the served
@@ -1164,6 +1240,10 @@ async function saveFormData({ clientName, caseRef, itemId, formKey, fields, comp
       buffer,
       mimeType: 'application/json',
     });
+
+    // The file is written: forget the case's cached era when the file is new
+    // or its form record changed, and log a changed record (names only).
+    noteFormFileWritten({ caseRef, formKey, before: previous ? previous.formFile : null, after: recorded });
 
     const filled = fields.filter(f => f.value && f.value.trim()).length;
     console.log(`[HtmlQ] Saved ${fields.length} fields (${filled} non-empty) as JSON for ${caseRef}/${formKey} (${completionPct}%)`);
@@ -6459,6 +6539,9 @@ module.exports = {
   loadFormData,
   loadFormMeta,
   versionFormFilesForCase,
+  clearEraCache,          // forget one case's cached era (a file was written new / with a changed form record / restored)
+  noteFormFileWritten,    // the bookkeeping after a questionnaire file write: cache clear + the one "form record changed" log line
+  recordedFormFileOf,     // the form file name a saved file's text records ('' when none)
   formFileForKey,
   validSaveFormFile,
   loadFormFile,

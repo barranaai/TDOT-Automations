@@ -2176,6 +2176,14 @@ app.post('/admin/questionnaire/:caseRef/restore', express.json(), async (req, re
       clientName, caseRef, category: 'Questionnaire', filename,
       buffer: plan.rewritten ? Buffer.from(plan.text, 'utf8') : buf, mimeType: 'application/json',
     });
+    // A restore can change which form edition the case is on (the old version
+    // carries its own form record, or none): forget the case's cached edition
+    // now, and log a changed record (case reference and form file names only).
+    svc.noteFormFileWritten({
+      caseRef, formKey, clearAlways: true,
+      before: currentText == null ? null : svc.recordedFormFileOf(currentText),
+      after:  svc.recordedFormFileOf(plan.rewritten ? plan.text : buf.toString('utf8')),
+    });
     console.log(`[QVersions] RESTORED ${caseRef}/${formKey} from version ${versionId} (${fields.length} fields, ${plan.keptAside} kept aside)`);
     res.json({ ok: true, caseRef, formKey, versionId, restored: { fields: fields.length, filled, keptAside: plan.keptAside }, itemId });
   } catch (err) {
