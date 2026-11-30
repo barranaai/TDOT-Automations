@@ -702,7 +702,10 @@ router.get('/:caseRef/data', async (req, res) => {
   try {
     // Pre-2026-09-09 statutory placeholder pairs are dropped: the client must
     // answer those rows again rather than have a fake "Yes" restored.
-    const { fields } = svc.stripLegacyStatutoryPairs(await svc.loadFormData({ clientName, caseRef, formKey }));
+    // refuseUnknownFormFile: a file recorded on a form edition this build does
+    // not know (the app was stepped back) is not pre-filled into an older page —
+    // the client gets the same "temporarily unavailable" as a storage outage.
+    const { fields } = svc.stripLegacyStatutoryPairs(await svc.loadFormData({ clientName, caseRef, formKey, refuseUnknownFormFile: true }));
     return res.json({ fields });
   } catch (err) {
     // Storage failure is NOT "no data" and NOT "access denied" — tell the

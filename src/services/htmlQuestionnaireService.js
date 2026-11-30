@@ -1014,9 +1014,38 @@ async function _resolveEra({ clientName, caseRef, formFiles, LEGACY, cacheKey, f
 const _eraCache = new Map();      // key (_eraCacheKey) → { at, result, caseRef }
 const _eraInFlight = new Map();   // key (_eraCacheKey) → { caseRef, stale, promise }
 
+// ─── A recorded form name this build does not know (2026-11-30) ─────────────
+//
+// Every saved questionnaire file records the form file its answers were typed
+// on. A name that is in none of this build's tables can only come from a NEWER
+// build — the app was stepped back after a newer edition of a form went live.
+// This build has no page for those answers: showing an older page over them
+// and saving would move them out of the form. So the save and the client's
+// data load refuse — "temporarily unavailable", nothing written — until the
+// newer build is back. "Known" is deliberately wide (config isKnownFormFile:
+// any form's current or older file), so a file this build serves today is
+// never refused; a file with NO recorded name is not checked at all.
+function _isUnknownRecordedFormFile(recorded) {
+  const name = String(recorded == null ? '' : recorded).trim();
+  if (!name) return false;                      // no record ≠ unknown
+  let isKnown;
+  try { ({ isKnownFormFile: isKnown } = require('../../config/questionnaireFormMap')); } catch (_) { return false; }
+  if (typeof isKnown !== 'function') return false;
+  return !isKnown(name);
+}
 /** A form file name made safe for one log line (it is a file name of ours, never an answer). */
 function _logName(name) {
   return String(name == null ? '' : name).replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, 160);
+}
+function _unknownFormFileError({ caseRef, formKey, recorded, during }) {
+  console.error(`[HtmlQ] ${caseRef}/${formKey}: ${during} REFUSED — the saved file records a form this build does not know ("${_logName(recorded)}"); nothing was written`);
+  // Same shape as a storage outage: the routes answer 503 "temporarily
+  // unavailable — try again", and the client page keeps what was typed. The
+  // message avoids the words token / missing / not found (see loadFormMeta).
+  const e = new Error('questionnaire temporarily unavailable (the saved answers were recorded on a form edition this version of the app does not have)');
+  e.transient = true;
+  e.unknownFormFile = true;
+  return e;
 }
 /** The form file name a saved questionnaire file records ('' when none, or when the text is not such a file). */
 function recordedFormFileOf(text) {
@@ -1162,8 +1191,10 @@ async function loadFormFile({ clientName, caseRef, formKey }) {
  * Load previously saved questionnaire data for a given form.
  * Reads the JSON file first; falls back to the legacy CSV if JSON is not found.
  * Returns an array of { section, label, key, value } objects, or [] if none saved.
+ * opts.refuseUnknownFormFile (the client's data load only): a file that records
+ * a form name this build does not know throws err.transient instead of loading.
  */
-async function loadFormData({ clientName, caseRef, formKey }) {
+async function loadFormData({ clientName, caseRef, formKey, refuseUnknownFormFile = false }) {
   try {
     // ── Primary: JSON file ──────────────────────────────────────────────────
     const jsonBuf = await oneDrive.readFile({
@@ -1173,7 +1204,16 @@ async function loadFormData({ clientName, caseRef, formKey }) {
       filename:  dataFilename(caseRef, formKey),
     });
     if (jsonBuf) {
-      const fields = parseJson(jsonBuf.toString('utf8'));
+      const text = jsonBuf.toString('utf8');
+      // The client's page asks with refuseUnknownFormFile: answers recorded on
+      // a form this build does not know are not handed to an older page (the
+      // file is already in hand — no extra read). Thrown inside this try, so
+      // it leaves as a transient failure like any storage error.
+      if (refuseUnknownFormFile) {
+        const recorded = recordedFormFileOf(text);
+        if (_isUnknownRecordedFormFile(recorded)) throw _unknownFormFileError({ caseRef, formKey, recorded, during: 'load' });
+      }
+      const fields = parseJson(text);
       console.log(`[HtmlQ] Loaded ${fields.length} fields (JSON) for ${caseRef}/${formKey}`);
       return fields;
     }
@@ -1216,6 +1256,13 @@ async function saveFormData({ clientName, caseRef, itemId, formKey, fields, comp
   // it replaces, so two overlapping saves must not both build on the same copy.
   return _serialiseSave(`${caseRef}::${formKey}`, async () => {
     const previous = await _readFileForSave({ clientName, caseRef, formKey });
+
+    // The file this save would replace records a form this build does not
+    // know (see _isUnknownRecordedFormFile): refuse BEFORE anything is built
+    // or written. Checked on the read this save already makes.
+    if (previous && _isUnknownRecordedFormFile(previous.formFile)) {
+      throw _unknownFormFileError({ caseRef, formKey, recorded: previous.formFile, during: 'save' });
+    }
 
     // Era record: the validated echo wins. An ABSENT echo — a page opened
     // before 2026-09-16, when Submit sent none — keeps the file's existing

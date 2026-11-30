@@ -7,6 +7,10 @@
 //      handed to a question about another;
 //  1b  a save that writes a NEW file, or changes the file's form record, forgets
 //      the case's cached era at once (so does an admin restore);
+//  1c  a file that records a form name this build does not know is never saved
+//      over and never loaded into the client's page — "temporarily unavailable",
+//      nothing written. A file with no record, or with any name this build
+//      knows (of any form), behaves exactly as before;
 //  1d  one log line whenever a file's form record changes — case reference and
 //      form file names only.
 //
@@ -19,7 +23,7 @@ const fs     = require('fs');
 const svc      = require('../src/services/htmlQuestionnaireService');
 const oneDrive = require('../src/services/oneDriveService');
 const formMap  = require('../config/questionnaireFormMap');
-const { resolveForm } = formMap;
+const { LEGACY_FORM_FILES, knownFormFiles, isKnownFormFile, resolveForm } = formMap;
 
 const AUG1 = '1. Express Entry - PNP - PR Application -  Questionnaire - August 2026.html';
 const APR1 = '1. Express Entry - PNP - PR Application -  Questionnaire - April 2025.html';
@@ -28,6 +32,8 @@ const APR2 = '2. Work Permit Application Inside Canada (PGWP -SOWP- BOWP -LMIA -
 const F6   = '6. Express Entry Profile - PNP Profile Creation - Questionnair - July 2025.html';
 const F19  = resolveForm('OINP', 'Workforce Priority Stream + CEC Profile (New Client)').primary;
 const F20  = resolveForm('OINP', 'Workforce Priority Stream (Existing Client)').primary;
+// A name no table of this build holds — what a NEWER build would record.
+const UNKNOWN = '19. Express Entry Profile Creation + EOI OINP - Questionnaire - Zzz 2099.html';
 
 function stub(obj, key, fn) { const orig = obj[key]; obj[key] = fn; return () => { obj[key] = orig; }; }
 
@@ -272,6 +278,244 @@ test('1b: recordedFormFileOf reads the record of a saved file\'s text, and nothi
   assert.equal(svc.recordedFormFileOf('not json'), '');
   assert.equal(svc.recordedFormFileOf(null), '');
   assert.equal(svc.recordedFormFileOf('null'), '');
+});
+
+// ─── 1c — a recorded form name this build does not know ─────────────────────
+
+test('1c: "known" = every form file named in the form map tables, of any form; nothing else', () => {
+  const known = knownFormFiles();
+  // every file-name constant written in the config is known
+  const src = fs.readFileSync(require.resolve('../config/questionnaireFormMap'), 'utf8');
+  const constants = [...src.matchAll(/^const F\d+(?:_LEGACY)?\s*=\s*'([^']+\.html)';/gm)].map((m) => m[1]);
+  assert.ok(constants.length >= 19, `found the file-name constants (${constants.length})`);
+  for (const name of constants) assert.equal(isKnownFormFile(name), true, `known: ${name}`);
+  assert.equal(known.size, new Set(constants).size, 'and the known set holds nothing but those constants');
+  for (const [cur, leg] of Object.entries(LEGACY_FORM_FILES)) { assert.ok(known.has(cur)); assert.ok(known.has(leg)); }
+  // every form a case type / sub-type resolves to is known
+  for (const [type, sub] of [['OINP', null], ['OINP', 'Workforce Priority Stream + CEC Profile (New Client)'], ['OINP', 'Workforce Priority Stream (Existing Client)'],
+    ['PGWP', null], ['SOWP', 'Outland (Spouse or Child)'], ['Visitor Visa', 'Both Parents'], ['Canadian Experience Class (EE after ITA)', null]]) {
+    const f = resolveForm(type, sub);
+    assert.equal(isKnownFormFile(f.primary), true);
+    if (f.additional) assert.equal(isKnownFormFile(f.additional), true);
+  }
+  // unknown: a name in no table — even one that sits in the forms folder
+  assert.equal(isKnownFormFile(UNKNOWN), false);
+  assert.equal(isKnownFormFile('Spousal Sponsorship Quetsionaires-.html'), false, 'a file on disk that no table names is not "known"');
+  assert.equal(isKnownFormFile('../../etc/passwd'), false);
+  // an empty record is not a name (callers never refuse it)
+  assert.equal(isKnownFormFile(''), false);
+  assert.equal(isKnownFormFile(null), false);
+  // surrounding blanks do not make a known name unknown
+  assert.equal(isKnownFormFile(`  ${AUG1} `), true);
+});
+
+test('1c: SAVE over a file that records an unknown form is refused — transient, nothing written, the file untouched', async () => {
+  const caseRef = freshRef();
+  const original = JSON.stringify({ fields: [ANSWER, { section: 'S', label: 'PIN number', key: 'pin', value: '0000' }], completionPct: 40, savedAt: '2026-11-30T10:00:00.000Z', formFile: UNKNOWN }, null, 2);
+  const s = storage({ [qFile(caseRef, 'primary')]: original });
+  try {
+    const lines = await withConsole(async () => {
+      await assert.rejects(
+        save(caseRef, 'primary', [{ ...ANSWER, value: 'typed on an older page' }], F19),
+        (e) => e.transient === true && e.unknownFormFile === true && !/token|not found|missing/i.test(e.message),
+        'a retry-later failure whose message cannot be mistaken for an access denial');
+      // an echo-less save (old engine) is refused the same way
+      await assert.rejects(save(caseRef, 'primary', [ANSWER], ''), (e) => e.transient === true);
+    });
+    assert.equal(s.store[qFile(caseRef, 'primary')], original, 'the file is byte for byte what it was');
+    assert.deepEqual(s.writes(), [], 'no upload, no folder call');
+    assert.deepEqual(s.log, [`read ${qFile(caseRef, 'primary')}`, `read ${qFile(caseRef, 'primary')}`], 'one read per attempt — the read the save always made, no extra one');
+    const refused = lines.filter((l) => /REFUSED/.test(l));
+    assert.equal(refused.length, 2);
+    assert.ok(refused[0].includes(caseRef) && refused[0].includes(UNKNOWN), 'the server log names the case and the unknown form');
+    assert.ok(!lines.join('\n').includes('typed on an older page') && !lines.join('\n').includes('0000') && !lines.join('\n').includes('Made Up'), 'no answer in any log line');
+  } finally { s.restore(); }
+});
+
+test('1c: LOAD for the client page refuses the same file; a caller that did not ask for the check loads as before', async () => {
+  const caseRef = freshRef();
+  const s = storage({ [qFile(caseRef, 'primary')]: JSON.stringify({ formFile: UNKNOWN, fields: [ANSWER] }) });
+  try {
+    await quiet(async () => {
+      await assert.rejects(
+        svc.loadFormData({ clientName: 'T', caseRef, formKey: 'primary', refuseUnknownFormFile: true }),
+        (e) => e.transient === true && e.unknownFormFile === true && !/token|not found|missing/i.test(e.message));
+      assert.deepEqual(s.log, [`read ${qFile(caseRef, 'primary')}`], 'checked on the one read the load already makes');
+      const fields = await svc.loadFormData({ clientName: 'T', caseRef, formKey: 'primary' });
+      assert.deepEqual(fields, [ANSWER], 'staff pages, PDFs and every other reader are unchanged');
+    });
+    assert.deepEqual(s.writes(), []);
+  } finally { s.restore(); }
+});
+
+test('1c: a file that records ANY form this build knows is never refused — save and load, on any slot', async () => {
+  const names = [...knownFormFiles()];
+  assert.ok(names.includes(APR1) && names.includes(APR2) && names.includes(F6) && names.includes(F19) && names.includes(F20));
+  await quiet(async () => {
+    for (const recorded of names) {
+      for (const formKey of ['primary', 'primary-additional', 'spouse', 'child-1-additional']) {
+        const caseRef = freshRef();
+        const s = storage({ [qFile(caseRef, formKey)]: JSON.stringify({ formFile: recorded, fields: [ANSWER] }) });
+        try {
+          const loaded = await svc.loadFormData({ clientName: 'T', caseRef, formKey, refuseUnknownFormFile: true });
+          assert.deepEqual(loaded, [ANSWER], `load: ${recorded} on ${formKey}`);
+          await save(caseRef, formKey, [{ ...ANSWER, value: 'New' }], '');
+          const w = JSON.parse(s.store[qFile(caseRef, formKey)]);
+          assert.equal(w.fields[0].value, 'New', `save: ${recorded} on ${formKey}`);
+          assert.equal(w.formFile, recorded, 'and an echo-less save keeps the record, as before');
+        } finally { s.restore(); }
+      }
+    }
+  });
+});
+
+test('1c: named situations that work today keep working — corrected sub-type, legacy April, form 6 on a two-form case', async () => {
+  const cases = [
+    // [what the file records, the form the case is on now, the echo of the page, file key]
+    [F20,  F19,  F19,  'primary'],             // sub-type corrected: Existing Client → New Client
+    [F19,  F20,  F20,  'primary'],             // and the reverse
+    [F6,   F19,  F19,  'primary'],             // an older OINP stream case moved onto the Workforce stream
+    [APR1, AUG1, APR1, 'primary'],             // an April case saving on its April page
+    [APR1, AUG1, AUG1, 'primary'],             // an April file met by the August page
+    [F6,   F6,   F6,   'primary'],             // the profile form of a two-form case
+    [AUG1, AUG1, AUG1, 'primary-additional'],  // …and its second form
+    [APR2, AUG2, APR2, 'spouse'],              // a member file on the April work-permit form
+  ];
+  await quiet(async () => {
+    for (const [recorded, , echo, formKey] of cases) {
+      const caseRef = freshRef();
+      const s = storage({ [qFile(caseRef, formKey)]: JSON.stringify({ formFile: recorded, fields: [ANSWER] }) });
+      try {
+        assert.deepEqual(await svc.loadFormData({ clientName: 'T', caseRef, formKey, refuseUnknownFormFile: true }), [ANSWER]);
+        await save(caseRef, formKey, [ANSWER], echo);
+        assert.equal(JSON.parse(s.store[qFile(caseRef, formKey)]).formFile, echo, `${recorded} → ${echo} saved`);
+      } finally { s.restore(); }
+    }
+  });
+});
+
+test('1c: a file with NO recorded form is not "unknown" — object without a record, plain list, unreadable text, no file', async () => {
+  await quiet(async () => {
+    for (const [label, text, expectLoad] of [
+      ['no record',  JSON.stringify({ fields: [ANSWER], completionPct: 5 }), [ANSWER]],
+      ['empty record', JSON.stringify({ fields: [ANSWER], formFile: '' }), [ANSWER]],
+      ['blank record', JSON.stringify({ fields: [ANSWER], formFile: '   ' }), [ANSWER]],
+      ['plain list', JSON.stringify([ANSWER]), [ANSWER]],
+      ['not JSON',   '{{{ broken', []],
+      ['no file',    null, []],
+    ]) {
+      const caseRef = freshRef();
+      const s = storage(text == null ? {} : { [qFile(caseRef, 'primary')]: text });
+      try {
+        assert.deepEqual(await svc.loadFormData({ clientName: 'T', caseRef, formKey: 'primary', refuseUnknownFormFile: true }), expectLoad, `load: ${label}`);
+        await save(caseRef, 'primary', [{ ...ANSWER, value: 'New' }], AUG1);
+        const w = JSON.parse(s.store[qFile(caseRef, 'primary')]);
+        assert.equal(w.fields[0].value, 'New', `save: ${label}`);
+        assert.equal(w.formFile, AUG1);
+      } finally { s.restore(); }
+    }
+  });
+});
+
+test('1c: the legacy CSV fallback of the load is untouched by the check', async () => {
+  const caseRef = freshRef();
+  const s = storage({ [`questionnaire-${caseRef}-primary.csv`]: 'section,label,key,value\n"S","Given Name","k","Made Up"\n' });
+  try {
+    let fields;
+    await quiet(async () => { fields = await svc.loadFormData({ clientName: 'T', caseRef, formKey: 'primary', refuseUnknownFormFile: true }); });
+    assert.equal(fields.length, 1);
+    assert.equal(fields[0].value, 'Made Up');
+  } finally { s.restore(); }
+});
+
+test('1c: a storage failure is still a storage failure (the check never turns a failed read into "no data")', async () => {
+  const caseRef = freshRef();
+  const restore = stub(oneDrive, 'readFile', async () => { throw new Error('429 too many requests'); });
+  try {
+    await quiet(async () => {
+      await assert.rejects(svc.loadFormData({ clientName: 'T', caseRef, formKey: 'primary', refuseUnknownFormFile: true }),
+        (e) => e.transient === true && e.unknownFormFile !== true);
+      await assert.rejects(save(caseRef, 'primary', [ANSWER], AUG1), (e) => e.transient === true && e.unknownFormFile !== true);
+    });
+  } finally { restore(); }
+});
+
+// The routes: the client's data load asks for the check; the three client save
+// routes all go through saveFormData (pinned in questionnaireVersioning.test.js).
+function routeHandler(method, at) {
+  const router = require('../src/routes/htmlQuestionnaireForm');
+  const layer = router.stack.find((l) => l.route && l.route.path === at && l.route.methods[method]);
+  assert.ok(layer, `route ${method} ${at} exists`);
+  return layer.route.stack[layer.route.stack.length - 1].handle;
+}
+function fakeRes() {
+  const res = { statusCode: 200, body: undefined };
+  res.status = (c) => { res.statusCode = c; return res; };
+  res.json = (b) => { res.body = b; return res; };
+  res.type = () => res;
+  res.send = (b) => { res.body = b; return res; };
+  return res;
+}
+
+test('1c: GET /q/:caseRef/data answers 503 "temporarily unavailable" for an unknown-form file, and 200 for a known one', async () => {
+  const src = fs.readFileSync(require.resolve('../src/routes/htmlQuestionnaireForm'), 'utf8');
+  const i = src.indexOf("router.get('/:caseRef/data'");
+  const block = src.slice(i, src.indexOf('\n});', i));
+  assert.match(block, /svc\.loadFormData\(\{ clientName, caseRef, formKey, refuseUnknownFormFile: true \}\)/);
+
+  const caseRef = freshRef();
+  const s = storage({
+    [qFile(caseRef, 'primary')]: JSON.stringify({ formFile: UNKNOWN, fields: [ANSWER] }),
+    [qFile(caseRef, 'spouse')]:  JSON.stringify({ formFile: F20, fields: [ANSWER] }),
+  });
+  const restoreAccess = stub(svc, 'validateAccess', async () => ({ clientName: 'T', itemId: '1', formFiles: { primary: F19, additional: null } }));
+  try {
+    const handle = routeHandler('get', '/:caseRef/data');
+    await quiet(async () => {
+      const refused = fakeRes();
+      await handle({ params: { caseRef }, query: { t: 'x', formKey: 'primary' } }, refused);
+      assert.equal(refused.statusCode, 503);
+      assert.deepEqual(refused.body, { error: 'Saved answers are temporarily unavailable. Please try again shortly.', retriable: true });
+      assert.ok(!JSON.stringify(refused.body).includes('Made Up'), 'no answer is sent');
+
+      const ok = fakeRes();
+      await handle({ params: { caseRef }, query: { t: 'x', formKey: 'spouse' } }, ok);
+      assert.equal(ok.statusCode, 200);
+      assert.deepEqual(ok.body, { fields: [ANSWER] });
+    });
+    assert.deepEqual(s.writes(), []);
+  } finally { restoreAccess(); s.restore(); }
+});
+
+test('1c: POST /q/:caseRef/save and /submit answer 503 "temporarily unavailable" for an unknown-form file and write nothing', async () => {
+  const caseRef = freshRef();
+  const original = JSON.stringify({ formFile: UNKNOWN, fields: [ANSWER] });
+  const s = storage({ [qFile(caseRef, 'primary')]: original });
+  const restoreAccess = stub(svc, 'validateAccess', async () => ({ clientName: 'T', itemId: '1', caseType: 'OINP', caseSubType: 'Workforce Priority Stream + CEC Profile (New Client)', formFiles: { primary: F19, additional: null } }));
+  try {
+    await quiet(async () => {
+      for (const at of ['/:caseRef/save', '/:caseRef/submit']) {
+        const res = fakeRes();
+        await routeHandler('post', at)({ params: { caseRef }, body: { token: 'x', formKey: 'primary', fields: [{ ...ANSWER, value: 'Other' }], completionPct: 100, formFile: F19 } }, res);
+        assert.equal(res.statusCode, 503, at);
+        assert.deepEqual(res.body, { error: 'Temporarily unavailable — please try again in a few minutes.', retriable: true }, at);
+      }
+    });
+    assert.equal(s.store[qFile(caseRef, 'primary')], original, 'the file is untouched');
+    assert.deepEqual(s.writes(), [], 'nothing was written');
+  } finally { restoreAccess(); s.restore(); }
+});
+
+test('1c: the guard sits on the read the save already makes — before anything is built or written', () => {
+  const src = fs.readFileSync(require.resolve('../src/services/htmlQuestionnaireService'), 'utf8');
+  const fn = src.slice(src.indexOf('async function saveFormData'), src.indexOf('function eraAuditFlags'));
+  const read  = fn.indexOf('const previous = await _readFileForSave(');
+  const guard = fn.indexOf('_isUnknownRecordedFormFile(previous.formFile)');
+  const up    = fn.indexOf('oneDrive.uploadFile(');
+  const ensure = fn.indexOf('oneDrive.ensureClientFolder(');
+  assert.ok(read > 0 && guard > read, 'after the read');
+  assert.ok(guard < ensure && guard < up, 'before the folder call and the upload');
+  assert.equal((fn.match(/_readFileForSave\(/g) || []).length, 1, 'one read, as before');
 });
 
 // ─── 1d — one log line when a file's recorded form changes ───────────────────

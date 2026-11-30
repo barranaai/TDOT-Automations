@@ -254,5 +254,41 @@ function formEmbedsMembers(caseType, subType) {
   return Boolean(entry && entry.embedsAllMembers);
 }
 
+/**
+ * Every form file name this build knows: each file a case type or sub-type is
+ * mapped to (first or second form), plus every older edition listed in
+ * LEGACY_FORM_FILES. Built from the tables on every call, so a form added to
+ * the tables is known with no second list to keep in step.
+ *
+ * Deliberately NOT "any .html file in the folder": a build that has been
+ * stepped back to an earlier map must not recognise a newer edition's file
+ * just because the file is still on disk.
+ */
+function knownFormFiles() {
+  const known = new Set();
+  const add = (f) => { if (f) known.add(String(f)); };
+  for (const entry of Object.values(FORM_MAP)) { add(entry.primary); add(entry.additional); }
+  for (const subs of Object.values(FORM_SUBTYPE_MAP)) {
+    for (const entry of Object.values(subs)) { add(entry.primary); add(entry.additional); }
+  }
+  for (const [current, legacy] of Object.entries(LEGACY_FORM_FILES)) { add(current); add(legacy); }
+  return known;
+}
+
+/**
+ * Is this a form file name a saved questionnaire file may record? True for ANY
+ * name knownFormFiles() holds — of any form, not only the forms of the case at
+ * hand — so a file that records another form's valid name (a corrected
+ * sub-type, a member file, an older edition) is always known. Only a name that
+ * exists nowhere in this build's tables is unknown. An empty name is not a
+ * name: callers treat "no record" as before and never ask.
+ */
+function isKnownFormFile(name) {
+  const n = String(name == null ? '' : name).trim();
+  if (!n) return false;
+  return knownFormFiles().has(n);
+}
+
 module.exports = {
-  LEGACY_FORM_FILES, FORM_EDITION_MARKERS, FORMS_DIR, resolveForm, resolveMemberTypes, formEmbedsMembers, MEMBER_TYPE: { SPOUSE, CHILD, SPONSOR, WORKER_SP, PARENT, SIBLING } };
+  LEGACY_FORM_FILES, FORM_EDITION_MARKERS, FORMS_DIR, resolveForm, resolveMemberTypes, formEmbedsMembers,
+  knownFormFiles, isKnownFormFile, MEMBER_TYPE: { SPOUSE, CHILD, SPONSOR, WORKER_SP, PARENT, SIBLING } };
