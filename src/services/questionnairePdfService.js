@@ -72,10 +72,18 @@ const clean = (s) => (s == null ? '' : String(s)).replace(/\s+/g, ' ').trim();
 //   { type: 'table',  title, columns: [...], rows: [[cell,…]] } — dynamic table
 
 const ROW_RE = /^(.*?)\s+[—–-]\s+Row\s+(\d+)\s*$/i;
-// Dynamic-table cell keys carry the table id: "…-tbl-tbl-{tableId}-r{N}-{column}".
+// Dynamic-table cell keys carry the table id: the page saves each cell as
+// "…-tbl-{tableId}-r{N}-{column}" (collectFields pass 2; also the shortened
+// form of a key over 90 characters, which keeps that same tail). A table whose
+// own id starts with "tbl-" therefore gives "…-tbl-tbl-{rest}-r{N}-…".
 // Several tables can live under ONE section title (Relationship Story holds
-// visits / friends / ceremonies) — the id is what tells them apart.
-const TABLE_ID_RE = /-tbl-tbl-([a-z0-9-]+?)-r\d+-/i;
+// visits / friends / ceremonies; form 6's Employment History holds the jobs AND
+// the vacations) — the id is what tells them apart. Until 2026-12-01 only the
+// "-tbl-tbl-" shape was read, so tables with plain ids ("ma-employment" +
+// "ma-vacation") were joined into one table whose shared columns overwrote each
+// other. Group 1 marks the "tbl-" id shape, group 2 is the id: for that shape it
+// is exactly what the old pattern read (the same id, the same sub-title).
+const TABLE_ID_RE = /-tbl-(tbl-)?([a-z0-9-]+?)-r\d+-/i;
 const MAX_GRID_COLS = 8; // wider tables are rendered as records (one entry = label/value rows); the longest-word rule still guards legibility
 
 function splitPath(section) {
@@ -85,6 +93,17 @@ function splitPath(section) {
 function humanizeTableId(id) {
   return String(id || '').replace(/^(ma|sp|pa|rel|main|sponsor|applicant|dep|inv)-/, '')
     .split('-').filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+}
+
+// On a family member's section of a multi-member page every id is prefixed with
+// the member key ("spouse-dep-employment", "child-1-dep-vacation",
+// "spouse-tbl-ma-travel" — deduplicateIds in the page script). For the
+// sub-title only, drop that prefix (and a "tbl-" behind it) when a known table
+// prefix follows, so the label reads "Employment", not "Spouse Dep Employment".
+const MEMBER_ID_PREFIX_RE = /^(?:primary|spouse|worker-spouse|sponsor|child|parent|sibling)(?:-\d+)?-(?=(?:tbl|ma|sp|pa|rel|main|sponsor|applicant|dep|inv)-)/;
+function tableSubTitle(id, tblShape) {
+  if (tblShape) return humanizeTableId(id); // the "-tbl-tbl-" shape: unchanged
+  return humanizeTableId(String(id || '').replace(MEMBER_ID_PREFIX_RE, '').replace(/^tbl-/, ''));
 }
 
 function buildLayoutModel(fields) {
@@ -104,7 +123,9 @@ function buildLayoutModel(fields) {
     const label = clean(f.label || '(Untitled field)');
     const value = f.notRecorded ? NOT_RECORDED_TEXT : clean(f.value);
     const idMatch = TABLE_ID_RE.exec(String(f.key || ''));
-    const tableId = idMatch ? idMatch[1].toLowerCase() : '';
+    const tblShape = Boolean(idMatch && idMatch[1]);
+    // the table's own id as the page had it ("tbl-rel-visits", "ma-employment") — what separates two tables
+    const tableId = idMatch ? ((tblShape ? 'tbl-' : '') + idMatch[2]).toLowerCase() : '';
     // A table cell is a "… › Table" section, or a "Label — Row N" cell whose key
     // carries a table id (some forms keep table cells under the plain section).
     const isTable = parts[parts.length - 1].toLowerCase() === 'table' || (Boolean(tableId) && ROW_RE.test(label));
@@ -120,7 +141,7 @@ function buildLayoutModel(fields) {
       const row = m ? parseInt(m[2], 10) : 1;
       if (!open || open.type !== 'table' || open.title !== title || open.tableId !== tableId) {
         flush();
-        open = { type: 'table', title, tableId, sub: humanizeTableId(tableId), columns: [], rows: [], keys: [] };
+        open = { type: 'table', title, tableId, tblShape, part, sub: tableSubTitle(idMatch ? idMatch[2].toLowerCase() : '', tblShape), columns: [], rows: [], keys: [] };
       }
       if (!open.columns.includes(col)) open.columns.push(col);
       while (open.rows.length < row) { open.rows.push([]); open.keys.push([]); }
@@ -162,8 +183,20 @@ function buildLayoutModel(fields) {
 
   // Normalise table rows to full column count; drop rows that are entirely empty.
   // When several tables share one section title, label each with its table name.
+  // A "tbl-" id table keeps its historical rule (any table anywhere with the same
+  // title). A plain-id table ("ma-employment") is labelled only when another
+  // table shares its title within its OWN part (the part its section path
+  // names — the Main Applicant's "Flagged Polling" table and the Spouse's are
+  // different tables of different people), so a lone table keeps its plain
+  // title exactly as before.
   const titleCount = new Map();
-  for (const b of blocks) if (b.type === 'table') titleCount.set(b.title, (titleCount.get(b.title) || 0) + 1);
+  const partTitleCount = new Map();
+  const partTitle = (b) => `${b.part == null ? '' : b.part}\u0000${b.title}`;
+  for (const b of blocks) {
+    if (b.type !== 'table') continue;
+    titleCount.set(b.title, (titleCount.get(b.title) || 0) + 1);
+    partTitleCount.set(partTitle(b), (partTitleCount.get(partTitle(b)) || 0) + 1);
+  }
   for (const b of blocks) {
     if (b.type !== 'table') continue;
     const kept = [];
@@ -173,8 +206,9 @@ function buildLayoutModel(fields) {
     });
     b.rows = kept.map((k) => k.row);
     b.keys = kept.map((k) => k.keys);   // field keys per cell (staff flags are keyed by field key)
-    if (titleCount.get(b.title) > 1 && b.sub) b.title = `${b.title} · ${b.sub}`;
-    delete b.tableId; delete b.sub;
+    const shared = b.tblShape ? titleCount.get(b.title) > 1 : partTitleCount.get(partTitle(b)) > 1;
+    if (shared && b.sub) b.title = `${b.title} · ${b.sub}`;
+    delete b.tableId; delete b.sub; delete b.tblShape; delete b.part;
   }
   return blocks;
 }

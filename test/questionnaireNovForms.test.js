@@ -826,10 +826,10 @@ for (const formFile of [NOV19, AUG19, NOV20, AUG20]) {
     const printed = JSON.stringify(pdf.buildLayoutModel(fields));
     const inPdf = (x) => printed.includes(JSON.stringify(x.value));
     for (const x of fields.filter((y) => !/ › Table$/.test(y.section))) assert.ok(inPdf(x), `the PDF layout holds the answer to "${x.label}"`);
-    // Table cells: form 19's three tables of one section print as ONE table in the PDF, and a cell of a later table
-    // takes the place of the same column + row of an earlier one (found 2026-11-30 — it is so on the August file that
-    // is live today, and on form 6; reported, not changed here: the PDF code is outside this work). What this test
-    // pins is that the November file prints its tables EXACTLY as the August file does — no cell more is lost.
+    // Table cells: until 2026-12-01 form 19's three tables of one section printed as ONE table in the PDF, and a cell
+    // of a later table took the place of the same column + row of an earlier one (found 2026-11-30; fixed in the PDF
+    // layout 2026-12-01 — test/questionnairePdfTableSplit.test.js). This test pins that the November file prints its
+    // tables EXACTLY as the August file does, and now that no table cell of either is lost.
     const lostCells = (list) => list.filter((y) => / › Table$/.test(y.section) && !printed.includes(JSON.stringify(y.value))).map((y) => `${y.section} | ${y.label} | ${y.key}`);
     const augFile = LEGACY_FORM_FILES[formFile] || formFile;
     if (augFile !== formFile) {
@@ -837,6 +837,7 @@ for (const formFile of [NOV19, AUG19, NOV20, AUG20]) {
       const augPrinted = JSON.stringify(pdf.buildLayoutModel(augFields));
       const augLost = augFields.filter((y) => / › Table$/.test(y.section) && !augPrinted.includes(JSON.stringify(y.value))).map((y) => `${y.section} | ${y.label} | ${y.key}`);
       assert.deepEqual(lostCells(fields), augLost, 'the same table cells print (or do not) as on the August file');
+      assert.deepEqual(augLost, [], 'every table cell of the August file prints');
     }
     if (formFile === NOV20 || formFile === AUG20) assert.deepEqual(lostCells(fields), [], 'form 20 has no table: every answer prints');
     const buf = await pdf.buildPdfBuffer({ clientName: 'Made Up', caseRef: '2026-NV-PDF', formLabel: 'Made-up form', memberLabel: 'Primary Applicant', completionPct: 100, submittedAt: '2026-11-30T10:00:00.000Z', fields, submitted: true });
