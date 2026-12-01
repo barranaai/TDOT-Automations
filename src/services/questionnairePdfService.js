@@ -83,7 +83,13 @@ const ROW_RE = /^(.*?)\s+[—–-]\s+Row\s+(\d+)\s*$/i;
 // "ma-vacation") were joined into one table whose shared columns overwrote each
 // other. Group 1 marks the "tbl-" id shape, group 2 is the id: for that shape it
 // is exactly what the old pattern read (the same id, the same sub-title).
-const TABLE_ID_RE = /-tbl-(tbl-)?([a-z0-9-]+?)-r\d+-/i;
+// The row number may also END the key: a save from before 2026-08-19 cut every
+// key at 90 characters, and when that cut falls right after "-r9-" (or "-r9")
+// rows 1-9 still read the id while rows 10+ end in "-r10" (or "-r1") — still
+// the same table, so they must read the same id or the table prints in two.
+// (A cut that falls earlier leaves no row of that table with an id: all its
+// rows then stay together, as before.)
+const TABLE_ID_RE = /-tbl-(tbl-)?([a-z0-9-]+?)-r\d+(?:-|$)/i;
 const MAX_GRID_COLS = 8; // wider tables are rendered as records (one entry = label/value rows); the longest-word rule still guards legibility
 
 function splitPath(section) {
@@ -95,15 +101,36 @@ function humanizeTableId(id) {
     .split('-').filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
 }
 
-// On a family member's section of a multi-member page every id is prefixed with
-// the member key ("spouse-dep-employment", "child-1-dep-vacation",
-// "spouse-tbl-ma-travel" — deduplicateIds in the page script). For the
-// sub-title only, drop that prefix (and a "tbl-" behind it) when a known table
-// prefix follows, so the label reads "Employment", not "Spouse Dep Employment".
-const MEMBER_ID_PREFIX_RE = /^(?:primary|spouse|worker-spouse|sponsor|child|parent|sibling)(?:-\d+)?-(?=(?:tbl|ma|sp|pa|rel|main|sponsor|applicant|dep|inv)-)/;
-function tableSubTitle(id, tblShape) {
+// On a family member's copy of a section every id is prefixed with the member
+// key ("spouse-dep-employment", "child-1-dep-vacation", "spouse-tbl-ma-travel"
+// — deduplicateIds in the page script). For the sub-title only, that prefix
+// (and a "tbl-" behind it) is dropped so the label reads "Employment", not
+// "Spouse Dep Employment". The saved data does not say which page a table came
+// from, and a table's OWN id may start with a member word ("sponsor-rel-table"
+// on the main applicant's page must still read "Rel Table", not "Table"). So
+// the prefix is dropped only when EVERY table sharing the title carries the
+// same member prefix — what a member's copy looks like (deduplicateIds
+// prefixes every id in it); a group that mixes prefixes keeps its ids whole.
+const MEMBER_ID_PREFIX_RE = /^((?:primary|spouse|worker-spouse|sponsor|child|parent|sibling)(?:-\d+)?)-(?=[a-z0-9])/;
+const memberPrefixOf = (id) => { const m = MEMBER_ID_PREFIX_RE.exec(String(id || '')); return m ? m[1] : null; };
+function tableSubTitle(id, tblShape, memberPrefix = null) {
   if (tblShape) return humanizeTableId(id); // the "-tbl-tbl-" shape: unchanged
-  return humanizeTableId(String(id || '').replace(MEMBER_ID_PREFIX_RE, '').replace(/^tbl-/, ''));
+  let rest = String(id || '');
+  if (memberPrefix && rest.startsWith(`${memberPrefix}-`)) rest = rest.slice(memberPrefix.length + 1).replace(/^tbl-/, '');
+  return humanizeTableId(rest);
+}
+
+/**
+ * A table cell's own table: { tableId, id, tblShape }, or null. `tableId` is the
+ * id as the page had it ("tbl-rel-visits", "ma-employment"); `id` drops the
+ * "tbl-" of that shape (the part the sub-title is made from).
+ */
+function parseTableId(key) {
+  const m = TABLE_ID_RE.exec(String(key || ''));
+  if (!m) return null;
+  const tblShape = Boolean(m[1]);
+  const id = m[2].toLowerCase();
+  return { tableId: (tblShape ? 'tbl-' : '') + id, id, tblShape };
 }
 
 function buildLayoutModel(fields) {
@@ -122,10 +149,10 @@ function buildLayoutModel(fields) {
     const parts = splitPath(f.section);
     const label = clean(f.label || '(Untitled field)');
     const value = f.notRecorded ? NOT_RECORDED_TEXT : clean(f.value);
-    const idMatch = TABLE_ID_RE.exec(String(f.key || ''));
-    const tblShape = Boolean(idMatch && idMatch[1]);
+    const parsed = parseTableId(f.key);
+    const tblShape = Boolean(parsed && parsed.tblShape);
     // the table's own id as the page had it ("tbl-rel-visits", "ma-employment") — what separates two tables
-    const tableId = idMatch ? ((tblShape ? 'tbl-' : '') + idMatch[2]).toLowerCase() : '';
+    const tableId = parsed ? parsed.tableId : '';
     // A table cell is a "… › Table" section, or a "Label — Row N" cell whose key
     // carries a table id (some forms keep table cells under the plain section).
     const isTable = parts[parts.length - 1].toLowerCase() === 'table' || (Boolean(tableId) && ROW_RE.test(label));
@@ -141,7 +168,7 @@ function buildLayoutModel(fields) {
       const row = m ? parseInt(m[2], 10) : 1;
       if (!open || open.type !== 'table' || open.title !== title || open.tableId !== tableId) {
         flush();
-        open = { type: 'table', title, tableId, tblShape, part, sub: tableSubTitle(idMatch ? idMatch[2].toLowerCase() : '', tblShape), columns: [], rows: [], keys: [] };
+        open = { type: 'table', title, tableId, tblShape, part, id: parsed ? parsed.id : '', columns: [], rows: [], keys: [] };
       }
       if (!open.columns.includes(col)) open.columns.push(col);
       while (open.rows.length < row) { open.rows.push([]); open.keys.push([]); }
@@ -161,25 +188,25 @@ function buildLayoutModel(fields) {
   // Saved field order can interleave parts (Main Applicant › … then Sponsor › …
   // then Main Applicant again). Regroup so each PART appears ONCE, in
   // first-seen order, with its sub-sections contiguous — one heading per part.
-  const grouped = [];
-  const partIndex = new Map(); // part title → index of its 'part' block in grouped
+  // One list per part, joined at the end: blocks before any part heading come
+  // first; a block goes to the part whose heading came last before it. (Until
+  // 2026-12-01 this was done by inserting at remembered positions that were
+  // never moved on after an insert, so with an order like Main Applicant ›
+  // Spouse › Main Applicant › Spouse, the second Spouse block landed at the end
+  // of the Main Applicant's part — a person's table under someone else's name.)
+  const lead = [];
+  const byPart = new Map(); // part title → [its 'part' block, …its blocks], first-seen order
   let cur = null;
   for (const b of blocks) {
     if (b.type === 'part') {
       cur = b.title;
-      if (!partIndex.has(cur)) { partIndex.set(cur, grouped.length); grouped.push(b); }
+      if (!byPart.has(cur)) byPart.set(cur, [b]);
       continue;
     }
-    if (cur && partIndex.has(cur)) {
-      // insert after the last block belonging to this part
-      let at = partIndex.get(cur) + 1;
-      while (at < grouped.length && grouped[at].type !== 'part') at++;
-      grouped.splice(at, 0, b);
-    } else {
-      grouped.push(b);
-    }
+    (cur ? byPart.get(cur) : lead).push(b);
   }
-  blocks.length = 0; blocks.push(...grouped);
+  blocks.length = 0; blocks.push(...lead);
+  for (const list of byPart.values()) blocks.push(...list);
 
   // Normalise table rows to full column count; drop rows that are entirely empty.
   // When several tables share one section title, label each with its table name.
@@ -191,11 +218,15 @@ function buildLayoutModel(fields) {
   // title exactly as before.
   const titleCount = new Map();
   const partTitleCount = new Map();
+  const groupMember = new Map(); // part+title → the member prefix EVERY plain-id table there shares (else null)
   const partTitle = (b) => `${b.part == null ? '' : b.part}\u0000${b.title}`;
   for (const b of blocks) {
     if (b.type !== 'table') continue;
     titleCount.set(b.title, (titleCount.get(b.title) || 0) + 1);
     partTitleCount.set(partTitle(b), (partTitleCount.get(partTitle(b)) || 0) + 1);
+    if (b.tblShape || !b.id) continue; // an id-less table gets no sub-title and says nothing about whose copy this is
+    const g = partTitle(b), mp = memberPrefixOf(b.id);
+    groupMember.set(g, groupMember.has(g) ? (groupMember.get(g) === mp ? mp : null) : mp);
   }
   for (const b of blocks) {
     if (b.type !== 'table') continue;
@@ -207,8 +238,9 @@ function buildLayoutModel(fields) {
     b.rows = kept.map((k) => k.row);
     b.keys = kept.map((k) => k.keys);   // field keys per cell (staff flags are keyed by field key)
     const shared = b.tblShape ? titleCount.get(b.title) > 1 : partTitleCount.get(partTitle(b)) > 1;
-    if (shared && b.sub) b.title = `${b.title} · ${b.sub}`;
-    delete b.tableId; delete b.sub; delete b.tblShape; delete b.part;
+    const sub = b.id ? tableSubTitle(b.id, b.tblShape, b.tblShape ? null : groupMember.get(partTitle(b))) : '';
+    if (shared && sub) b.title = `${b.title} · ${sub}`;
+    delete b.tableId; delete b.id; delete b.tblShape; delete b.part;
   }
   return blocks;
 }
@@ -331,8 +363,13 @@ function drawPartHeading(doc, title, ctx) {
   doc.y = y + 30;
 }
 
-function drawSectionHeading(doc, title, ctx) {
-  ensureSpace(doc, 40, ctx);
+// `keepWith` = the height of what must print right under the heading (a
+// table's column header and first row): the heading moves to the next page
+// with it rather than stand alone at the foot of a page.
+const HEADING_H = 26; // the band (20) + the gap under it (6)
+const KEEP_WITH_MAX = 160; // never ask for more than this, so a tall first row cannot force a page that is almost empty
+function drawSectionHeading(doc, title, ctx, keepWith = 0) {
+  ensureSpace(doc, Math.max(40, HEADING_H + Math.min(keepWith, KEEP_WITH_MAX)), ctx);
   const leftX = PAGE_MARGINS.left, W = pageWidth(doc), y = doc.y, h = 20;
   doc.save();
   doc.rect(leftX, y, W, h).fill(BAND);
@@ -400,12 +437,25 @@ function tableColumnWidths(doc, columns, rows, totalW) {
   return need.map((n, i) => n + extra * (growth[i] / gsum));
 }
 
-function drawTableHeader(doc, columns, widths, ctx) {
-  const leftX = PAGE_MARGINS.left, W = pageWidth(doc);
+function tableHeaderHeight(doc, columns, widths) {
   doc.font('Helvetica-Bold').fontSize(8.5);
   let h = 0;
   columns.forEach((c, i) => { h = Math.max(h, doc.heightOfString(c, { width: widths[i] - 8 })); });
-  h += 8;
+  return h + 8;
+}
+
+// The text each grid cell prints ("[!] " marks a flagged cell) and the row's height.
+function gridRowText(doc, row, ri, block, widths, flags) {
+  doc.font('Helvetica').fontSize(9);
+  const cellText = row.map((cell, i) => (flags[(block.keys[ri] || [])[i]] ? '[!] ' : '') + (cell || '—'));
+  let h = 0;
+  cellText.forEach((t, i) => { h = Math.max(h, doc.heightOfString(t, { width: widths[i] - 8, lineGap: 1 })); });
+  return { cellText, h: h + 8 };
+}
+
+function drawTableHeader(doc, columns, widths, ctx) {
+  const leftX = PAGE_MARGINS.left, W = pageWidth(doc);
+  const h = tableHeaderHeight(doc, columns, widths);
   ensureSpace(doc, h + 24, ctx);
   const y = doc.y;
   doc.save(); doc.rect(leftX, y, W, h).fill(TABLE_HEAD); doc.restore();
@@ -431,30 +481,42 @@ function drawRecords(doc, block, ctx, flags) {
   doc.y += 4;
 }
 
+// How a table prints: 'empty', 'records' (one "Entry N" block per row) or
+// 'grid' (with its column widths). Over MAX_GRID_COLS columns, or words too
+// long for the page width, → records.
+function tableLayout(doc, block) {
+  if (!block.rows.length) return { kind: 'empty' };
+  if (block.columns.length > MAX_GRID_COLS) return { kind: 'records' };
+  const widths = tableColumnWidths(doc, block.columns, block.rows, pageWidth(doc));
+  return widths ? { kind: 'grid', widths } : { kind: 'records' };
+}
+
 function drawTable(doc, block, ctx, flags = {}) {
-  drawSectionHeading(doc, block.title, ctx);
-  if (!block.rows.length) {
+  const layout = tableLayout(doc, block);
+  // keep the heading on the page of what follows it: the "no entries" line, the
+  // first entry's label and first line, or the column header and the first row
+  const keepWith = layout.kind === 'empty' ? 16
+    : layout.kind === 'records' ? 40
+    // (drawTableHeader itself asks for header + 24)
+    : tableHeaderHeight(doc, block.columns, layout.widths) + Math.max(24, gridRowText(doc, block.rows[0], 0, block, layout.widths, flags).h);
+  drawSectionHeading(doc, block.title, ctx, keepWith);
+  if (layout.kind === 'empty') {
     doc.fillColor(TEXT_MUTED).font('Helvetica-Oblique').fontSize(9).text('— no entries —', PAGE_MARGINS.left + 6, doc.y, { lineBreak: false });
     doc.y += 16;
     return;
   }
-  if (block.columns.length > MAX_GRID_COLS) return drawRecords(doc, block, ctx, flags);
+  if (layout.kind === 'records') return drawRecords(doc, block, ctx, flags);
   const leftX = PAGE_MARGINS.left, W = pageWidth(doc);
-  const widths = tableColumnWidths(doc, block.columns, block.rows, W);
-  if (!widths) return drawRecords(doc, block, ctx, flags);   // words would not fit → records
+  const { widths } = layout;
   drawTableHeader(doc, block.columns, widths, ctx);
 
   const notes = []; // flagged cells → listed under the table
   block.rows.forEach((row, ri) => {
-    doc.font('Helvetica').fontSize(9);
-    const cellText = row.map((cell, i) => {
+    row.forEach((cell, i) => {
       const flag = flags[(block.keys[ri] || [])[i]];
       if (flag) notes.push(`Officer note — Entry ${ri + 1} · ${block.columns[i]}: ${clean(flag.comment) || '(flagged for correction)'}`);
-      return (flag ? '[!] ' : '') + (cell || '—');
     });
-    let h = 0;
-    cellText.forEach((t, i) => { h = Math.max(h, doc.heightOfString(t, { width: widths[i] - 8, lineGap: 1 })); });
-    h += 8;
+    const { cellText, h } = gridRowText(doc, row, ri, block, widths, flags);
     if (doc.y + h > doc.page.height - CONTENT_BOTTOM) {
       doc.addPage(); drawRunningHeader(doc, ctx); doc.y = PAGE_MARGINS.top;
       drawTableHeader(doc, block.columns, widths, ctx);   // repeat the header after a break
@@ -1003,4 +1065,7 @@ async function exportCasePdf({ clientName, caseRef, formFiles = null, formKey = 
 /** Test seam: pending draft windows (keys) — not for production use. */
 function _pendingDraftKeys() { return [..._draftPending.keys()]; }
 
-module.exports = { generateAndSaveSubmissionPdf, scheduleDraftPdf, regenerateCasePdfs, exportCasePdf, decideSubmission, parseSubmissionUpdates, splitFormKey, buildPdfBuffer, buildCasePdfBuffer, buildLayoutModel, MAX_GRID_COLS, DRAFT_PDF_THROTTLE_MS, RECENT_WINDOW_MS, LEGACY_PDF_CUTOFF_MS, _pendingDraftKeys };
+// Internal layout helpers, exported for tests only.
+const _internal = { tableLayout, drawTable, HEADING_H, CONTENT_BOTTOM, PAGE_MARGINS };
+
+module.exports = { _internal, generateAndSaveSubmissionPdf, scheduleDraftPdf, regenerateCasePdfs, exportCasePdf, decideSubmission, parseSubmissionUpdates, splitFormKey, buildPdfBuffer, buildCasePdfBuffer, buildLayoutModel, MAX_GRID_COLS, DRAFT_PDF_THROTTLE_MS, RECENT_WINDOW_MS, LEGACY_PDF_CUTOFF_MS, _pendingDraftKeys };

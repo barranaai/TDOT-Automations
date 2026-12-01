@@ -106,7 +106,7 @@ test('form 6: the job table and the vacation table print as two tables, "· Empl
   assertTablePrintsExactly(vacB[0], vac, 'main applicant vacations');
   assert.ok(!emp[0].columns.includes('Reason for Vacation'), 'no vacation column on the job table');
   assert.equal(emp[0].columns.length, 7, 'form 6 job table: 7 columns');
-  assert.ok(emp[0].columns.length <= pdf.MAX_GRID_COLS, 'so it prints as a grid');
+  assert.ok(emp[0].columns.length <= pdf.MAX_GRID_COLS, 'not past the column cap (grid or records also depends on word lengths — see the grid test below)');
   // the dependent's pair (dep-employment + dep-vacation) splits the same way
   assertTablePrintsExactly(emp[1], cellsOf(fields, 'dep-employment'), 'dependent jobs');
   assertTablePrintsExactly(vacB[1], cellsOf(fields, 'dep-vacation'), 'dependent vacations');
@@ -117,7 +117,7 @@ test('form 6: the job table and the vacation table print as two tables, "· Empl
   assert.deepEqual(fields.filter((f) => f.value && !printed.includes(JSON.stringify(f.value))).map((f) => f.key), []);
 });
 
-test('form 19 (November): education, jobs and vacations print as three tables; the job table is 8 columns (a grid)', () => {
+test('form 19 (November): education, jobs and vacations print as three tables; the job table is 8 columns', () => {
   const fields = savedBoxes(NOV19);
   const blocks = pdf.buildLayoutModel(fields);
   const T = 'Section 2 — Education and Employment';
@@ -128,7 +128,7 @@ test('form 19 (November): education, jobs and vacations print as three tables; t
   assertTablePrintsExactly(ours[1], cellsOf(fields, 'ma-employment'), 'jobs');
   assertTablePrintsExactly(ours[2], cellsOf(fields, 'ma-vacation'), 'vacations');
   assert.equal(ours[1].columns.length, 8);
-  assert.ok(ours[1].columns.length <= pdf.MAX_GRID_COLS, 'form 19 job table prints as a grid');
+  assert.ok(ours[1].columns.length <= pdf.MAX_GRID_COLS, 'not past the column cap (grid or records also depends on word lengths — see the grid test below)');
   const printed = JSON.stringify(blocks);
   assert.deepEqual(fields.filter((f) => f.value && !printed.includes(JSON.stringify(f.value))).map((f) => f.key), []);
 });
@@ -207,18 +207,120 @@ test('a single plain-id table under its title keeps its plain title — no " · 
   assert.deepEqual(two.filter((b) => b.type === 'table').map((b) => b.title), ['Section 2 — Employment History', 'Section 2 — Employment History']);
 });
 
+// A member's copy of a section: every id carries the member key (deduplicateIds), the section has no top part.
+const MS = 'Section 2 — Employment History › Table';
+const mcell = (id, row, col, value) => ({ ...cell(id, row, col, value, 'section-2-employment-history'), section: MS });
+
 test('a family member\'s section (ids prefixed with the member key) splits too, labelled by the table — not by the member', () => {
+  const spouse = pdf.buildLayoutModel([
+    mcell('spouse-dep-employment', 1, 'Job Title', 'J1'),
+    mcell('spouse-dep-vacation', 1, 'Reason for Vacation', 'V1'),
+    mcell('spouse-tbl-ma-travel', 1, 'Country', 'T1'),
+  ]).filter((b) => b.type === 'table');
+  assert.deepEqual(spouse.map((b) => b.title.replace('Section 2 — Employment History · ', '')), ['Employment', 'Vacation', 'Travel']);
+  assert.deepEqual(spouse.map((b) => b.rows[0][0]), ['J1', 'V1', 'T1']);
+  const child = pdf.buildLayoutModel([
+    mcell('child-1-dep-employment', 1, 'Job Title', 'J2'),
+    mcell('child-1-dep-vacation', 1, 'Reason for Vacation', 'V2'),
+  ]).filter((b) => b.type === 'table');
+  assert.deepEqual(child.map((b) => b.title.replace('Section 2 — Employment History · ', '')), ['Employment', 'Vacation']);
+  // ids that need no known table word behind the member key: the member key still goes ("Visits Table", not "Spouse Visits Table")
+  const story = pdf.buildLayoutModel([mcell('spouse-visits-table', 1, 'From', 'a'), mcell('spouse-aware-table', 1, 'Family Name', 'b')])
+    .filter((b) => b.type === 'table');
+  assert.deepEqual(story.map((b) => b.title.replace('Section 2 — Employment History · ', '')), ['Visits Table', 'Aware Table']);
+});
+
+test('a table\'s OWN id that starts with a member word keeps that word: "sponsor-rel-table" reads "Rel Table", never a bare "Table"', () => {
+  const R = 'Main Applicant › Relationship › Table';
+  const rc = (id, col, value) => ({ section: R, label: `${col} — Row 1`, key: `main-applicant-relationship-tbl-${id}-r1-${col.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, value });
+  const titles = (fields) => pdf.buildLayoutModel(fields).filter((b) => b.type === 'table').map((b) => b.title);
+  assert.deepEqual(titles([rc('sponsor-rel-table', 'Name', 'n1'), rc('rel-friends-table', 'Name', 'n2')]),
+    ['Relationship · Rel Table', 'Relationship · Friends Table']);
+  assert.deepEqual(titles([rc('sponsor-rel-table', 'Name', 'n1'), rc('fam-canada-table', 'Name', 'n2')]),
+    ['Relationship · Rel Table', 'Relationship · Fam Canada Table']);
+  // the same two tables on the spouse's copy of the page (every id prefixed "spouse-") read the same
+  const SP = 'Communication & Family › Table';
+  const sc = (id, col, value) => ({ section: SP, label: `${col} — Row 1`, key: `communication-family-tbl-${id}-r1-${col.toLowerCase()}`, value });
+  assert.deepEqual(titles([sc('spouse-sponsor-rel-table', 'Name', 'n1'), sc('spouse-fam-canada-table', 'Name', 'n2')]),
+    ['Communication & Family · Rel Table', 'Communication & Family · Fam Canada Table']);
+  // two people's tables under one title (not a member's copy): nothing is cut from either id
+  assert.deepEqual(titles([sc('spouse-dep-employment', 'Name', 'n1'), sc('child-1-dep-employment', 'Name', 'n2')]),
+    ['Communication & Family · Spouse Dep Employment', 'Communication & Family · Child 1 Dep Employment']);
+});
+
+// ═══ Parts: each person's blocks under that person's heading ═════════════════
+
+test('parts saved back and forth (Main Applicant, Spouse, Main Applicant, Spouse): every block prints under its own person', () => {
+  const f = (section, label, value) => ({ section, label, key: `${section}-${label}`.toLowerCase().replace(/[^a-z0-9]+/g, '-'), value });
+  const sig = (blocks) => blocks.map((b) => (b.type === 'part' ? `part:${b.title}` : b.title)).join(' | ');
+  assert.equal(sig(pdf.buildLayoutModel([
+    f('Main Applicant › A', 'x', '1'), f('Spouse › B', 'x', '2'), f('Main Applicant › C', 'x', '3'), f('Spouse › D', 'x', '4'),
+  ])), 'part:Main Applicant | A | C | part:Spouse | B | D');
+  // three people, three rounds
+  assert.equal(sig(pdf.buildLayoutModel([
+    f('P1 › A', 'x', '1'), f('P2 › B', 'x', '2'), f('P3 › C', 'x', '3'),
+    f('P1 › D', 'x', '4'), f('P2 › E', 'x', '5'), f('P3 › F', 'x', '6'), f('P2 › G', 'x', '7'), f('P1 › H', 'x', '8'),
+  ])), 'part:P1 | A | D | H | part:P2 | B | E | G | part:P3 | C | F');
+  // blocks before any part stay first; a part-less block after a part stays with that part (as before)
+  assert.equal(sig(pdf.buildLayoutModel([f('Intro', 'x', '0'), f('P1 › A', 'x', '1'), f('Loose', 'x', '2'), f('P2 › B', 'x', '3')])),
+    'Intro | part:P1 | A | Loose | part:P2 | B');
+});
+
+test('the dependent\'s table saved after a Main Applicant section prints under "Dependent (If Accompany)", not under the Main Applicant', () => {
+  const blocks = pdf.buildLayoutModel([
+    { section: 'Main Applicant › Personal', label: 'Name', key: 'ma-name', value: 'A' },
+    { section: 'Dependent (If Accompany) › Personal', label: 'Name', key: 'dep-name', value: 'B' },
+    { section: 'Main Applicant › Address', label: 'City', key: 'ma-city', value: 'C' },
+    { section: 'Dependent (If Accompany) › Education › Table', label: 'School — Row 1', key: 'q-dep-tbl-dep-education-r1-school', value: 'S' },
+  ]);
+  assert.deepEqual(blocks.map((b) => `${b.type}:${b.title}`), ['part:Main Applicant', 'fields:Personal', 'fields:Address',
+    'part:Dependent (If Accompany)', 'fields:Personal', 'table:Education']);
+});
+
+// ═══ Saves from before 2026-08-19: keys cut at 90 characters ═════════════════
+
+const legacySlug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/, '').slice(0, 90);
+/** The pre-ISS-010 key of a table cell: slugify(section--tbl-id--rN--header), cut at 90. */
+const legacyKey = (section, id, row, header) => legacySlug(`${section}--tbl-${legacySlug(id)}--r${row}--${header}`);
+/** A member section title padded so that row 9's legacy key ends exactly with `end`. */
+function sectionCutAt(id, end) {
+  for (let n = 1; n < 80; n++) {
+    const sec = `Section 5 — Family ${'x'.repeat(n)}`;
+    if (legacyKey(sec, id, 9, 'Name').endsWith(end) && legacyKey(sec, id, 9, 'Name').length === 90) return sec;
+  }
+  throw new Error('no padding gives that cut');
+}
+
+for (const [cut, end10] of [['-r9-', '-r10'], ['-r9', '-r1'], ['-r', '-r']]) {
+  test(`an old 90-character key cut at "…${cut}" (rows 10+ end "…${end10}"): a 12-row table stays ONE table`, () => {
+    const id = 'worker-spouse-ma-deceased';
+    const sec = sectionCutAt(id, `-ma-deceased${cut}`);
+    const fields = [];
+    for (let r = 1; r <= 12; r++) {
+      for (const h of ['Name', 'Relationship']) fields.push({ section: `${sec} › Table`, label: `${h} — Row ${r}`, key: legacyKey(sec, id, r, h), value: `${h[0]}${r}` });
+    }
+    assert.ok(fields.find((f) => f.label === 'Name — Row 10').key.endsWith(end10), 'the cut is where this case says');
+    // a second table of the same member under the same title (short: its keys are whole)
+    fields.push({ section: `${sec} › Table`, label: 'Name — Row 1', key: legacyKey('S', 'worker-spouse-ma-children', 1, 'Name'), value: 'kid' });
+    const tables = pdf.buildLayoutModel(fields).filter((b) => b.type === 'table');
+    // cut after the row number: every row reads the id → the table's own sub-title; cut before it: no row
+    // has an id, so the table keeps the plain title (and still never joins the other table)
+    assert.deepEqual(tables.map((b) => b.title), [cut === '-r' ? sec : `${sec} · Deceased`, `${sec} · Children`]);
+    assert.equal(tables[0].rows.length, 12, 'rows 1-12 in one table');
+    assert.deepEqual(tables[0].rows.map((r) => r.join('/')), Array.from({ length: 12 }, (_, i) => `N${i + 1}/R${i + 1}`));
+  });
+}
+
+test('a key cut inside its table id prints on its own — never inside another table of the section', () => {
+  const S2 = 'X › Section › Table';
   const fields = [
-    cell('spouse-dep-employment', 1, 'Job Title', 'J1', 'section-2-employment-history'),
-    cell('spouse-dep-vacation', 1, 'Reason for Vacation', 'V1', 'section-2-employment-history'),
-    cell('child-1-dep-employment', 1, 'Job Title', 'J2', 'section-2-employment-history'),
-    cell('child-1-dep-vacation', 1, 'Reason for Vacation', 'V2', 'section-2-employment-history'),
-    cell('spouse-tbl-ma-travel', 1, 'Country', 'T1', 'section-2-employment-history'),
+    { section: S2, label: 'A — Row 1', key: 'x-section-tbl-ma-employment-r1-a', value: '1' },
+    { section: S2, label: 'A — Row 1', key: 'x-section-tbl-ma-vacation-r1-a', value: '2' },
+    { section: S2, label: 'A — Row 2', key: 'x-section-tbl-ma', value: '3' },   // cut inside the id
   ];
   const tables = pdf.buildLayoutModel(fields).filter((b) => b.type === 'table');
-  assert.deepEqual(tables.map((b) => b.title.replace('Section 2 — Employment History · ', '')),
-    ['Employment', 'Vacation', 'Employment', 'Vacation', 'Travel']);
-  assert.deepEqual(tables.map((b) => b.rows[0][0]), ['J1', 'V1', 'J2', 'V2', 'T1']);
+  assert.deepEqual(tables.map((b) => b.title), ['Section · Employment', 'Section · Vacation', 'Section']);
+  assert.deepEqual(tables.map((b) => b.rows), [[['1']], [['2']], [['3']]], 'nothing overwritten');
 });
 
 test('cells with no table id keep the old behaviour (one table per section, matched by column name)', () => {
@@ -231,6 +333,58 @@ test('cells with no table id keep the old behaviour (one table per section, matc
   assert.deepEqual(t.rows, [['1', '2']]);
 });
 
+// ═══ Rendering ═══════════════════════════════════════════════════════════════
+
+const PDFDocument = require('pdfkit');
+const { _internal } = pdf;
+const newDoc = () => { const d = new PDFDocument({ size: 'LETTER', margins: _internal.PAGE_MARGINS, bufferPages: true }); d.on('data', () => {}); return d; };
+const CTX = { clientName: 'Made Up', caseRef: '2026-TS-PDF', memberLabel: 'Primary Applicant', submitted: true };
+const JOB_COLS = ['Start Date', 'End Date', 'Job Title', 'Company Name', 'City', 'Country', 'Hours per Week', 'Duties'];
+
+test('grid or records: an 8-column job table with ordinary answers prints as a grid; with words too long for the page, as records', () => {
+  const doc = newDoc();
+  const realistic = { columns: JOB_COLS, rows: [['2019-01-01', '2021-01-28', 'Software Developer', 'Made Up Ltd', 'Toronto', 'Canada', '40', 'Writing code']], keys: [[]] };
+  assert.equal(_internal.tableLayout(doc, realistic).kind, 'grid');
+  const long = 'made-up-hyphenated-word-far-too-long-for-a-narrow-column';
+  const wordy = { columns: JOB_COLS, rows: [JOB_COLS.map(() => long)], keys: [[]] };
+  assert.equal(_internal.tableLayout(doc, wordy).kind, 'records');
+  assert.equal(_internal.tableLayout(doc, { columns: [...JOB_COLS, 'Ninth'], rows: [JOB_COLS.concat('x')], keys: [[]] }).kind, 'records', 'over the column cap');
+  doc.end();
+});
+
+/** Draw one table with its heading starting `room` pt above the content bottom; returns the page each printed text landed on. */
+function drawNearPageFoot(block, room) {
+  const doc = newDoc();
+  let page = 0;
+  doc.on('pageAdded', () => { page++; });
+  const printed = [];
+  const text = doc.text.bind(doc);
+  doc.text = (t, ...rest) => { printed.push({ t: String(t), page }); return text(t, ...rest); };
+  doc.y = doc.page.height - _internal.CONTENT_BOTTOM - room;
+  _internal.drawTable(doc, block, CTX, {});
+  doc.end();
+  return printed;
+}
+
+test('a table\'s heading never stands alone at the foot of a page: it moves to the next page with the column header and first row', () => {
+  const block = { title: 'Section 2 — Employment History · Employment', columns: JOB_COLS.slice(0, 7),
+    rows: [['2019-01-01', '2021-01-28', 'Software Developer', 'Made Up Ltd', 'Toronto', 'Canada', '40']], keys: [[]] };
+  for (let room = 40; room <= 140; room += 3) {
+    const p = drawNearPageFoot(block, room);
+    const on = (t) => p.find((x) => x.t === t).page;
+    assert.equal(on(block.title), on('Start Date'), `room ${room}: heading and column header on one page`);
+    assert.equal(on('Start Date'), on('2019-01-01'), `room ${room}: and the first row with them`);
+  }
+  // room for the heading's old 40pt minimum, but not for heading + header + row: all of it moves on
+  assert.equal(drawNearPageFoot(block, 45).find((x) => x.t === block.title).page, 1);
+  // plenty of room: nothing moves
+  assert.equal(drawNearPageFoot(block, 300).find((x) => x.t === block.title).page, 0);
+  // the records layout keeps its heading with "Entry 1" the same way
+  const wide = { ...block, columns: [...JOB_COLS, 'Ninth'], rows: [[...block.rows[0], 'x', 'y']] };
+  const pr = drawNearPageFoot(wide, 45);
+  assert.equal(pr.find((x) => x.t === block.title).page, pr.find((x) => x.t === 'Entry 1').page);
+});
+
 test('a real PDF comes out of form 6 with staff flags on a job cell and a vacation cell', async () => {
   const fields = savedBoxes(F6, { rowsOf: { 'ma-employment': 2, 'ma-vacation': 2 } });
   const job = cellsOf(fields, 'ma-employment')[0], vac = cellsOf(fields, 'ma-vacation')[0];
@@ -239,7 +393,25 @@ test('a real PDF comes out of form 6 with staff flags on a job cell and a vacati
   const where = (k) => blocks.filter((b) => b.type === 'table' && b.keys.some((r) => r.includes(k))).map((b) => b.title);
   assert.deepEqual(where(job.key), ['Section 2 — Employment History · Employment']);
   assert.deepEqual(where(vac.key), ['Section 2 — Employment History · Vacation']);
-  const buf = await pdf.buildPdfBuffer({ clientName: 'Made Up', caseRef: '2026-TS-PDF', formLabel: 'Made-up form', memberLabel: 'Primary Applicant',
-    completionPct: 100, submittedAt: '2026-12-01T10:00:00.000Z', fields, submitted: true, flags });
+  // record every text the render prints (the PDF's own streams are compressed)
+  const printed = [];
+  const orig = PDFDocument.prototype.text;
+  PDFDocument.prototype.text = function (t, ...rest) { printed.push(String(t)); return orig.call(this, t, ...rest); };
+  let buf;
+  try {
+    buf = await pdf.buildPdfBuffer({ clientName: 'Made Up', caseRef: '2026-TS-PDF', formLabel: 'Made-up form', memberLabel: 'Primary Applicant',
+      completionPct: 100, submittedAt: '2026-12-01T10:00:00.000Z', fields, submitted: true, flags });
+  } finally { PDFDocument.prototype.text = orig; }
   assert.equal(buf.slice(0, 4).toString(), '%PDF');
+  const jobTitle = printed.indexOf('Section 2 — Employment History · Employment');
+  const vacTitle = printed.indexOf('Section 2 — Employment History · Vacation');
+  assert.ok(jobTitle >= 0 && vacTitle > jobTitle, 'both tables print, jobs first');
+  const at = (pred) => printed.findIndex(pred);
+  const jobVal = at((t) => t === `[!] ${job.value}`), vacVal = at((t) => t === `[!] ${vac.value}`);
+  assert.ok(jobVal > jobTitle && jobVal < vacTitle, 'the flagged job answer prints in the job table, marked');
+  assert.ok(vacVal > vacTitle, 'the flagged vacation answer prints in the vacation table, marked');
+  const jobNote = at((t) => t.includes('made-up note on a job')), vacNote = at((t) => t.includes('made-up note on a vacation'));
+  assert.ok(jobNote > jobVal && jobNote < vacTitle, 'the job note sits under the job table');
+  assert.ok(vacNote > vacVal, 'the vacation note sits under the vacation table');
+  for (const c of cellsOf(fields, 'ma-employment').filter((c) => c.key !== job.key)) assert.ok(printed.includes(c.value), `job answer "${c.value}" prints`);
 });
