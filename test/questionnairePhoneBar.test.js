@@ -44,10 +44,10 @@ function injectedScript(html) { return (injected(html).match(/<script>([\s\S]*?)
 
 test('phone bar: the narrow-screen rules exist, sit inside a max-width query below 1000 px, and let the bar and its texts wrap', () => {
   assert.equal(TOOLBAR_NARROW_MAX_PX, 999, 'from 1000 px up nothing changes');
-  assert.ok(TOOLBAR_NARROW_CSS.startsWith('@media (max-width: 999px) {'), 'every rule is inside the narrow query');
+  assert.ok(TOOLBAR_NARROW_CSS.startsWith('@media screen and (max-width: 999px) {'), 'every rule is inside the narrow query');
   // every top-level block of the constant is a max-width media query — nothing leaks to wide screens
   const tops = TOOLBAR_NARROW_CSS.split('\n').filter((l) => /^\S/.test(l) && l !== '}');
-  assert.ok(tops.length >= 1 && tops.every((l) => /^@media \(max-width: \d+px\) \{$/.test(l)), 'only max-width media queries at the top level: ' + tops.join(' / '));
+  assert.ok(tops.length >= 1 && tops.every((l) => /^@media screen and \(max-width: \d+px\)(?: and \(max-height: \d+px\))? \{$/.test(l)), 'only screen max-width media queries at the top level (never on paper): ' + tops.join(' / '));
   for (const l of tops) assert.ok(Number(l.match(/(\d+)px/)[1]) <= 999, l);
 
   assert.match(TOOLBAR_NARROW_CSS, /#tdot-toolbar \{[^}]*flex-wrap: wrap;/, 'the bar wraps');
@@ -60,6 +60,31 @@ test('phone bar: the narrow-screen rules exist, sit inside a max-width query bel
   assert.match(TOOLBAR_NARROW_CSS, /env\(safe-area-inset-bottom, 0px\)/, 'the bar respects the phone safe area at the bottom');
   assert.match(TOOLBAR_NARROW_CSS, /body \{ padding-bottom: calc\(var\(--tdot-bar-h, \d+px\) \+ \d+px\) !important; \}/, 'the page padding follows the bar height');
   assert.match(TOOLBAR_NARROW_CSS, /#tdot-stale-edition-banner, #tdot-load-failed-banner \{ flex-wrap: wrap !important; \}/, 'the "form was updated" bar wraps');
+
+  // the other narrow rules — each one pinned, so an edit cannot drop it unnoticed
+  assert.match(TOOLBAR_NARROW_CSS, /#tdot-saved-msg:empty, #tdot-gate-hint:empty \{ display: none; \}/, 'an empty message or hint takes no room');
+  assert.match(TOOLBAR_NARROW_CSS, /html \{ scroll-padding-bottom: calc\(var\(--tdot-bar-h, \d+px\) \+ \d+px\); \}/, 'a box scrolled into view stops above the bar');
+  assert.match(TOOLBAR_NARROW_CSS, /\.mm-toast \{ bottom: calc\(var\(--tdot-bar-h, \d+px\) \+ \d+px\);[^}]*max-width: calc\(100vw - 32px\);/, 'the family toast sits above the taller bar');
+  assert.match(TOOLBAR_NARROW_CSS, /#tdot-stale-edition-banner > div:first-child, #tdot-load-failed-banner > div:nth-child\(2\) \{ flex: 1 1 200px; min-width: 0; \}/, 'the yellow bar text may shrink and wrap');
+  assert.match(TOOLBAR_NARROW_CSS, /#tdot-stale-edition-banner > button, #tdot-load-failed-banner > button \{ margin-left: 0 !important; min-height: 44px; \}/, 'Reload now / Refresh now is at least 44 px tall');
+
+  assert.match(TOOLBAR_NARROW_CSS, /#tdot-toolbar \{[^}]*\n    padding: 8px 12px;\n    padding-left: max\(12px, env\(safe-area-inset-left, 0px\)\);\n    padding-right: max\(12px, env\(safe-area-inset-right, 0px\)\);/, 'narrow side padding, clear of a notch');
+  assert.match(TOOLBAR_NARROW_CSS, /#tdot-toolbar > div:first-child \{ flex: 1 1 auto; min-width: 0; \}/, 'the progress side may shrink');
+
+  // the phone-only block (600 px and below): the two buttons share the row, so both fit at 320 px
+  const blocks = TOOLBAR_NARROW_CSS.split(/\n(?=@media )/);
+  assert.equal(blocks.length, 3, 'three blocks: narrow, phone, short phone');
+  assert.ok(blocks[1].startsWith('@media screen and (max-width: 600px) {'), 'the phone block is there');
+  assert.match(blocks[1], /#tdot-btns \{ flex: 1 1 100%; \}/, 'on a phone the button row takes the full width');
+  assert.match(blocks[1], /#tdot-toolbar \.tdot-btn \{ flex: 1 1 0; min-width: 0; white-space: normal;/, 'on a phone the two buttons share the row and their words may wrap');
+  assert.match(blocks[1], /#tdot-saved-msg, \.tdot-gate-hint \{ flex: 1 1 100%; text-align: left; \}/, 'on a phone the message and the hint get a row of their own');
+  // a very short phone-width window: the yellow bars scroll with the page instead of stacking with the bottom bar
+  assert.ok(blocks[2].startsWith('@media screen and (max-width: 600px) and (max-height: 420px) {'), 'the short-phone block is there');
+  assert.match(blocks[2], /#tdot-stale-edition-banner, #tdot-load-failed-banner \{ position: static !important; \}/, 'the yellow bars do not stick on a very short window');
+  // every block is screen-only: a printed page (always under 1000 px wide) keeps the old bar
+  for (const b of blocks) assert.ok(b.startsWith('@media screen and (max-width: '), 'screen only — ' + b.split('\n')[0]);
+  assert.ok(!/@media \(/.test(TOOLBAR_NARROW_CSS), 'no query without "screen"');
+
   assert.ok(!TOOLBAR_NARROW_CSS.includes('\\') && !TOOLBAR_NARROW_CSS.includes('`') && !TOOLBAR_NARROW_CSS.includes('${'), 'safe inside the template literal');
   assert.ok(!TOOLBAR_SPACE_JS.includes('\\') && !TOOLBAR_SPACE_JS.includes('`') && !TOOLBAR_SPACE_JS.includes('${'), 'the script too');
 });

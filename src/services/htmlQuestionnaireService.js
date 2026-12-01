@@ -3240,14 +3240,18 @@ async function checkStageGate({ itemId, caseRef, caseType, qPct, qSubmitted = fa
  * tall; side by side on a phone, their words may wrap). The page's bottom padding follows the bar's REAL height through the
  * --tdot-bar-h variable, which TOOLBAR_SPACE_JS keeps up to date.
  *
- * Everything sits inside one max-width media query, so from 1000 px up the
- * bar is byte-for-byte the old one. Injected at serve time — no form file is
+ * Everything sits inside "screen and (max-width …)" media queries, so from
+ * 1000 px up — and on paper (Ctrl+P), whatever the window width — the bar is
+ * byte-for-byte the old one. On a phone-width window that is also very short
+ * (the on-screen keyboard shrank the page, or split screen) the two yellow
+ * top bars stop sticking and scroll with the page, so their Reload / Refresh
+ * button can always be scrolled clear of the bottom bar. Injected at serve time — no form file is
  * touched. Pure strings (no backslashes, no backticks): safe inside the
  * engine's template literal.
  */
 const TOOLBAR_NARROW_MAX_PX = 999;
 const TOOLBAR_NARROW_CSS = [
-  '@media (max-width: ' + TOOLBAR_NARROW_MAX_PX + 'px) {',
+  '@media screen and (max-width: ' + TOOLBAR_NARROW_MAX_PX + 'px) {',
   '  #tdot-toolbar {',
   '    flex-wrap: wrap; gap: 6px 12px; box-sizing: border-box; max-width: 100vw;',
   '    padding: 8px 12px;',
@@ -3270,10 +3274,13 @@ const TOOLBAR_NARROW_CSS = [
   '  #tdot-stale-edition-banner > div:first-child, #tdot-load-failed-banner > div:nth-child(2) { flex: 1 1 200px; min-width: 0; }',
   '  #tdot-stale-edition-banner > button, #tdot-load-failed-banner > button { margin-left: 0 !important; min-height: 44px; }',
   '}',
-  '@media (max-width: 600px) {',
+  '@media screen and (max-width: 600px) {',
   '  #tdot-saved-msg, .tdot-gate-hint { flex: 1 1 100%; text-align: left; }',
   '  #tdot-btns { flex: 1 1 100%; }',
   '  #tdot-toolbar .tdot-btn { flex: 1 1 0; min-width: 0; white-space: normal; padding: 6px 10px; line-height: 1.2; }',
+  '}',
+  '@media screen and (max-width: 600px) and (max-height: 420px) {',
+  '  #tdot-stale-edition-banner, #tdot-load-failed-banner { position: static !important; }',
   '}',
 ].join('\n');
 
