@@ -3229,6 +3229,96 @@ async function checkStageGate({ itemId, caseRef, caseType, qPct, qSubmitted = fa
   }
 }
 
+/**
+ * The bottom bar on narrow screens (phones, small tablets) — 2026-12-01.
+ *
+ * The bar (#tdot-toolbar) was one unbreakable row that needs about 890 px:
+ * on a phone "Save Progress" and "Submit Questionnaire" sat off the right
+ * edge and could not be reached. Below TOOLBAR_NARROW_MAX_PX the bar wraps:
+ * progress on top, then the saved/failed message and the lock hint, then the
+ * two buttons — always together, in the #tdot-btns group (at least 44 px
+ * tall; side by side on a phone, their words may wrap). The page's bottom padding follows the bar's REAL height through the
+ * --tdot-bar-h variable, which TOOLBAR_SPACE_JS keeps up to date.
+ *
+ * Everything sits inside one max-width media query, so from 1000 px up the
+ * bar is byte-for-byte the old one. Injected at serve time — no form file is
+ * touched. Pure strings (no backslashes, no backticks): safe inside the
+ * engine's template literal.
+ */
+const TOOLBAR_NARROW_MAX_PX = 999;
+const TOOLBAR_NARROW_CSS = [
+  '@media (max-width: ' + TOOLBAR_NARROW_MAX_PX + 'px) {',
+  '  #tdot-toolbar {',
+  '    flex-wrap: wrap; gap: 6px 12px; box-sizing: border-box; max-width: 100vw;',
+  '    padding: 8px 12px;',
+  '    padding-left: max(12px, env(safe-area-inset-left, 0px));',
+  '    padding-right: max(12px, env(safe-area-inset-right, 0px));',
+  '    padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));',
+  '  }',
+  '  #tdot-toolbar > div:first-child { flex: 1 1 auto; min-width: 0; }',
+  '  #tdot-progress { white-space: normal; overflow-wrap: anywhere; }',
+  '  #tdot-actions { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; gap: 6px 10px; min-width: 0; max-width: 100%; }',
+  '  #tdot-saved-msg { min-width: 0; flex: 0 1 auto; overflow-wrap: anywhere; line-height: 1.35; }',
+  '  #tdot-saved-msg:empty, #tdot-gate-hint:empty { display: none; }',
+  '  .tdot-gate-hint { white-space: normal; flex: 0 1 auto; padding-right: 0; overflow-wrap: anywhere; line-height: 1.35; }',
+  '  #tdot-btns { display: flex; gap: 10px; align-items: center; flex: 0 0 auto; max-width: 100%; min-width: 0; }',
+  '  #tdot-toolbar .tdot-btn { min-height: 44px; flex: 0 0 auto; box-sizing: border-box; }',
+  '  body { padding-bottom: calc(var(--tdot-bar-h, 150px) + 16px) !important; }',
+  '  html { scroll-padding-bottom: calc(var(--tdot-bar-h, 150px) + 16px); }',
+  '  .mm-toast { bottom: calc(var(--tdot-bar-h, 150px) + 12px); max-width: calc(100vw - 32px); box-sizing: border-box; }',
+  '  #tdot-stale-edition-banner, #tdot-load-failed-banner { flex-wrap: wrap !important; }',
+  '  #tdot-stale-edition-banner > div:first-child, #tdot-load-failed-banner > div:nth-child(2) { flex: 1 1 200px; min-width: 0; }',
+  '  #tdot-stale-edition-banner > button, #tdot-load-failed-banner > button { margin-left: 0 !important; min-height: 44px; }',
+  '}',
+  '@media (max-width: 600px) {',
+  '  #tdot-saved-msg, .tdot-gate-hint { flex: 1 1 100%; text-align: left; }',
+  '  #tdot-btns { flex: 1 1 100%; }',
+  '  #tdot-toolbar .tdot-btn { flex: 1 1 0; min-width: 0; white-space: normal; padding: 6px 10px; line-height: 1.2; }',
+  '}',
+].join('\n');
+
+/**
+ * Keeps --tdot-bar-h (on <html>) equal to the bar's real height, so the page
+ * padding in TOOLBAR_NARROW_CSS always clears the bar — also when the bar
+ * grows or shrinks (the lock hint goes, a saved/failed message shows, the
+ * phone is turned). The variable is only READ inside the narrow media query,
+ * and on a wide screen it is not even set. Never throws: a page without the bar, or a
+ * browser without ResizeObserver, simply keeps the CSS fallback / a slow poll.
+ */
+const TOOLBAR_SPACE_JS = [
+  '  /* ── Narrow screens: the page padding follows the bar height ── */',
+  '  function syncToolbarSpace() {',
+  '    try {',
+  '      var bar = document.getElementById("tdot-toolbar");',
+  '      if (!bar || !bar.getBoundingClientRect) return;',
+  '      var root = document.documentElement;',
+  '      if (!root || !root.style || !root.style.setProperty) return;',
+  '      /* Wide screen: leave nothing behind — the page is exactly the old one. */',
+  '      if (typeof window !== "undefined" && window.matchMedia && !window.matchMedia("(max-width: ' + TOOLBAR_NARROW_MAX_PX + 'px)").matches) {',
+  '        if (root.style.removeProperty) root.style.removeProperty("--tdot-bar-h");',
+  '        return;',
+  '      }',
+  '      var h = Math.ceil(bar.getBoundingClientRect().height);',
+  '      if (h > 0) root.style.setProperty("--tdot-bar-h", h + "px");',
+  '    } catch (e) { /* layout not available — the CSS fallback stays */ }',
+  '  }',
+  '  function watchToolbarSpace() {',
+  '    try {',
+  '      syncToolbarSpace();',
+  '      var bar = document.getElementById("tdot-toolbar");',
+  '      if (bar && typeof ResizeObserver === "function") {',
+  '        new ResizeObserver(syncToolbarSpace).observe(bar);',
+  '      } else if (typeof setInterval === "function") {',
+  '        setInterval(syncToolbarSpace, 1000);',
+  '      }',
+  '      if (typeof window !== "undefined" && window.addEventListener) {',
+  '        window.addEventListener("resize", syncToolbarSpace);',
+  '        window.addEventListener("orientationchange", syncToolbarSpace);',
+  '      }',
+  '    } catch (e) { /* the CSS fallback stays */ }',
+  '  }',
+].join('\n');
+
 // ─── Injection script builder ─────────────────────────────────────────────────
 
 /**
@@ -3285,6 +3375,7 @@ ${WRAP_CELLS_CSS}
 .tdot-btn-submit { background: #8B0000; color: #fff; }
 .tdot-btn-submit:hover { background: #6B0000; }
 .tdot-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+#tdot-btns { display: contents; }
 body { padding-bottom: 68px !important; background: #FAF8F4 !important; }
 ${(isMultiMember || canHaveMembers) ? `
 /* ── Multi-member mode (and add-member button on single-applicant pages) ── */
@@ -3362,6 +3453,7 @@ ${hasAdditionalForm ? `
   font-size: 10px; font-weight: 400; line-height: 1.3; opacity: 0.72;
 }
 ` : ''}
+${TOOLBAR_NARROW_CSS}
 /* ── TDOT brand override: neutralise the form's built-in orange/red palette ── */
 .header {
   background: #0B1D32 !important;
@@ -5459,11 +5551,15 @@ ${hasAdditionalForm ? `
       '<div id="tdot-actions">' +
         '<span id="tdot-saved-msg"></span>' +
         '<span id="tdot-gate-hint" class="tdot-gate-hint"></span>' +
+        /* The two buttons travel together when the bar wraps on a narrow screen.
+           On wide screens the group makes no box of its own (display: contents). */
+        '<span id="tdot-btns">' +
         '<button class="tdot-btn tdot-btn-save"   id="tdot-save-btn"   onclick="tdotSave()">💾 Save Progress</button>' +
         /* Start disabled — updateSubmitGate() will enable once progress
            reaches SUBMIT_THRESHOLD_PCT. Prevents a flash where the button
            appears clickable before initial getProgress() has run. */
         '<button class="tdot-btn tdot-btn-submit" id="tdot-submit-btn" onclick="tdotSubmit()" disabled>✅ Submit Questionnaire</button>' +
+        '</span>' +
       '</div>';
     document.body.appendChild(bar);
   }
@@ -5514,6 +5610,8 @@ ${hasAdditionalForm ? `
 
 ${WRAP_CELLS_JS}
 
+${TOOLBAR_SPACE_JS}
+
   async function init() {
     /* Set up multi-member DOM before anything else */
     if (IS_MULTI) {
@@ -5531,6 +5629,7 @@ ${WRAP_CELLS_JS}
     }
 
     createToolbar();
+    watchToolbarSpace();
     ${(overviewUrl || otherFormUrl) ? 'createNavTab();' : ''}
 
     /* Listen for any field change to update progress, invalidate cache and mark dirty */
@@ -7400,6 +7499,9 @@ module.exports = {
   RESTORE_MATCH_JS,
   STALE_EDITION_JS,
   WRAP_CELLS_JS,
+  TOOLBAR_NARROW_MAX_PX,
+  TOOLBAR_NARROW_CSS,
+  TOOLBAR_SPACE_JS,
   computeSetAside,
   buildRestoreContent,
   eraAuditFlags,
