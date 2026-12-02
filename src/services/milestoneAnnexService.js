@@ -12,6 +12,7 @@
 
 const PDFDocument = require('pdfkit');
 const { BRAND } = require('../branding');
+const { OFFICE_ADDRESS } = require('../config/office');
 const { centsToMoney, dollarsToMoney } = require('../utils/money');
 
 const m = (c) => '$' + centsToMoney(c);
@@ -35,7 +36,7 @@ function buildMilestoneAnnexPdf({ schedule, hstRate = 0.13, govFeeDollars = null
 
     // Letterhead
     doc.fillColor(red).fontSize(13).font('Helvetica-Bold').text('TDOT Immigration', X, 50);
-    doc.font('Helvetica').fillColor(muted).fontSize(8.5).text('20 De Boers Dr., Suite 202, Toronto ON M3J 0H1  ·  www.tdotimm.com', X);
+    doc.font('Helvetica').fillColor(muted).fontSize(8.5).text(`${OFFICE_ADDRESS}  ·  www.tdotimm.com`, X, doc.y, { width: W });
 
     // Annex title block (centred)
     doc.moveDown(1.3);

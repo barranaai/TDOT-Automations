@@ -14,7 +14,7 @@
 1. **Use the templates AS-IS.** The generator fills **only the yellow merge fields**; every other word (firm
    address, clauses, letterhead) is left exactly as TDOT wrote it. We do **not** edit their documents. The
    §5 "QA flags" are optional clean-ups for TDOT, not changes we make.
-2. **Firm address** = **"20 De Boers Dr., Suite 202, Toronto, ON M3J 0H1"** (the header value). It is static
+2. **Firm address** = **"20 De Boers Dr, Unit 202, North York, ON M3J 0H1, Canada"** (owner decision 2026-12-02; the same text everywhere). It is static
    text, not a merge field, so the generator leaves it untouched anyway.
 3. **"PA" = Principal Applicant** everywhere it appears. The LMIA template's "principal applicant's email"
    field is used as written. *(Build note: revisit only if an employer-only LMIA case has no PA email.)*
@@ -133,7 +133,7 @@ The `Annex No. XX` scope reference is filled by attaching the matching Annex A d
 
 ## 5. Template QA notes / artifacts to confirm with TDOT
 
-- **Address inconsistency:** document **headers** read "20 De Boers Dr., Suite 202, Toronto ON **M3J 0H1**"; the **body/signature** reads "202-20 De Boers Drive, North York, ON **M3J 0G6**." Two different postal codes — confirm the correct one.
+- **Address inconsistency (SETTLED 2026-12-02):** the headers, body and signature used to give three different forms (Suite 202 Toronto M3J 0H1; 202-20 De Boers Drive North York M3J 0G6; Suite 202 North York M3J 0H1). The owner confirmed the one correct address, "20 De Boers Dr, Unit 202, North York, ON M3J 0H1, Canada", and every template now uses it.
 - **LMIA email mislabel (field #22):** the employer template's rep e-mail line is highlighted as
   *"principal applicant's email"* — almost certainly a copy-paste leftover; should be the **legal rep's** email.
 - **`Non Express Entry Application- Annex A - Copy.docx`** — has " - Copy" in the filename; likely a stray duplicate to clean up.

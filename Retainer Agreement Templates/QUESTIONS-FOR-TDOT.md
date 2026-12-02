@@ -42,6 +42,7 @@ correctly the first time (selecting the right template + scope annex and merging
 ## E. Corrections to the source templates (so they're clean before we automate)
 16. The **firm address** differs between the header ("Suite 202, Toronto, M3J 0H1") and the body
     ("202-20 De Boers Drive, North York, M3J 0G6") — which is correct?
+    **Answered 2026-12-02:** "20 De Boers Dr, Unit 202, North York, ON M3J 0H1, Canada" — now used in every template, email and PDF.
 17. In the **LMIA template**, the employer legal-rep's e-mail field is labelled "principal applicant's
     email" — should this be the **rep's** email? Please confirm so we merge the right value.
 18. `Non Express Entry … - Copy.docx` looks like a **duplicate**, and `Visitor Visa (Oustide canada)` has a

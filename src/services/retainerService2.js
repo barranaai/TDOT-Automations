@@ -23,6 +23,7 @@ const leadService   = require('./leadService');
 const microsoftMail = require('./microsoftMailService');
 const { BRAND, TDOT_LOGO_LIGHT_HTML } = require('../branding');
 const { feeToCents } = require('../utils/money');
+const { OFFICE_ADDRESS } = require('../config/office');
 
 const RENDER_URL = process.env.RENDER_URL || 'https://tdot-automations.onrender.com';
 
@@ -662,7 +663,7 @@ function buildRetainerPdf(lead) {
     doc.fillColor(red).fontSize(20).text('TDOT Immigration', { align: 'left' });
     doc.fillColor(navy).fontSize(14).text('Retainer Agreement', { align: 'left' });
     doc.moveDown(0.5).fillColor(muted).fontSize(10)
-       .text('20 De Boers Dr, Unit 202, North York, ON M3J 0H1 · www.tdotimm.com');
+       .text(`${OFFICE_ADDRESS} · www.tdotimm.com`, { width: 500 });
     doc.moveDown(1).strokeColor('#DDDDDD').moveTo(56, doc.y).lineTo(556, doc.y).stroke();
 
     doc.moveDown(1).fillColor('#111111').fontSize(11);
