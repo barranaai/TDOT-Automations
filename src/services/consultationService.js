@@ -485,7 +485,7 @@ const { getZoomAccessToken, createZoomMeeting } = meetingService; // re-exported
 
 const PROVIDER_LABEL = { zoom: 'Zoom', teams: 'Microsoft Teams' };
 
-const OFFICE_ADDRESS = '20 De Boers Dr, Suite 321, North York, ON M3J 0H1';
+const OFFICE_ADDRESS = '20 De Boers Dr, Unit 202, North York, ON M3J 0H1';
 
 // ─── Entry point: called by bookingService after payment ─────────────────────
 /**
