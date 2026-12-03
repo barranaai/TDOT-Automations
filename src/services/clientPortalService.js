@@ -100,8 +100,20 @@ const STAGE_TO_STEP = {
   // explicitly so these real board stages don't fall through the unrecognised
   // default and mis-render the journey.
   'profile created': 2, 'profile linked': 2, 'ads posted': 2, 'task done': 2,
+  'profile reviewed': 2, 'profile updated': 2,
   'submitted': 3, 'application submitted': 3,
+  // After submission (board labels, census 2026-10-12): an LMIA goes to "LMIA Submitted"; a submitted
+  // case can move on to "ADR" (IRCC asked for more documents) or "Reconsideration". Before 2026-12-03
+  // these fell through to step 2 and clients read "We prepare your application" (owner's choice:
+  // "Application submitted" + a short note).
+  'lmia submitted': 3, 'adr': 3, 'reconsideration': 3,
   'approved': 4, 'refused': 4, 'closed': 4, 'withdrawn': 4, 'cancelled': 4, 'archived': 4,
+};
+
+// Submitted-step stages with a short note after "Application submitted" (owner, 2026-12-03).
+const SUBMITTED_NOTE = {
+  adr: 'Application submitted · more documents requested',
+  reconsideration: 'Application submitted · reconsideration requested',
 };
 
 // Decision-step outcomes get their own client-facing label + tone.
@@ -125,7 +137,7 @@ function clientStage(caseStage) {
     const d = DECISION_LABEL[key] || { label: 'Decision', tone: 'end' };
     return { step, steps: JOURNEY_STEPS, label: d.label, tone: d.tone };
   }
-  return { step, steps: JOURNEY_STEPS, label: JOURNEY_STEPS[step], tone: step === 3 ? 'good' : 'active' };
+  return { step, steps: JOURNEY_STEPS, label: SUBMITTED_NOTE[key] || JOURNEY_STEPS[step], tone: step === 3 ? 'good' : 'active' };
 }
 
 // ─── Client timeline ────────────────────────────────────────────────────────
@@ -478,7 +490,7 @@ function buildPortalPage(snap, opts) {
           : `<div class="howpay">Please pay by <b>Interac e-Transfer</b> to <b>${escHtml(pay.etransferEmail || '')}</b>${m.reference
                ? ` and include the reference <span class="refcode">${escHtml(m.reference)}</span> in the message — it links your payment to this milestone`
                : ` and include your case reference <span class="refcode">${escHtml(snap.caseRef)}</span> in the message`}.
-               We confirm by email once it arrives.</div>`;
+               Our team will confirm it here once it arrives.</div>`;
       } else if (m.due) {
         badge = '<span class="pay-badge duenow">Due now</span>';
         // No request has been sent yet, so promise nothing automatic — the
