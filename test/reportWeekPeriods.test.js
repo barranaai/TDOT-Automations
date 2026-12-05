@@ -783,6 +783,26 @@ test('page code, ON: an answer that is not for the asked week is said as a faile
   assert.ok(h.els['kpi-body'].innerHTML.includes('The figures could not be read: Both from and to are needed, each as YYYY-MM-DD.'));
 });
 
+test('page code, ON: the line above the cards follows the Period box — a week whose figures could not be read still says "by period"; the next month choice puts the month wording back', async () => {
+  const INTRO_MONTH = "Consultations and retainers by month. Each figure counts by its own date, so one month's steps are not always the same clients.";
+  const month = JSON.parse(JSON.stringify({ ...computeKpis(LEADS, '2026-12', { now: NOW }), months: K.distinctMonths(LEADS, NOW) }));
+  const allTime = JSON.parse(JSON.stringify({ ...computeKpis(LEADS, '', { now: NOW }), months: K.distinctMonths(LEADS, NOW) }));
+  // a refusal, then an answer for another period (the check throws), then a good month
+  const h = await pageHarness({ answers: [{ status: 400, body: { error: 'Both from and to are needed, each as YYYY-MM-DD.' } }, { status: 200, body: allTime }, { status: 200, body: month }] });
+  const intro = h.el('rp-intro');
+  for (const choice of ['this-week', 'last-week']) {
+    h.sandbox.loadKpis(choice);
+    await h.settle();
+    assert.ok(h.els['kpi-body'].innerHTML.startsWith('<div class="rp-muted">The figures could not be read: '));
+    assert.ok(!h.els['kpi-body'].innerHTML.includes('one day late'), 'no evening line without the week\'s figures');
+    assert.equal(intro.textContent, INTRO_MONTH.replace('by month.', 'by period.'), 'the week is still the choice in the box');
+  }
+  h.sandbox.loadKpis('2026-12');
+  await h.settle();
+  assert.ok(h.els['kpi-body'].innerHTML.includes('rp-card'));
+  assert.equal(intro.textContent, INTRO_MONTH, 'to the letter');
+});
+
 test('page code, ON: an empty week says "Nothing to show for this period"; All time is unchanged', async () => {
   const empty = JSON.parse(JSON.stringify({ ...computeKpis([], '', { now: NOW, from: '2026-11-30', to: '2026-12-06' }), months: [] }));
   const all = JSON.parse(JSON.stringify({ ...computeKpis([], '', { now: NOW }), months: [] }));
