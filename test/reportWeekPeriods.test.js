@@ -530,7 +530,8 @@ test('page helper: the option tags, the period tag and the footnote', () => {
   // a month or All time: no footnote at all
   for (const d of [{ month: '2026-11' }, { month: 'all' }, {}, null, undefined]) assert.equal(RPP.note(d), '');
   const none = RPP.note({ period: { from: '2026-11-30', to: '2026-12-06', unreadable: 0 } });
-  assert.equal(none, '<div class="rp-muted" style="margin-top:4px">Monday to Sunday, 30 Nov – 6 Dec 2026. A week&#39;s leads, bookings and signings are different clients.</div>');
+  assert.equal(none, '<div class="rp-muted" style="margin-top:4px">Monday to Sunday, 30 Nov – 6 Dec 2026. A week&#39;s leads, bookings and signings are different clients.</div>'
+    + '<div class="rp-muted" style="margin-top:4px">A retainer sent, signed or paid in the evening before 30 Nov 2026 may be counted one day late.</div>');
   assert.ok(!none.includes('unreadable'), 'nothing is said about unreadable dates when there are none');
   const one = RPP.note({ period: { from: '2026-11-30', to: '2026-12-06', unreadable: 1 } });
   assert.ok(one.includes('<b>1 record with an unreadable date</b> — counted under its month, not in a week.'));
@@ -540,6 +541,26 @@ test('page helper: the option tags, the period tag and the footnote', () => {
   const odd = RPP.note({ period: { from: '<img src=x onerror=1>', to: '"><script>', unreadable: '<b>9</b>' } });
   assert.ok(!/<img|<script/.test(odd));
   assert.ok(!odd.includes('unreadable'));
+  assert.ok(odd.includes('in the evening before &lt;img src=x onerror=1&gt; may be counted one day late.'), 'an odd first day is shown as text');
+});
+
+test('page helper: the evening line names the week\'s Monday in the page\'s day style; the line above the cards says "by period" only for a week', () => {
+  const LATE = (day) => '<div class="rp-muted" style="margin-top:4px">A retainer sent, signed or paid in the evening before ' + day + ' may be counted one day late.</div>';
+  assert.ok(RPP.note({ period: { from: '2026-11-23', to: '2026-11-29', unreadable: 0 } }).endsWith(LATE('23 Nov 2026')));
+  assert.ok(RPP.note({ period: { from: '2026-12-28', to: '2027-01-03', unreadable: 3 } }).endsWith('not in a week.</div>' + LATE('28 Dec 2026')), 'under the week line, the year always written');
+  assert.ok(RPP.note({ period: { from: '2026-03-02', to: '2026-03-08' } }).endsWith(LATE('2 Mar 2026')));
+  for (const d of [{ month: '2026-11' }, { month: 'all' }, {}, null]) assert.ok(!RPP.note(d).includes('one day late'), 'never for a month or All time');
+  // the line above the cards
+  const MONTH = "Consultations and retainers by month. Each figure counts by its own date, so one month's steps are not always the same clients.";
+  const PERIOD = "Consultations and retainers by period. Each figure counts by its own date, so one month's steps are not always the same clients.";
+  const el = { textContent: MONTH };
+  RPP.intro(el, false); assert.equal(el.textContent, MONTH);
+  RPP.intro(el, true);  assert.equal(el.textContent, PERIOD);
+  RPP.intro(el, true);  assert.equal(el.textContent, PERIOD, 'twice is the same');
+  RPP.intro(el, false); assert.equal(el.textContent, MONTH, 'back to the page\'s own words, to the letter');
+  RPP.intro(null, true);   // no such line on the page: nothing happens
+  const other = { textContent: 'Some other words' };
+  RPP.intro(other, true); assert.equal(other.textContent, 'Some other words');
 });
 
 test('page helper: it refers to nothing outside itself (it is injected with toString)', () => {
@@ -559,7 +580,7 @@ function renderRoute(p) {
   return new Promise((resolve) => layer.route.stack[0].handle({ query: {}, headers: {} }, { type: () => ({ send: resolve }) }));
 }
 const scriptsOf = (html) => [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
-const ON_ONLY = ['RPP', 'reportPeriodsUi', 'this-week', 'last-week', 'This week', 'Last week', 'in this period', 'this period&#39;s', 'Nothing to show for this period', 'unreadable date', 'different clients'];
+const ON_ONLY = ['RPP', 'reportPeriodsUi', 'this-week', 'last-week', 'This week', 'Last week', 'in this period', 'this period&#39;s', 'Nothing to show for this period', 'unreadable date', 'different clients', 'one day late', 'by period', 'id="rp-intro"', "getElementById('rp-intro')"];
 
 test('page, switch OFF (unset or any unknown word): none of the week code or texts; the cards read as today', async () => {
   let first = null;
@@ -579,6 +600,8 @@ test('page, switch OFF (unset or any unknown word): none of the week code or tex
     assert.ok(html.includes("rpClear(id, period==='All time' ? 'Nothing to show yet' : 'Nothing to show for this month'); return; }"));
     assert.ok(html.includes('  var period=rpMonthName(d && d.month);'));
     assert.ok(html.includes('the same number as the "Paid this month" card. It is not the "Paid" step'));
+    assert.ok(html.includes('<p class="rp-intro">Consultations and retainers by month. Each figure counts by its own date, so one month\'s steps are not always the same clients.</p>'));
+    assert.ok(html.includes("  body.innerHTML='<div class=\"rp-muted\">Loading the figures…</div>';"));
     assert.ok(!/\$\{/.test(html), 'no un-interpolated placeholder');
     for (const s of scriptsOf(html)) new vm.Script(s);
   }
@@ -610,6 +633,10 @@ test('page, switch ON: the scripts parse; the helper is on the page as written; 
   assert.ok(html.includes('the same number as the "Paid in this period" card when that month is chosen in the Period box. It is not the "Paid" step'));
   assert.ok(!html.includes('the same number as the "Paid this month" card.'));
   assert.ok(html.includes("{ label:'Paid this month', data:pick('paidThisMonth')"), 'the 12-month line keeps its name: it IS one month per point');
+  // the line above the cards is written "by month" (the first load is a month); only its tag gains an id, once
+  assert.ok(html.includes('<p class="rp-intro" id="rp-intro">Consultations and retainers by month. Each figure counts by its own date, so one month\'s steps are not always the same clients.</p>'));
+  assert.equal(html.split('id="rp-intro"').length, 2);
+  assert.ok(!html.includes('<p class="rp-intro">'));
   // the box starts as it always did (the weeks arrive with the first answer), and the first load is still the month
   assert.ok(html.includes('<select id="kpi-month" class="filter-sel"><option value="">All time</option></select>'));
   assert.ok(html.includes("if (VIEW === 'summary') { loadKpis(); loadTrend(); }"));
@@ -619,14 +646,15 @@ test('page, switch ON: the scripts parse; the helper is on the page as written; 
     .replace("kpiCard('Paid in this period', f.paid||0, 'Of this period&#39;s signers: '", "kpiCard('Paid this month', f.paid||0, 'Of this month&#39;s signers: '")
     .replace('+ funnel + split + RPP.note(d) + mini;', '+ funnel + split + mini;')
     .replace("'<option value=\"\">All time</option>'+RPP.options()+list.map(", "'<option value=\"\">All time</option>'+list.map(")
-    .replace("  var wk = RPP.ask(m, Date.now()), rpAsk = RPP.begin(); body.innerHTML=", '  body.innerHTML=')
+    .replace("  var wk = RPP.ask(m, Date.now()), rpAsk = RPP.begin(); RPP.intro(document.getElementById('rp-intro'), !!wk); body.innerHTML=", '  body.innerHTML=')
+    .replace('<p class="rp-intro" id="rp-intro">Consultations and retainers by month.', '<p class="rp-intro">Consultations and retainers by month.')
     .replace("fetch('/api/kpis'+(wk ? wk.query : (m?('?month='+encodeURIComponent(m)):'')),{", "fetch('/api/kpis'+(m?('?month='+encodeURIComponent(m)):''),{")
     .replace('     if (RPP.stale(rpAsk)) return; RPP.check(wk, d); fillMonths(d.months, m);', '     fillMonths(d.months, m);')
     .replace("     if (RPP.stale(rpAsk)) return; body.innerHTML='<div class=\"rp-muted\">The figures could not be read: '", "     body.innerHTML='<div class=\"rp-muted\">The figures could not be read: '")
     .replace("'Nothing to show for this period'", "'Nothing to show for this month'")
     .replace('  var period=(d && d.period) ? RPP.rangeLabel(d.period) : rpMonthName(d && d.month);', '  var period=rpMonthName(d && d.month);')
     .replace('the same number as the "Paid in this period" card when that month is chosen in the Period box.', 'the same number as the "Paid this month" card.');
-  assert.equal(back, off, 'these eleven places are the whole difference');
+  assert.equal(back, off, 'these twelve places are the whole difference');
 });
 
 /* Run the ON page's own Reporting code against a small fake page and a fake fetch. */
@@ -657,6 +685,10 @@ async function pageHarness({ now = NOW, answers = [], byHand = false } = {}) {
     },
     Chart: function (ctx, cfg) { made.push(cfg); this.destroy = () => {}; },
   };
+  // the line above the cards, with the words the ON page really carries
+  const introTag = /<p class="rp-intro" id="rp-intro">([^<]*)<\/p>/.exec(html);
+  assert.ok(introTag);
+  el('rp-intro').textContent = introTag[1];
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox);
   vm.runInContext('Date.now = function () { return ' + Number(now) + '; };', sandbox);   // the page's clock, fixed
@@ -674,6 +706,10 @@ test('page code, ON: choosing "This week" asks /api/kpis?from=&to= for the Toron
   await h.settle();
   assert.equal(h.fetched[0].url, '/api/kpis?month=2026-12');
   assert.deepEqual(JSON.parse(JSON.stringify(h.fetched[0].opts)), { headers: { 'X-Api-Key': 'made-up-key' } });
+  const INTRO_MONTH = "Consultations and retainers by month. Each figure counts by its own date, so one month's steps are not always the same clients.";
+  const intro = h.el('rp-intro');
+  assert.equal(intro.textContent, INTRO_MONTH, 'a month: the line above the cards as written');
+  assert.ok(!h.els['kpi-body'].innerHTML.includes('one day late'), 'a month has no evening line');
   const box = h.els['kpi-month'];
   assert.ok(box.innerHTML.startsWith('<option value="">All time</option><option value="this-week">This week</option><option value="last-week">Last week</option><option value="2026-12">2026-12</option>'), 'the weeks sit above the months');
   assert.equal(box.value, '2026-12');
@@ -688,6 +724,9 @@ test('page code, ON: choosing "This week" asks /api/kpis?from=&to= for the Toron
   const body = h.els['kpi-body'].innerHTML;
   assert.ok(body.includes('Monday to Sunday, 30 Nov – 6 Dec 2026. A week&#39;s leads, bookings and signings are different clients.'));
   assert.ok(body.includes('<b>2 records with an unreadable date</b>'));
+  assert.ok(body.includes('<div class="rp-muted" style="margin-top:4px">A retainer sent, signed or paid in the evening before 30 Nov 2026 may be counted one day late.</div>'));
+  assert.ok(body.indexOf('different clients') < body.indexOf('one day late') && body.indexOf('one day late') < body.indexOf('Retainers by type'), 'under the week line, above the small lists');
+  assert.equal(intro.textContent, INTRO_MONTH.replace('by month.', 'by period.'), 'a week: "by period"');
   assert.ok(body.includes('Of this period&#39;s signers: 0 of 0 paid'));
   assert.ok(body.indexOf('Counting changed on 9 Nov 2026') < body.indexOf('different clients'), 'the footnote sits under the counting note');
   assert.ok(body.indexOf('different clients') < body.indexOf('Retainers by type'), 'and above the small lists');
@@ -699,6 +738,14 @@ test('page code, ON: choosing "This week" asks /api/kpis?from=&to= for the Toron
   await h.settle();
   assert.equal(h.fetched[2].url, '/api/kpis?month=2026-12');
   assert.ok(!h.els['kpi-body'].innerHTML.includes('different clients'));
+  assert.ok(!h.els['kpi-body'].innerHTML.includes('one day late'));
+  assert.equal(intro.textContent, INTRO_MONTH, 'back on a month: the month wording again');
+  // All time keeps the month wording too
+  box.value = 'last-week'; box.onchange(); await h.settle();
+  assert.equal(intro.textContent, INTRO_MONTH.replace('by month.', 'by period.'));
+  box.value = ''; box.onchange(); await h.settle();
+  assert.equal(h.fetched[4].url, '/api/kpis');
+  assert.equal(intro.textContent, INTRO_MONTH);
 });
 
 test('page code, ON: "Last week" asks the week before; the week is worked out when it is asked, not when the page loaded', async () => {

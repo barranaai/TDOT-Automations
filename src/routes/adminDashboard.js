@@ -644,8 +644,11 @@ const CM_CSS = `
 // in the body changes — and with the part off the body is SUMMARY_BODY_HTML itself.
 const RP_CARD_NOTE     = 'the same number as the "Paid this month" card.';
 const RP_CARD_NOTE_WK  = 'the same number as the "Paid in this period" card when that month is chosen in the Period box.';
+// The small line above the cards gets an id (only then), so the page can say "by period" while a week is chosen.
+const RP_INTRO_TAG     = '<p class="rp-intro">Consultations and retainers by month.';
+const RP_INTRO_TAG_WK  = '<p class="rp-intro" id="rp-intro">Consultations and retainers by month.';
 function summaryBodyHtml(periodsOn) {
-  return periodsOn ? SUMMARY_BODY_HTML.replace(RP_CARD_NOTE, RP_CARD_NOTE_WK) : SUMMARY_BODY_HTML;
+  return periodsOn ? SUMMARY_BODY_HTML.replace(RP_CARD_NOTE, RP_CARD_NOTE_WK).replace(RP_INTRO_TAG, RP_INTRO_TAG_WK) : SUMMARY_BODY_HTML;
 }
 
 function buildDashboardHTML(view = 'cases', opts) {
@@ -1452,7 +1455,7 @@ function loadKpis(month){
   var sel = document.getElementById('kpi-month');
   if (!key) { body.innerHTML = '<div class="rp-muted">The monthly figures need the team key — sign in on the <a href="/admin">sign-in page</a> to see them.</div>'; if (sel) sel.disabled = true; rpMonthChartsFailed(); return; }
   var m = (month===undefined) ? new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit'}).format(new Date()) : month;   // the Toronto month
-  ${periodsOn ? 'var wk = RPP.ask(m, Date.now()), rpAsk = RPP.begin(); ' : ''}body.innerHTML='<div class="rp-muted">Loading the figures…</div>';
+  ${periodsOn ? "var wk = RPP.ask(m, Date.now()), rpAsk = RPP.begin(); RPP.intro(document.getElementById('rp-intro'), !!wk); " : ''}body.innerHTML='<div class="rp-muted">Loading the figures…</div>';
   fetch('/api/kpis'+${periodsOn ? '(wk ? wk.query : ' : ''}(m?('?month='+encodeURIComponent(m)):'')${periodsOn ? ')' : ''},{headers:{'X-Api-Key':key}})
    .then(function(r){
      if(r.status===401||r.status===403){ throw new Error('the team key was not accepted — sign in again on the sign-in page'); }
