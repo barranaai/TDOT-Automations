@@ -9,8 +9,11 @@
 // Behind the switch DATE_STAMPS_TORONTO = off | on (unset or anything else = off),
 // read on every call. These tests pin both halves:
 //   off — every stamp is exactly the day it was before (the UTC day);
-//   on  — every stamp is the Toronto day; a typed date and the date printed on
-//         the old retainer PDF do not move.
+//   on  — every stamp is the Toronto day; a typed date does not move.
+// Since the owner's follow-up answers (2026-12-05) the same switch also decides: the date
+// PRINTED on the retainer agreement (old standard PDF and the template plan), the case's
+// Payment Confirmation Date / Stage Start Date written when a case turns Paid, and the
+// four days kept in the retainer countersign record. Those are pinned at the end.
 // No network, whatever settings the file is run with: every outbound seam is a stub
 // (the record, the Monday note, the email, the e-signature service, the countersign
 // request), the settings that would switch a live service on are pinned off below, and
@@ -304,8 +307,8 @@ async function eSignRetainerSentStamp() {
 
 // A retainer payment that arrives with no paid date of its own (the Square retainer webhook).
 // The same day is handed to three places: the record, milestone 1's row and the case. (On the
-// live board the case does not keep it: "Paid" there sets off retainerService.onRetainerPaid,
-// which writes its own UTC day on the case's payment date a moment later — not changed here.)
+// live board "Paid" then sets off retainerService.onRetainerPaid, which writes its own "today"
+// on the case's payment date a moment later — the same day, by the same switch: see the end.)
 async function retainerPaidStamps(opts = {}) {
   const out = { lead: null, milestone: null, caseDate: null };
   const lead = { id: '4106', clientMasterItemId: '94106', retainerSigned: '2026-11-20', retainerPaid: '', conversionStatus: '' };
@@ -459,8 +462,9 @@ test('the e-signature capture tests reach nothing outside, even where e-signatur
 test('the case payment date written when NO day is handed in is not one of the four stamps: the UTC day, on and off', async (t) => {
   clockAt(t, SUNDAY_EVENING);
   // advanceCaseToPaid with no day, for a record whose own Retainer Paid is empty: the last
-  // fallback for the case board's Payment Confirmation Date. The switch covers the four
-  // dates on the consultation record only, so this one stays as it always was.
+  // fallback in paymentService for the case board's Payment Confirmation Date. It was not
+  // on the owner's list, so it stays as it always was (on the live board onRetainerPaid
+  // writes the payment date again a moment later, and THAT one follows the switch).
   for (const v of [undefined, 'off', 'on']) {
     let caseDate = null;
     const restore = [
@@ -492,13 +496,156 @@ function pdfText(buf) {
   return out;
 }
 
-test('the "Date:" printed on the old standard retainer PDF does not move with the switch', async (t) => {
+/* ── the owner's follow-up answers (2026-12-05): three more "today"s on the same switch ── */
+
+const offLabel = (v) => `switch ${v === undefined ? 'not set' : `"${v}"`}`;
+const OFF_VALUES = [undefined, 'off', 'yes'];
+
+test('the "Date:" printed on the old standard retainer PDF: the UTC day while the switch is off, the Toronto day when on', async (t) => {
   clockAt(t, SUNDAY_EVENING);
   const lead = { id: '4112', fullName: 'Test Person', email: 'person@example.test', caseTypeInterest: 'Visitor Visa', retainerFee: '2500' };
-  for (const v of [undefined, 'off', 'on']) {
+  for (const v of OFF_VALUES) {
     const text = await withSwitch(v, async () => pdfText(await retainer2.buildRetainerPdf(lead)));
     assert.match(text, /Retainer Agreement/, 'the PDF text is readable in this test');
-    assert.match(text, /Date: 2026-12-07/, `switch ${v === undefined ? 'not set' : `"${v}"`}: the printed date is as before`);
+    assert.match(text, /Date: 2026-12-07/, `${offLabel(v)}: the printed date is as before`);
     assert.doesNotMatch(text, /Date: 2026-12-06/);
+  }
+  const on = await withSwitch('on', async () => pdfText(await retainer2.buildRetainerPdf(lead)));
+  assert.match(on, /Date: 2026-12-06/, 'on: an agreement drawn on Sunday evening is dated Sunday');
+  assert.doesNotMatch(on, /Date: 2026-12-07/);
+});
+
+test('the agreement date on the template plan: the UTC day off, the Toronto day on; a typed date is kept either way', async (t) => {
+  const { buildRetainerPlan } = require('../src/services/retainerPlanBuilder');
+  const lead = { id: '4114', fullName: 'Test Person', email: 'person@example.test', caseTypeInterest: 'Visitor Visa', retainerFee: '2500', residentialAddress: '1 Made Up Road' };
+  const dateOf = (overrides) => buildRetainerPlan(lead, overrides).mergeData.agreementDate;
+  clockAt(t, SUNDAY_EVENING);
+  for (const v of OFF_VALUES) await withSwitch(v, () => assert.equal(dateOf(), 'December 7, 2026', `${offLabel(v)}: as before`));
+  await withSwitch('on', () => assert.equal(dateOf(), 'December 6, 2026', 'on: Sunday evening is dated Sunday'));
+  for (const v of ['off', 'on']) await withSwitch(v, () => assert.equal(dateOf({ agreementDate: '2026-12-01' }), 'December 1, 2026', 'a date the consultant typed'));
+  t.mock.timers.setTime(MONTH_END);
+  await withSwitch('off', () => assert.equal(dateOf(), 'December 1, 2026'));
+  await withSwitch('on', () => assert.equal(dateOf(), 'November 30, 2026', 'the last evening of November is dated November'));
+  t.mock.timers.setTime(NOON);
+  assert.equal(await withSwitch('off', () => dateOf()), await withSwitch('on', () => dateOf()), 'nothing moves in the daytime');
+});
+
+// The case board when a case turns Paid (retainerService.onRetainerPaid): every date it writes.
+// Monday is a stub; no lead claims the case, so there is nobody to check or email.
+async function casePaidDates({ applied = '', stage = '' } = {}) {
+  const retainerService = require('../src/services/retainerService');
+  const writes = [];
+  const restore = [
+    stub(mondayApi, 'query', async (q, vars) => {
+      if (/change_multiple_column_values/.test(q)) { writes.push(JSON.parse(vars.colValues)); return {}; }
+      if (/items\(ids/.test(q)) return { items: [{ column_values: [{ id: 'color_mm0xs7kp', text: applied }, { id: 'color_mm0x8faa', text: stage }, { id: 'color_mm0x9fnn', text: 'Paid' }] }] };
+      return {};
+    }),
+    stub(leadService, 'findAllByColumnValue', async () => []),
+    stub(require('../src/services/caseGateService'), 'moveCaseToActiveGroup', async () => true),
+  ];
+  try { await retainerService.onRetainerPaid({ itemId: '94115' }); }
+  finally { restore.reverse().forEach((x) => x()); }
+  assert.equal(writes.length, 1, 'one write to the case');
+  const dates = {};
+  for (const [k, val] of Object.entries(writes[0])) if (val && val.date) dates[k] = val.date;
+  return dates;
+}
+const PAYMENT_DATE_COL = 'date_mm0xgk76', STAGE_START_COL = 'date_mm0xjm1z';
+
+test('the case\'s Payment Confirmation Date and Stage Start Date when a case turns Paid: UTC day off, Toronto day on', async (t) => {
+  clockAt(t, SUNDAY_EVENING);
+  const cases = [
+    ['a first payment', {}, [PAYMENT_DATE_COL, STAGE_START_COL]],
+    ['a payment told again on a case already set up', { applied: 'Yes', stage: 'Internal Review' }, [PAYMENT_DATE_COL]],
+    ['a first payment on a case staff moved on', { applied: '', stage: 'Internal Review' }, [PAYMENT_DATE_COL]],
+  ];
+  for (const [what, state, cols] of cases) {
+    for (const v of OFF_VALUES) {
+      const d = await withSwitch(v, () => casePaidDates(state));
+      assert.deepEqual(Object.keys(d).sort(), [...cols].sort(), `${what}: the same columns as before`);
+      for (const c of cols) assert.equal(d[c], '2026-12-07', `${what}, ${offLabel(v)}: the UTC day, as before`);
+    }
+    const on = await withSwitch('on', () => casePaidDates(state));
+    assert.deepEqual(Object.keys(on).sort(), [...cols].sort(), `${what}: the same columns with the switch on`);
+    for (const c of cols) assert.equal(on[c], '2026-12-06', `${what}, on: the Toronto day`);
+  }
+  // The same day the record's Retainer Paid gets, so the case and the record agree.
+  assert.equal((await withSwitch('on', () => casePaidDates()))[PAYMENT_DATE_COL], (await withSwitch('on', () => retainerPaidStamps())).lead);
+  t.mock.timers.setTime(NOON);
+  assert.deepEqual(await withSwitch('on', () => casePaidDates()), await withSwitch('off', () => casePaidDates()), 'nothing moves in the daytime');
+});
+
+// The four days kept in the retainer countersign record. Everything outside is a stub: the
+// record, the e-signature service, the file store, the email and the Monday note — and a
+// tripwire on fetch says so if anything got past them. Returns the four days as written.
+async function countersignDays() {
+  const oneDrive = require('../src/services/oneDriveService');
+  const routing  = require('../config/consultantRouting');
+  const reached = [];
+  const run = async (lead, fn) => {
+    const writes = [];
+    const restore = [
+      stub(globalThis, 'fetch', async (u) => { reached.push(`fetch ${String((u && u.url) || u).split('?')[0]}`); throw new Error('refused by the test'); }),
+      stub(leadService, 'getLead', async (id) => ({ ...lead, id })),
+      stub(leadService, 'updateLead', async (id, f) => { writes.push(f); }),
+      stub(mondayApi, 'query', async () => ({})),
+      stub(microsoftMail, 'sendEmail', async (m) => { reached.push(`email "${m && m.subject}"`); }),
+      stub(documenso, 'isEnabled', () => true),
+      stub(documenso, 'sendForSignature', async () => ({ envelopeId: 'env-made-up', envelopeItemId: 'item-made-up', signUrl: '' })),
+      stub(documenso, 'recipientSignUrl', async () => ''),
+      stub(documenso, 'deleteEnvelope', async () => {}),
+      stub(documenso, 'downloadSignedPdf', async () => null),
+      stub(oneDrive, 'readFile', async () => Buffer.from('%PDF-1.4 made up')),
+      stub(oneDrive, 'ensureClientFolder', async () => {}),
+      stub(oneDrive, 'uploadFile', async () => {}),
+      stub(routing, 'resolveConsultant', () => ({ key: 'made-up', name: 'Test Consultant', email: 'consultant@example.test' })),
+      stub(paymentService, 'advanceCaseToPaid', async () => { reached.push('case advance'); return null; }),
+    ];
+    try { await fn(); } finally { restore.reverse().forEach((x) => x()); }
+    const w = writes.filter((f) => 'retainerCountersign' in f);
+    assert.equal(w.length, 1, 'the countersign record is written once');
+    return JSON.parse(w[0].retainerCountersign);
+  };
+  const signed = { fullName: 'Test Person', retainerSigned: '2026-11-20', retainerCountersign: '' };
+  const withSponsor = { ...signed, inviterName: 'Test Sponsor', inviterEmail: 'sponsor@example.test' };
+  const out = {
+    'countersign sent to the consultant': (await run(signed, () => retainerCountersign.startRetainerCountersign('4116'))).sentAt,
+    'countersigned by the consultant':    (await run(signed, () => retainerCountersign.recordRetainerCountersignComplete({ id: '4117', ...signed }, {}))).signedAt,
+    'co-signature sent to the sponsor':   (await run(withSponsor, () => retainerCountersign.sendInviterSignatureRequest('4118'))).inviterSentAt,
+    'co-signed by the sponsor':           (await run(withSponsor, () => retainerCountersign.recordInviterSignatureComplete({ id: '4119', ...withSponsor }, {}))).inviterSignedAt,
+  };
+  assert.deepEqual(reached, [], 'nothing got past the stubs');
+  return out;
+}
+
+test('the four days in the retainer countersign record: UTC day off, Toronto day on', async (t) => {
+  clockAt(t, SUNDAY_EVENING);
+  for (const v of OFF_VALUES) {
+    const days = await withSwitch(v, countersignDays);
+    assert.equal(Object.keys(days).length, 4);
+    allAre(days, '2026-12-07', `${offLabel(v)}: the UTC day, unchanged`);
+  }
+  allAre(await withSwitch('on', countersignDays), '2026-12-06', 'the Toronto day');
+  t.mock.timers.setTime(SUMMER_MONTH_END);
+  allAre(await withSwitch('off', countersignDays), '2026-06-01', 'summer, off');
+  allAre(await withSwitch('on', countersignDays), '2026-05-31', 'summer, on');
+  t.mock.timers.setTime(NOON);
+  assert.deepEqual(await withSwitch('on', countersignDays), await withSwitch('off', countersignDays), 'nothing moves in the daytime');
+});
+
+test('a countersign already recorded keeps its day, on and off', async (t) => {
+  clockAt(t, SUNDAY_EVENING);
+  for (const v of ['off', 'on']) {
+    await withSwitch(v, async () => {
+      const lead = { id: '4120', retainerSigned: '2026-11-20', retainerCountersign: JSON.stringify({ signedAt: '2026-11-22', inviterSignedAt: '2026-11-21' }) };
+      const writes = [];
+      const restore = [stub(leadService, 'getLead', async () => ({ ...lead })), stub(leadService, 'updateLead', async (id, f) => { writes.push(f); }), stub(mondayApi, 'query', async () => ({}))];
+      try {
+        assert.equal((await retainerCountersign.recordRetainerCountersignComplete(lead, {})).signedAt, '2026-11-22');
+        assert.equal((await retainerCountersign.recordInviterSignatureComplete(lead, {})).signedAt, '2026-11-21');
+      } finally { restore.reverse().forEach((x) => x()); }
+      assert.deepEqual(writes, [], 'nothing is written again');
+    });
   }
 });

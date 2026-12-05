@@ -26,7 +26,11 @@ const { BRAND, TDOT_LOGO_LIGHT_HTML } = require('../branding');
 
 const SIGNED_FILENAME = 'retainer-agreement-SIGNED.pdf';
 
-function todayISO() { return new Date().toISOString().split('T')[0]; }
+// The day kept in the countersign record (sent / signed, consultant and sponsor): the UTC
+// day as always, or the Toronto day once the switch DATE_STAMPS_TORONTO is on
+// (utils/torontoTime stampDay; 2026-12-05). The dates are shown and checked for
+// "is there one" only — nothing does arithmetic on them.
+function todayISO() { return require('../utils/torontoTime').stampDay(); }
 function esc(s) {
   return String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }

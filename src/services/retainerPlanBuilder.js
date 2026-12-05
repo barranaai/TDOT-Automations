@@ -38,7 +38,9 @@ function parseHstRate(v) {
   return n;
 }
 
-function todayISO() { return new Date().toISOString().split('T')[0]; }
+// The agreement date printed when nobody typed one: the UTC day as always, or the Toronto
+// day once the switch DATE_STAMPS_TORONTO is on (utils/torontoTime stampDay; 2026-12-05).
+function todayISO() { return require('../utils/torontoTime').stampDay(); }
 
 function formatAgreementDate(iso) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));

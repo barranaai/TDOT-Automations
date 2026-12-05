@@ -31,7 +31,10 @@ const UNREADABLE_RETRY_MS = 3 * 60 * 1000;
 const _unreadableRetry = new Set();   // item ids with a retry pending (one per case per process)
 
 async function onRetainerPaid({ itemId, _retryOfUnreadable = false }) {
-  const today = new Date().toISOString().split('T')[0];
+  // The case's Payment Confirmation Date and Stage Start Date: the UTC day as always, or
+  // the Toronto day once the switch DATE_STAMPS_TORONTO is on (utils/torontoTime stampDay;
+  // 2026-12-05) — the same day the record's Retainer Paid is stamped with.
+  const today = require('../utils/torontoTime').stampDay();
 
   // ── Idempotency guard ──────────────────────────────────────────────────────
   // The Retainer Status column can be re-saved as "Paid" multiple times in a
