@@ -1,0 +1,393 @@
+'use strict';
+
+/**
+ * The quiet lead history recorder (Round 3 step 3, Faran 2026-12-05).
+ *
+ * Monday keeps only how a lead is NOW. Once an hour this job looks at the two copies the app already
+ * holds — the Lead Board copy (leadSnapshot) and the notes copy (leadStatusService) — and writes down,
+ * in ONE small file in OneDrive, the moment it first saw a few things, so later reports can answer
+ * "what happened, and when". Staff see nothing; named admins see one status line on Engine Controls.
+ *
+ * Switch — LEAD_HISTORY: unset / off / anything else = nothing at all (no read, no write);
+ * record = the hourly check (scheduler.js, :29). Read at call time.
+ *
+ * What it never does: write to Monday, read Monday (it only looks at the two copies, through accessors
+ * that neither count as a "view" nor start a read), or keep a name, an email, a phone number, a token
+ * or any typed text. The file holds lead ids, times and a few fixed words. No page or button writes it.
+ *
+ * The file — "TDOT System/lead-history.json":
+ *   { version: 1, startedAt, checkedAt, leads: { "<lead id>": { fa, exp, bk, at, web, fu } } }
+ *   startedAt = recording since · checkedAt = the last good check · a lead is listed once it has a stamp.
+ *
+ *   fa   first staff action seen — the earliest invite note or remark the notes copy knew:
+ *        { at, k: 'invite'|'remark', how, prev }. Written once, never changed.
+ *   exp  invite expiry seen — the lead stood at "Expired" (no booking 7 days after the invite):
+ *        [{ at (the expiry moment), seen, how, prev }]. ONLY when the invite is known from a note; one per
+ *        invite round. late: true = the moment had already passed at the check before (a booking taken off
+ *        again, a note that turned up later) — it was not seen as it happened.
+ *   bk   booking seen, with its slot: [{ slot, seen, how, prev }]
+ *   at   the package at the first check after the slot passed: [{ slot, ready, paid, seen, how, prev }]
+ *        ready = consultReady's word · paid = how the fee stood ('' = none on record) ·
+ *        late: true = the slot had already passed at the check before, so this is NOT the meeting-time state.
+ *   web  Webinar marks: [{ at (Monday's own time of the mark, when readable), seen, how, prev }]
+ *   fu   follow-up due, ended, and how:
+ *        [{ due, seen, how, prev,  rem,  ended, endedPrev, by: 'booked'|'outcome'|'moved'|'cleared' }]
+ *        rem = the first remark seen on or after the due day while the follow-up was open.
+ *
+ * Every stamp says how it was known and when the check before it was (prev; null on the first check):
+ *   how 'note'     — the time is a note's own time (about a minute accurate);
+ *   how 'seen'     — read off the lead's record at a check: it became so between `prev` and `seen`
+ *                    (about an hour; longer after a missed check);
+ *   how 'baseline' — it was already so when recording began. Not an event; a report must never count it.
+ * `fa` is the first action the RECORDER saw. For a lead older than the recording it may not be the lead's
+ * first ever (the notes copy reaches back 45 days and keeps only the latest remark) — a report should
+ * count it only for leads created after startedAt.
+ *
+ * Wrong history cannot be taken back, so a check is SKIPPED (nothing read from OneDrive, nothing written)
+ * unless the notes copy is ready, was read in the last 22 minutes and is not waiting for a full re-read,
+ * and the Lead Board copy is under 20 minutes old. After a restart the notes copy is empty for a while;
+ * without this guard a check in that gap would stamp guesses for good.
+ *
+ * Safe write: read with the eTag → the edit (same result however often it is applied) → write If-Match;
+ * a change made meanwhile (a second app copy during a deploy) is read again and the edit re-applied, 4
+ * tries. The shape guard is the one the private answers form uses for its answers file (that service's own
+ * tests forbid naming it in any other file) — NOT the Otter save's, which starts an empty file over an
+ * unknown one: no file = start a new one; not a JSON object, a version other than 1 (higher too — a newer
+ * build's file after a rollback) or no `leads` = write NOTHING, stop, say why on the status line.
+ */
+
+const FILE_PATH = 'TDOT System/lead-history.json';
+const MIN = 60 * 1000;
+const LEAD_COPY_MAX_AGE_MS = 20 * MIN;   // an older Lead Board copy: skip the check
+const NOTES_MAX_AGE_MS = 22 * MIN;       // the notes copy is read every 10 minutes (:04, :14, :24): at :29 one missed read is still recent, two are not
+const SAME_NOTE_MS = 5 * MIN;            // two note times this close are one event (the app's own entry + Monday's note)
+const SAME_CHECK_MS = 10 * MIN;          // a check this soon after another (a second app copy) adds no "last good check"
+const WRITE_TRIES = 4;
+const MAX_STAMPS = 20;                   // per list, per lead; a full list takes no more (old history is never rewritten)
+const HOWS = { note: 'note', seen: 'seen', baseline: 'baseline' };
+const PAID_WORDS = ['app', 'cash', 'e-transfer', 'square', 'invoice', 'other', 'waived'];
+
+const s = (v) => String(v == null ? '' : v).trim();
+const iso = (ms) => new Date(ms).toISOString();
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const leadIdOk = (v) => /^\d{4,20}$/.test(String(v));
+
+/** 'off' | 'record' — anything else is off. */
+function mode() { return s(process.env.LEAD_HISTORY).toLowerCase() === 'record' ? 'record' : 'off'; }
+
+// ─── The side effects, behind one seam (tests replace these; nothing here is called while the switch is off) ───
+const io = {
+  now: () => Date.now(),
+  /** The Lead Board copy as it is: { leads, at, ageMs } | null. Not a view, never starts a read. */
+  leadCopy: () => require('./leadSnapshot').copyForJobs(),
+  /** { at, needsFull, capped } of the notes copy. */
+  notesState: () => require('./leadStatusService').copyState(),
+  /** What the notes copy holds for one lead (null = nothing). */
+  activityFor: (leadId) => require('./leadStatusService').activityFor(leadId),
+  /** → { data, etag } | null (no file yet); throws err.corrupt when it is not a JSON object. */
+  read: () => require('./oneDriveService').readJsonFile(FILE_PATH),
+  /** With etag: only over that version. Without: only when there is no file yet. A clash throws err.conflict. */
+  write: (data, etag) => require('./oneDriveService').writeJsonFile(FILE_PATH, data, { etag }),
+  log: (m) => console.log(m),
+  warn: (m) => console.warn(m),
+};
+
+/** What may be said about a failure: a status or a code — never the message. */
+function safeErr(err) {
+  const st = err && err.response && err.response.status;
+  if (st) return `status ${st}`;
+  const code = s(err && err.code);
+  return /^[A-Z_0-9]{2,40}$/.test(code) ? code : 'error';
+}
+
+// ─── What one lead shows right now (PURE — ids, times and fixed words only) ────
+
+/** A booked slot as 'YYYY-MM-DD HH:MM' or 'YYYY-MM-DD' (Toronto) — digits only, so typed text never reaches the file. */
+function cleanSlot(v) {
+  const { torontoWallClock } = require('../utils/torontoTime');
+  const m = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?/.exec(s(torontoWallClock(v)));
+  return m ? (m[2] ? `${m[1]} ${m[2]}` : m[1]) : '';
+}
+/** Has the slot passed at this Toronto wall time ('YYYY-MM-DD HH:MM')? A slot with no hour: once its day is over. */
+const slotPassed = (slot, wall) => !!slot && !!wall && (slot.length === 16 ? slot <= wall : slot < wall.slice(0, 10));
+const wallOf = (ms) => require('../utils/torontoTime').torontoWallClock(iso(ms));
+
+/**
+ * The facts of one lead at `now`. `act` = the notes copy's entry for it (or null).
+ * @returns {{ fa, exp, bk, at, web, fu, remarkAt }} each null when it does not apply
+ */
+function factsOf(lead, act, now) {
+  const LS = require('./leadStatusService');
+  const l = isObj(lead) ? lead : {};
+  const out = { fa: null, exp: null, bk: null, at: null, web: null, fu: null, remarkAt: null };
+
+  // fa — the earliest invite note or remark the notes copy knows.
+  const invites = ((act && act.invites) || []).filter(Number.isFinite);
+  const remarkAt = act && act.remark && Number.isFinite(act.remark.at) ? act.remark.at : null;
+  out.remarkAt = remarkAt;
+  const firstInvite = invites.length ? Math.min(...invites) : null;
+  if (firstInvite != null && (remarkAt == null || firstInvite <= remarkAt)) out.fa = { at: firstInvite, k: 'invite' };
+  else if (remarkAt != null) out.fa = { at: remarkAt, k: 'remark' };
+
+  // exp — the list's own "Expired" rule, and ONLY when the invite is known from a note: with no invite note the
+  // expiry moment is a guess from the latest-invite day or the lead's age, and it moves with every resend.
+  const f = LS.inviteFacts(l, act, now);
+  if (f.expired && f.ep && f.ep.fromColumn === false && invites.length && Number.isFinite(f.expired.at)
+    && LS.leadPhase(l, act, now) === 'expired') out.exp = { at: f.expired.at };
+
+  // bk — booked by the Current status's own rule (Booked, or the signs a booking made by hand leaves).
+  if (s(l.bookingStatus) === 'Booked' || LS.bookedByHand(l)) {
+    const slot = cleanSlot(l.bookedSlot);
+    out.bk = { slot };
+    // at — the package once the slot has passed.
+    if (slotPassed(slot, wallOf(now))) {
+      let ready = '', paid = '';
+      try { ready = require('../utils/consultReady').consultReady(l); } catch (_) { /* not known */ }
+      try { paid = s(require('./consultPaymentService').paidState(l).paid); } catch (_) { /* not known */ }
+      out.at = { slot, ready, paid: !paid ? '' : (PAID_WORDS.includes(paid) ? paid : 'other') };
+    }
+  }
+
+  // web — the Webinar mark (it sits on the Outcome cell, so a later outcome wipes it).
+  if (l.webinar === 'Yes') {
+    const at = Date.parse(s(l.webinarAt));
+    out.web = { at: Number.isFinite(at) ? at : null };
+  }
+
+  // fu — outcome Follow-Up (the old "Ineligible" label reads as Follow-Up); due = its date, '' when it has none.
+  if (require('../../config/outcomes').canonicalOutcome(l.outcome) === 'Follow-Up') {
+    const due = s(l.followUpDate).slice(0, 10);
+    out.fu = { due: /^\d{4}-\d{2}-\d{2}$/.test(due) ? due : '' };
+  }
+  return out;
+}
+
+// ─── The edit (PURE: same file + same copies + same time → same result; applied twice it adds nothing) ───────
+
+const freshFile = (now) => ({ version: 1, startedAt: iso(now), checkedAt: '', leads: {} });
+
+/** Why this file must not be written over ('' = it is ours). `got` = io.read()'s answer (null = no file yet). */
+function shapeProblem(got) {
+  if (!got) return '';
+  const d = got.data;
+  if (!isObj(d)) return 'the history file is not a JSON object';
+  if (d.version !== 1) return `the history file is version ${JSON.stringify(d.version === undefined ? null : d.version).slice(0, 20)}, not 1`;
+  if (!isObj(d.leads)) return 'the history file has no "leads" list';
+  return '';
+}
+
+const near = (aIso, ms, within = SAME_NOTE_MS) => { const t = Date.parse(s(aIso)); return Number.isFinite(t) && Math.abs(t - ms) <= within; };
+
+/**
+ * One check: add what is newly seen. Changes `data` in place.
+ * @param {object} data            the file's content (shapeProblem() said it is ours) or freshFile()
+ * @param {object[]} leads         the Lead Board copy
+ * @param {(id:string)=>object|null} activityFor  the notes copy
+ * @param {number} now
+ * @returns {{ changed: boolean, added: number, baseline: boolean, leads: number }}
+ */
+function applyCheck(data, leads, activityFor, now) {
+  const baseline = !s(data.checkedAt);                 // the first check: what is already so is a baseline, not an event
+  const prev = baseline ? null : s(data.checkedAt);
+  const prevMs = prev ? Date.parse(prev) : NaN;
+  const nowIso = iso(now);
+  const how = (h) => (baseline ? HOWS.baseline : h);
+  let added = 0;
+
+  for (const lead of leads || []) {
+    const id = s(lead && lead.id);
+    if (!leadIdOk(id)) continue;
+    const existing = data.leads[id];
+    if (existing !== undefined && !isObj(existing)) continue;   // not ours to repair: left as it is
+    const f = factsOf(lead, activityFor(id), now);
+    const e = existing || {};
+    // A list of this lead: made when first needed; one that is not a list is left alone (null).
+    const listOf = (k) => { if (e[k] === undefined) e[k] = []; return Array.isArray(e[k]) ? e[k] : null; };
+    const push = (k, stamp) => { const xs = listOf(k); if (!xs || xs.length >= MAX_STAMPS) return false; xs.push(stamp); added++; return true; };
+    const has = (k) => Array.isArray(e[k]) && e[k].length > 0;
+    const last = (k) => (has(k) ? e[k][e[k].length - 1] : null);
+
+    if (f.fa && e.fa === undefined) { e.fa = { at: iso(f.fa.at), k: f.fa.k, how: how(HOWS.note), prev }; added++; }
+
+    // exp — ONE stamp per invite round. The round is dated from its first invite note, and that note can change:
+    // the app's own entry gives way to Monday's note a minute or two later, and old notes fall out of the 45-day
+    // copy. The expiry moment then moves by up to one round's length — the same expiry, never a second one.
+    if (f.exp) {
+      const round = Math.max(require('./bookingRemindersService').EPISODE_MS, SAME_NOTE_MS);
+      if (!(has('exp') && e.exp.some((x) => near(x && x.at, f.exp.at, round)))) {
+        const stamp = { at: iso(f.exp.at), seen: nowIso, how: how(HOWS.note), prev };
+        if (!baseline && Number.isFinite(prevMs) && f.exp.at <= prevMs) stamp.late = true;   // already past at the check before: not seen as it happened
+        push('exp', stamp);
+      }
+    }
+
+    let newBooking = false;
+    if (f.bk) {
+      const lb = last('bk');
+      if (!lb || s(lb.slot) !== f.bk.slot) newBooking = push('bk', { slot: f.bk.slot, seen: nowIso, how: how(HOWS.seen), prev }) && !baseline;
+    }
+
+    if (f.at && !(has('at') && e.at.some((x) => s(x && x.slot) === f.at.slot))) {
+      const stamp = { slot: f.at.slot, ready: f.at.ready, paid: f.at.paid, seen: nowIso, how: how(HOWS.seen), prev };
+      if (!baseline && Number.isFinite(prevMs) && slotPassed(f.at.slot, wallOf(prevMs))) stamp.late = true;
+      push('at', stamp);
+    }
+
+    if (f.web) {
+      const same = has('web') && e.web.some((x) => (f.web.at == null ? !s(x && x.at) : near(x && x.at, f.web.at)));
+      if (!same) push('web', { ...(f.web.at == null ? {} : { at: iso(f.web.at) }), seen: nowIso, how: how(HOWS.seen), prev });
+    }
+
+    // fu — one entry per due date; the open one (no `ended`) is closed when the follow-up stops being so.
+    const lf = last('fu');
+    const open = lf && isObj(lf) && !s(lf.ended) ? lf : null;
+    if (open) {
+      const due = s(open.due);
+      if (!s(open.rem) && due && f.remarkAt != null) {
+        const dayStart = require('./bookingRemindersService').torontoWallToUtc(`${due} 00:00`);
+        if (Number.isFinite(dayStart) && f.remarkAt >= dayStart) { open.rem = iso(f.remarkAt); added++; }
+      }
+      const by = newBooking ? 'booked' : !f.fu ? 'outcome' : f.fu.due === due ? '' : f.fu.due ? 'moved' : 'cleared';
+      if (by) { open.ended = nowIso; open.endedPrev = prev; open.by = by; added++; }
+    }
+    if (f.fu && f.fu.due && !(lf && isObj(lf) && s(lf.due) === f.fu.due)) {
+      push('fu', { due: f.fu.due, seen: nowIso, how: how(HOWS.seen), prev });
+    }
+
+    // Lists made above and left empty are not kept; a lead with nothing to say is not listed.
+    for (const k of ['exp', 'bk', 'at', 'web', 'fu']) if (Array.isArray(e[k]) && !e[k].length) delete e[k];
+    if (existing === undefined && Object.keys(e).length) data.leads[id] = e;
+  }
+
+  // The last good check. Nothing new and another check moments ago (a second app copy): leave the file alone.
+  const checkedMs = Date.parse(s(data.checkedAt));
+  const justChecked = Number.isFinite(checkedMs) && now - checkedMs < SAME_CHECK_MS;
+  const changed = added > 0 || !justChecked;
+  if (changed && !(Number.isFinite(checkedMs) && checkedMs > now)) data.checkedAt = nowIso;
+  return { changed, added, baseline, leads: Object.keys(data.leads).length };
+}
+
+// ─── The hourly check ────────────────────────────────────────────────────────
+
+let _running = false;
+let _last = null;   // the last check of THIS app copy: { at, outcome: 'ok'|'skipped'|'stopped'|'failed', reason, added }
+const remember = (r) => { _last = { at: iso(io.now()), outcome: r.outcome, reason: r.reason || '', added: r.added || 0 }; return r; };
+
+/** Why the two copies cannot be trusted right now ('' = they can). Reads no file, starts no read. */
+function notReady(now) {
+  const notes = io.notesState();
+  if (!notes || !(notes.at > 0)) return { why: 'the notes copy is not ready yet' };
+  if (now - notes.at > NOTES_MAX_AGE_MS) return { why: 'the notes copy was last read more than 22 minutes ago' };
+  if (notes.needsFull) return { why: 'the notes copy is waiting for a full re-read' };
+  const copy = io.leadCopy();
+  if (!copy || !Array.isArray(copy.leads)) return { why: 'there is no Lead Board copy yet' };
+  if (!(copy.ageMs < LEAD_COPY_MAX_AGE_MS)) return { why: 'the Lead Board copy is 20 minutes old or more' };
+  return { why: '', copy, capped: !!notes.capped };
+}
+
+/**
+ * One check. Never throws.
+ * @returns {Promise<{ ok: boolean, outcome: 'off'|'ok'|'skipped'|'stopped'|'failed', reason?: string, added?: number, wrote?: boolean }>}
+ */
+async function runOnce() {
+  if (mode() !== 'record') return { ok: true, outcome: 'off' };   // off: nothing is read, nothing is remembered
+  if (_running) return { ok: true, outcome: 'skipped', reason: 'a check is already running' };
+  _running = true;
+  try {
+    const now = io.now();
+    const ready = notReady(now);
+    if (ready.why) {
+      io.log(`[LeadHistory] check skipped: ${ready.why}`);
+      return remember({ ok: true, outcome: 'skipped', reason: ready.why });
+    }
+    if (ready.capped) io.warn('[LeadHistory] the notes copy stopped at its page cap, so it reaches back less than its 45 days');
+    for (let attempt = 0; ; attempt++) {
+      let got;
+      try { got = await io.read(); }
+      catch (err) {
+        if (err && err.corrupt) {
+          io.warn('[LeadHistory] STOPPED: the history file is not a JSON object — nothing was written');
+          return remember({ ok: false, outcome: 'stopped', reason: 'the history file is not a JSON object' });
+        }
+        io.warn(`[LeadHistory] the history file could not be read (${safeErr(err)})`);
+        return remember({ ok: false, outcome: 'failed', reason: 'the history file could not be read' });
+      }
+      const problem = shapeProblem(got);
+      if (problem) {
+        io.warn(`[LeadHistory] STOPPED: ${problem} — nothing was written`);
+        return remember({ ok: false, outcome: 'stopped', reason: problem });
+      }
+      const data = got ? got.data : freshFile(now);
+      const r = applyCheck(data, ready.copy.leads, io.activityFor, now);   // the same `now` on every try
+      if (!r.changed) return remember({ ok: true, outcome: 'ok', added: 0, wrote: false });
+      try {
+        await io.write(data, got ? (got.etag || '') : '');
+        io.log(`[LeadHistory] check done: ${r.added} new stamp(s)${r.baseline ? ' (the baseline)' : ''}, ${r.leads} lead(s) tracked`);
+        return remember({ ok: true, outcome: 'ok', added: r.added, wrote: true });
+      } catch (err) {
+        if (err && err.conflict && attempt < WRITE_TRIES - 1) continue;   // changed meanwhile: read again, apply again
+        io.warn(`[LeadHistory] the history file could not be written (${err && err.conflict ? 'it kept changing' : safeErr(err)})`);
+        return remember({ ok: false, outcome: 'failed', reason: 'the history file could not be written' });
+      }
+    }
+  } catch (_) {
+    io.warn('[LeadHistory] the check failed');
+    return remember({ ok: false, outcome: 'failed', reason: 'the check failed' });
+  } finally { _running = false; }
+}
+
+/** The scheduler's hourly call. */
+const tick = () => runOnce();
+
+// ─── The status line (named admins, Engine Controls) ─────────────────────────
+
+/** PURE. The one line, in plain words. */
+function statusLine(st) {
+  const { torontoTime } = require('../utils/torontoTime');
+  const when = (v) => { const t = torontoTime(Date.parse(s(v))); return t ? `${t} (Toronto)` : ''; };
+  if (!st || st.mode !== 'record') return 'Lead history: switched off (LEAD_HISTORY). Nothing is read or written.';
+  if (st.stopReason) return `Lead history: STOPPED — ${st.stopReason}. Nothing is written until the file is put right.`;
+  const parts = [];
+  if (st.unread) parts.push('the history file could not be read just now');
+  else if (!st.exists) parts.push('switched on — no history file yet (the first good check starts it, hourly at :29)');
+  else {
+    parts.push(`recording since ${when(st.recordingSince) || 'an unknown time'}`);
+    parts.push(`${st.leadsTracked} lead${st.leadsTracked === 1 ? '' : 's'} tracked`);
+    parts.push(`last good check ${when(st.lastGoodCheck) || 'not yet'}`);
+  }
+  const lr = st.lastRun;
+  if (lr && lr.outcome !== 'ok' && lr.reason) parts.push(`last check here ${lr.outcome === 'skipped' ? 'skipped' : 'did not finish'}: ${lr.reason}`);
+  return `Lead history: ${parts.join(' · ')}.`;
+}
+
+/**
+ * What the status line says. Off: nothing is read. On: ONE read of the history file (never a write, never
+ * Monday). Carries times, a count and fixed reasons — never a lead id.
+ */
+async function status() {
+  if (mode() !== 'record') { const st = { mode: 'off' }; return { ...st, line: statusLine(st) }; }
+  const st = { mode: 'record', exists: false, unread: false, recordingSince: '', leadsTracked: 0, lastGoodCheck: '', stopReason: '', lastRun: _last };
+  try {
+    const got = await io.read();
+    const problem = shapeProblem(got);
+    if (problem) st.stopReason = problem;
+    else if (got) {
+      st.exists = true;
+      st.recordingSince = s(got.data.startedAt);
+      st.leadsTracked = Object.keys(got.data.leads).length;
+      st.lastGoodCheck = s(got.data.checkedAt);
+    }
+  } catch (err) {
+    if (err && err.corrupt) st.stopReason = 'the history file is not a JSON object';
+    else st.unread = true;
+  }
+  return { ...st, line: statusLine(st) };
+}
+
+module.exports = {
+  mode, tick, runOnce, status, statusLine,
+  factsOf, applyCheck, shapeProblem, freshFile, cleanSlot, slotPassed,
+  FILE_PATH, LEAD_COPY_MAX_AGE_MS, NOTES_MAX_AGE_MS, SAME_NOTE_MS, WRITE_TRIES, MAX_STAMPS,
+  io,
+  _reset: () => { _running = false; _last = null; },
+};

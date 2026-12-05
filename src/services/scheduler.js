@@ -261,6 +261,17 @@ function startScheduler() {
   cron.schedule('4-59/10 * * * *', () => leadStatus.refresh());
   console.log('[Scheduler] Lead status notes copy — at boot, then every 10 min');
 
+  // ── Lead history recorder (Round 3 step 3, 2026-12-05): once an hour, at :29 (an odd minute no other job
+  // uses; the notes copy was read at :24), it writes down what it newly sees on the two copies the app already
+  // holds — lead ids and times only, one file in OneDrive. No Monday read, no Monday write. LEAD_HISTORY=record
+  // switches it on; unset / off (the default): the tick returns at once — nothing is read, nothing is written.
+  cron.schedule('29 * * * *', () => {
+    const lh = require('./leadHistoryService');
+    if (lh.mode() !== 'record') return;
+    lh.tick().catch(() => console.error('[Scheduler] Lead history check failed'));
+  });
+  console.log('[Scheduler] Job registered — lead history recorder hourly (:29, only when LEAD_HISTORY=record)');
+
   // ── "Needs attention" on the Summary page: fresh before the team starts,
   // 07:00 TORONTO (the server's clock is UTC). An hourly tick that acts only in
   // Toronto's 7 o'clock hour — node-cron 4's own timezone option skips the run
