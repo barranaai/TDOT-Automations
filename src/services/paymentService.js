@@ -39,11 +39,17 @@ const CM = {
 };
 
 const RENDER_URL = process.env.RENDER_URL || 'https://tdot-automations.onrender.com';
+// The plain UTC day, as always. Only the two last-resort fallbacks that are NOT the Retainer
+// Paid stamp use it: the activation gate's placeholder, and the case's payment date when
+// advanceCaseToPaid is handed no day for a record with no Retainer Paid of its own.
+function todayISO() { return new Date().toISOString().split('T')[0]; }
 // The day written on Retainer Paid when no paid date is handed in (the Square retainer
 // webhook; "Mark paid" hands in its own Toronto day): the UTC day as always, or the Toronto
-// day once the switch DATE_STAMPS_TORONTO is on (utils/torontoTime stampDay). The same day
-// is copied to milestone 1's row and to the case's payment date, so they stay in step.
-function todayISO() { return require('../utils/torontoTime').stampDay(); }
+// day once the switch DATE_STAMPS_TORONTO is on (utils/torontoTime stampDay). recordRetainerPaid
+// hands the same day to milestone 1's row and to the case's payment date. The case's date
+// does not keep it, though: "Paid" on the case sets off retainerService.onRetainerPaid,
+// which writes its own UTC day on that same column a moment later.
+function stampToday() { return require('../utils/torontoTime').stampDay(); }
 function esc(s) {
   return String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -73,7 +79,7 @@ function extractCompletedPayment(event) {
 async function recordRetainerPaid(leadOrId, { txnId = '', reference = '', paidAt = '', keepMilestoneRow = false } = {}) {
   const lead = (leadOrId && typeof leadOrId === 'object') ? leadOrId : await leadService.getLead(leadOrId);
   if (!lead) return null;
-  const when = paidAt || todayISO();
+  const when = paidAt || stampToday();
 
   if (lead.retainerPaid) {
     console.log(`[Payment] Lead ${lead.id} retainer already marked paid (${lead.retainerPaid}) — skipping`);

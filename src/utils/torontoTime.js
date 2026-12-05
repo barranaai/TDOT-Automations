@@ -87,11 +87,21 @@ function torontoYear(at) {
  * It only decides what is written from now on: a date already on a record is
  * never rewritten, and a date a person typed is not touched.
  *
- * @param {Date|number|string} [now]  the instant (a Date, epoch milliseconds or an ISO instant); now when left out
- * @returns {string}                  'YYYY-MM-DD'
+ * @param {Date|number|string} [now]  the instant (a Date, epoch milliseconds or an ISO instant), or a date-only
+ *                                    'YYYY-MM-DD' (a day already: kept as it is); now when left out
+ * @returns {string}                  'YYYY-MM-DD'; '' when the value is not a time
  */
 function stampDay(now) {
-  const iso = (now == null ? new Date() : new Date(now)).toISOString();
+  // A date-only '2026-12-06' is a day already — its own day, switch on or off, the way
+  // torontoDay and torontoYear keep it. Read as an instant it is UTC midnight, which is the
+  // evening BEFORE in Toronto (review 2026-12-05; no caller hands one in today).
+  if (typeof now === 'string') {
+    const day = /^\s*(\d{4}-\d{2}-\d{2})\s*$/.exec(now);
+    if (day) return Number.isNaN(Date.parse(`${day[1]}T12:00:00Z`)) ? '' : day[1];
+  }
+  const d = now == null ? new Date() : new Date(now);
+  if (Number.isNaN(d.getTime())) return '';
+  const iso = d.toISOString();
   // Asked for here, not at the top: config/features fixes two older switches the moment
   // it first loads, and nearly everything loads this file — so loading it must not move
   // that moment for a script or a test that sets those switches first.

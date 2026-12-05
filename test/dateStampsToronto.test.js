@@ -11,14 +11,28 @@
 //   off — every stamp is exactly the day it was before (the UTC day);
 //   on  — every stamp is the Toronto day; a typed date and the date printed on
 //         the old retainer PDF do not move.
-// No network: every outbound seam is a stub, and the clock is a fake.
+// No network, whatever settings the file is run with: every outbound seam is a stub
+// (the record, the Monday note, the email, the e-signature service, the countersign
+// request), the settings that would switch a live service on are pinned off below, and
+// one test checks that with made-up "everything on" settings nothing gets past the stubs.
+// The clock is a fake.
 
 const test   = require('node:test');
 const assert = require('node:assert/strict');
 const zlib   = require('zlib');
 
-// The deadline question at Retain is pinned by its own test; here it would only hold the send.
-process.env.DEADLINE_REQUIRED = '0';
+// Settings this file must not take from whoever runs it. In a full checkout config/monday
+// reads .env the moment the app loads, so a test process carries the real settings.
+const PINNED = {
+  DEADLINE_REQUIRED: '0',     // the deadline question at Retain is pinned by its own test; here it would only hold the send
+  RETAINER_ENGINE: 'v1',      // the two send helpers drive the standard-wording engine; under v2 the send is held ("plan not ready")
+  DOCUMENSO_ENABLED: undefined,               // no e-signature account …
+  DOCUMENSO_API_TOKEN: undefined,             // … and no key for one
+  STAFF_SIGNATURE_NOTIFY_EMAILS: undefined,   // nobody to email "Retainer signed"
+};
+const envBefore = Object.fromEntries(Object.keys(PINNED).map((k) => [k, process.env[k]]));
+function pinSettings() { for (const [k, v] of Object.entries(PINNED)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+pinSettings();   // before the app loads: a value set here wins over .env
 
 const features      = require('../config/features');
 const { stampDay }  = require('../src/utils/torontoTime');
@@ -30,6 +44,11 @@ const retainer2     = require('../src/services/retainerService2');
 const paymentService = require('../src/services/paymentService');
 const portal        = require('../src/services/consultantPortalService');
 const reconciler    = require('../src/services/retainerStatusReconciler');
+const retainerCountersign = require('../src/services/retainerCountersignService');
+const consultAgreement    = require('../src/services/consultAgreementService');
+
+pinSettings();   // and again now: loading the app can have read the removed ones back from .env
+test.after(() => { for (const [k, v] of Object.entries(envBefore)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
 
 const SWITCH = 'DATE_STAMPS_TORONTO';
 
@@ -118,6 +137,16 @@ test('stampDay on: 11:30 pm Toronto on a Sunday and on a month\'s last day is TH
     assert.equal(stampDay(Date.parse('2026-12-07T05:00:00Z')), '2026-12-07', 'Toronto midnight — now the 7th');
     assert.equal(stampDay(Date.parse('2026-06-01T03:59:59Z')), '2026-05-31', 'summer: 11:59 pm');
     assert.equal(stampDay(Date.parse('2026-06-01T04:00:00Z')), '2026-06-01', 'summer: Toronto midnight');
+    // The two days the clocks change (8 Mar and 1 Nov 2026): the last second of the evening
+    // before and of the day itself, and the Toronto midnight that follows each.
+    assert.equal(stampDay(Date.parse('2026-03-08T04:59:59Z')), '2026-03-07', 'the evening before the clocks go forward (still winter time)');
+    assert.equal(stampDay(Date.parse('2026-03-08T05:00:00Z')), '2026-03-08', 'midnight starting the day the clocks go forward');
+    assert.equal(stampDay(Date.parse('2026-03-09T03:59:59Z')), '2026-03-08', '11:59 pm on the day the clocks went forward (summer time by then)');
+    assert.equal(stampDay(Date.parse('2026-03-09T04:00:00Z')), '2026-03-09', 'midnight ending that day');
+    assert.equal(stampDay(Date.parse('2026-11-01T03:59:59Z')), '2026-10-31', 'the evening before the clocks go back (still summer time)');
+    assert.equal(stampDay(Date.parse('2026-11-01T04:00:00Z')), '2026-11-01', 'midnight starting the day the clocks go back');
+    assert.equal(stampDay(Date.parse('2026-11-02T04:59:59Z')), '2026-11-01', '11:59 pm on the day the clocks went back (winter time by then)');
+    assert.equal(stampDay(Date.parse('2026-11-02T05:00:00Z')), '2026-11-02', 'midnight ending that day');
     // A Date, epoch milliseconds and an ISO instant are the same instant.
     assert.equal(stampDay(new Date(SUNDAY_EVENING)), '2026-12-06');
     assert.equal(stampDay('2026-12-07T04:30:00Z'), '2026-12-06');
@@ -137,21 +166,48 @@ test('stampDay with nothing handed in is "now"', async (t) => {
   assert.equal(await withSwitch('on', () => stampDay()), '2026-12-06');
 });
 
+test('stampDay handed a plain day keeps that day, on and off; a value that is not a time gives nothing', async () => {
+  // Nothing in the app hands stampDay a value today. If something ever does: a plain
+  // 'YYYY-MM-DD' is a day already (as torontoDay and torontoYear keep it) — read as an
+  // instant it is UTC midnight, which is the evening BEFORE in Toronto.
+  for (const v of [undefined, 'off', 'on']) {
+    await withSwitch(v, () => {
+      const sw = `switch ${v === undefined ? 'not set' : `"${v}"`}`;
+      assert.equal(stampDay('2026-12-06'), '2026-12-06', `${sw}: a plain day is not moved back a day`);
+      assert.equal(stampDay(' 2026-01-01 '), '2026-01-01', `${sw}: the first day of a year stays in its year`);
+      for (const bad of ['', 'not a date', '2026-13-40', NaN, new Date('nonsense')]) {
+        assert.equal(stampDay(bad), '', `${sw}: ${JSON.stringify(String(bad))} is not a time — no day, and no crash`);
+      }
+    });
+  }
+});
+
 /* ── each place that writes one of the four stamps ── */
 
 // What each writer stamps at a given moment, with the switch as given.
 // Every one returns the day(s) it wrote — nothing leaves the process.
 
-async function consultAgreementSignedStamp() {
-  const writes = [];
-  const restore = [
-    stub(leadService, 'getLead', async (id) => ({ id, fullName: 'Test Person', retainerSigned: '' })),
+// Every way the e-signature capture reaches outside: the record, the Monday note, the staff
+// "Retainer signed" email, and the consultant's countersign request (which fetches the signed
+// PDF and sends a new envelope). The payloads below carry no envelope number and no file, so
+// the capture has nothing to look up or download either.
+function captureSeams(lead, writes) {
+  return [
+    stub(leadService, 'getLead', async (id) => ({ id, ...lead })),
     stub(leadService, 'updateLead', async (id, f) => { writes.push(f); }),
     stub(mondayApi, 'query', async () => ({})),
+    stub(microsoftMail, 'sendEmail', async () => {}),
+    stub(retainerCountersign, 'startRetainerCountersign', async () => null),
+    stub(consultAgreement, 'startConsultCountersign', async () => null),
   ];
+}
+
+async function consultAgreementSignedStamp() {
+  const writes = [];
+  const restore = captureSeams({ fullName: 'Test Person', retainerSigned: '' }, writes);
   try {
     await documenso.captureCompleted({ event: 'DOCUMENT_COMPLETED', payload: { externalId: 'consult-4101', items: [] } });   // no items → no download
-  } finally { restore.forEach((r) => r()); }
+  } finally { restore.reverse().forEach((r) => r()); }
   const w = writes.filter((f) => 'consultAgreementSigned' in f);
   assert.equal(w.length, 1, 'Consultation Agreement Signed is written once');
   assert.ok(!writes.some((f) => 'retainerSigned' in f));
@@ -160,17 +216,24 @@ async function consultAgreementSignedStamp() {
 
 async function eSignedRetainerStamp() {
   const writes = [];
-  const restore = [
-    stub(leadService, 'getLead', async (id) => ({ id, fullName: 'Test Person', retainerSigned: '' })),
-    stub(leadService, 'updateLead', async (id, f) => { writes.push(f); }),
-    stub(mondayApi, 'query', async () => ({})),
-  ];
+  const restore = captureSeams({ fullName: 'Test Person', retainerSigned: '' }, writes);
   try {
-    await documenso.captureCompleted({ event: 'DOCUMENT_COMPLETED', payload: { id: 61, externalId: 'retainer-4102', status: 'COMPLETED', items: [] } });
-  } finally { restore.forEach((r) => r()); }
+    await documenso.captureCompleted({ event: 'DOCUMENT_COMPLETED', payload: { externalId: 'retainer-4102', status: 'COMPLETED', items: [] } });
+  } finally { restore.reverse().forEach((r) => r()); }
   const w = writes.filter((f) => 'retainerSigned' in f);
   assert.equal(w.length, 1, 'Retainer Signed is written once');
   return w[0].retainerSigned;
+}
+
+// Both signatures delivered a second time, to a record that already carries both signed dates.
+async function replayedSignatureWrites() {
+  const writes = [];
+  const restore = captureSeams({ fullName: 'Test Person', retainerSigned: '2026-11-20', consultAgreementSigned: '2026-11-10' }, writes);
+  try {
+    await documenso.captureCompleted({ event: 'DOCUMENT_COMPLETED', payload: { externalId: 'retainer-4110', status: 'COMPLETED', items: [] } });
+    await documenso.captureCompleted({ event: 'DOCUMENT_COMPLETED', payload: { externalId: 'consult-4110', items: [] } });
+  } finally { restore.reverse().forEach((r) => r()); }
+  return writes;
 }
 
 // The Monday webhook path: something set off "retainer signed" on a record with no date yet.
@@ -240,7 +303,9 @@ async function eSignRetainerSentStamp() {
 }
 
 // A retainer payment that arrives with no paid date of its own (the Square retainer webhook).
-// The same day goes to three places: the record, milestone 1's row and the case.
+// The same day is handed to three places: the record, milestone 1's row and the case. (On the
+// live board the case does not keep it: "Paid" there sets off retainerService.onRetainerPaid,
+// which writes its own UTC day on the case's payment date a moment later — not changed here.)
 async function retainerPaidStamps(opts = {}) {
   const out = { lead: null, milestone: null, caseDate: null };
   const lead = { id: '4106', clientMasterItemId: '94106', retainerSigned: '2026-11-20', retainerPaid: '', conversionStatus: '' };
@@ -290,7 +355,7 @@ async function allStamps() {
     'Retainer Sent (e-signature)':                 await eSignRetainerSentStamp(),
     'Retainer Paid (record)':                      paid.lead,
     'Retainer Paid (milestone 1 row)':             paid.milestone,
-    'Retainer Paid (case payment date)':           paid.caseDate,
+    'Retainer Paid (the day handed to the case)':  paid.caseDate,
     'Retainer Paid (status sync)':                 await backstampedPaidStamp(),
   };
 }
@@ -344,20 +409,11 @@ test('a record that already has its date is not re-stamped, on or off', async (t
   clockAt(t, SUNDAY_EVENING);
   for (const v of ['off', 'on']) {
     await withSwitch(v, async () => {
-      const writes = [];
-      let restore = [
-        stub(leadService, 'getLead', async (id) => ({ id, fullName: 'Test Person', retainerSigned: '2026-11-20', consultAgreementSigned: '2026-11-10' })),
-        stub(leadService, 'updateLead', async (id, f) => { writes.push(f); }),
-        stub(mondayApi, 'query', async () => ({})),
-      ];
-      try {
-        await documenso.captureCompleted({ event: 'DOCUMENT_COMPLETED', payload: { id: 62, externalId: 'retainer-4110', status: 'COMPLETED', items: [] } });
-        await documenso.captureCompleted({ event: 'DOCUMENT_COMPLETED', payload: { externalId: 'consult-4110', items: [] } });
-      } finally { restore.forEach((r) => r()); }
+      const writes = await replayedSignatureWrites();
       assert.ok(!writes.some((f) => 'retainerSigned' in f || 'consultAgreementSigned' in f), 'a signature delivered twice does not move the signed dates');
 
       const paidWrites = [];
-      restore = [
+      const restore = [
         stub(leadService, 'getLead', async (id) => ({ id, clientMasterItemId: '', retainerSigned: '2026-11-20', retainerPaid: '2026-11-21' })),
         stub(leadService, 'updateLead', async (id, f) => { paidWrites.push(f); }),
         stub(mondayApi, 'query', async () => ({})),
@@ -367,6 +423,58 @@ test('a record that already has its date is not re-stamped, on or off', async (t
       finally { restore.forEach((r) => r()); }
       assert.ok(!paidWrites.some((f) => 'retainerPaid' in f), 'a payment told twice does not move the paid date');
     });
+  }
+});
+
+test('the e-signature capture tests reach nothing outside, even where e-signature and the staff notice are set up', async (t) => {
+  clockAt(t, SUNDAY_EVENING);
+  // The settings of a checkout where everything is switched on — all made up. The address
+  // ends in .invalid, which never resolves, so even a missed seam could reach nobody.
+  const hostile = { DOCUMENSO_ENABLED: 'true', DOCUMENSO_API_TOKEN: 'api_made_up', DOCUMENSO_BASE_URL: 'https://documenso.invalid/api/v2', STAFF_SIGNATURE_NOTIFY_EMAILS: 'staff@example.test' };
+  const saved = Object.fromEntries(Object.keys(hostile).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, hostile);
+  // Tripwires UNDER the helpers' own stubs: anything that gets this far was not stubbed by a helper.
+  const reached = [];
+  const restore = [
+    stub(globalThis, 'fetch', async (u) => { reached.push(`fetch ${String((u && u.url) || u).split('?')[0]}`); throw new Error('refused by the test'); }),
+    stub(microsoftMail, 'sendEmail', async (m) => { reached.push(`email "${m && m.subject}"`); }),
+    stub(retainerCountersign, 'startRetainerCountersign', async () => { reached.push('retainer countersign request to the consultant'); return null; }),
+    stub(consultAgreement, 'startConsultCountersign', async () => { reached.push('consultation countersign request to the consultant'); return null; }),
+  ];
+  try {
+    for (const v of ['off', 'on']) {
+      await withSwitch(v, async () => {
+        await consultAgreementSignedStamp();
+        await eSignedRetainerStamp();
+        await replayedSignatureWrites();
+      });
+    }
+  } finally {
+    restore.reverse().forEach((r) => r());
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+  assert.deepEqual(reached, [], 'no envelope lookup, no staff email, no countersign request');
+});
+
+test('the case payment date written when NO day is handed in is not one of the four stamps: the UTC day, on and off', async (t) => {
+  clockAt(t, SUNDAY_EVENING);
+  // advanceCaseToPaid with no day, for a record whose own Retainer Paid is empty: the last
+  // fallback for the case board's Payment Confirmation Date. The switch covers the four
+  // dates on the consultation record only, so this one stays as it always was.
+  for (const v of [undefined, 'off', 'on']) {
+    let caseDate = null;
+    const restore = [
+      stub(mondayApi, 'query', async (q, vars) => {
+        if (/change_multiple_column_values/.test(q)) { const cols = JSON.parse(vars.cols); for (const k of Object.keys(cols)) if (cols[k] && cols[k].date) caseDate = cols[k].date; }
+        return {};
+      }),
+      stub(require('../src/services/caseGateService'), 'moveCaseToActiveGroup', async () => true),
+    ];
+    try {
+      const r = await withSwitch(v, () => paymentService.advanceCaseToPaid({ id: '4113', clientMasterItemId: '94113', retainerPaid: '' }, '', { recheckPaid: false }));
+      assert.equal(r, '94113');
+    } finally { restore.reverse().forEach((x) => x()); }
+    assert.equal(caseDate, '2026-12-07', `switch ${v === undefined ? 'not set' : `"${v}"`}: the UTC day, as before`);
   }
 });
 
