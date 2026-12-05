@@ -93,7 +93,12 @@ test('consultReady: reads only what the list copy holds, makes no Monday call, a
   const users = [];
   const walk = (dir) => { for (const f of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, f.name); if (f.isDirectory()) walk(p); else if (/\.js$/.test(f.name) && /consultReady/.test(fs.readFileSync(p, 'utf8'))) users.push(path.relative(path.join(__dirname, '..', 'src'), p)); } };
   walk(path.join(__dirname, '..', 'src'));
-  assert.deepEqual(users.sort(), ['routes/adminConsultation.js', 'routes/listSpecs.js', 'services/consultantPortalService.js', 'utils/consultReady.js']);
+  // …and one reader that only RECORDS it (2026-12-05): the lead history recorder keeps the word as it stood when the
+  // consultation's time passed. It decides nothing, blocks nothing and writes nothing to Monday.
+  assert.deepEqual(users.sort(), ['routes/adminConsultation.js', 'routes/listSpecs.js', 'services/consultantPortalService.js', 'services/leadHistoryService.js', 'utils/consultReady.js']);
+  const recorder = fs.readFileSync(require.resolve('../src/services/leadHistoryService'), 'utf8');
+  assert.equal((recorder.match(/consultReady\(/g) || []).length, 1, 'read once, for the package stamp');
+  for (const banned of ['mondayApi', 'updateLead', 'create_update', 'change_column']) assert.ok(!recorder.includes(banned), 'the recorder never reaches Monday: ' + banned);
   const portal = fs.readFileSync(require.resolve('../src/services/consultantPortalService'), 'utf8');
   assert.equal((portal.match(/consultReady/g) || []).length, 2, 'used once, in consultRow');
   assert.ok(portal.includes("ready: require('../utils/consultReady').consultReady(l),"));

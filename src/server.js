@@ -1979,6 +1979,20 @@ app.get('/admin/client-ids/audit', async (req, res) => {
   }
 });
 
+// The lead history recorder's ONE status line on Engine Controls (Round 3 step 3, 2026-12-05): recording
+// since, leads tracked, last good check, any stop reason. Named admins only. LEAD_HISTORY off (the default):
+// this address is not there — the request goes on to whatever answered it before (the app's own "not found"),
+// with no header set and nothing read. On: one read of the history file — never a write, never Monday.
+// Times, a count and fixed reasons only (never a lead id).
+app.get('/admin/lead-history/status', async (req, res, next) => {
+  const lh = require('./services/leadHistoryService');
+  if (lh.mode() !== 'record') return next();
+  res.set('Cache-Control', 'private, no-store');
+  if (!resolveNamedAdminViewerOrReject(req, res, 'see the lead history recorder')) return;
+  try { res.json(await lh.status()); }
+  catch (_) { res.status(500).json({ error: 'The lead history status could not be read.' }); }
+});
+
 // Prove on production that OneDrive honours the two write conditions the Client ID
 // counter relies on (create-only; only over this version) — on a scratch file beside
 // the counter, never the counter itself, which is only read. Named admins only (it writes a file).

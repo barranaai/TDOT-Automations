@@ -8,7 +8,35 @@ const express = require('express');
 const router  = express.Router();
 const { SHARED_CSS_VARS, NAV_CSS, buildNavHeader, SHARED_AUTH_JS } = require('./adminShared');
 
+// ── The lead history recorder's status line (Round 3 step 3, 2026-12-05) ──
+// Three pieces, put into the page ONLY while LEAD_HISTORY=record (read when the page is built). With the switch
+// off none of them is sent and the page is byte for byte what it was. The line itself stays hidden until the
+// sign-in is a named admin's (guardNamedAdmin); the server refuses everyone else whatever the page does.
+// These sit inside the page's template literal: plain quotes only — no backticks, no backslashes.
+const LH_MARKUP = `
+
+  <!-- Lead history recorder: one status line, named admins only (filled by loadLeadHistoryLine) -->
+  <div id="lead-history-line" role="status" style="display:none;margin:18px 0 0;padding:10px 14px;border:1px solid var(--border,#e2e8f0);border-radius:10px;background:#fff;font-size:13px;line-height:1.5;color:var(--muted,#64748b)"></div>`;
+const LH_CALL = `
+        if (v && v.canUndo) loadLeadHistoryLine();   // the lead history status line: named admins only`;
+const LH_SCRIPT = `
+
+  /* ── Lead history recorder: the one status line (named admins; read-only) ── */
+  function loadLeadHistoryLine() {
+    var key = getKey(); if (!key) return;
+    fetch('/admin/lead-history/status', { headers: { 'X-Api-Key': key }, credentials: 'same-origin' })
+      .then(function(r) { return r.ok ? r.json() : null; })
+      .then(function(d) {
+        var el = document.getElementById('lead-history-line');
+        if (!el || !d || !d.line) return;
+        el.textContent = d.line;
+        el.style.display = '';
+      })
+      .catch(function() {});
+  }`;
+
 function buildEnginesHTML() {
+  const lhOn = require('../services/leadHistoryService').mode() === 'record';
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -790,7 +818,7 @@ ${buildNavHeader('engines')}
       </div>
     </div>
 
-  </div><!-- /board-utils-grid -->
+  </div><!-- /board-utils-grid -->${lhOn ? LH_MARKUP : ''}
 
   <!-- Activity Log -->
   <div class="sec-hd">
@@ -840,7 +868,7 @@ ${buildNavHeader('engines')}
     fetch('/admin/payments/viewer', { headers: { 'X-Api-Key': key }, credentials: 'same-origin' })
       .then(function(r) { return r.ok ? r.json() : null; })
       .then(function(v) {
-        if (v && v.canUndo) { var cb = document.getElementById('cid-backfill-card'); if (cb) cb.style.display = ''; }   // the Client ID backfill link: named admins only
+        if (v && v.canUndo) { var cb = document.getElementById('cid-backfill-card'); if (cb) cb.style.display = ''; }   // the Client ID backfill link: named admins only${lhOn ? LH_CALL : ''}
         if (!v || v.canUndo) return;
         var bar = document.createElement('div');
         bar.setAttribute('role', 'status');
@@ -858,7 +886,7 @@ ${buildNavHeader('engines')}
         for (var i = 0; i < btns.length; i++) { btns[i].disabled = true; btns[i].title = 'Needs a named admin signed in with Monday'; }
       })
       .catch(function() {});
-  }
+  }${lhOn ? LH_SCRIPT : ''}
 
   function updateMondayStatBadge() {
     var key = getKey(); if (!key) return;
@@ -1222,3 +1250,4 @@ router.get('/', (_req, res) => {
 
 module.exports = router;
 module.exports.buildEnginesHTML = buildEnginesHTML;   // tests parse the emitted <script> (the inline-script trap)
+module.exports._leadHistoryParts = { LH_MARKUP, LH_CALL, LH_SCRIPT };   // tests: the page without these is the page as it was

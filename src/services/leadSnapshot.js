@@ -246,6 +246,17 @@ function peek() {
   return { leads: _copy.leads, at: _copy.at, ageMs: age };
 }
 
+/**
+ * For BACKGROUND jobs that only look (the lead history recorder, 2026-12-05): the copy AS IT IS. Read-only.
+ * Never a wait, never a board read started, and NOT a view — leads(), getLeadSnapshot() and peek() all count
+ * as one, and a view makes warm() re-read the board every 3 minutes for the next 15. → { leads, at, ageMs },
+ * or null while there is no copy yet. The caller decides how old a copy it accepts and must not change the list.
+ */
+function copyForJobs() {
+  if (!_copy) return null;
+  return { leads: _copy.leads, at: _copy.at, ageMs: io.now() - _copy.at };
+}
+
 /** Just the leads (the common call). */
 async function leads(opts) { return (await getLeadSnapshot(opts)).leads; }
 
@@ -306,4 +317,4 @@ async function contactIndex(opts) {
 function _reset() { _copy = null; _inFlight = null; _gen = 0; _invalidatedAt = 0; _staleGen = 0; _lastViewAt = 0; }
 function _state() { return { gen: _gen, invalidatedAt: _invalidatedAt, copyGen: _copy ? _copy.gen : null, inFlight: !!_inFlight, staleGen: _staleGen }; }
 
-module.exports = { getLeadSnapshot, leads, servedStale, peek, contactIndex, invalidate, runInBackground, warm, io, CONTACT, GATE, gateFactsOf, SERVER_ONLY_KEYS, FETCH_IDS, SNAPSHOT_KEYS, SNAPSHOT_IDS, TTL_MS, HARD_MAX_MS, JOIN_MS, IDLE_MS, _reset, _state };
+module.exports = { getLeadSnapshot, leads, servedStale, peek, copyForJobs, contactIndex, invalidate, runInBackground, warm, io, CONTACT, GATE, gateFactsOf, SERVER_ONLY_KEYS, FETCH_IDS, SNAPSHOT_KEYS, SNAPSHOT_IDS, TTL_MS, HARD_MAX_MS, JOIN_MS, IDLE_MS, _reset, _state };

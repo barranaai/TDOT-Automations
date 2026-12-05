@@ -58,6 +58,7 @@ const io = {
 let _byItem = new Map();   // itemId → { invites: [ms], rem: {1:{claims,fails,copies}, 2:{…}}, remark: {label, by, at} }
 let _seen = new Set();     // note ids already applied
 let _at = 0, _fullAt = 0, _inFlight = null;
+let _fullCapped = false;   // the last full read stopped at its page cap: the copy reaches back less than HORIZON_DAYS
 
 function entry(map, itemId) {
   const k = String(itemId);
@@ -110,7 +111,7 @@ function refresh({ full = false } = {}) {
     const horizon = now - HORIZON_DAYS * DAY;
     const map = doFull ? new Map() : _byItem;
     const seen = doFull ? new Set() : _seen;
-    let pages = 0, overlap = false, reachedEnd = false;
+    let pages = 0, overlap = false, reachedEnd = false, reachedHorizon = false;
     const cap = doFull ? MAX_PAGES_FULL : MAX_PAGES_STEP;
     for (let page = 1; page <= cap; page++) {
       const ups = await io.fetchPage(page);
@@ -126,13 +127,14 @@ function refresh({ full = false } = {}) {
         seen.add(id);
         apply(map, u.item_id, at, classify(u.text_body));
       }
+      if (old) reachedHorizon = true;
       if (overlap || old) break;
     }
     if (!doFull && !overlap && !reachedEnd) {
       // More new notes than one step reads — start over from a full read next time.
       _fullAt = 0;
     }
-    if (doFull) { _byItem = map; _seen = seen; _fullAt = now; }
+    if (doFull) { _byItem = map; _seen = seen; _fullAt = now; _fullCapped = !reachedEnd && !reachedHorizon; }
     _at = now;
     return { ok: true, full: doFull, pages, leads: _byItem.size };
   })().catch((err) => { io.warn(`[LeadStatus] the notes could not be read: ${err.message}`); return { ok: false, error: err.message }; })
@@ -148,6 +150,12 @@ function record(itemId, text, at = io.now()) {
 /** What the notes copy holds for one lead (null = nothing / not read yet). */
 const activityFor = (itemId) => _byItem.get(String(itemId)) || null;
 const ready = () => _at > 0;
+/**
+ * For a background job that must not stamp from a half-known copy (the lead history recorder, 2026-12-05).
+ * Read-only: at = when the last good notes read began (0 = none yet) · needsFull = a step read could not catch
+ * up, so notes are missing until the next read starts over · capped = the last full read stopped at its page cap.
+ */
+const copyState = () => ({ at: _at, needsFull: _at > 0 && _fullAt === 0, capped: _fullCapped });
 
 // ─── The status ──────────────────────────────────────────────────────────────
 
@@ -265,8 +273,8 @@ function leadPhase(l, act, now) {
 }
 
 module.exports = {
-  refresh, record, activityFor, ready, leadStatus, leadPhase, inviteFacts, PHASES, bookedByHand, classify,
+  refresh, record, activityFor, ready, copyState, leadStatus, leadPhase, inviteFacts, PHASES, bookedByHand, classify,
   EXPIRE_AFTER_MS, HORIZON_DAYS,
   io,
-  _reset: () => { _byItem = new Map(); _seen = new Set(); _at = 0; _fullAt = 0; _inFlight = null; },
+  _reset: () => { _byItem = new Map(); _seen = new Set(); _at = 0; _fullAt = 0; _inFlight = null; _fullCapped = false; },
 };
