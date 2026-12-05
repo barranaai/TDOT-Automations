@@ -94,10 +94,16 @@ function torontoYear(at) {
  *     turns Paid (retainerService.onRetainerPaid). The document reminders, the
  *     deadline columns and the needs-attention grace are counted from those days;
  *   - the four days in the retainer countersign record (sent / signed, consultant
- *     and sponsor — retainerCountersignService).
- * NOT on the switch (still the UTC day): the Stage Start Date written when a held
- * case is started later (onboardingResumeService, the stage webhook in
- * routes/mondayWebhook) and the other stage-change writers.
+ *     and sponsor — retainerCountersignService);
+ *   - EVERY other "today" written to a case's Stage Start Date, so a case gets the
+ *     same day rule however it starts or moves on (owner's decision, 2026-12-05):
+ *     a held case started later (onboardingResumeService), a case moved to Document
+ *     Collection Started by hand (the stage webhook in routes/mondayWebhook), a case
+ *     started when its Case Type arrives late (caseRefService.resumeOnboardingIfStuck)
+ *     and the three stage changes in stageGateService (to Internal Review, to
+ *     Submission Preparation, and the reset when staff set either stage by hand).
+ * NOT on the switch: full instants (a time with its zone), day counting and deadline
+ * arithmetic, and the consultation agreement's own printed date.
  *
  * @param {Date|number|string} [now]  the instant (a Date, epoch milliseconds or an ISO instant), or a date-only
  *                                    'YYYY-MM-DD' (a day already: kept as it is); now when left out

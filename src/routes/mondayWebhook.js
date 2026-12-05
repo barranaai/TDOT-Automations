@@ -15,6 +15,7 @@ const notify                      = require('../services/mondayNotificationServi
 const { ASSIGNMENT_COL_IDS }      = notify;
 
 const { clientMasterBoardId, executionBoardId, questionnaireExecutionBoardId } = require('../../config/monday');
+const { stampDay } = require('../utils/torontoTime');
 const CLIENT_MASTER_BOARD_ID           = String(clientMasterBoardId);
 const QUESTIONNAIRE_EXECUTION_BOARD_ID = String(questionnaireExecutionBoardId);
 const DOCUMENT_EXECUTION_BOARD_ID      = String(executionBoardId);
@@ -334,14 +335,14 @@ router.post('/', async (req, res) => {
         // started by moving it (back) to this stage never got one — and with
         // no Stage Start Date the reminders never run. Same payload as the
         // payment webhook's; only when blank (and the checklist flag reads the
-        // explicit "No"), so no existing clock is moved. (One difference since
-        // 2026-12-05: this date is always the UTC day; the payment webhook's
-        // follows the switch DATE_STAMPS_TORONTO.)
+        // explicit "No"), so no existing clock is moved. The same day too: the
+        // UTC day as always, or the Toronto day once the switch
+        // DATE_STAMPS_TORONTO is on (utils/torontoTime stampDay).
         if (startDateBlank) {
           mondayApi.query(
             `mutation($b: ID!, $i: ID!, $c: JSON!){ change_multiple_column_values(board_id: $b, item_id: $i, column_values: $c){ id } }`,
             { b: String(boardId), i: String(pulseId),
-              c: JSON.stringify({ date_mm0xjm1z: { date: new Date().toISOString().slice(0, 10) }, color_mm1abve4: null, numeric_mm1a4e8r: '0' }) }
+              c: JSON.stringify({ date_mm0xjm1z: { date: stampDay() }, color_mm1abve4: null, numeric_mm1a4e8r: '0' }) }
           ).catch((err) => console.warn(`[Webhook] Chasing clock not started for ${pulseId}: ${err.message}`));
         }
 
