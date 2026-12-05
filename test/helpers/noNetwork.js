@@ -17,6 +17,12 @@
  * Only `npm test` installs this. Running `node --test <file>` directly does NOT —
  * prefix it with NODE_OPTIONS="--require ./test/helpers/noNetwork.js".
  */
+/* The report parts (REPORTS, config/reportParts.js) are OFF for the whole suite, whatever the shell or a local .env
+   says: the older Summary page tests build the page through the real route and pin today's texts. Set here, before
+   any module of the app loads — dotenv never replaces a key that is already there. A test that wants a part on sets
+   REPORTS itself for that test (see test/reportWeekPeriods.test.js). */
+process.env.REPORTS = '';
+
 const DENY = /(^|\.)(squareup\.com|squareupsandbox\.com|monday\.com|microsoft\.com|microsoftonline\.com|live\.com|office\.com|documenso\.com|cloudconvert\.com|zoom\.us|sharepoint\.com|onedrive\.com|anthropic\.com|onrender\.com|googleapis\.com)$/i;
 
 function hostOf(url) { try { return new URL(String(url)).hostname; } catch (_) { return ''; } }

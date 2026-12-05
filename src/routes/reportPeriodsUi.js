@@ -17,6 +17,9 @@
  *   - The figures are only drawn from an answer that carries the same week (check): an answer for
  *     any other period — the part switched off on the server, an older server during a deploy — is
  *     said as a failed read, never drawn under the week's name.
+ *   - Two quick choices in the box: only the answer to the LAST choice is drawn (begin / stale). An
+ *     earlier answer that arrives late — a month's or a week's, good or failed — is dropped, so the
+ *     figures can never be for a period other than the one the box shows.
  */
 
 /* eslint-disable no-var */
@@ -75,6 +78,11 @@ function reportPeriodsUi() {
     if (!asked.from || !p || p.from !== asked.from || p.to !== asked.to) throw new Error('the week figures are not available right now');
   }
 
+  /* Each ask of the figures takes the next number; an answer is drawn only while its number is still the latest. */
+  var asks = 0;
+  function begin() { asks += 1; return asks; }
+  function stale(n) { return n !== asks; }
+
   /** The week choices as <option>s for the Period box — they go above the months. */
   function options() {
     var h = '';
@@ -108,7 +116,7 @@ function reportPeriodsUi() {
     return h + '</div>';
   }
 
-  return { WEEKS: WEEKS, isWeek: isWeek, ask: ask, check: check, options: options, rangeLabel: rangeLabel, note: note, torontoToday: torontoToday };
+  return { WEEKS: WEEKS, isWeek: isWeek, ask: ask, check: check, begin: begin, stale: stale, options: options, rangeLabel: rangeLabel, note: note, torontoToday: torontoToday };
 }
 
 module.exports = { reportPeriodsUi };

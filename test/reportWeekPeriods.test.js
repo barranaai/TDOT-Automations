@@ -575,6 +575,7 @@ test('page, switch OFF (unset or any unknown word): none of the week code or tex
     assert.ok(html.includes("el.innerHTML='<option value=\"\">All time</option>'+list.map(function(m){ return '<option value=\"'+m+'\">'+m+'</option>'; }).join('');"));
     assert.ok(html.includes("fetch('/api/kpis'+(m?('?month='+encodeURIComponent(m)):''),{headers:{'X-Api-Key':key}})"));
     assert.ok(html.includes('     fillMonths(d.months, m); renderKpis(d);'));
+    assert.ok(html.includes("     body.innerHTML='<div class=\"rp-muted\">The figures could not be read: '+escHtml(e.message)+"));
     assert.ok(html.includes("rpClear(id, period==='All time' ? 'Nothing to show yet' : 'Nothing to show for this month'); return; }"));
     assert.ok(html.includes('  var period=rpMonthName(d && d.month);'));
     assert.ok(html.includes('the same number as the "Paid this month" card. It is not the "Paid" step'));
@@ -618,17 +619,18 @@ test('page, switch ON: the scripts parse; the helper is on the page as written; 
     .replace("kpiCard('Paid in this period', f.paid||0, 'Of this period&#39;s signers: '", "kpiCard('Paid this month', f.paid||0, 'Of this month&#39;s signers: '")
     .replace('+ funnel + split + RPP.note(d) + mini;', '+ funnel + split + mini;')
     .replace("'<option value=\"\">All time</option>'+RPP.options()+list.map(", "'<option value=\"\">All time</option>'+list.map(")
-    .replace("  var wk = RPP.ask(m, Date.now()); body.innerHTML=", '  body.innerHTML=')
+    .replace("  var wk = RPP.ask(m, Date.now()), rpAsk = RPP.begin(); body.innerHTML=", '  body.innerHTML=')
     .replace("fetch('/api/kpis'+(wk ? wk.query : (m?('?month='+encodeURIComponent(m)):'')),{", "fetch('/api/kpis'+(m?('?month='+encodeURIComponent(m)):''),{")
-    .replace('     RPP.check(wk, d); fillMonths(d.months, m);', '     fillMonths(d.months, m);')
+    .replace('     if (RPP.stale(rpAsk)) return; RPP.check(wk, d); fillMonths(d.months, m);', '     fillMonths(d.months, m);')
+    .replace("     if (RPP.stale(rpAsk)) return; body.innerHTML='<div class=\"rp-muted\">The figures could not be read: '", "     body.innerHTML='<div class=\"rp-muted\">The figures could not be read: '")
     .replace("'Nothing to show for this period'", "'Nothing to show for this month'")
     .replace('  var period=(d && d.period) ? RPP.rangeLabel(d.period) : rpMonthName(d && d.month);', '  var period=rpMonthName(d && d.month);')
     .replace('the same number as the "Paid in this period" card when that month is chosen in the Period box.', 'the same number as the "Paid this month" card.');
-  assert.equal(back, off, 'these ten places are the whole difference');
+  assert.equal(back, off, 'these eleven places are the whole difference');
 });
 
 /* Run the ON page's own Reporting code against a small fake page and a fake fetch. */
-async function pageHarness({ now = NOW, answers = [] } = {}) {
+async function pageHarness({ now = NOW, answers = [], byHand = false } = {}) {
   const html = await withReports('periods', () => renderRoute('/summary'));
   const src = scriptsOf(html).find((s) => s.includes('function renderKpis('));
   const helper = 'var RPP = (' + reportPeriodsUi.toString() + ')();';
@@ -639,16 +641,19 @@ async function pageHarness({ now = NOW, answers = [] } = {}) {
   const el = (id) => (els[id] = els[id] || { id, style: {}, textContent: '', innerHTML: '', value: '', disabled: false, attrs: {}, onchange: null,
     setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }, getContext() { return {}; } });
   const tags = [{ textContent: '' }, { textContent: '' }, { textContent: '' }];
-  const fetched = [], made = [];
+  const fetched = [], made = [], waiting = [];
   const queue = answers.slice();
+  const reply = (a) => ({ status: a.status, ok: a.status >= 200 && a.status < 300, json: () => Promise.resolve(a.body) });
   const sandbox = {
     document: { getElementById: el, querySelectorAll: () => tags },
     peekKey: () => 'made-up-key',
     escHtml: (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;'),
     fetch: (url, opts) => {
       fetched.push({ url, opts });
+      // byHand: the answer waits until the test lets it go (waiting[i](answer)), so two answers can arrive in either order
+      if (byHand) return new Promise((resolve) => waiting.push((a) => resolve(reply(a))));
       const a = queue.length ? queue.shift() : { status: 200, body: {} };
-      return Promise.resolve({ status: a.status, ok: a.status >= 200 && a.status < 300, json: () => Promise.resolve(a.body) });
+      return Promise.resolve(reply(a));
     },
     Chart: function (ctx, cfg) { made.push(cfg); this.destroy = () => {}; },
   };
@@ -656,7 +661,7 @@ async function pageHarness({ now = NOW, answers = [] } = {}) {
   vm.runInContext(code, sandbox);
   vm.runInContext('Date.now = function () { return ' + Number(now) + '; };', sandbox);   // the page's clock, fixed
   const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)); };
-  return { sandbox, els, el, tags, fetched, made, settle };
+  return { sandbox, els, el, tags, fetched, made, waiting, settle };
 }
 
 test('page code, ON: choosing "This week" asks /api/kpis?from=&to= for the Toronto week and draws the answer with its footnote', async () => {
@@ -743,4 +748,109 @@ test('page code, ON: an empty week says "Nothing to show for this period"; All t
   assert.equal(h.fetched[1].url, '/api/kpis');
   for (const id of ['chart-rp-source', 'chart-rp-consultant', 'chart-rp-signed']) assert.equal(h.els[id + '-empty'].textContent, 'Nothing to show yet');
   assert.ok(h.tags.every((t) => t.textContent === 'All time'));
+});
+
+/* ── review fixes (2026-12-05) ── */
+
+test('page code, ON: two quick choices in the Period box — only the answer to the LAST choice is drawn, whichever arrives last', async () => {
+  const months = K.distinctMonths(LEADS, NOW);
+  const nov = JSON.parse(JSON.stringify({ ...computeKpis(LEADS, '2026-11', { now: NOW }), months }));
+  const week = JSON.parse(JSON.stringify({ ...computeKpis(LEADS, '', { now: NOW, from: '2026-11-30', to: '2026-12-06' }), months }));
+  const NOV_SIGNERS = 'Of this period&#39;s signers: 1 of 2 paid', WEEK_SIGNERS = 'Of this period&#39;s signers: 0 of 0 paid';
+  const WEEK_NOTE = 'Monday to Sunday, 30 Nov – 6 Dec 2026.';
+  assert.notEqual(nov.funnel.retained, week.funnel.retained, 'the two answers must differ for this test to mean anything');
+
+  /** A page whose first answer (December) has arrived, so the box is filled; then two choices, both still waiting. */
+  async function twoChoices(first, second) {
+    const h = await pageHarness({ byHand: true });
+    h.sandbox.loadKpis('2026-12');
+    h.waiting[0]({ status: 200, body: JSON.parse(JSON.stringify({ ...computeKpis(LEADS, '2026-12', { now: NOW }), months })) });
+    await h.settle();
+    const box = h.els['kpi-month'];
+    box.value = first; box.onchange();
+    box.value = second; box.onchange();
+    await h.settle();
+    assert.equal(h.fetched.length, 3);
+    assert.equal(h.els['kpi-body'].innerHTML, '<div class="rp-muted">Loading the figures…</div>');
+    return h;
+  }
+
+  // 1) a month, then "This week": the week's answer arrives first, the month's answer second
+  let h = await twoChoices('2026-11', 'this-week');
+  assert.equal(h.fetched[1].url, '/api/kpis?month=2026-11');
+  assert.equal(h.fetched[2].url, '/api/kpis?from=2026-11-30&to=2026-12-06');
+  h.waiting[2]({ status: 200, body: week });
+  await h.settle();
+  h.waiting[1]({ status: 200, body: nov });
+  await h.settle();
+  let body = h.els['kpi-body'].innerHTML;
+  assert.equal(h.els['kpi-month'].value, 'this-week');
+  assert.ok(body.includes(WEEK_NOTE) && body.includes(WEEK_SIGNERS), 'the box says This week: the week stays drawn');
+  assert.ok(!body.includes(NOV_SIGNERS), 'the late month answer is not drawn over it');
+  assert.ok(h.tags.every((t) => t.textContent === '30 Nov – 6 Dec 2026'));
+
+  // 2) "This week", then a month: the month's answer arrives first, the week's answer second
+  h = await twoChoices('this-week', '2026-11');
+  h.waiting[2]({ status: 200, body: nov });
+  await h.settle();
+  h.waiting[1]({ status: 200, body: week });
+  await h.settle();
+  body = h.els['kpi-body'].innerHTML;
+  assert.equal(h.els['kpi-month'].value, '2026-11');
+  assert.ok(body.includes(NOV_SIGNERS), 'the box says 2026-11: the month stays drawn');
+  assert.ok(!body.includes('different clients') && !body.includes(WEEK_SIGNERS), 'the late week answer is not drawn over it');
+  assert.ok(h.tags.every((t) => t.textContent === 'Nov 2026'));
+
+  // 3) the earlier answer arrives first: it is not drawn at all — the page keeps waiting for the last choice
+  h = await twoChoices('2026-11', 'this-week');
+  h.waiting[1]({ status: 200, body: nov });
+  await h.settle();
+  assert.equal(h.els['kpi-body'].innerHTML, '<div class="rp-muted">Loading the figures…</div>');
+  h.waiting[2]({ status: 200, body: week });
+  await h.settle();
+  assert.ok(h.els['kpi-body'].innerHTML.includes(WEEK_NOTE));
+
+  // 4) an earlier ask that FAILS late does not wipe the figures of the last choice
+  h = await twoChoices('2026-11', 'this-week');
+  h.waiting[2]({ status: 200, body: week });
+  await h.settle();
+  h.waiting[1]({ status: 500, body: { error: 'made-up failure' } });
+  await h.settle();
+  body = h.els['kpi-body'].innerHTML;
+  assert.ok(body.includes(WEEK_NOTE) && !body.includes('could not be read'));
+  assert.equal(h.els['chart-rp-source-empty'].textContent || '', '', 'the charts are not marked as failed');
+
+  // and the last choice failing is still said
+  h = await twoChoices('2026-11', 'this-week');
+  h.waiting[1]({ status: 200, body: nov });
+  h.waiting[2]({ status: 500, body: { error: 'made-up failure' } });
+  await h.settle();
+  assert.ok(h.els['kpi-body'].innerHTML.includes('The figures could not be read: made-up failure'));
+});
+
+test('page helper: each ask takes the next number and only the latest one is not stale', () => {
+  const a = reportPeriodsUi(), b = reportPeriodsUi();
+  const one = a.begin();
+  assert.equal(a.stale(one), false);
+  const two = a.begin();
+  assert.equal(a.stale(one), true);
+  assert.equal(a.stale(two), false);
+  assert.equal(b.stale(b.begin()), false, 'each page has its own count');
+});
+
+test('the suite runs with the report parts OFF whatever REPORTS says outside (the older page tests pin today\'s texts)', () => {
+  // The older Summary tests (reportingCharts, dashboardViews) build the page through the real route, which reads the
+  // real REPORTS. A REPORTS=periods in the shell or in a local .env must not make them fail: the helper every
+  // `npm test` process loads first pins the setting off. Tests that want a part on set it themselves (withReports).
+  const { spawnSync } = require('node:child_process');
+  const helper = path.join(__dirname, 'helpers', 'noNetwork.js');
+  const env = { ...process.env, REPORTS: 'periods', NODE_OPTIONS: '' };
+  delete env.NODE_TEST_CONTEXT;
+  const probe = "process.stdout.write(JSON.stringify({ reports: process.env.REPORTS, on: require('./config/reportParts').on('periods') }))";
+  const out = spawnSync(process.execPath, ['--require', helper, '-e', probe], { cwd: path.join(__dirname, '..'), env, encoding: 'utf8' });
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(JSON.parse(out.stdout), { reports: '', on: false });
+  // dotenv keeps a key that is already there, so a line in a local .env cannot turn it back on
+  const src = fs.readFileSync(path.join(__dirname, '..', 'config', 'monday.js'), 'utf8');
+  assert.ok(src.includes("require('dotenv').config();"), 'no override:true — an existing key wins over .env');
 });

@@ -1452,7 +1452,7 @@ function loadKpis(month){
   var sel = document.getElementById('kpi-month');
   if (!key) { body.innerHTML = '<div class="rp-muted">The monthly figures need the team key — sign in on the <a href="/admin">sign-in page</a> to see them.</div>'; if (sel) sel.disabled = true; rpMonthChartsFailed(); return; }
   var m = (month===undefined) ? new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit'}).format(new Date()) : month;   // the Toronto month
-  ${periodsOn ? 'var wk = RPP.ask(m, Date.now()); ' : ''}body.innerHTML='<div class="rp-muted">Loading the figures…</div>';
+  ${periodsOn ? 'var wk = RPP.ask(m, Date.now()), rpAsk = RPP.begin(); ' : ''}body.innerHTML='<div class="rp-muted">Loading the figures…</div>';
   fetch('/api/kpis'+${periodsOn ? '(wk ? wk.query : ' : ''}(m?('?month='+encodeURIComponent(m)):'')${periodsOn ? ')' : ''},{headers:{'X-Api-Key':key}})
    .then(function(r){
      if(r.status===401||r.status===403){ throw new Error('the team key was not accepted — sign in again on the sign-in page'); }
@@ -1460,12 +1460,12 @@ function loadKpis(month){
      return r.json().catch(function(){ return {}; }).then(function(j){ if(!r.ok) throw new Error(j.error||('HTTP '+r.status)); return j; });
    })
    .then(function(d){
-     ${periodsOn ? 'RPP.check(wk, d); ' : ''}fillMonths(d.months, m); renderKpis(d);
+     ${periodsOn ? 'if (RPP.stale(rpAsk)) return; RPP.check(wk, d); ' : ''}fillMonths(d.months, m); renderKpis(d);
      /* the charts that follow the Period box: same answer, same numbers. A chart that fails never takes the figures down with it. */
      try { renderMonthCharts(d); } catch (e) { rpMonthChartsFailed(); }
    })
    .catch(function(e){
-     body.innerHTML='<div class="rp-muted">The figures could not be read: '+escHtml(e.message)+' — choose a period again, or reload the page.</div>';
+     ${periodsOn ? 'if (RPP.stale(rpAsk)) return; ' : ''}body.innerHTML='<div class="rp-muted">The figures could not be read: '+escHtml(e.message)+' — choose a period again, or reload the page.</div>';
      rpMonthChartsFailed();
      /* the Period box stays usable: choosing again is the retry */
      if (sel && !sel.getAttribute('data-filled')) { sel.innerHTML='<option value="">All time</option>'+(m?'<option value="'+m+'" selected>'+m+'</option>':''); sel.onchange=function(){ loadKpis(sel.value); }; }
