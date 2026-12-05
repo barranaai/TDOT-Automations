@@ -34,6 +34,17 @@
  *           two stage endpoints answer 404 "not switched on".
  *     on  — the button shows for the people who may Assign on that row.
  *   Read on every call, like CLIENT_IDS.
+ *
+ * And the switch for the day written on four date stamps of the consultation
+ * record — Retainer Sent, Retainer Signed, Retainer Paid and Consultation
+ * Agreement Signed (utils/torontoTime stampDay, 2026-12-05):
+ *
+ *   DATE_STAMPS_TORONTO = off | on   (anything else, or unset, is off)
+ *     off — the stamp is the UTC day, as it always was: an agreement signed
+ *           at 8 pm Toronto is dated the NEXT day.
+ *     on  — the stamp is the Toronto day. Only stamps written from then on;
+ *           dates already on a record are never rewritten.
+ *   Read on every call, like CLIENT_IDS.
  */
 
 const on = (v) => /^(1|true|yes|on)$/i.test(String(v || '').trim());
@@ -47,6 +58,12 @@ function clientIdsMode() {
 /** 'off' | 'on' — the STAGE_EDIT switch; anything else is off. */
 function stageEditMode() {
   const v = String(process.env.STAGE_EDIT == null ? '' : process.env.STAGE_EDIT).trim().toLowerCase();
+  return v === 'on' ? 'on' : 'off';
+}
+
+/** 'off' | 'on' — the DATE_STAMPS_TORONTO switch; anything else is off. */
+function dateStampsTorontoMode() {
+  const v = String(process.env.DATE_STAMPS_TORONTO == null ? '' : process.env.DATE_STAMPS_TORONTO).trim().toLowerCase();
   return v === 'on' ? 'on' : 'off';
 }
 
@@ -71,4 +88,7 @@ module.exports = {
   // Change the Case Stage from the Client Master page (2026-11-26). Default OFF.
   stageEditMode,
   stageEditOn: () => stageEditMode() === 'on',
+  // The Toronto day on the four retainer / agreement date stamps (2026-12-05). Default OFF.
+  dateStampsTorontoMode,
+  dateStampsTorontoOn: () => dateStampsTorontoMode() === 'on',
 };

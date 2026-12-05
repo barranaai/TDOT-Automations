@@ -39,7 +39,11 @@ const CM = {
 };
 
 const RENDER_URL = process.env.RENDER_URL || 'https://tdot-automations.onrender.com';
-function todayISO() { return new Date().toISOString().split('T')[0]; }
+// The day written on Retainer Paid when no paid date is handed in (the Square retainer
+// webhook; "Mark paid" hands in its own Toronto day): the UTC day as always, or the Toronto
+// day once the switch DATE_STAMPS_TORONTO is on (utils/torontoTime stampDay). The same day
+// is copied to milestone 1's row and to the case's payment date, so they stay in step.
+function todayISO() { return require('../utils/torontoTime').stampDay(); }
 function esc(s) {
   return String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }

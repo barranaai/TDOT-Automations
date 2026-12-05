@@ -326,7 +326,10 @@ function verifyWebhook(headers = {}) {
   try { return crypto.timingSafeEqual(a, b); } catch { return false; }
 }
 
-function todayISO() { return new Date().toISOString().slice(0, 10); }
+// The day written on Retainer Signed and Consultation Agreement Signed when the client's
+// e-signature completes: the UTC day as always, or the Toronto day once the switch
+// DATE_STAMPS_TORONTO is on (utils/torontoTime stampDay). Nothing else uses it.
+function todayISO() { return require('../utils/torontoTime').stampDay(); }
 
 // Lightweight in-memory record of the most recent inbound webhook, so a live
 // calibration test can confirm the round-trip without server log access.

@@ -81,7 +81,9 @@ const REPAIRABLE  = ['upgrade-cm', 'backstamp-lead'];
 const NEEDS_HUMAN = ['no-case', 'dangling', 'conflict', 'ambiguous', 'error'];
 
 const s = (v) => String(v == null ? '' : v).trim();
-const todayISO = () => new Date().toISOString().split('T')[0];
+// The Retainer Paid day when a case is already Paid but carries no payment date of its own:
+// the UTC day as always, or the Toronto day once the switch DATE_STAMPS_TORONTO is on.
+const todayISO = () => require('../utils/torontoTime').stampDay();
 
 /**
  * What the Client Master Payment Status should read, given the lead's retainer

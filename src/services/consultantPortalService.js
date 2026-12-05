@@ -25,7 +25,7 @@ const { validateMilestones } = require('./retainerPlanService');
 const { buildRetainerPlan, overridesFromLead } = require('./retainerPlanBuilder');
 const { ANNEXES } = require('../../config/annexCatalogue');
 const { feeToCents, centsToMoney } = require('../utils/money');
-const { torontoDay, torontoWallClock } = require('../utils/torontoTime');
+const { torontoDay, torontoWallClock, stampDay } = require('../utils/torontoTime');
 const { statusText } = require('../utils/mondayStatus');
 const consultAgreementService = require('./consultAgreementService');
 
@@ -1010,7 +1010,9 @@ function validateAction(action, value) {
       return { ok: true, normalized: Math.round(n) };
     }
     case 'retainerSigned': {
-      const d = (value && String(value).trim()) || new Date().toISOString().split('T')[0];
+      // No date typed (the "Mark retainer signed" button) = today: the UTC day as always,
+      // or the Toronto day once the switch DATE_STAMPS_TORONTO is on. A typed date is kept as typed.
+      const d = (value && String(value).trim()) || stampDay();
       if (!DATE_RE.test(d)) return { ok: false, error: 'Date must be YYYY-MM-DD.' };
       // Structural match isn't enough — reject impossible dates (2026-13-99) by
       // requiring the parsed date to round-trip to the same string.

@@ -74,4 +74,28 @@ function torontoYear(at) {
   return Number(TORONTO_YEAR.format(d));
 }
 
-module.exports = { torontoTime, torontoWallClock, torontoDay, torontoYear };
+/**
+ * The day to write as "today" on the four date stamps of the consultation
+ * record: Retainer Sent, Retainer Signed, Retainer Paid and Consultation
+ * Agreement Signed (2026-12-05). They were always the UTC day, so an agreement
+ * sent, signed or paid after 7 pm (8 pm in summer) Toronto was dated the NEXT
+ * day — the wrong day on the record, and the wrong week or month in a report.
+ *
+ * Behind the switch DATE_STAMPS_TORONTO (config/features), read on every call:
+ *   off (the default, and any unknown value) — the UTC day, exactly as before;
+ *   on — the Toronto day.
+ * It only decides what is written from now on: a date already on a record is
+ * never rewritten, and a date a person typed is not touched.
+ *
+ * @param {Date|number|string} [now]  the instant (a Date, epoch milliseconds or an ISO instant); now when left out
+ * @returns {string}                  'YYYY-MM-DD'
+ */
+function stampDay(now) {
+  const iso = (now == null ? new Date() : new Date(now)).toISOString();
+  // Asked for here, not at the top: config/features fixes two older switches the moment
+  // it first loads, and nearly everything loads this file — so loading it must not move
+  // that moment for a script or a test that sets those switches first.
+  return require('../../config/features').dateStampsTorontoOn() ? torontoDay(iso) : iso.split('T')[0];
+}
+
+module.exports = { torontoTime, torontoWallClock, torontoDay, torontoYear, stampDay };

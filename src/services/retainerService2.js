@@ -27,7 +27,12 @@ const { OFFICE_ADDRESS } = require('../config/office');
 
 const RENDER_URL = process.env.RENDER_URL || 'https://tdot-automations.onrender.com';
 
+// Only the "Date:" line printed on the old standard-wording PDF (buildRetainerPdf) — left as
+// it always was. It is the day the PDF is drawn (also on a later view), not a record stamp.
 function todayISO() { return new Date().toISOString().split('T')[0]; }
+// The day written on Retainer Sent and Retainer Signed: the UTC day as always, or the
+// Toronto day once the switch DATE_STAMPS_TORONTO is on (utils/torontoTime stampDay).
+function stampToday() { return require('../utils/torontoTime').stampDay(); }
 
 // A lead that ever booked or held a consultation. Direct retainer clients
 // (walk-in/referral, no consultation) have neither — the agreement send must
@@ -582,7 +587,7 @@ async function _doMaybeSendRetainerAgreement(leadId, { notifyIfMissing = false, 
         message: 'Please review and sign your retainer agreement. Once signed, we’ll email you the first payment details. Thank you — TDOT Immigration.',
       });
       await leadService.updateLead(leadId, {
-        retainerSent:         todayISO(),
+        retainerSent:         stampToday(),
         // 'Consulted' only for clients who actually booked/held a consultation —
         // a DIRECT retainer client (walk-in/referral) must not be mislabeled.
         ...(hadConsultation(lead) ? { conversionStatus: 'Consulted' } : {}),
@@ -642,7 +647,7 @@ async function _doMaybeSendRetainerAgreement(leadId, { notifyIfMissing = false, 
   }
 
   await leadService.updateLead(leadId, {
-    retainerSent: todayISO(),
+    retainerSent: stampToday(),
     ...(hadConsultation(lead) ? { conversionStatus: 'Consulted' } : {}),
   });
   console.log(`[Retainer2] Retainer agreement sent to lead ${leadId} (${lead.email}) — fee included`);
@@ -765,7 +770,7 @@ async function onRetainerSigned(leadId) {
     return { status: 'not-retain', outcome };
   }
   if (!lead.retainerSigned) {
-    await leadService.updateLead(leadId, { retainerSigned: todayISO() });
+    await leadService.updateLead(leadId, { retainerSigned: stampToday() });
   }
 
   // 1. Hand off to Phase 1 (WS6). Safe no-op until handoffService exists.
