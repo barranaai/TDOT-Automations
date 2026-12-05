@@ -501,8 +501,21 @@ function pdfText(buf) {
 const offLabel = (v) => `switch ${v === undefined ? 'not set' : `"${v}"`}`;
 const OFF_VALUES = [undefined, 'off', 'yes'];
 
+/** For one test: anything that reaches fetch, the email or Monday is refused and listed. Undone when the test ends. */
+function tripwire(t) {
+  const reached = [];
+  const restore = [
+    stub(globalThis, 'fetch', async (u) => { reached.push(`fetch ${String((u && u.url) || u).split('?')[0]}`); throw new Error('refused by the test'); }),
+    stub(microsoftMail, 'sendEmail', async (m) => { reached.push(`email "${m && m.subject}"`); }),
+    stub(mondayApi, 'query', async () => { reached.push('Monday'); throw new Error('refused by the test'); }),
+  ];
+  t.after(() => restore.reverse().forEach((x) => x()));
+  return reached;
+}
+
 test('the "Date:" printed on the old standard retainer PDF: the UTC day while the switch is off, the Toronto day when on', async (t) => {
   clockAt(t, SUNDAY_EVENING);
+  const reached = tripwire(t);
   const lead = { id: '4112', fullName: 'Test Person', email: 'person@example.test', caseTypeInterest: 'Visitor Visa', retainerFee: '2500' };
   for (const v of OFF_VALUES) {
     const text = await withSwitch(v, async () => pdfText(await retainer2.buildRetainerPdf(lead)));
@@ -513,6 +526,7 @@ test('the "Date:" printed on the old standard retainer PDF: the UTC day while th
   const on = await withSwitch('on', async () => pdfText(await retainer2.buildRetainerPdf(lead)));
   assert.match(on, /Date: 2026-12-06/, 'on: an agreement drawn on Sunday evening is dated Sunday');
   assert.doesNotMatch(on, /Date: 2026-12-07/);
+  assert.deepEqual(reached, [], 'drawing the PDF reaches nothing outside');
 });
 
 test('the agreement date on the template plan: the UTC day off, the Toronto day on; a typed date is kept either way', async (t) => {
@@ -520,6 +534,7 @@ test('the agreement date on the template plan: the UTC day off, the Toronto day 
   const lead = { id: '4114', fullName: 'Test Person', email: 'person@example.test', caseTypeInterest: 'Visitor Visa', retainerFee: '2500', residentialAddress: '1 Made Up Road' };
   const dateOf = (overrides) => buildRetainerPlan(lead, overrides).mergeData.agreementDate;
   clockAt(t, SUNDAY_EVENING);
+  const reached = tripwire(t);
   for (const v of OFF_VALUES) await withSwitch(v, () => assert.equal(dateOf(), 'December 7, 2026', `${offLabel(v)}: as before`));
   await withSwitch('on', () => assert.equal(dateOf(), 'December 6, 2026', 'on: Sunday evening is dated Sunday'));
   for (const v of ['off', 'on']) await withSwitch(v, () => assert.equal(dateOf({ agreementDate: '2026-12-01' }), 'December 1, 2026', 'a date the consultant typed'));
@@ -528,24 +543,37 @@ test('the agreement date on the template plan: the UTC day off, the Toronto day 
   await withSwitch('on', () => assert.equal(dateOf(), 'November 30, 2026', 'the last evening of November is dated November'));
   t.mock.timers.setTime(NOON);
   assert.equal(await withSwitch('off', () => dateOf()), await withSwitch('on', () => dateOf()), 'nothing moves in the daytime');
+  assert.deepEqual(reached, [], 'building the plan reaches nothing outside');
 });
 
 // The case board when a case turns Paid (retainerService.onRetainerPaid): every date it writes.
-// Monday is a stub; no lead claims the case, so there is nobody to check or email.
-async function casePaidDates({ applied = '', stage = '' } = {}) {
+// Monday is a stub; unless `claimants` is given no lead claims the case, so there is nobody
+// to check or email. `retry` runs the second try after a case state that could not be read;
+// `unreadable` makes the state read fail. The waits in the handler (1.5 s / 2 s) do not run
+// for real, and a tripwire on fetch and on the email says so if anything got past the stubs.
+async function casePaidDates({ applied = '', stage = '', claimants = [], retry = false, unreadable = false } = {}) {
   const retainerService = require('../src/services/retainerService');
-  const writes = [];
+  const writes = [], reached = [];
   const restore = [
+    stub(globalThis, 'fetch', async (u) => { reached.push(`fetch ${String((u && u.url) || u).split('?')[0]}`); throw new Error('refused by the test'); }),
+    stub(microsoftMail, 'sendEmail', async (m) => { reached.push(`email "${m && m.subject}"`); }),
+    stub(globalThis, 'setTimeout', (fn) => { queueMicrotask(fn); return { unref() {} }; }),
     stub(mondayApi, 'query', async (q, vars) => {
       if (/change_multiple_column_values/.test(q)) { writes.push(JSON.parse(vars.colValues)); return {}; }
-      if (/items\(ids/.test(q)) return { items: [{ column_values: [{ id: 'color_mm0xs7kp', text: applied }, { id: 'color_mm0x8faa', text: stage }, { id: 'color_mm0x9fnn', text: 'Paid' }] }] };
+      if (/items\(ids/.test(q)) {
+        if (unreadable) throw new Error('made-up read failure');
+        return { items: [{ column_values: [{ id: 'color_mm0xs7kp', text: applied }, { id: 'color_mm0x8faa', text: stage }, { id: 'color_mm0x9fnn', text: 'Paid' }] }] };
+      }
       return {};
     }),
-    stub(leadService, 'findAllByColumnValue', async () => []),
+    stub(leadService, 'findAllByColumnValue', async () => claimants.map((l) => ({ ...l }))),
     stub(require('../src/services/caseGateService'), 'moveCaseToActiveGroup', async () => true),
   ];
-  try { await retainerService.onRetainerPaid({ itemId: '94115' }); }
-  finally { restore.reverse().forEach((x) => x()); }
+  // The handler logs its own warnings on the held and unreadable paths; keep the test output quiet.
+  const quiet = [stub(console, 'warn', () => {}), stub(console, 'error', () => {}), stub(console, 'log', () => {})];
+  try { await retainerService.onRetainerPaid({ itemId: '94115', _retryOfUnreadable: retry }); }
+  finally { quiet.forEach((x) => x()); restore.reverse().forEach((x) => x()); }
+  assert.deepEqual(reached, [], 'nothing got past the stubs');
   assert.equal(writes.length, 1, 'one write to the case');
   const dates = {};
   for (const [k, val] of Object.entries(writes[0])) if (val && val.date) dates[k] = val.date;
@@ -559,6 +587,10 @@ test('the case\'s Payment Confirmation Date and Stage Start Date when a case tur
     ['a first payment', {}, [PAYMENT_DATE_COL, STAGE_START_COL]],
     ['a payment told again on a case already set up', { applied: 'Yes', stage: 'Internal Review' }, [PAYMENT_DATE_COL]],
     ['a first payment on a case staff moved on', { applied: '', stage: 'Internal Review' }, [PAYMENT_DATE_COL]],
+    // Held for signatures: the payment date is written, the Stage Start Date is NOT (it marks "onboarding ran").
+    ['a first payment held for the client signature', { claimants: [{ id: '4120', fullName: 'Test Person', retainerSigned: '', retainerPaid: '' }] }, [PAYMENT_DATE_COL]],
+    ['the second try, case state still unreadable', { retry: true, unreadable: true }, [PAYMENT_DATE_COL]],
+    ['the second try, case already at Document Collection', { retry: true, stage: 'Document Collection Started' }, [PAYMENT_DATE_COL]],
   ];
   for (const [what, state, cols] of cases) {
     for (const v of OFF_VALUES) {

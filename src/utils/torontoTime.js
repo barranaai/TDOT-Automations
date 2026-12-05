@@ -87,6 +87,18 @@ function torontoYear(at) {
  * It only decides what is written from now on: a date already on a record is
  * never rewritten, and a date a person typed is not touched.
  *
+ * The same switch also decides these "today"s (owner's follow-up answers, 2026-12-05):
+ *   - the date PRINTED on the retainer agreement (retainerService2 "Date:" and the
+ *     template plan's agreement date in retainerPlanBuilder) — a typed date is kept;
+ *   - the case's Payment Confirmation Date and Stage Start Date written when a case
+ *     turns Paid (retainerService.onRetainerPaid). The document reminders, the
+ *     deadline columns and the needs-attention grace are counted from those days;
+ *   - the four days in the retainer countersign record (sent / signed, consultant
+ *     and sponsor — retainerCountersignService).
+ * NOT on the switch (still the UTC day): the Stage Start Date written when a held
+ * case is started later (onboardingResumeService, the stage webhook in
+ * routes/mondayWebhook) and the other stage-change writers.
+ *
  * @param {Date|number|string} [now]  the instant (a Date, epoch milliseconds or an ISO instant), or a date-only
  *                                    'YYYY-MM-DD' (a day already: kept as it is); now when left out
  * @returns {string}                  'YYYY-MM-DD'; '' when the value is not a time
