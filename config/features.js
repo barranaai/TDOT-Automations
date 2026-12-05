@@ -44,6 +44,12 @@
  *           at 8 pm Toronto is dated the NEXT day.
  *     on  — the stamp is the Toronto day. Only stamps written from then on;
  *           dates already on a record are never rewritten.
+ *   The same switch also decides (owner's follow-up answers, 2026-12-05): the
+ *   date PRINTED on the retainer agreement; the case's Payment Confirmation
+ *   Date and Stage Start Date written when a case turns Paid (the document
+ *   reminders and the deadline columns count from them); and the four sent /
+ *   signed days in the retainer countersign record. The full list is on
+ *   stampDay in utils/torontoTime.
  *   Read on every call, like CLIENT_IDS.
  */
 
@@ -88,7 +94,9 @@ module.exports = {
   // Change the Case Stage from the Client Master page (2026-11-26). Default OFF.
   stageEditMode,
   stageEditOn: () => stageEditMode() === 'on',
-  // The Toronto day on the four retainer / agreement date stamps (2026-12-05). Default OFF.
+  // The Toronto day on the four retainer / agreement date stamps — and on the printed
+  // agreement date, the case's payment / stage start date at Paid and the countersign
+  // days (2026-12-05; the list is on stampDay in utils/torontoTime). Default OFF.
   dateStampsTorontoMode,
   dateStampsTorontoOn: () => dateStampsTorontoMode() === 'on',
 };

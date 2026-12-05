@@ -408,7 +408,9 @@ async function _resume(id, { trigger, dryRun, caseRef }) {
   }
 
   // Same chasing restart as the payment webhook (retainerService.onRetainerPaid):
-  // the reminder ladder starts today, not from when the case was held.
+  // the reminder ladder starts today, not from when the case was held. One difference
+  // since 2026-12-05: this "today" is always the UTC day; the payment webhook's follows
+  // the switch DATE_STAMPS_TORONTO (the Toronto day when on).
   const cols = { [COLS.stageStart]: { date: today() }, [COLS.chasingStage]: null, [COLS.reminderCount]: '0' };
   // A later Sub Type arrival resumes seeding only from the explicit "No".
   if (!s(now.applied)) cols[COLS.applied] = { label: 'No' };

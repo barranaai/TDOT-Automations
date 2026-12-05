@@ -27,11 +27,11 @@ const { OFFICE_ADDRESS } = require('../config/office');
 
 const RENDER_URL = process.env.RENDER_URL || 'https://tdot-automations.onrender.com';
 
-// Only the "Date:" line printed on the old standard-wording PDF (buildRetainerPdf) — left as
-// it always was. It is the day the PDF is drawn (also on a later view), not a record stamp.
-function todayISO() { return new Date().toISOString().split('T')[0]; }
-// The day written on Retainer Sent and Retainer Signed: the UTC day as always, or the
-// Toronto day once the switch DATE_STAMPS_TORONTO is on (utils/torontoTime stampDay).
+// "Today" for this file: the day written on Retainer Sent and Retainer Signed, and the
+// "Date:" line printed on the old standard-wording PDF (buildRetainerPdf — the day the PDF
+// is drawn, also on a later view). The UTC day as always, or the Toronto day once the switch
+// DATE_STAMPS_TORONTO is on (utils/torontoTime stampDay) — so an agreement made in the
+// evening is not dated tomorrow (owner decision 2026-12-05).
 function stampToday() { return require('../utils/torontoTime').stampDay(); }
 
 // A lead that ever booked or held a consultation. Direct retainer clients
@@ -672,7 +672,7 @@ function buildRetainerPdf(lead) {
     doc.moveDown(1).strokeColor('#DDDDDD').moveTo(56, doc.y).lineTo(556, doc.y).stroke();
 
     doc.moveDown(1).fillColor('#111111').fontSize(11);
-    doc.text(`Date: ${todayISO()}`);
+    doc.text(`Date: ${stampToday()}`);
     doc.moveDown(0.5);
     doc.text('This Retainer Agreement is entered into between TDOT Immigration ("the Firm") and:');
     doc.moveDown(0.5).fontSize(11).fillColor(navy)

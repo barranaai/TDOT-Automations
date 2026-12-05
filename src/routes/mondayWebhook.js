@@ -334,7 +334,9 @@ router.post('/', async (req, res) => {
         // started by moving it (back) to this stage never got one — and with
         // no Stage Start Date the reminders never run. Same payload as the
         // payment webhook's; only when blank (and the checklist flag reads the
-        // explicit "No"), so no existing clock is moved.
+        // explicit "No"), so no existing clock is moved. (One difference since
+        // 2026-12-05: this date is always the UTC day; the payment webhook's
+        // follows the switch DATE_STAMPS_TORONTO.)
         if (startDateBlank) {
           mondayApi.query(
             `mutation($b: ID!, $i: ID!, $c: JSON!){ change_multiple_column_values(board_id: $b, item_id: $i, column_values: $c){ id } }`,

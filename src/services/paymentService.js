@@ -46,9 +46,10 @@ function todayISO() { return new Date().toISOString().split('T')[0]; }
 // The day written on Retainer Paid when no paid date is handed in (the Square retainer
 // webhook; "Mark paid" hands in its own Toronto day): the UTC day as always, or the Toronto
 // day once the switch DATE_STAMPS_TORONTO is on (utils/torontoTime stampDay). recordRetainerPaid
-// hands the same day to milestone 1's row and to the case's payment date. The case's date
-// does not keep it, though: "Paid" on the case sets off retainerService.onRetainerPaid,
-// which writes its own UTC day on that same column a moment later.
+// hands the same day to milestone 1's row and to the case's payment date. "Paid" on the
+// case then sets off retainerService.onRetainerPaid, which writes today's day on that same
+// column a moment later — by the same switch, so a day handed in here ("Mark paid" for an
+// earlier day) is still replaced by today's, as it always was.
 function stampToday() { return require('../utils/torontoTime').stampDay(); }
 function esc(s) {
   return String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
