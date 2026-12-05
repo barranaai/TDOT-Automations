@@ -13,7 +13,10 @@
 // Since the owner's follow-up answers (2026-12-05) the same switch also decides: the date
 // PRINTED on the retainer agreement (old standard PDF and the template plan), the case's
 // Payment Confirmation Date / Stage Start Date written when a case turns Paid, and the
-// four days kept in the retainer countersign record. Those are pinned at the end.
+// four days kept in the retainer countersign record. And, by the owner's last decision,
+// every other "today" written to a case's Stage Start Date (a held case started later, a
+// move to Document Collection Started by hand, a late Case Type, the three stage changes
+// in stageGateService). Those are pinned at the end.
 // No network, whatever settings the file is run with: every outbound seam is a stub
 // (the record, the Monday note, the email, the e-signature service, the countersign
 // request), the settings that would switch a live service on are pinned off below, and
@@ -680,4 +683,159 @@ test('a countersign already recorded keeps its day, on and off', async (t) => {
       assert.deepEqual(writes, [], 'nothing is written again');
     });
   }
+});
+
+/* ── every other writer of a case's Stage Start Date ── */
+// Owner's decision (2026-12-05): a case gets the same day rule however it starts or moves
+// on, so the six writers below follow the switch like the one at Paid. Each is run for real
+// with everything outside it a stub (Monday, the intake email, the sponsor email, the
+// checklist setup, the held-onboarding reads and notes); a tripwire on fetch and on the
+// email says so if anything got past them. stageGateService takes its email sender at load,
+// so the email stub does not replace it, and it sends through axios, which the fetch stub
+// does not see: its stage emails stay off because nobody is assigned on the made-up case
+// (and the users answer below is empty), so there is nobody to write to; a tripwire on
+// every outgoing connection is the net under that.
+// Returns the Stage Start Date each one wrote.
+let stageRun = 0;   // a fresh made-up case number per run, so no once-per-case guard carries over
+async function stageStartDays() {
+  const run = ++stageRun;
+  const resume           = require('../src/services/onboardingResumeService');
+  const stageGate        = require('../src/services/stageGateService');
+  const caseRefService   = require('../src/services/caseRefService');
+  const emailService     = require('../src/services/emailService');
+  const checklistService = require('../src/services/checklistService');
+  const sponsor          = require('../src/services/sponsorOnboardingService');
+  const router           = require('../src/routes/mondayWebhook');
+  const CM_BOARD = String(require('../config/monday').clientMasterBoardId);
+  const flush = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };
+  const reached = [], out = {};
+  let caseStage = '', writes = [];
+  const realIo = { ...resume.io };
+  const savedResume = process.env.ONBOARDING_RESUME;
+  delete process.env.ONBOARDING_RESUME;   // the held-onboarding service at its default (on), whoever runs the file
+  const restore = [
+    stub(globalThis, 'fetch', async (u) => { reached.push(`fetch ${String((u && u.url) || u).split('?')[0]}`); throw new Error('refused by the test'); }),
+    stub(microsoftMail, 'sendEmail', async (m) => { reached.push(`email "${m && m.subject}"`); }),
+    // Any connection at all (axios, http, https, fetch) is refused before it leaves and listed.
+    stub(require('net').Socket.prototype, 'connect', function (...a) {
+      const o = Array.isArray(a[0]) ? a[0][0] : a[0];
+      reached.push(`connection to ${(o && (o.host || o.path)) || 'somewhere'}`);
+      process.nextTick(() => this.destroy(new Error('refused by the test')));
+      return this;
+    }),
+    stub(mondayApi, 'query', async (q, vars) => {
+      if (/change_multiple_column_values/.test(q)) { writes.push(JSON.parse(vars.c || vars.colValues)); return {}; }
+      if (/create_update/.test(q)) return {};
+      if (/users\(ids/.test(q)) return { users: [] };
+      // One made-up case answers every read: Paid, checklist flag "No", no Stage Start Date yet, nobody assigned.
+      if (/items\(ids/.test(q)) return { items: [{ name: 'Test Person', column_values: [
+        { id: 'color_mm0x9fnn', text: 'Paid' }, { id: 'color_mm0x8faa', text: caseStage }, { id: 'color_mm0xs7kp', text: 'No' }, { id: 'date_mm0xjm1z', text: '' }] }] };
+      return {};
+    }),
+    stub(leadService, 'findAllByColumnValue', async () => []),   // no lead claims the case: nobody to check or email
+    stub(emailService, 'sendIntakeEmail', async () => ({ sent: false, reason: 'stubbed in the test' })),
+    stub(checklistService, 'onDocumentCollectionStarted', async () => {}),
+    stub(sponsor, 'ensureSponsor', async () => {}),
+    stub(console, 'log', () => {}), stub(console, 'warn', () => {}), stub(console, 'error', () => {}),
+  ];
+  const wrote = (what) => {
+    const w = writes.filter((c) => 'date_mm0xjm1z' in c);
+    assert.equal(w.length, 1, `${what}: the Stage Start Date is written once`);
+    for (const [k, v] of Object.entries(w[0])) if (v && v.date) assert.equal(k, 'date_mm0xjm1z', `${what}: no other date column is written beside it`);
+    out[what] = w[0].date_mm0xjm1z.date;
+    writes = [];
+  };
+  try {
+    // 1. A case held for signatures, started later by the held-onboarding service.
+    const item = `94200${run}`;
+    const holdAt = new Date(Date.now() - 3600e3).toISOString();
+    const hold = { id: '1', created_at: holdAt, body: '⛔ <b>Onboarding deferred:</b> missing RCIC countersignature. The intake email and checklist start automatically…',
+      text_body: '⛔ Onboarding deferred: missing RCIC countersignature. The intake email and checklist start automatically…' };
+    const notes = [hold];
+    resume._resetForTests();
+    Object.assign(resume.io, {
+      readCase: async () => ({ paymentStatus: 'Paid', stage: 'Document Collection Started', applied: 'No', caseRef: '2026-VV-942', clientEmail: 'person@example.test' }),
+      readUpdates: async () => [...notes],
+      findClaimants: async () => [{ id: '4121', fullName: 'Test Person', clientMasterItemId: item, retainerSigned: '2026-12-01', retainerPaid: '2026-12-01',
+        retainerCountersign: JSON.stringify({ clientEnvelopeId: 'env-made-up', clientSignedVia: 'documenso', envelopeId: 'rc-made-up', sentAt: '2026-12-01', signedAt: '2026-12-02' }) }],
+      countRows: async () => 0,
+      readChanges: async () => [],
+      postNote: async (id, body) => { notes.push({ id: String(notes.length + 1), created_at: new Date().toISOString(), body, text_body: body.replace(/<[^>]+>/g, '') }); return 'u1'; },
+      writeCols: async (id, cols) => { writes.push(cols); },
+      sendIntakeEmail: async () => ({ sent: false, reason: 'stubbed in the test' }),
+      ensureSponsor: async () => {},
+      seedChecklist: async () => {},
+    });
+    try {
+      assert.equal((await resume.resumeIfOwed({ itemId: item, trigger: 'last-signature' })).action, 'resumed', 'the held case is started');
+      await flush();
+    } finally { Object.assign(resume.io, realIo); resume._resetForTests(); }
+    wrote('a held case started later (onboardingResumeService)');
+
+    // 2. A case moved to Document Collection Started by hand (the stage webhook).
+    const layer = router.stack.find((l) => l.route && l.route.path === '/' && l.route.methods.post);
+    const handle = layer.route.stack[layer.route.stack.length - 1].handle;
+    const stageEvent = (pulseId, to, from) => handle({ body: { event: { type: 'update_column_value', columnId: 'color_mm0x8faa', boardId: CM_BOARD, pulseId,
+      value: { label: { text: to } }, previousValue: { label: { text: from } } } } }, { json: () => {}, status: () => ({ json: () => {} }) });
+    await stageEvent(94300000 + run, 'Document Collection Started', 'Pre-Onboarding');
+    await flush();
+    wrote('a case moved to Document Collection Started by hand (the stage webhook)');
+
+    // 3. A case paid before its Case Type was set, started when the type arrives.
+    caseRefService._setRetryMsForTests(0);
+    caseStage = 'Document Collection Started';
+    await caseRefService.resumeOnboardingIfStuck({ itemId: `94400${run}`, caseRef: '2026-VV-944' });
+    await flush();
+    wrote('a case started when its Case Type arrives late (caseRefService)');
+
+    // 4–6. The stage changes in stageGateService.
+    caseStage = 'Document Collection Started';
+    await stageGate.onThresholdMet({ masterItemId: `94500${run}`, caseRef: '2026-VV-945', caseType: 'Visitor Visa' });
+    wrote('the move to Internal Review (stageGateService.onThresholdMet)');
+    caseStage = 'Internal Review';
+    await stageGate.onFullyComplete({ masterItemId: `94600${run}`, caseRef: '2026-VV-946', caseType: 'Visitor Visa' });
+    wrote('the move to Submission Preparation (stageGateService.onFullyComplete)');
+    await stageGate.onStageAdvanced({ masterItemId: `94700${run}`, newStage: 'Internal Review', caseRef: '2026-VV-947' });
+    wrote('a stage set by hand (stageGateService.onStageAdvanced)');
+    // … and the webhook's own way into that last one: a stage set by hand in Monday.
+    await stageEvent(94800000 + run, 'Submission Preparation', 'Internal Review');
+    await flush();
+    wrote('a stage set by hand, through the stage webhook');
+  } finally {
+    restore.reverse().forEach((x) => x());
+    if (savedResume === undefined) delete process.env.ONBOARDING_RESUME; else process.env.ONBOARDING_RESUME = savedResume;
+  }
+  assert.deepEqual(reached, [], 'nothing got past the stubs');
+  return out;
+}
+
+test('every other writer of a case\'s Stage Start Date: the UTC day off, the Toronto day on, nothing moves at noon', async (t) => {
+  clockAt(t, SUNDAY_EVENING);
+  for (const v of OFF_VALUES) {
+    const days = await withSwitch(v, stageStartDays);
+    assert.equal(Object.keys(days).length, 7, 'all the writers ran');
+    allAre(days, '2026-12-07', `${offLabel(v)}: the UTC day, exactly as before`);
+    allAre(days, oldStamp(SUNDAY_EVENING), `${offLabel(v)}: what the old code wrote`);
+  }
+  const on = await withSwitch('on', stageStartDays);
+  assert.equal(Object.keys(on).length, 7);
+  allAre(on, '2026-12-06', 'on: Sunday evening in Toronto is dated Sunday');
+  // The same day the case gets when it starts at Paid, so every start follows one rule.
+  assert.equal(on['a held case started later (onboardingResumeService)'], (await withSwitch('on', () => casePaidDates()))[STAGE_START_COL]);
+  t.mock.timers.setTime(SUMMER_MONTH_END);
+  allAre(await withSwitch('off', stageStartDays), '2026-06-01', 'summer, off');
+  allAre(await withSwitch('on', stageStartDays), '2026-05-31', 'summer, on: the last evening of May is dated May');
+  t.mock.timers.setTime(NOON);
+  const noonOn = await withSwitch('on', stageStartDays);
+  allAre(noonOn, '2026-12-06', 'noon, on');
+  assert.deepEqual(noonOn, await withSwitch('off', stageStartDays), 'nothing moves in the daytime');
+});
+
+test('the stand-in "paid" day handed to the signature check is not written anywhere and stays as it was', async () => {
+  // onboardingResumeService keeps its own plain-UTC today() for that stand-in; the Stage Start Date beside it uses the switch.
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../src/services/onboardingResumeService.js'), 'utf8');
+  // A spelling check only (the test above proves the day that is written): however the line
+  // is laid out, the Stage Start Date takes stampDay() and never the plain-UTC today().
+  assert.match(src, /COLS\.stageStart\]\s*:\s*\{\s*date\s*:\s*stampDay\(\)/);
+  assert.doesNotMatch(src, /COLS\.stageStart\][^\n]*today\(\)/);
 });

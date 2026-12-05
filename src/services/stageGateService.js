@@ -19,6 +19,11 @@
 const { sendEmail: msSend } = require('./microsoftMailService');
 const mondayApi             = require('./mondayApi');
 const { clientMasterBoardId } = require('../../config/monday');
+// "Today" for the Stage Start Date written at every stage change below: the UTC day as
+// always, or the Toronto day once the switch DATE_STAMPS_TORONTO is on (2026-12-05) —
+// the same rule as the day written when a case turns Paid, so the clock starts on the
+// same kind of day however a case reaches its stage.
+const { stampDay } = require('../utils/torontoTime');
 
 const EMAIL_REPLY_TO = process.env.EMAIL_REPLY_TO || '';
 
@@ -160,7 +165,7 @@ async function onThresholdMet({ masterItemId, caseRef, caseType }) {
   const clientName = (item.name || '').trim() || 'Client';
   const qPct       = col(CM.qReadiness);
   const docPct     = col(CM.docReadiness);
-  const today      = new Date().toISOString().split('T')[0];
+  const today      = stampDay();
 
   // Advance stage + reset Stage Start Date for fresh SLA clock
   await updateColumns(masterItemId, {
@@ -227,7 +232,7 @@ async function onFullyComplete({ masterItemId, caseRef, caseType }) {
   }
 
   const clientName = (item.name || '').trim() || 'Client';
-  const today      = new Date().toISOString().split('T')[0];
+  const today      = stampDay();
 
   // Advance stage + reset Stage Start Date for fresh SLA clock
   await updateColumns(masterItemId, {
@@ -417,7 +422,7 @@ async function onCaseClosed({ masterItemId, newStage, caseRef }) {
  * @param {{ masterItemId: string|number, newStage: string, caseRef: string }} param
  */
 async function onStageAdvanced({ masterItemId, newStage, caseRef }) {
-  const today = new Date().toISOString().split('T')[0];
+  const today = stampDay();
   await updateColumns(masterItemId, {
     [CM.stageStartDate]: { date: today    },
     [CM.chasingStage]:   { label: 'Resolved' },

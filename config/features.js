@@ -47,9 +47,13 @@
  *   The same switch also decides (owner's follow-up answers, 2026-12-05): the
  *   date PRINTED on the retainer agreement; the case's Payment Confirmation
  *   Date and Stage Start Date written when a case turns Paid (the document
- *   reminders and the deadline columns count from them); and the four sent /
- *   signed days in the retainer countersign record. The full list is on
- *   stampDay in utils/torontoTime.
+ *   reminders and the deadline columns count from them); the four sent /
+ *   signed days in the retainer countersign record; and every other "today"
+ *   written to a case's Stage Start Date (a held case started later, a case
+ *   moved to Document Collection Started by hand, a late Case Type, and the
+ *   moves to Internal Review / Submission Preparation), so every case gets the
+ *   same day rule however it starts. The full list is on stampDay in
+ *   utils/torontoTime.
  *   Read on every call, like CLIENT_IDS.
  */
 
@@ -95,8 +99,9 @@ module.exports = {
   stageEditMode,
   stageEditOn: () => stageEditMode() === 'on',
   // The Toronto day on the four retainer / agreement date stamps — and on the printed
-  // agreement date, the case's payment / stage start date at Paid and the countersign
-  // days (2026-12-05; the list is on stampDay in utils/torontoTime). Default OFF.
+  // agreement date, the case's payment date at Paid, every "today" written to a case's
+  // Stage Start Date and the countersign days (2026-12-05; the list is on stampDay in
+  // utils/torontoTime). Default OFF.
   dateStampsTorontoMode,
   dateStampsTorontoOn: () => dateStampsTorontoMode() === 'on',
 };

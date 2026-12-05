@@ -3,7 +3,7 @@ const { clientMasterBoardId, cmColumns } = require('../../config/monday');
 const { SUB_TYPES_BY_CASE } = require('../../config/caseTypes');
 const { ensureAccessToken } = require('./accessTokenService');
 const portalSvc = require('./clientPortalService');
-const { torontoYear } = require('../utils/torontoTime');
+const { torontoYear, stampDay } = require('../utils/torontoTime');
 
 const CASE_REF_COL      = 'text_mm142s49';
 const CASE_TYPE_COL     = 'dropdown_mm0xd1qn';
@@ -428,12 +428,14 @@ async function resumeOnboardingIfStuck({ itemId, caseRef }) {
     // The document-chasing clock. This start never set one (so these clients
     // were never chased), and it is also the trace that tells the held-
     // onboarding service this case WAS started — so it never starts it again.
-    // Same payload as the payment webhook's; only when blank.
+    // Same payload as the payment webhook's; only when blank. The same day too:
+    // the UTC day as always, or the Toronto day once the switch DATE_STAMPS_TORONTO
+    // is on (utils/torontoTime stampDay).
     if (!cv[STAGE_START_COL]) {
       await mondayApi.query(
         `mutation($b: ID!, $i: ID!, $c: JSON!){ change_multiple_column_values(board_id: $b, item_id: $i, column_values: $c){ id } }`,
         { b: String(clientMasterBoardId), i: String(itemId),
-          c: JSON.stringify({ [STAGE_START_COL]: { date: new Date().toISOString().slice(0, 10) }, color_mm1abve4: null, numeric_mm1a4e8r: '0' }) }
+          c: JSON.stringify({ [STAGE_START_COL]: { date: stampDay() }, color_mm1abve4: null, numeric_mm1a4e8r: '0' }) }
       ).catch((err) => console.warn(`[CaseRef] Resume: chasing clock not started for ${caseRef}: ${err.message}`));
     }
 

@@ -48,6 +48,7 @@
 
 const mondayApi = require('./mondayApi');
 const { clientMasterBoardId, executionBoardId } = require('../../config/monday');
+const { stampDay } = require('../utils/torontoTime');
 
 const COLS = {
   paymentStatus: 'color_mm0x9fnn',
@@ -105,6 +106,8 @@ const EVIDENCE_NOTES = [
 ];
 
 const s = (v) => String(v == null ? '' : v).trim();
+// Only a stand-in "paid" day handed to the signature check (it asks "is there a day?",
+// never which one) — it is not written anywhere, so it stays the plain UTC day.
 const today = () => new Date().toISOString().slice(0, 10);
 
 function isEnabled() {
@@ -408,10 +411,11 @@ async function _resume(id, { trigger, dryRun, caseRef }) {
   }
 
   // Same chasing restart as the payment webhook (retainerService.onRetainerPaid):
-  // the reminder ladder starts today, not from when the case was held. One difference
-  // since 2026-12-05: this "today" is always the UTC day; the payment webhook's follows
-  // the switch DATE_STAMPS_TORONTO (the Toronto day when on).
-  const cols = { [COLS.stageStart]: { date: today() }, [COLS.chasingStage]: null, [COLS.reminderCount]: '0' };
+  // the reminder ladder starts today, not from when the case was held. The same "today"
+  // as the payment webhook's too: the UTC day as always, or the Toronto day once the
+  // switch DATE_STAMPS_TORONTO is on (utils/torontoTime stampDay) — so a case gets the
+  // same day rule however it starts.
+  const cols = { [COLS.stageStart]: { date: stampDay() }, [COLS.chasingStage]: null, [COLS.reminderCount]: '0' };
   // A later Sub Type arrival resumes seeding only from the explicit "No".
   if (!s(now.applied)) cols[COLS.applied] = { label: 'No' };
   try { await io.writeCols(id, cols); }
