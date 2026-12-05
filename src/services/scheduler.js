@@ -270,7 +270,9 @@ function startScheduler() {
     if (lh.mode() !== 'record') return;
     lh.tick().catch(() => console.error('[Scheduler] Lead history check failed'));
   });
-  console.log('[Scheduler] Job registered — lead history recorder hourly (:29, only when LEAD_HISTORY=record)');
+  // Said at boot only while the switch is on: with it off the boot log is what it was. (The idle timer above stays —
+  // the switch is read at each tick, so turning it on needs no code change.)
+  if (require('./leadHistoryService').mode() === 'record') console.log('[Scheduler] Job registered — lead history recorder hourly (:29)');
 
   // ── "Needs attention" on the Summary page: fresh before the team starts,
   // 07:00 TORONTO (the server's clock is UTC). An hourly tick that acts only in

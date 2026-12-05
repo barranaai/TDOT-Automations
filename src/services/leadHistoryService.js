@@ -21,18 +21,30 @@
  *
  *   fa   first staff action seen — the earliest invite note or remark the notes copy knew:
  *        { at, k: 'invite'|'remark', how, prev }. Written once, never changed.
+ *        NOT always the very first action: the notes copy keeps every invite but only the LATEST remark, so
+ *        when several actions fall between two checks an earlier remark is not seen. The true first action
+ *        lies between `prev` and `at` — a report must read fa as "between prev and at", not as the minute.
  *   exp  invite expiry seen — the lead stood at "Expired" (no booking 7 days after the invite):
  *        [{ at (the expiry moment), seen, how, prev }]. ONLY when the invite is known from a note; one per
- *        invite round. late: true = the moment had already passed at the check before (a booking taken off
- *        again, a note that turned up later) — it was not seen as it happened.
- *   bk   booking seen, with its slot: [{ slot, seen, how, prev }]
+ *        invite round; and only from a Lead Board copy read AFTER the moment (see "A moment" below).
+ *        late: true = the moment was already 20 minutes or more past at the check before, whose copy was
+ *        therefore read after it (a booking taken off again, a note that turned up later) — it was not seen
+ *        as it happened.
+ *   bk   booking seen, with its slot: [{ slot, seen, how, prev }]. A time that is only HELD (Slot Held, or a
+ *        hold that ran out) is never a booking, whatever older signs the row carries. slot '' = booked by a
+ *        sign only (no readable time yet): when the time is filled in later that is a SECOND stamp of the
+ *        same booking — a report must not count a slot-'' stamp as a booking of its own.
  *   at   the package at the first check after the slot passed: [{ slot, ready, paid, seen, how, prev }]
- *        ready = consultReady's word · paid = how the fee stood ('' = none on record) ·
- *        late: true = the slot had already passed at the check before, so this is NOT the meeting-time state.
+ *        ready = consultReady's word · paid = how the fee stood ('' = none on record) · only from a copy read
+ *        after the slot. late: true = NOT the meeting-time state: the check came more than 85 minutes after
+ *        the slot (a missed check, the switch off for a while), or the check before could already have seen it.
  *   web  Webinar marks: [{ at (Monday's own time of the mark, when readable), seen, how, prev }]
  *   fu   follow-up due, ended, and how:
  *        [{ due, seen, how, prev,  rem,  ended, endedPrev, by: 'booked'|'outcome'|'moved'|'cleared' }]
- *        rem = the first remark seen on or after the due day while the follow-up was open.
+ *        rem = the first remark seen on or after the due day while the follow-up was open — and made after
+ *        the check before the entry opened (a remark older than the follow-up itself is not its remark).
+ *        A follow-up that ended and comes back — same due day or not — is a NEW entry (one that ended by
+ *        'booked' is not opened again while the lead simply still shows that date).
  *
  * Every stamp says how it was known and when the check before it was (prev; null on the first check):
  *   how 'note'     — the time is a note's own time (about a minute accurate);
@@ -48,6 +60,15 @@
  * and the Lead Board copy is under 20 minutes old. After a restart the notes copy is empty for a while;
  * without this guard a check in that gap would stamp guesses for good.
  *
+ * A moment (exp, at): the Lead Board copy says how a lead stood when it was READ — up to 20 minutes before
+ * the check, and it can be behind a write made since (a client who booked five minutes ago). So "has the
+ * 7-day mark / the slot passed?" is asked at the copy's own time, not the check's. A moment that falls after
+ * the copy was read waits for the next check, which holds a copy read after it.
+ *
+ * Two app copies (a deploy overlapping :29) hold Lead Board copies of different age. When the file was
+ * checked less than 10 minutes ago this check adds nothing and writes nothing: applied one after the other,
+ * the older copy would undo what the newer one just wrote (a moved follow-up date flapping back and forth).
+ *
  * Safe write: read with the eTag → the edit (same result however often it is applied) → write If-Match;
  * a change made meanwhile (a second app copy during a deploy) is read again and the edit re-applied, 4
  * tries. The shape guard is the one the private answers form uses for its answers file (that service's own
@@ -61,7 +82,8 @@ const MIN = 60 * 1000;
 const LEAD_COPY_MAX_AGE_MS = 20 * MIN;   // an older Lead Board copy: skip the check
 const NOTES_MAX_AGE_MS = 22 * MIN;       // the notes copy is read every 10 minutes (:04, :14, :24): at :29 one missed read is still recent, two are not
 const SAME_NOTE_MS = 5 * MIN;            // two note times this close are one event (the app's own entry + Monday's note)
-const SAME_CHECK_MS = 10 * MIN;          // a check this soon after another (a second app copy) adds no "last good check"
+const SAME_CHECK_MS = 10 * MIN;          // a check this soon after another (a second app copy) adds nothing at all
+const AT_LATE_MS = 85 * MIN;             // an hourly check sees a slot at most 60 minutes after it passed (80 when its copy was read before the slot): later = a check was missed
 const WRITE_TRIES = 4;
 const MAX_STAMPS = 20;                   // per list, per lead; a full list takes no more (old history is never rewritten)
 const HOWS = { note: 'note', seen: 'seen', baseline: 'baseline' };
@@ -113,12 +135,16 @@ const slotPassed = (slot, wall) => !!slot && !!wall && (slot.length === 16 ? slo
 const wallOf = (ms) => require('../utils/torontoTime').torontoWallClock(iso(ms));
 
 /**
- * The facts of one lead at `now`. `act` = the notes copy's entry for it (or null).
+ * The facts of one lead at `now`. `act` = the notes copy's entry for it (or null). `copyAt` = when the Lead
+ * Board copy was read (left out: now) — the two facts about a MOMENT, exp and at, are judged at that time.
  * @returns {{ fa, exp, bk, at, web, fu, remarkAt }} each null when it does not apply
  */
-function factsOf(lead, act, now) {
+function factsOf(lead, act, now, copyAt) {
   const LS = require('./leadStatusService');
   const l = isObj(lead) ? lead : {};
+  // The lead is known as it stood when the copy was read. A booking, a signature or a payment made between
+  // that read and this check is not in it — so a moment after the read is not yet "passed with nothing done".
+  const asOf = Number.isFinite(copyAt) && copyAt < now ? copyAt : now;
   const out = { fa: null, exp: null, bk: null, at: null, web: null, fu: null, remarkAt: null };
 
   // fa — the earliest invite note or remark the notes copy knows.
@@ -131,16 +157,20 @@ function factsOf(lead, act, now) {
 
   // exp — the list's own "Expired" rule, and ONLY when the invite is known from a note: with no invite note the
   // expiry moment is a guess from the latest-invite day or the lead's age, and it moves with every resend.
-  const f = LS.inviteFacts(l, act, now);
+  const f = LS.inviteFacts(l, act, asOf);
   if (f.expired && f.ep && f.ep.fromColumn === false && invites.length && Number.isFinite(f.expired.at)
-    && LS.leadPhase(l, act, now) === 'expired') out.exp = { at: f.expired.at };
+    && LS.leadPhase(l, act, asOf) === 'expired') out.exp = { at: f.expired.at };
 
-  // bk — booked by the Current status's own rule (Booked, or the signs a booking made by hand leaves).
-  if (s(l.bookingStatus) === 'Booked' || LS.bookedByHand(l)) {
+  // bk — booked by the Current status's own rule (Booked, or the signs a booking made by hand leaves). One
+  // difference: a time that is only HELD, or a hold that ran out, is never a booking here. The list's rule calls
+  // such a row "booked" once it carries any older consultation sign (agreement sent, form in, a meeting link),
+  // and a returning client who picks a time and never pays would be written down as booked — and "seen" later.
+  const st = s(l.bookingStatus);
+  if (st !== 'Slot Held' && st !== 'Abandoned' && (st === 'Booked' || LS.bookedByHand(l))) {
     const slot = cleanSlot(l.bookedSlot);
     out.bk = { slot };
-    // at — the package once the slot has passed.
-    if (slotPassed(slot, wallOf(now))) {
+    // at — the package once the slot has passed (as the copy saw it: read after the slot).
+    if (slotPassed(slot, wallOf(asOf))) {
       let ready = '', paid = '';
       try { ready = require('../utils/consultReady').consultReady(l); } catch (_) { /* not known */ }
       try { paid = s(require('./consultPaymentService').paidState(l).paid); } catch (_) { /* not known */ }
@@ -171,7 +201,9 @@ function shapeProblem(got) {
   if (!got) return '';
   const d = got.data;
   if (!isObj(d)) return 'the history file is not a JSON object';
-  if (d.version !== 1) return `the history file is version ${JSON.stringify(d.version === undefined ? null : d.version).slice(0, 20)}, not 1`;
+  // Only a whole number is repeated (a newer build's file after a rollback). Anything else is text from a file
+  // that is not ours — it goes neither to the log nor onto the status line.
+  if (d.version !== 1) return Number.isSafeInteger(d.version) ? `the history file is version ${d.version}, not 1` : 'the history file has an unknown version';
   if (!isObj(d.leads)) return 'the history file has no "leads" list';
   return '';
 }
@@ -184,9 +216,10 @@ const near = (aIso, ms, within = SAME_NOTE_MS) => { const t = Date.parse(s(aIso)
  * @param {object[]} leads         the Lead Board copy
  * @param {(id:string)=>object|null} activityFor  the notes copy
  * @param {number} now
+ * @param {number} [copyAt]        when the Lead Board copy was read (left out: now)
  * @returns {{ changed: boolean, added: number, baseline: boolean, leads: number }}
  */
-function applyCheck(data, leads, activityFor, now) {
+function applyCheck(data, leads, activityFor, now, copyAt) {
   const baseline = !s(data.checkedAt);                 // the first check: what is already so is a baseline, not an event
   const prev = baseline ? null : s(data.checkedAt);
   const prevMs = prev ? Date.parse(prev) : NaN;
@@ -199,7 +232,7 @@ function applyCheck(data, leads, activityFor, now) {
     if (!leadIdOk(id)) continue;
     const existing = data.leads[id];
     if (existing !== undefined && !isObj(existing)) continue;   // not ours to repair: left as it is
-    const f = factsOf(lead, activityFor(id), now);
+    const f = factsOf(lead, activityFor(id), now, copyAt);
     const e = existing || {};
     // A list of this lead: made when first needed; one that is not a list is left alone (null).
     const listOf = (k) => { if (e[k] === undefined) e[k] = []; return Array.isArray(e[k]) ? e[k] : null; };
@@ -216,7 +249,10 @@ function applyCheck(data, leads, activityFor, now) {
       const round = Math.max(require('./bookingRemindersService').EPISODE_MS, SAME_NOTE_MS);
       if (!(has('exp') && e.exp.some((x) => near(x && x.at, f.exp.at, round)))) {
         const stamp = { at: iso(f.exp.at), seen: nowIso, how: how(HOWS.note), prev };
-        if (!baseline && Number.isFinite(prevMs) && f.exp.at <= prevMs) stamp.late = true;   // already past at the check before: not seen as it happened
+        // Late = the check before could already have seen it: its copy was under 20 minutes old, so a moment
+        // 20 minutes or more before that check was in it. (A moment in those last 20 minutes may simply have
+        // waited for a copy read after it — that is not late.)
+        if (!baseline && Number.isFinite(prevMs) && f.exp.at <= prevMs - LEAD_COPY_MAX_AGE_MS) stamp.late = true;
         push('exp', stamp);
       }
     }
@@ -229,7 +265,10 @@ function applyCheck(data, leads, activityFor, now) {
 
     if (f.at && !(has('at') && e.at.some((x) => s(x && x.slot) === f.at.slot))) {
       const stamp = { slot: f.at.slot, ready: f.at.ready, paid: f.at.paid, seen: nowIso, how: how(HOWS.seen), prev };
-      if (!baseline && Number.isFinite(prevMs) && slotPassed(f.at.slot, wallOf(prevMs))) stamp.late = true;
+      // Late = not the meeting-time state: this check comes long after the slot (checks were missed, or the
+      // switch was off), or the check before could already have seen the slot passed.
+      if (!baseline && (slotPassed(f.at.slot, wallOf(now - AT_LATE_MS))
+        || (Number.isFinite(prevMs) && slotPassed(f.at.slot, wallOf(prevMs - LEAD_COPY_MAX_AGE_MS))))) stamp.late = true;
       push('at', stamp);
     }
 
@@ -238,19 +277,29 @@ function applyCheck(data, leads, activityFor, now) {
       if (!same) push('web', { ...(f.web.at == null ? {} : { at: iso(f.web.at) }), seen: nowIso, how: how(HOWS.seen), prev });
     }
 
-    // fu — one entry per due date; the open one (no `ended`) is closed when the follow-up stops being so.
+    // fu — one entry per follow-up; the open one (no `ended`) is closed when the follow-up stops being so.
     const lf = last('fu');
     const open = lf && isObj(lf) && !s(lf.ended) ? lf : null;
     if (open) {
       const due = s(open.due);
       if (!s(open.rem) && due && f.remarkAt != null) {
         const dayStart = require('./bookingRemindersService').torontoWallToUtc(`${due} 00:00`);
-        if (Number.isFinite(dayStart) && f.remarkAt >= dayStart) { open.rem = iso(f.remarkAt); added++; }
+        // …and not a remark from before the follow-up existed (a "no answer" in the morning, Follow-Up set for
+        // today in the afternoon): it must be later than the check before the entry opened. `rem` is written
+        // once, so an old remark taken here would keep the real one out for good. A baseline entry has no check
+        // before it: the due-day rule alone.
+        const openedAfter = Date.parse(s(open.prev));
+        const tooOld = Number.isFinite(openedAfter) && f.remarkAt <= openedAfter;
+        if (Number.isFinite(dayStart) && f.remarkAt >= dayStart && !tooOld) { open.rem = iso(f.remarkAt); added++; }
       }
       const by = newBooking ? 'booked' : !f.fu ? 'outcome' : f.fu.due === due ? '' : f.fu.due ? 'moved' : 'cleared';
       if (by) { open.ended = nowIso; open.endedPrev = prev; open.by = by; added++; }
     }
-    if (f.fu && f.fu.due && !(lf && isObj(lf) && s(lf.due) === f.fu.due)) {
+    // A new entry: a due day the last entry does not have — or the same day when that entry has ENDED (the
+    // outcome or the date was taken off and put back): the follow-up is open again. One that ended by 'booked'
+    // is the exception: the lead usually still shows Follow-Up with that date, and that is not a new follow-up.
+    const stillThat = lf && isObj(lf) && s(lf.due) === (f.fu ? f.fu.due : '') && (!s(lf.ended) || lf.by === 'booked');
+    if (f.fu && f.fu.due && !stillThat) {
       push('fu', { due: f.fu.due, seen: nowIso, how: how(HOWS.seen), prev });
     }
 
@@ -317,8 +366,16 @@ async function runOnce() {
         io.warn(`[LeadHistory] STOPPED: ${problem} — nothing was written`);
         return remember({ ok: false, outcome: 'stopped', reason: problem });
       }
+      // Another app copy checked moments ago (a deploy overlapping :29; also found on a re-read after a clash):
+      // add nothing, write nothing. Its Lead Board copy and this one are of different age, and the older one
+      // applied second would contradict the newer (close the follow-up it just opened, re-open the old date).
+      const lastMs = got ? Date.parse(s(got.data.checkedAt)) : NaN;
+      if (Number.isFinite(lastMs) && Math.abs(now - lastMs) < SAME_CHECK_MS) {
+        io.log('[LeadHistory] check left alone: the history file was checked moments ago (another app copy)');
+        return remember({ ok: true, outcome: 'ok', added: 0, wrote: false });
+      }
       const data = got ? got.data : freshFile(now);
-      const r = applyCheck(data, ready.copy.leads, io.activityFor, now);   // the same `now` on every try
+      const r = applyCheck(data, ready.copy.leads, io.activityFor, now, ready.copy.at);   // the same `now` and the same copy on every try
       if (!r.changed) return remember({ ok: true, outcome: 'ok', added: 0, wrote: false });
       try {
         await io.write(data, got ? (got.etag || '') : '');
@@ -387,7 +444,7 @@ async function status() {
 module.exports = {
   mode, tick, runOnce, status, statusLine,
   factsOf, applyCheck, shapeProblem, freshFile, cleanSlot, slotPassed,
-  FILE_PATH, LEAD_COPY_MAX_AGE_MS, NOTES_MAX_AGE_MS, SAME_NOTE_MS, WRITE_TRIES, MAX_STAMPS,
+  FILE_PATH, LEAD_COPY_MAX_AGE_MS, NOTES_MAX_AGE_MS, SAME_NOTE_MS, SAME_CHECK_MS, AT_LATE_MS, WRITE_TRIES, MAX_STAMPS,
   io,
   _reset: () => { _running = false; _last = null; },
 };

@@ -101,7 +101,8 @@ test('the scheduler: one hourly job at an odd minute nobody else uses, and it re
   assert.ok(m, 'registered, with the switch checked first');
   const minute = Number(m[1]);
   assert.equal(minute % 2, 1, 'an odd minute');
-  assert.equal((src.match(/leadHistoryService/g) || []).length, 1, 'one job only');
+  assert.equal((src.match(/lh\.tick\(/g) || []).length, 1, 'one job only');
+  assert.equal((src.match(/leadHistoryService/g) || []).length, 2, 'named twice: the job, and the boot line that is printed only while on');
   // No other job fires at that minute.
   const fires = (expr) => {
     const f = expr.split(' ')[0];
@@ -235,19 +236,20 @@ test('the edit is idempotent: applied again to its own result it adds nothing an
   assert.equal(data.checkedAt, iso(later + HOUR));
 });
 
-test('a change made meanwhile (a second app copy): the file is read again and the edit re-applied — nothing is lost, nothing doubled', async () => {
+test('a change made meanwhile: the file is read again and the edit re-applied — nothing is lost, nothing doubled', async () => {
   const w = world();
   w.leads = [lead(1001, { bookingStatus: 'Booked', bookedSlot: '2026-12-20 10:00' }), lead(1002, { webinar: 'Yes', webinarAt: '2026-12-03T16:00:00Z' })];
   try {
     await record(() => LH.runOnce());                        // the baseline
     w.now = T0 + HOUR; w.notesAt = w.now - 5 * MIN;
     w.leads = [lead(1001, { bookingStatus: 'Booked', bookedSlot: '2026-12-22 11:00' }), w.leads[1], lead(1003, { bookingStatus: 'Booked', bookedSlot: '2026-12-23 12:00' })];
-    // The other copy writes first: it saw the same 1001 change, and lead 1009 that this copy does not hold.
+    // The file changes between this check's read and its write: the same 1001 change is already in it, and lead
+    // 1009 that this copy does not hold. Its "last good check" is NOT moved (a check by the other app copy moments
+    // ago is the next-but-one test: there this check stands back) — so the edit is applied again to what is there.
     w.beforeWrite = () => {
       const d = w.file();
       d.leads['1001'].bk.push({ slot: '2026-12-22 11:00', seen: iso(w.now), how: 'seen', prev: iso(T0) });
       d.leads['1009'] = { bk: [{ slot: '2026-12-24 09:00', seen: iso(w.now), how: 'seen', prev: iso(T0) }] };
-      d.checkedAt = iso(w.now);
       w.text = JSON.stringify(d); w.ver++;
     };
     const readsBefore = w.reads;
@@ -255,8 +257,8 @@ test('a change made meanwhile (a second app copy): the file is read again and th
     assert.deepEqual(r, { ok: true, outcome: 'ok', added: 1, wrote: true });
     assert.equal(w.reads - readsBefore, 2, 'read, refused, read again');
     const f = w.file();
-    assert.equal(f.leads['1001'].bk.length, 2, 'the change both copies saw is there once');
-    assert.ok(f.leads['1009'], "the other copy's stamp is kept");
+    assert.equal(f.leads['1001'].bk.length, 2, 'the change both saw is there once');
+    assert.ok(f.leads['1009'], 'the stamp written meanwhile is kept');
     assert.deepEqual(f.leads['1003'].bk.map((x) => x.slot), ['2026-12-23 12:00'], 'this copy\'s own stamp went in on the second try');
   } finally { w.done(); }
 });
@@ -297,8 +299,8 @@ test('a file that is not ours is left BYTE-IDENTICAL: a wrong-shape object, a ve
   const good = { fa: { at: iso(T0 - DAY), k: 'invite', how: 'note', prev: null } };
   const cases = [
     [JSON.stringify({ version: 2, startedAt: iso(T0 - 9 * DAY), checkedAt: iso(T0 - HOUR), leads: { 1001: good }, somethingNewer: true }), 'the history file is version 2, not 1'],
-    [JSON.stringify({ version: '1', leads: {} }), 'the history file is version "1", not 1'],
-    [JSON.stringify({ leads: { 1001: good } }), 'the history file is version null, not 1'],
+    [JSON.stringify({ version: '1', leads: {} }), 'the history file has an unknown version'],
+    [JSON.stringify({ leads: { 1001: good } }), 'the history file has an unknown version'],
     [JSON.stringify({ version: 1, startedAt: iso(T0 - DAY) }), 'the history file has no "leads" list'],
     [JSON.stringify({ version: 1, leads: [] }), 'the history file has no "leads" list'],
     [JSON.stringify({ recs: {}, version: 1, savedAt: 'x' }), 'the history file has no "leads" list'],      // another feature's file under our name
@@ -510,8 +512,8 @@ test('bk and at: a booking is stamped with its slot; the package is stamped at t
   LH.applyCheck(data, [l], () => null, T0 + 3 * HOUR);
   assert.deepEqual(data.leads['1001'].bk.map((x) => x.slot), ['2026-12-07 11:00', '2026-12-08 09:00']);
   assert.equal(data.leads['1001'].at.length, 1);
-  LH.applyCheck(data, [l], () => null, T0 + DAY);
-  assert.deepEqual(data.leads['1001'].at[1], { slot: '2026-12-08 09:00', ready: 'ready', paid: 'waived', seen: iso(T0 + DAY), how: 'seen', prev: iso(T0 + 3 * HOUR) });
+  LH.applyCheck(data, [l], () => null, T0 + 23 * HOUR);   // 09:29 the next day
+  assert.deepEqual(data.leads['1001'].at[1], { slot: '2026-12-08 09:00', ready: 'ready', paid: 'waived', seen: iso(T0 + 23 * HOUR), how: 'seen', prev: iso(T0 + 3 * HOUR) });
   // A booking typed in for a slot that had ALREADY passed at the check before: stamped, and marked late.
   const d2 = LH.freshFile(T0 - HOUR); d2.checkedAt = iso(T0 - HOUR);
   LH.applyCheck(d2, [lead(1002, { bookingStatus: 'Booked', bookedSlot: '2026-12-04 15:00' })], () => null, T0);
@@ -633,7 +635,7 @@ test('Engine Controls: the line is sent only while the switch is on (the page is
   const server = fs.readFileSync(path.join(__dirname, '../src/server.js'), 'utf8');
   const at = server.indexOf("app.get('/admin/lead-history/status'");
   assert.ok(at > 0);
-  assert.match(server.slice(at, at + 520), /no-store[\s\S]*if \(!resolveNamedAdminViewerOrReject\(req, res, 'see the lead history recorder'\)\) return;[\s\S]*leadHistoryService'\)\.status\(\)/);
+  assert.match(server.slice(at, at + 620), /leadHistoryService'\);[\s\S]*no-store[\s\S]*if \(!resolveNamedAdminViewerOrReject\(req, res, 'see the lead history recorder'\)\) return;[\s\S]*lh\.status\(\)/);
   assert.equal((server.match(/leadHistoryService/g) || []).length, 1, 'no other route — nothing on a page or a button writes the file');
 });
 
@@ -709,4 +711,228 @@ test('leadStatusService.copyState: when the notes were last read, whether a full
     await LS.refresh();
     assert.deepEqual(LS.copyState(), { at: now, needsFull: false, capped: false });
   } finally { Object.assign(LS.io, orig); LS._reset(); }
+});
+
+// ─── After the two reviews (2026-12-05): each of these failed before its fix ──
+
+/** A file that already has a check behind it, so the next one stamps events (not a baseline). */
+const started = (checkedAt, leads = {}) => JSON.stringify({ version: 1, startedAt: iso(T0 - 9 * DAY), checkedAt: iso(checkedAt), leads });
+
+test('fu.rem: a remark OLDER than the follow-up itself is not its remark — the real, later one is kept', () => {
+  const remark = (at) => act({ remark: { label: 'x', by: 'y', at, text: '' } });
+  const data = LH.freshFile(T0 - HOUR); data.checkedAt = iso(T0 - HOUR);
+  // 11:05 Toronto: "no answer". About 14:10: outcome Follow-Up, due today. The 14:29 check opens the entry.
+  const morning = Date.parse('2026-12-07T16:05:00Z');
+  const fu = lead(1001, { outcome: 'Follow-Up', followUpDate: '2026-12-07' });
+  LH.applyCheck(data, [lead(1001)], () => remark(morning), T0 + HOUR);
+  LH.applyCheck(data, [fu], () => remark(morning), T0 + 4 * HOUR);
+  LH.applyCheck(data, [fu], () => remark(morning), T0 + 5 * HOUR);
+  assert.deepEqual(data.leads['1001'].fu, [{ due: '2026-12-07', seen: iso(T0 + 4 * HOUR), how: 'seen', prev: iso(T0 + HOUR) }], 'the morning remark is on the due day but older than the follow-up: not taken');
+  // The next day staff really follow up.
+  const real = Date.parse('2026-12-08T15:00:00Z');
+  LH.applyCheck(data, [fu], () => remark(real), T0 + DAY);
+  assert.equal(data.leads['1001'].fu[0].rem, iso(real), 'the real one is kept');
+  // A baseline entry has no check before it: the due-day rule alone still applies.
+  const d2 = LH.freshFile(T0);
+  LH.applyCheck(d2, [fu], () => remark(morning), T0);
+  LH.applyCheck(d2, [fu], () => remark(morning), T0 + HOUR);
+  assert.equal(d2.leads['1001'].fu[0].rem, iso(morning));
+});
+
+test('fu: a follow-up that ended and comes back with the SAME due day is open again — a second entry', () => {
+  const run = (steps) => {
+    const data = LH.freshFile(T0 - HOUR); data.checkedAt = iso(T0 - HOUR);
+    steps.forEach((l, i) => LH.applyCheck(data, [l], () => null, T0 + i * HOUR));
+    return data.leads['1001'].fu;
+  };
+  const fu = lead(1001, { outcome: 'Follow-Up', followUpDate: '2026-12-20' });
+  const reopened = { due: '2026-12-20', seen: iso(T0 + 2 * HOUR), how: 'seen', prev: iso(T0 + HOUR) };
+  // The outcome is taken off across one check (or a Webinar mark lands on the same cell) and is put back.
+  const a = run([fu, lead(1001, { followUpDate: '2026-12-20' }), fu, fu]);
+  assert.equal(a.length, 2); assert.equal(a[0].by, 'outcome'); assert.deepEqual(a[1], reopened);
+  // The date is removed and typed in again.
+  const b = run([fu, lead(1001, { outcome: 'Follow-Up', followUpDate: '' }), fu, fu]);
+  assert.equal(b.length, 2); assert.equal(b[0].by, 'cleared'); assert.deepEqual(b[1], reopened);
+  // Ended by a booking while the lead simply still shows Follow-Up with that date: NOT a new follow-up.
+  const booked = lead(1001, { outcome: 'Follow-Up', followUpDate: '2026-12-20', bookingStatus: 'Booked', bookedSlot: '2026-12-09 10:00' });
+  const c = run([fu, booked, booked, booked]);
+  assert.equal(c.length, 1); assert.equal(c[0].by, 'booked');
+});
+
+test('bk and at: a time that is only HELD (or a hold that ran out) is never a booking, whatever other signs the row carries', () => {
+  // A returning client: an earlier consultation left its signs on the row. They pick a new time and never pay.
+  const signs = { consultAgreementSent: '2026-11-08', consultAgreementSigned: '2026-11-09', preConsultSubmitted: 'Yes', meetingLink: 'https://example.test/made-up', squareBookingId: 'made-up-booking' };
+  const LS = require('../src/services/leadStatusService');
+  for (const st of ['Slot Held', 'Abandoned']) {
+    const l = lead(1001, { ...signs, bookingStatus: st, bookedSlot: '2026-12-09 14:00', slotHeldUntil: iso(T0 + 2 * HOUR) });
+    assert.equal(LS.bookedByHand(l), true, 'the list itself calls this row booked');
+    assert.equal(LH.factsOf(l, null, T0).bk, null, `${st}: no booking`);
+    assert.equal(LH.factsOf(l, null, Date.parse('2026-12-09T19:29:00Z')).at, null, `${st}: and no package stamp when the never-booked time passes`);
+  }
+  const data = JSON.parse(started(T0 - HOUR));
+  const before = lead(1001, { ...signs, bookingStatus: 'Booked', bookedSlot: '2026-12-07 11:00' });
+  LH.applyCheck(data, [before], () => null, T0);
+  LH.applyCheck(data, [{ ...before, bookingStatus: 'Slot Held', bookedSlot: '2026-12-09 14:00', slotHeldUntil: iso(T0 + 3 * HOUR) }], () => null, T0 + 2 * HOUR);
+  LH.applyCheck(data, [{ ...before, bookingStatus: 'Abandoned', bookedSlot: '2026-12-09 14:00', slotHeldUntil: iso(T0 + 3 * HOUR) }], () => null, Date.parse('2026-12-09T19:29:00Z'));
+  assert.deepEqual(data.leads['1001'].bk.map((x) => x.slot), ['2026-12-07 11:00'], 'only the real booking');
+  assert.equal(data.leads['1001'].at, undefined, 'the real slot passed while the row was on hold; the held time is never "attended"');
+  // Once the hold becomes a real booking it is stamped.
+  LH.applyCheck(data, [{ ...before, bookedSlot: '2026-12-15 14:00' }], () => null, Date.parse('2026-12-09T20:29:00Z'));
+  assert.deepEqual(data.leads['1001'].bk.map((x) => x.slot), ['2026-12-07 11:00', '2026-12-15 14:00']);
+});
+
+test('exp: never from a Lead Board copy read BEFORE the 7-day mark — it waits for a copy read after it', async () => {
+  const inviteAt = T0 - 7 * DAY - 5 * MIN;                  // the 7-day mark was 5 minutes before this check…
+  const notBooked = lead(1001, { bookingInvite: 'Sent', inviteSentAt: '2026-11-30' });
+  for (const bookedMeanwhile of [true, false]) {
+    // …and the copy was read 15 minutes ago: it cannot know whether the client booked in the last minutes before the mark.
+    const w = world({ text: started(T0 - HOUR), ver: 1, copyAge: 15 * MIN, leads: [notBooked] });
+    w.notes.set('1001', act({ invites: [inviteAt] }));
+    try {
+      await record(() => LH.runOnce());
+      assert.deepEqual(Object.keys(w.file().leads['1001']), ['fa'], 'no expiry yet — only the invite');
+      w.now = T0 + HOUR; w.notesAt = w.now - 5 * MIN; w.copyAge = 2 * MIN;
+      if (bookedMeanwhile) w.leads = [{ ...notBooked, bookingStatus: 'Booked', bookedSlot: '2026-12-09 10:00' }];   // booked 10 minutes before the first check
+      await record(() => LH.runOnce());
+      const e = w.file().leads['1001'];
+      if (bookedMeanwhile) { assert.equal(e.exp, undefined, 'a lead that booked before its 7-day mark never expired'); assert.equal(e.bk.length, 1); }
+      else assert.deepEqual(e.exp, [{ at: iso(inviteAt + 7 * DAY), seen: iso(T0 + HOUR), how: 'note', prev: iso(T0) }], 'still not booked: stamped an hour on, and that is not "late"');
+    } finally { w.done(); }
+  }
+  // A copy read after the mark stamps it at once.
+  assert.equal(LH.factsOf(notBooked, act({ invites: [inviteAt] }), T0, T0 - 15 * MIN).exp, null);
+  assert.deepEqual(LH.factsOf(notBooked, act({ invites: [inviteAt] }), T0, T0 - 4 * MIN).exp, { at: inviteAt + 7 * DAY });
+});
+
+test('at: never from a Lead Board copy read BEFORE the slot — a signature in the last minutes is not missed', async () => {
+  // 10:29 Toronto. The slot is 10:25; the copy was read at 10:20 (agreement sent, not signed). The client signed at 10:22.
+  const l = lead(1001, { bookingStatus: 'Booked', bookedSlot: '2026-12-07 10:25', consultAgreementSent: '2026-12-05', preConsultSubmitted: 'Yes' });
+  const w = world({ text: started(T0 - HOUR), ver: 1, copyAge: 9 * MIN, leads: [l] });
+  try {
+    await record(() => LH.runOnce());
+    assert.deepEqual(Object.keys(w.file().leads['1001']), ['bk'], 'the booking is stamped; the package waits for a copy read after the slot');
+    w.now = T0 + HOUR; w.notesAt = w.now - 5 * MIN; w.copyAge = 2 * MIN;
+    w.leads = [{ ...l, consultAgreementSigned: '2026-12-07' }];
+    await record(() => LH.runOnce());
+    assert.deepEqual(w.file().leads['1001'].at, [{ slot: '2026-12-07 10:25', ready: 'ready', paid: '', seen: iso(T0 + HOUR), how: 'seen', prev: iso(T0) }], 'an hour on — and not marked late: no check could have seen it sooner');
+  } finally { w.done(); }
+});
+
+test('at: marked late when the check comes long after the slot (a missed check, the switch off for a while)', () => {
+  const at = (slot, checks) => {
+    const data = JSON.parse(started(checks[0] - HOUR));
+    for (const t of checks) LH.applyCheck(data, [lead(1001, { bookingStatus: 'Booked', bookedSlot: slot, consultAgreementSent: '2026-12-05' })], () => null, t);
+    return data.leads['1001'].at[0];
+  };
+  // T0 = 7 Dec 10:29 Toronto. Slot 8 Dec 10:00; the next good check is 10 Dec 10:29.
+  assert.equal(at('2026-12-08 10:00', [T0, T0 + 3 * DAY]).late, true, 'two days after the slot: not the meeting-time state');
+  // One missed check: slot 10:00, checks at 09:29 and 11:29 (89 minutes after).
+  assert.equal(at('2026-12-08 10:00', [T0 + 23 * HOUR, T0 + 25 * HOUR]).late, true);
+  // Every check ran: 29 and 59 minutes after the slot are the meeting-time state.
+  assert.equal(at('2026-12-08 10:00', [T0 + 23 * HOUR, T0 + 24 * HOUR]).late, undefined);
+  assert.equal(at('2026-12-08 10:30', [T0 + 24 * HOUR, T0 + 25 * HOUR]).late, undefined);
+  assert.ok(LH.AT_LATE_MS > 80 * MIN && LH.AT_LATE_MS < 89 * MIN, 'above the longest normal wait (80 minutes), below one missed check (89)');
+  // A booking typed in AFTER its slot while every check ran (slot 10:05, first seen at 11:29 — 84 minutes on): the
+  // check before held a copy read after the slot and would have stamped it, so this is not the meeting-time state.
+  const d = JSON.parse(started(T0 - HOUR));
+  LH.applyCheck(d, [lead(1002)], () => null, T0);
+  LH.applyCheck(d, [lead(1002, { bookingStatus: 'Booked', bookedSlot: '2026-12-07 10:05' })], () => null, T0 + HOUR);
+  assert.equal(d.leads['1002'].at[0].late, true);
+});
+
+test('two app copies at the same :29 — the file was checked moments ago: this check adds nothing and writes nothing', async () => {
+  // A follow-up date is moved at 12:20. Copy B (a Lead Board copy read after the move) checks first.
+  const old = lead(1001, { outcome: 'Follow-Up', followUpDate: '2026-12-10' });
+  const moved = lead(1001, { outcome: 'Follow-Up', followUpDate: '2026-12-17' });
+  const w = world({ leads: [old] });
+  try {
+    await record(() => LH.runOnce());                                   // the baseline
+    w.now = T0 + HOUR; w.notesAt = w.now - 5 * MIN; w.leads = [moved];
+    await record(() => LH.runOnce());                                   // copy B: 'moved', the new date opened
+    const afterB = w.text;
+    assert.deepEqual(w.file().leads['1001'].fu.map((x) => [x.due, x.by || '']), [['2026-12-10', 'moved'], ['2026-12-17', '']]);
+    // Copy A still holds the older Lead Board copy (the old date); its own :29 comes a second later — or, its clock a little behind, a second "before".
+    for (const skew of [1000, -1000]) {
+      w.now = T0 + HOUR + skew; w.leads = [old];
+      const reads = w.reads;
+      assert.deepEqual(await record(() => LH.runOnce()), { ok: true, outcome: 'ok', added: 0, wrote: false });
+      assert.equal(w.reads - reads, 1);
+      assert.equal(w.text, afterB, 'the older copy does not undo what the newer one just wrote');
+    }
+  } finally { w.done(); }
+  // The same meeting in the write itself: A read the file first, B wrote meanwhile → A reads again and leaves it alone.
+  const w2 = world({ leads: [old] });
+  try {
+    await record(() => LH.runOnce());
+    w2.now = T0 + HOUR; w2.notesAt = w2.now - 5 * MIN;
+    let afterB = null;
+    w2.beforeWrite = () => {
+      const d = w2.file();
+      LH.applyCheck(d, [moved], () => null, w2.now);
+      w2.text = afterB = JSON.stringify(d); w2.ver++;
+    };
+    const reads = w2.reads;
+    assert.deepEqual(await record(() => LH.runOnce()), { ok: true, outcome: 'ok', added: 0, wrote: false });
+    assert.equal(w2.reads - reads, 2, 'read, refused, read again');
+    assert.equal(w2.text, afterB);
+    assert.equal(w2.writes.length, 1, 'only the baseline was ever written by this copy');
+  } finally { w2.done(); }
+});
+
+test('a check that is still running: a second one is skipped at once and touches nothing', async () => {
+  const w = world({ leads: [lead(1001, { bookingStatus: 'Booked', bookedSlot: '2026-12-20 10:00' })] });
+  let release; const gate = new Promise((r) => { release = r; });
+  const read = LH.io.read;
+  LH.io.read = async () => { await gate; return read(); };
+  try {
+    await record(async () => {
+      const first = LH.runOnce();                               // waits on its read of the file
+      const asks = w.copyAsks + w.noteAsks;
+      assert.deepEqual(await LH.runOnce(), { ok: true, outcome: 'skipped', reason: 'a check is already running' });
+      assert.equal(w.copyAsks + w.noteAsks, asks, 'the second one did not even look at the copies');
+      release();
+      assert.deepEqual(await first, { ok: true, outcome: 'ok', added: 1, wrote: true });
+    });
+    assert.equal(w.writes.length, 1);
+    w.now = T0 + HOUR; w.notesAt = w.now - 5 * MIN;
+    assert.equal((await record(() => LH.runOnce())).outcome, 'ok', 'and the next hour runs again');
+  } finally { w.done(); }
+});
+
+test('"last good check" never moves backwards: a file checked at a later time than this app copy\'s clock keeps it', () => {
+  const ahead = iso(T0 + 2 * HOUR);
+  const data = { version: 1, startedAt: iso(T0 - DAY), checkedAt: ahead, leads: {} };
+  const r = LH.applyCheck(data, [lead(1001, { bookingStatus: 'Booked', bookedSlot: '2026-12-20 10:00' })], () => null, T0);
+  assert.equal(r.added, 1);
+  assert.equal(data.checkedAt, ahead);
+});
+
+test('the stop reason never repeats text from a file that is not ours: only a whole version number is named', async () => {
+  assert.equal(LH.shapeProblem({ data: { version: 2, leads: {} } }), 'the history file is version 2, not 1');
+  for (const v of ['ab.cd@example.test', 'Zzmarker Person', 1.5, null, undefined, true, [2], { n: 2 }, '2']) {
+    assert.equal(LH.shapeProblem({ data: { version: v, leads: {} } }), 'the history file has an unknown version', JSON.stringify(v));
+  }
+  const w = world({ text: JSON.stringify({ version: 'ab.cd@example.test', leads: {} }), ver: 3 });
+  try {
+    const r = await record(() => LH.runOnce());
+    const st = await record(() => LH.status());
+    assert.equal(r.outcome, 'stopped'); assert.equal(w.writes.length, 0);
+    assert.ok(![JSON.stringify(r), JSON.stringify(st), ...w.logs, ...w.warns].join('\n').includes('example.test'), 'neither the log nor the status line carries it');
+    assert.equal(st.line, 'Lead history: STOPPED — the history file has an unknown version. Nothing is written until the file is put right.');
+  } finally { w.done(); }
+});
+
+test('switch off: the status address is not there (it falls through to the app\'s own "not found"), and the boot log is unchanged', () => {
+  const server = fs.readFileSync(path.join(__dirname, '../src/server.js'), 'utf8');
+  const at = server.indexOf("app.get('/admin/lead-history/status'");
+  const route = server.slice(at, server.indexOf('\n});', at));
+  // The first thing the handler does: off → next(). Before any header, before the sign-in check, before any read.
+  assert.match(route, /^app\.get\('\/admin\/lead-history\/status', async \(req, res, next\) => \{\n  const lh = require\('\.\/services\/leadHistoryService'\);\n  if \(lh\.mode\(\) !== 'record'\) return next\(\);/);
+  const off = route.indexOf('return next();');
+  for (const later of ['res.set(', 'resolveNamedAdminViewerOrReject(', 'lh.status()', 'res.json(', 'res.status(']) assert.ok(route.indexOf(later) > off, `${later} comes after the switch`);
+  // The scheduler says nothing new at boot while off.
+  const sched = fs.readFileSync(require.resolve('../src/services/scheduler.js'), 'utf8');
+  const logs = sched.split('\n').filter((ln) => /console\.log\(/.test(ln) && /lead history/i.test(ln));
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /^\s*if \(require\('\.\/leadHistoryService'\)\.mode\(\) === 'record'\) console\.log\(/, 'the boot line is printed only while the switch is on');
 });
