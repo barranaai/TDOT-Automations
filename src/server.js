@@ -328,14 +328,9 @@ app.post('/api/test-email', express.json(), (req, res) => require('./routes/clie
 
 // Reporting/KPIs for the consultations dashboard — aggregates the Lead Board for a
 // given month (?month=YYYY-MM; omit for all-time). Admin-gated like the other /api/*.
-app.get('/api/kpis', async (req, res) => {
-  try {
-    const month = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? String(req.query.month) : '';
-    res.json(await require('./services/kpiService').getKpis(month));
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
+// With REPORTS part "periods" on it also takes ?from=&to= (a week on the page); off, the answers are as before.
+// The handler lives in routes/kpiRoutes.js (tests run it with a fake service).
+app.get('/api/kpis', (req, res) => require('./routes/kpiRoutes').kpis(req, res));
 
 // The reporting charts (Summary → Reporting): the last 12 months + one month's breakdowns. Same gate as
 // /api/kpis (the /api admin key), same shared lead snapshot — no board read per request, never Square.
