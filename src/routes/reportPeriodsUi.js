@@ -20,6 +20,10 @@
  *   - Two quick choices in the box: only the answer to the LAST choice is drawn (begin / stale). An
  *     earlier answer that arrives late — a month's or a week's, good or failed — is dropped, so the
  *     figures can never be for a period other than the one the box shows.
+ *   - Follow-up answers (Faran 2026-12-05), both only while a week is chosen: under the week's figures
+ *     the line "A retainer sent, signed or paid in the evening before [the week's Monday] may be
+ *     counted one day late." (those stamps can carry the next day's date); and the small line above
+ *     the cards says "by period" where it says "by month". A month and "All time" read as before.
  */
 
 /* eslint-disable no-var */
@@ -113,10 +117,28 @@ function reportPeriodsUi() {
     var n = Math.floor(Number(p.unreadable)) || 0;
     var h = '<div class="rp-muted" style="margin-top:4px">Monday to Sunday, ' + esc(rangeLabel(p)) + '. A week&#39;s leads, bookings and signings are different clients.';
     if (n > 0) h += ' <b>' + n + (n === 1 ? ' record' : ' records') + ' with an unreadable date</b> — counted under ' + (n === 1 ? 'its' : 'their') + ' month, not in a week.';
-    return h + '</div>';
+    h += '</div>';
+    /* Sent, signed and paid stamps made in the evening can carry the next day's date, so one made on the evening
+       before the week's Monday may be counted in this week. The day is written like every other day on the page. */
+    h += '<div class="rp-muted" style="margin-top:4px">A retainer sent, signed or paid in the evening before ' + esc(dayLabel(String(p.from || ''), true)) + ' may be counted one day late.</div>';
+    return h;
   }
 
-  return { WEEKS: WEEKS, isWeek: isWeek, ask: ask, check: check, begin: begin, stale: stale, options: options, rangeLabel: rangeLabel, note: note, torontoToday: torontoToday };
+  /* The small line above the cards: "by month" as written in the page, "by period" while a week is chosen. */
+  var INTRO_MONTH = 'Consultations and retainers by month.';
+  var INTRO_PERIOD = 'Consultations and retainers by period.';
+  /**
+   * Sets that line (el = its element) for the choice in the Period box: week = true for a week choice.
+   * Only the first sentence changes, as plain text; a month or "All time" puts the page's own words back.
+   */
+  function intro(el, week) {
+    if (!el) return;
+    var t = String(el.textContent == null ? '' : el.textContent);
+    var want = week ? t.split(INTRO_MONTH).join(INTRO_PERIOD) : t.split(INTRO_PERIOD).join(INTRO_MONTH);
+    if (want !== t) el.textContent = want;
+  }
+
+  return { WEEKS: WEEKS, isWeek: isWeek, ask: ask, check: check, begin: begin, stale: stale, options: options, rangeLabel: rangeLabel, note: note, intro: intro, torontoToday: torontoToday };
 }
 
 module.exports = { reportPeriodsUi };
