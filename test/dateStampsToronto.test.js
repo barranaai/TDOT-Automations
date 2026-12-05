@@ -690,7 +690,12 @@ test('a countersign already recorded keeps its day, on and off', async (t) => {
 // on, so the six writers below follow the switch like the one at Paid. Each is run for real
 // with everything outside it a stub (Monday, the intake email, the sponsor email, the
 // checklist setup, the held-onboarding reads and notes); a tripwire on fetch and on the
-// email says so if anything got past them. Returns the Stage Start Date each one wrote.
+// email says so if anything got past them. stageGateService takes its email sender at load,
+// so the email stub does not replace it, and it sends through axios, which the fetch stub
+// does not see: its stage emails stay off because nobody is assigned on the made-up case
+// (and the users answer below is empty), so there is nobody to write to; a tripwire on
+// every outgoing connection is the net under that.
+// Returns the Stage Start Date each one wrote.
 let stageRun = 0;   // a fresh made-up case number per run, so no once-per-case guard carries over
 async function stageStartDays() {
   const run = ++stageRun;
@@ -711,6 +716,13 @@ async function stageStartDays() {
   const restore = [
     stub(globalThis, 'fetch', async (u) => { reached.push(`fetch ${String((u && u.url) || u).split('?')[0]}`); throw new Error('refused by the test'); }),
     stub(microsoftMail, 'sendEmail', async (m) => { reached.push(`email "${m && m.subject}"`); }),
+    // Any connection at all (axios, http, https, fetch) is refused before it leaves and listed.
+    stub(require('net').Socket.prototype, 'connect', function (...a) {
+      const o = Array.isArray(a[0]) ? a[0][0] : a[0];
+      reached.push(`connection to ${(o && (o.host || o.path)) || 'somewhere'}`);
+      process.nextTick(() => this.destroy(new Error('refused by the test')));
+      return this;
+    }),
     stub(mondayApi, 'query', async (q, vars) => {
       if (/change_multiple_column_values/.test(q)) { writes.push(JSON.parse(vars.c || vars.colValues)); return {}; }
       if (/create_update/.test(q)) return {};
@@ -822,6 +834,8 @@ test('every other writer of a case\'s Stage Start Date: the UTC day off, the Tor
 test('the stand-in "paid" day handed to the signature check is not written anywhere and stays as it was', async () => {
   // onboardingResumeService keeps its own plain-UTC today() for that stand-in; the Stage Start Date beside it uses the switch.
   const src = require('fs').readFileSync(require('path').join(__dirname, '../src/services/onboardingResumeService.js'), 'utf8');
-  assert.match(src, /\[COLS\.stageStart\]: \{ date: stampDay\(\) \}/);
-  assert.equal((src.match(/today\(\)/g) || []).length, 2, 'only the two signature-check stand-ins still use today()');
+  // A spelling check only (the test above proves the day that is written): however the line
+  // is laid out, the Stage Start Date takes stampDay() and never the plain-UTC today().
+  assert.match(src, /COLS\.stageStart\]\s*:\s*\{\s*date\s*:\s*stampDay\(\)/);
+  assert.doesNotMatch(src, /COLS\.stageStart\][^\n]*today\(\)/);
 });
