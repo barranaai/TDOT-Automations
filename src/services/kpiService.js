@@ -37,6 +37,15 @@
  *   - Paid: signersPaid = of the rows SIGNED in the month, how many have any paid date
  *     (rates.paidOfSigners); paid = rows with a paid date IN the month, whenever (or
  *     whether) they were signed.
+ *
+ * A FROM–TO PERIOD (round 3 step 1 — "This week" / "Last week" on the page; switch REPORTS
+ * part "periods", decided by the route, never here): computeKpis(leads, '', { from, to })
+ * counts by the Toronto DAY instead of the month: from <= day <= to, both ends in. The
+ * counting rules above are the same. One difference, on purpose: a date with a readable
+ * month but no readable day (a hand-typed slot like "2026-11") still counts under its
+ * month, but a day window cannot place it — it is left out and reported as
+ * period.unreadable (how many records have such a date in the months the period touches).
+ * Without from/to nothing changes: the same numbers and the same keys as before.
  */
 
 'use strict';
@@ -60,6 +69,29 @@ function monthKey(dateStr) {
   return m ? `${m[1]}-${m[2]}` : '';
 }
 function feeToNum(v) { const n = parseFloat(String(v || '').replace(/[^\d.]/g, '')); return Number.isFinite(n) ? n : 0; }
+
+/** 'YYYY-MM-DD' — the TORONTO day of the same values monthKey reads; '' when no real calendar day can be read. */
+function dayKey(dateStr) {
+  const d = torontoWallClock(dateStr).slice(0, 10);
+  return consultPayment.isRealDay(d) ? d : '';
+}
+
+const MAX_PERIOD_DAYS = 366;   // a whole leap year, both ends counted
+/**
+ * A from–to period, checked. PURE. Both are needed, each a real day written 'YYYY-MM-DD',
+ * from on or before to, at most MAX_PERIOD_DAYS days with both ends counted.
+ * @returns {{from: string, to: string}|{error: string}}  the reason is in plain words (the route answers 400 with it)
+ */
+function readPeriod(from, to) {
+  const txt = (v) => (typeof v === 'string' ? v.trim() : '');
+  const f = txt(from), t = txt(to);
+  if (!f || !t) return { error: 'Both from and to are needed, each as YYYY-MM-DD.' };
+  if (!consultPayment.isRealDay(f) || !consultPayment.isRealDay(t)) return { error: 'from and to must be real dates written YYYY-MM-DD.' };
+  if (f > t) return { error: 'from must not be after to.' };
+  const days = Math.round((Date.parse(`${t}T00:00:00Z`) - Date.parse(`${f}T00:00:00Z`)) / 86400000) + 1;
+  if (days > MAX_PERIOD_DAYS) return { error: `A period can be at most ${MAX_PERIOD_DAYS} days.` };
+  return { from: f, to: t };
+}
 
 /** Temporary- vs permanent-resident from the case type, via the annex catalogue group. */
 function trPrOf(caseType) {
@@ -117,9 +149,17 @@ function distinctMonths(leads, now = Date.now()) {
 
 /**
  * Compute the KPI bundle for `month` ('YYYY-MM'), or all-time when month is ''.
+ * With opts.from + opts.to ('YYYY-MM-DD', see readPeriod) and no month: for that period, by the Toronto day.
  * PURE — no I/O. `leads` is the parsed Lead Board (leadService.parseItem shape).
  */
 function computeKpis(leads = [], month = '', opts = {}) {
+  // A from–to period, only when one is asked for. A wrong one throws: it must never be answered as "all time".
+  let period = null;
+  if (opts.from != null || opts.to != null) {
+    if (month) throw new Error('computeKpis: give a month or a from–to period, not both');
+    period = readPeriod(opts.from, opts.to);
+    if (period.error) throw new Error(`computeKpis: ${period.error}`);
+  }
   const fee = consultFeeDollars();
   const nowMs = opts.now == null ? Date.now() : opts.now;
   const nowW = nowWall(nowMs);
@@ -130,9 +170,14 @@ function computeKpis(leads = [], month = '', opts = {}) {
     const d = torontoWallClock(l.consultationHeld).slice(0, 10);
     return !!d && d <= nowW.slice(0, 10);
   };
-  const inM = (d) => { const mk = monthKey(d); return month ? mk === month : !!mk; };
+  const inM = period
+    ? (d) => { const day = dayKey(d); return !!day && day >= period.from && day <= period.to; }
+    : (d) => { const mk = monthKey(d); return month ? mk === month : !!mk; };
+  // In a period: a date with a readable month the period touches but no readable day — a month counts it, a day window cannot.
+  const noDay = (d) => { const mk = monthKey(d); return !!mk && !dayKey(d) && mk >= period.from.slice(0, 7) && mk <= period.to.slice(0, 7); };
+  let unreadable = 0;
   const K = {
-    month: month || 'all',
+    month: period ? 'period' : (month || 'all'),
     totalLeads: leads.length,
     consultations: { booked: 0, held: 0, upcoming: 0, abandonedHolds: 0, holdsInProgress: 0, revenue: 0, paidByStaff: 0, waived: 0, virtual: 0, inPerson: 0, phone: 0, newClients: 0, existingClients: 0, byConsultant: {}, byLeadOwner: {} },
     retainers: { sent: 0, signed: 0, paid: 0, tr: 0, pr: 0, feeValue: 0, byConsultant: {} },
@@ -164,6 +209,9 @@ function computeKpis(leads = [], month = '', opts = {}) {
     }
     const ps = consultPayment.paidState(l);
     const bk = bookingKind(l, nowMs);
+    // One record counts once, however many of its dates cannot be placed. The dates are the ones the figures below are
+    // counted by (a staff-recorded payment's own day only when there is no booked time, as below).
+    if (period && [l.createdAt, l.bookedSlot, l.consultationHeld, l.retainerSent, l.retainerSigned, l.retainerPaid, l.bookedSlot ? '' : ps.on].some(noDay)) unreadable++;
     if (inM(l.bookedSlot) && bk === 'abandoned') K.consultations.abandonedHolds++;
     if (inM(l.bookedSlot) && bk === 'held') K.consultations.holdsInProgress++;
     if (inM(l.bookedSlot) && bk === 'booked') {
@@ -228,6 +276,7 @@ function computeKpis(leads = [], month = '', opts = {}) {
     // Of this month's signers, how many have paid (same group on both sides: never >100%).
     paidOfSigners: pct(K.funnel.signersPaid, K.funnel.retained),
   };
+  if (period) K.period = { from: period.from, to: period.to, unreadable };
   return K;
 }
 
@@ -297,11 +346,16 @@ function computeTrend(leads = [], opts = {}) {
 // whole board on their own.
 async function loadLeads() { return require('./leadSnapshot').leads(); }
 
-/** Fetch (cached) + compute. Returns the KPI bundle plus the months that have data. */
-async function getKpis(month = '') {
+/**
+ * Fetch (cached) + compute. Returns the KPI bundle plus the months that have data.
+ * `period` ({ from, to } — only the /api/kpis route passes one, and only with REPORTS part "periods" on) answers
+ * for those days instead of a month; left out, everything is as before. The same shared copy either way: no extra read.
+ */
+async function getKpis(month = '', period = null) {
   const leads = await loadLeads();
   const now = Date.now();
-  return { ...computeKpis(leads, month, { now }), months: distinctMonths(leads, now) };
+  const opts = period ? { now, from: period.from, to: period.to } : { now };
+  return { ...computeKpis(leads, period ? '' : month, opts), months: distinctMonths(leads, now) };
 }
 
 /** The charts' data from the SAME shared snapshot as getKpis — no board read of its own, and never Square. */
@@ -310,4 +364,4 @@ async function getTrend(month = '', months = 12) {
   return computeTrend(leads, { month, months, now: Date.now() });
 }
 
-module.exports = { getKpis, getTrend, computeKpis, computeTrend, trendPoint, lastMonths, distinctMonths, monthKey, trPrOf, bookingKind, SOURCE_BLANK };
+module.exports = { getKpis, getTrend, computeKpis, computeTrend, trendPoint, lastMonths, distinctMonths, monthKey, dayKey, readPeriod, MAX_PERIOD_DAYS, trPrOf, bookingKind, SOURCE_BLANK };

@@ -24,6 +24,10 @@ const { todoUi } = require('./todoUi');
 const todoPage = require('./todoPage');
 const { tryStaffAuth } = require('../middleware/staffAuth');
 const caseAccess = require('../services/caseAccessService');
+// Week periods on Summary → Reporting (round 3 step 1; switch REPORTS part "periods"): the switch, and the page's pure
+// helper (injected with toString) — on the page only when the part is on (buildDashboardHTML opts.periods).
+const reportParts = require('../../config/reportParts');
+const { reportPeriodsUi } = require('./reportPeriodsUi');
 
 // ─── View bodies ──────────────────────────────────────────────────────────
 // The dashboard renders ONE of these (user directive 2026-08-05): /admin/dashboard
@@ -635,10 +639,22 @@ const CM_CSS = `
     }
 `;
 
+// Week periods on (REPORTS part "periods"): the "Paid this month" card is then called "Paid in this period" (the box can
+// hold a week), so the one sentence under the 12-month chart that names the card names it by its new label. Nothing else
+// in the body changes — and with the part off the body is SUMMARY_BODY_HTML itself.
+const RP_CARD_NOTE     = 'the same number as the "Paid this month" card.';
+const RP_CARD_NOTE_WK  = 'the same number as the "Paid in this period" card when that month is chosen in the Period box.';
+function summaryBodyHtml(periodsOn) {
+  return periodsOn ? SUMMARY_BODY_HTML.replace(RP_CARD_NOTE, RP_CARD_NOTE_WK) : SUMMARY_BODY_HTML;
+}
+
 function buildDashboardHTML(view = 'cases', opts) {
   const isSummary = view === 'summary';
   // The To-do tab: on the Client Master page only when the route says so (opts.todo) — never on the Summary page.
   const todoOn = !isSummary && !!(opts && opts.todo === true);
+  // Week periods: on the Summary page only when the route says so (opts.periods). Every place below that reads periodsOn
+  // puts out today's own text (or nothing) when it is off, so the page is then the same page to the letter.
+  const periodsOn = isSummary && !!(opts && opts.periods === true);
   const views = cmPageViews(todoOn);
   return `<!DOCTYPE html>
 <html lang="en">
@@ -1250,7 +1266,7 @@ ${buildNavHeader(isSummary ? 'summary' : 'dashboard')}
   <!-- Content -->
   <div id="content">
 
-    ${isSummary ? SUMMARY_BODY_HTML : ALL_CASES_BODY_HTML}
+    ${isSummary ? summaryBodyHtml(periodsOn) : ALL_CASES_BODY_HTML}
 
   </div><!-- /content -->
 
@@ -1278,7 +1294,7 @@ var CM_PRE_ONBOARDING = ${clientMasterViews.PRE_ONBOARDING_INDEX};   // Case Sta
 var CM_TABCOLS = ${JSON.stringify(cmTabCols(views))};
 ${isSummary ? '' : 'var CMW = (' + clientMasterWindows.toString() + ')(); var CMU = (' + clientMasterUi.toString() + ')(CMW);'}${todoOn ? '\nvar TDU = (' + todoUi.toString() + ')(CMW, CMU);' : ''}
 // The columns a person chose for each tab (the Columns button; remembered on this browser): CMCOLS.ids(tab) is what is drawn.
-${isSummary ? '' : cmColumnsBoot(views)}${todoOn ? '\n' + todoPage.TODO_PAGE_JS : ''}
+${isSummary ? '' : cmColumnsBoot(views)}${todoOn ? '\n' + todoPage.TODO_PAGE_JS : ''}${periodsOn ? '\n/* Week periods (REPORTS part "periods"): the week choices of the Period box. */\nvar RPP = (' + reportPeriodsUi.toString() + ')();' : ''}
 
 /* ── Count-up animation ──────────────────────────────────────────── */
 function countUp(id, target) {
@@ -1392,7 +1408,7 @@ function renderKpis(d){
     + kpiCard('Consultations held', c.held||0, 'Upcoming: '+(c.upcoming||0))
     + kpiCard('Consultation revenue', kpiMoney(c.revenue||0), 'paid consults, fees before HST'+((c.paidByStaff||0)?' · '+c.paidByStaff+' recorded by staff':'')+((c.waived||0)?' · '+c.waived+' waived':''))
     + kpiCard('Retainers signed', r.signed||0, (r.sent||0)+' sent')
-    + kpiCard('Paid this month', f.paid||0, 'Of this month&#39;s signers: '+(f.signersPaid||0)+' of '+(f.retained||0)+' paid'+(rt.paidOfSigners!=null?' ('+rt.paidOfSigners+'%)':''))
+    + kpiCard('${periodsOn ? 'Paid in this period' : 'Paid this month'}', f.paid||0, 'Of this ${periodsOn ? 'period' : 'month'}&#39;s signers: '+(f.signersPaid||0)+' of '+(f.retained||0)+' paid'+(rt.paidOfSigners!=null?' ('+rt.paidOfSigners+'%)':''))
     + kpiCard('Retainer value', kpiMoney(r.feeValue||0), 'signed this period')
     + kpiCard('New / existing', (c.newClients||0)+' / '+(c.existingClients||0), 'clients booked');
   var arrow=function(rate){ return '<span class="rp-arrow">→'+(rate!=null?'<b>'+rate+'%</b>':'')+'</span>'; };
@@ -1419,12 +1435,12 @@ function renderKpis(d){
     + '<div class="rp-mini"><h4>Bookings by owner</h4>'+kpiByList(c.byLeadOwner)+'</div>'
     + '<div class="rp-mini"><h4>Retainers signed by consultant</h4>'+kpiByList(r.byConsultant)+'</div>'
     + '</div>';
-  document.getElementById('kpi-body').innerHTML = '<div class="rp-grid">'+cards+'</div>' + funnel + split + mini;
+  document.getElementById('kpi-body').innerHTML = '<div class="rp-grid">'+cards+'</div>' + funnel + split + ${periodsOn ? 'RPP.note(d) + ' : ''}mini;
 }
 function fillMonths(months, sel){
   var el=document.getElementById('kpi-month'); if(el.getAttribute('data-filled')) return; el.setAttribute('data-filled','1');
   var list=(months||[]).slice(); if(sel && list.indexOf(sel)<0) list.unshift(sel);
-  el.innerHTML='<option value="">All time</option>'+list.map(function(m){ return '<option value="'+m+'">'+m+'</option>'; }).join('');
+  el.innerHTML='<option value="">All time</option>'+${periodsOn ? 'RPP.options()+' : ''}list.map(function(m){ return '<option value="'+m+'">'+m+'</option>'; }).join('');
   el.value=sel||'';
   el.onchange=function(){ loadKpis(el.value); };
 }
@@ -1436,20 +1452,20 @@ function loadKpis(month){
   var sel = document.getElementById('kpi-month');
   if (!key) { body.innerHTML = '<div class="rp-muted">The monthly figures need the team key — sign in on the <a href="/admin">sign-in page</a> to see them.</div>'; if (sel) sel.disabled = true; rpMonthChartsFailed(); return; }
   var m = (month===undefined) ? new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit'}).format(new Date()) : month;   // the Toronto month
-  body.innerHTML='<div class="rp-muted">Loading the figures…</div>';
-  fetch('/api/kpis'+(m?('?month='+encodeURIComponent(m)):''),{headers:{'X-Api-Key':key}})
+  ${periodsOn ? 'var wk = RPP.ask(m, Date.now()), rpAsk = RPP.begin(); ' : ''}body.innerHTML='<div class="rp-muted">Loading the figures…</div>';
+  fetch('/api/kpis'+${periodsOn ? '(wk ? wk.query : ' : ''}(m?('?month='+encodeURIComponent(m)):'')${periodsOn ? ')' : ''},{headers:{'X-Api-Key':key}})
    .then(function(r){
      if(r.status===401||r.status===403){ throw new Error('the team key was not accepted — sign in again on the sign-in page'); }
      /* A failed read is said — never drawn as all-zero figures (review 2026-11-05). */
      return r.json().catch(function(){ return {}; }).then(function(j){ if(!r.ok) throw new Error(j.error||('HTTP '+r.status)); return j; });
    })
    .then(function(d){
-     fillMonths(d.months, m); renderKpis(d);
+     ${periodsOn ? 'if (RPP.stale(rpAsk)) return; RPP.check(wk, d); ' : ''}fillMonths(d.months, m); renderKpis(d);
      /* the charts that follow the Period box: same answer, same numbers. A chart that fails never takes the figures down with it. */
      try { renderMonthCharts(d); } catch (e) { rpMonthChartsFailed(); }
    })
    .catch(function(e){
-     body.innerHTML='<div class="rp-muted">The figures could not be read: '+escHtml(e.message)+' — choose a period again, or reload the page.</div>';
+     ${periodsOn ? 'if (RPP.stale(rpAsk)) return; ' : ''}body.innerHTML='<div class="rp-muted">The figures could not be read: '+escHtml(e.message)+' — choose a period again, or reload the page.</div>';
      rpMonthChartsFailed();
      /* the Period box stays usable: choosing again is the retry */
      if (sel && !sel.getAttribute('data-filled')) { sel.innerHTML='<option value="">All time</option>'+(m?'<option value="'+m+'" selected>'+m+'</option>':''); sel.onchange=function(){ loadKpis(sel.value); }; }
@@ -1541,7 +1557,7 @@ function rpRows(obj, max){
 }
 function rpBars(id, title, period, obj, color, unit, max){
   var rows=rpRows(obj, max);
-  if (!rows.length) { rpClear(id, period==='All time' ? 'Nothing to show yet' : 'Nothing to show for this month'); return; }
+  if (!rows.length) { rpClear(id, period==='All time' ? 'Nothing to show yet' : 'Nothing to show for this ${periodsOn ? 'period' : 'month'}'); return; }
   rpDraw(id, {
     type:'bar',
     data:{ labels:rows.map(function(r){ return r.name; }), datasets:[{ label:unit, data:rows.map(function(r){ return r.n; }), backgroundColor:color, borderRadius:4, maxBarThickness:26 }] },
@@ -1552,7 +1568,7 @@ function rpBars(id, title, period, obj, color, unit, max){
 }
 /* The three charts that follow the Period box — from the same answer as the cards (d = /api/kpis). */
 function renderMonthCharts(d){
-  var period=rpMonthName(d && d.month);
+  var period=${periodsOn ? '(d && d.period) ? RPP.rangeLabel(d.period) : ' : ''}rpMonthName(d && d.month);
   var tags=document.querySelectorAll('[data-rp-period]');
   for (var i=0;i<tags.length;i++) tags[i].textContent=period;
   rpBars('chart-rp-source',     'Leads by source',                period, ((d&&d.funnel)||{}).leadsBySource,       '#3b82f6', 'leads', 10);
@@ -3368,8 +3384,9 @@ router.get('/', (req, res) => {
 
 // Everything the dashboard used to carry above the table — KPIs, Action
 // Required, portfolio charts, team workload, cases needing attention.
+// Week periods in Reporting: the switch REPORTS (part "periods") is read here on every request; off = the page as it was.
 router.get('/summary', (_req, res) => {
-  res.type('html').send(buildDashboardHTML('summary'));
+  res.type('html').send(buildDashboardHTML('summary', { periods: reportParts.on('periods') }));
 });
 
 // /admin/client-master (and with a slash) opens the page (block 3), keeping the query (?view=…).
