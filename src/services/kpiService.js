@@ -55,7 +55,10 @@
  *     time's day, or the held date when there is no readable booked time. So a consultation
  *     booked by hand that never got a held date IS counted (the "Consultations held" card
  *     needs a held date and does not count it: noHeldDate says how many), and one booked
- *     again counts where its new time is, not where an old held date is.
+ *     again counts where its new time is, not where an old held date is. A booked time typed
+ *     without a readable hour ("2026-12-20") counts only once that day has come, whatever an
+ *     older held date says. In a from–to period a booked time with no readable day ("2026-11")
+ *     is placed by its held date; a month still goes by the booked month.
  *   - Left out of N: the office's own test records (by name) and direct "Existing client"
  *     consultations (about a current file — no outcome to set; existingClient says how many).
  *   - Six groups, the first that fits wins, so they always add up to N:
@@ -301,7 +304,14 @@ function computeKpis(leads = [], month = '', opts = {}) {
     }
     // The outcome bar: a real booking, its time passed, counted on its consultation day — the booked time's day, or
     // the held date when no booked time can be read (so a new booking is never placed by an old held date).
-    if (OB && bk === 'booked' && happened(l) && inM(monthKey(l.bookedSlot) ? l.bookedSlot : l.consultationHeld)) {
+    const slotDay = OB ? dayKey(l.bookedSlot) : '', slotKey = OB ? (slotDay || monthKey(l.bookedSlot)) : '';
+    // A booked time typed by hand without a readable hour ("2026-12-20"): happened() then goes by the held date, which
+    // can be an earlier meeting's. So the booked day (or, with no readable day, its month) must itself have come.
+    const slotCame = !slotKey || slotKey <= nowW.slice(0, slotKey.length);
+    // In a from–to period a booked time with a month but no readable day cannot be placed on a day: the held date
+    // places it there, as the "Consultations held" card does. A month still goes by the booked month.
+    const obDay = !slotKey || (period && !slotDay && dayKey(l.consultationHeld)) ? l.consultationHeld : l.bookedSlot;
+    if (OB && bk === 'booked' && happened(l) && slotCame && inM(obDay)) {
       if (isTestNamed(l)) OB.testNamed++;                               // the office's own test records: left out
       else if (dcKind === directConsult.EXISTING) OB.existingClient++;   // about a current file, no outcome to set: left out, said beside the bar
       else {

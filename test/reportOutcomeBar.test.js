@@ -28,6 +28,7 @@ const { reportOutcomesUi } = require('../src/routes/reportOutcomesUi');
 const { reportPeriodsUi } = require('../src/routes/reportPeriodsUi');
 const dash = require('../src/routes/adminDashboard');
 const listSpecs = require('../src/routes/listSpecs');
+const { classifyLead } = require('../src/services/consultantPortalService');   // the Consultations page's own rule; loads offline
 
 const NOW = Date.parse('2026-12-05T17:00:00Z');   // Sat 5 Dec 2026, 12:00 in Toronto
 const GROUP_KEYS = ['signed', 'retain', 'followUp', 'newsletter', 'notWanted', 'none'];
@@ -266,6 +267,42 @@ test('a row booked again keeps its old held date, but lands in its NEW time\'s p
   assert.equal(bar([ahead]).base, 0);
 });
 
+test('booked again with the new time typed by hand (no readable hour): not counted until that day has come, whatever the old held date says', () => {
+  const WEEKS = [{ from: '2026-12-14', to: '2026-12-20' }, { from: '2026-10-19', to: '2026-10-25' }];
+  for (const slot of ['2026-12-20', '2026-12-20 9:00', '2026-12-20 2pm', '2027-01']) {
+    const l = consult('2026-12-20', { bookedSlot: slot, consultationHeld: '2026-10-20', outcome: 'Follow-Up' });
+    for (const m of ['', '2026-10', '2026-12', '2027-01']) assert.equal(bar([l], m).base, 0, `${slot} · ${m || 'all time'}`);
+    for (const w of WEEKS) assert.equal(bar([l], '', w).base, 0, `${slot} · the week from ${w.from}`);
+  }
+  // once the day has come it is counted, in the new day's period (today itself counts: the hour cannot be read)
+  for (const slot of ['2026-12-05', '2026-12-03 9:00']) {
+    const l = consult('2026-12-03', { bookedSlot: slot, consultationHeld: '2026-10-20' });
+    assert.equal(bar([l], '2026-12').base, 1, slot);
+    assert.equal(bar([l], '2026-10').base, 0, slot);
+    assert.equal(bar([l], '', { from: '2026-11-30', to: '2026-12-06' }).base, 1, slot);
+  }
+  // the cards are not touched by this: they still go by the held date
+  const l = consult('2026-12-20', { bookedSlot: '2026-12-20', consultationHeld: '2026-10-20' });
+  assert.deepEqual(computeKpis([l], '2026-10', { now: NOW, outcomes: true }).consultations, computeKpis([l], '2026-10', { now: NOW }).consultations);
+  assert.equal(computeKpis([l], '2026-10', { now: NOW }).consultations.held, 1);
+});
+
+test('a booked time with a month but no readable day: a month counts it under that month; a week places it by the held date, like the held card', () => {
+  const l = consult('2026-11-03', { bookedSlot: '2026-11', consultationHeld: '2026-11-03', outcome: 'Newsletter' });
+  assert.equal(bar([l], '2026-11').base, 1);
+  const week = computeKpis([l], '', { now: NOW, outcomes: true, from: '2026-11-02', to: '2026-11-08' });
+  assert.equal(week.outcomes.base, 1, 'the bar');
+  assert.equal(week.consultations.held, 1, 'the card: the same one');
+  assert.equal(week.period.unreadable, 1, 'and it is still said under the week as a record with an unreadable date');
+  assert.equal(week.outcomes.groups.newsletter, 1);
+  assert.equal(bar([l], '', { from: '2026-11-09', to: '2026-11-15' }).base, 0, 'not another week of the same month');
+  // no held date either: no day to place it on — left out of the week (it is in the "unreadable date" count)
+  const noHeld = { ...l, consultationHeld: '', squareConsultTxnId: 'made-up-txn' };
+  const w2 = computeKpis([noHeld], '', { now: NOW, outcomes: true, from: '2026-11-02', to: '2026-11-08' });
+  assert.equal(w2.outcomes.base, 0);
+  assert.equal(w2.period.unreadable, 1);
+});
+
 /* ── the period ── */
 
 test('a month, a week and all time: the consultation day decides, both week ends in', () => {
@@ -288,14 +325,6 @@ test('a month, a week and all time: the consultation day decides, both week ends
   assert.deepEqual(bar(leads, '', { from: '2026-11-01', to: '2026-11-30' }), bar(leads, '2026-11'));
   // the answer for a period still carries the period
   assert.deepEqual(computeKpis(leads, '', { now: NOW, outcomes: true, from: '2026-11-02', to: '2026-11-08' }).period, { from: '2026-11-02', to: '2026-11-08', unreadable: 0 });
-});
-
-test('a booked time with a readable month but no readable day: the month counts it when a held date shows it has passed; a week cannot place it', () => {
-  const typed = { fullName: 'Made Up Person', createdAt: '2026-11-01T15:00:00Z', bookedSlot: '2026-11', consultationHeld: '2026-11-12', outcome: 'Retain' };
-  assert.equal(bar([typed], '2026-11').base, 1);
-  const k = computeKpis([typed], '', { now: NOW, outcomes: true, from: '2026-11-09', to: '2026-11-15' });
-  assert.equal(k.outcomes.base, 0);
-  assert.equal(k.period.unreadable, 1, 'it is already said under the week as a record with an unreadable date');
 });
 
 /* ── left out of the bar ── */
@@ -361,6 +390,7 @@ test('differences from the "Needs outcome" tab: today\'s rows, blank-status rows
   const blank = { fullName: 'Made Up Person', createdAt: '2026-11-30T15:00:00Z', bookingStatus: '', bookedSlot: '2026-12-02 15:00' };
   assert.equal(K.bookingKind(blank, NOW), 'booked');
   assert.equal(bar([blank], '2026-12').groups.none, 1);
+  assert.notEqual(classifyLead(blank), 'consultation', 'the Consultations page (so its Needs outcome tab) does not list it');
   // 3. RESCUED holds: a hold the status still calls Abandoned / Slot Held, but paid or held — a real booking, in the bar
   const rescued = [
     consult('2026-12-01', { bookingStatus: 'Abandoned', consultationHeld: '', squareConsultTxnId: 'made-up-txn' }),   // paid after the hold ran out
@@ -369,6 +399,8 @@ test('differences from the "Needs outcome" tab: today\'s rows, blank-status rows
     consult('2026-12-04', { bookingStatus: 'Abandoned' }),                                                             // held date present
   ];
   for (const l of rescued) assert.equal(K.bookingKind(l, NOW), 'booked');
+  for (const l of rescued) assert.notEqual(classifyLead(l), 'consultation', 'the Consultations page goes by the status word: not listed there');
+  assert.equal(classifyLead(consult('2026-12-04')), 'consultation', 'a usual booked row is listed there');
   assert.equal(bar(rescued, '2026-12').base, 4);
   // a hold nobody rescued is not a consultation: not in the bar
   const dead = consult('2026-12-01', { bookingStatus: 'Abandoned', consultationHeld: '' });
@@ -658,9 +690,12 @@ async function pageHarness({ setting = 'outcomes', answers = [] } = {}) {
     peekKey: () => 'made-up-key',
     escHtml: (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;'),
     fetch: (url, opts) => {
-      fetched.push({ url, opts });
       const a = queue.length ? queue.shift() : { status: 200, body: {} };
-      return Promise.resolve({ status: a.status, ok: a.status >= 200 && a.status < 300, json: () => Promise.resolve(a.body) });
+      const res = { status: a.status, ok: a.status >= 200 && a.status < 300, json: () => Promise.resolve(a.body) };
+      // hold: true = the answer waits until the test lets it go (fetched[i].go()), so answers can arrive out of order
+      if (a.hold) return new Promise((go) => fetched.push({ url, opts, go: () => go(res) }));
+      fetched.push({ url, opts });
+      return Promise.resolve(res);
     },
     Chart: function () { this.destroy = () => {}; },
   };
@@ -729,6 +764,44 @@ test('page code, ON: an answer without the block (the part off on the server, an
   body = h.els['kpi-body'].innerHTML;
   assert.ok(body.includes('The figures could not be read: the board could not be read'));
   assert.ok(!body.includes('Consultation outcomes'));
+});
+
+test('page code, both parts ON: the last Period choice wins the bar too; a failed read after a drawn bar leaves no bar', async () => {
+  const first = { ...answerOf(ONE_EACH, '2026-11'), months: MONTHS };                 // 6
+  const last = { ...answerOf(ONE_EACH.slice(0, 3), '2026-11'), months: MONTHS };      // 3
+  const h = await pageHarness({ setting: 'periods,outcomes', answers: [
+    { status: 200, body: first, hold: true }, { status: 200, body: last, hold: true },
+    { status: 500, body: { error: 'the board could not be read' }, hold: true }, { status: 200, body: last, hold: true },
+    { status: 500, body: { error: 'the board could not be read' } },
+  ] });
+  // two choices, answered in reverse order: the earlier answer arrives last and is dropped
+  h.sandbox.loadKpis('2026-11'); h.sandbox.loadKpis('2026-10');
+  h.fetched[1].go(); await h.settle();
+  h.fetched[0].go(); await h.settle();
+  let body = h.els['kpi-body'].innerHTML;
+  assert.ok(text(body).includes('Consultation outcomes — 3 consultations whose time has passed in this period'), 'the last choice');
+  assert.ok(!text(body).includes('Consultation outcomes — 6 consultations'), 'not the earlier one');
+  // a late ERROR for an earlier choice is dropped too: the bar of the last choice stays
+  h.sandbox.loadKpis('2026-11'); h.sandbox.loadKpis('2026-10');
+  h.fetched[3].go(); await h.settle();
+  h.fetched[2].go(); await h.settle();
+  body = h.els['kpi-body'].innerHTML;
+  assert.ok(text(body).includes('Consultation outcomes — 3 consultations') && !body.includes('could not be read'));
+  // a failed read of the CURRENT choice replaces the drawn bar with the words — no bar left over
+  h.sandbox.loadKpis('2026-11'); await h.settle();
+  body = h.els['kpi-body'].innerHTML;
+  assert.ok(body.includes('The figures could not be read: the board could not be read'));
+  assert.ok(!body.includes('Consultation outcomes') && !body.includes('Consultation analytics'));
+});
+
+test('page code, "outcomes" ON alone: a drawn bar is cleared by a failed read', async () => {
+  const month = { ...answerOf(ONE_EACH, '2026-11'), months: MONTHS };
+  const h = await pageHarness({ setting: 'outcomes', answers: [{ status: 200, body: month }, { status: 500, body: { error: 'the board could not be read' } }] });
+  h.sandbox.loadKpis('2026-11'); await h.settle();
+  assert.ok(h.els['kpi-body'].innerHTML.includes('Consultation outcomes'));
+  h.sandbox.loadKpis('2026-10'); await h.settle();
+  assert.ok(h.els['kpi-body'].innerHTML.includes('The figures could not be read'));
+  assert.ok(!h.els['kpi-body'].innerHTML.includes('Consultation outcomes'));
 });
 
 test('page code, OFF: an answer that carries the block anyway is drawn exactly as today (the bar\'s code is not on the page)', async () => {
