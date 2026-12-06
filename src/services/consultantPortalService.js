@@ -357,6 +357,13 @@ async function getConsultationDetail(leadId, { actor } = {}) {
     retainerPlan: buildRetainerPlanResponse(lead, { currentCaseStage: caseCells.caseStage, caseRef: caseCells.caseRef }),
 
     eligibility,
+
+    // The checklist line (switch CONSULT_CHECKLIST, 2026-12-06): sent ONLY when the switch is on — off, the answer is
+    // exactly the old one. Its being there also tells the page to call the AI card "AI briefing". A slip while working
+    // it out sends an empty one: the page then shows no line, and the record still loads.
+    ...(require('../../config/features').consultChecklistMode() === 'on'
+      ? { checklist: (() => { try { return consultChecklist(lead); } catch (_) { return {}; } })() }
+      : {}),
   };
 }
 
@@ -3373,6 +3380,51 @@ function consultRow(l, consultPayment) {
   };
 }
 
+/**
+ * The checklist line on the consultation record (2026-12-06, switch CONSULT_CHECKLIST): the facts behind its Ready
+ * pill, Agreement chip and Payment chip. PURE — it reads the lead in hand and nothing else; no Monday call, nothing
+ * written. Only states, days and a payment method leave here: never a token, a folder id or an account id.
+ *
+ *   ready     — the Consultations list's own word for this lead: taken from the list's row (consultRow), which
+ *               stays the one place that asks the Ready rule — so the record and the list can never disagree
+ *   over      — the list's own rule (listSpecs.js readyOf): the consultation's day has passed with no outcome, or it
+ *               is completed — the pill then reads "Consultation over", as the list's Ready column does
+ *   agreement — signed (+ the Signed day) | sent | notasked (staff chose not to send it) | none
+ *   payment   — paid (+ method: app, cash, e-transfer, square, invoice, other) | waived | none.
+ *               alert: nothing is recorded on a consultation that has a date and is not completed — the list's own
+ *               red "Not paid" rule — but NEVER on a direct consultation: its fee may be saved unpaid on purpose.
+ *
+ * {} = this lead has no consultation to speak of (the rules completedConsultation uses: no real booking, or a lead
+ * still on the Leads list with only a typed time), so the page shows no line. The record shows what the app has NOW, not the state at meeting time.
+ */
+function consultChecklist(lead, { now = new Date() } = {}) {
+  const s = (v) => String(v == null ? '' : v).trim();
+  const l = (lead && typeof lead === 'object') ? lead : {};
+  const st = s(l.bookingStatus);
+  const day = (s(l.bookedSlot).match(/^(\d{4}-\d{2}-\d{2})/) || [])[1] || '';
+  const real = st === 'Booked' || !!s(l.consultationHeld);
+  if (isDirectClient(l) ? !real : !(real || (day && st !== 'Slot Held' && st !== 'Abandoned'))) return {};
+  // A lead that was never booked (it only has a hand-typed time) is on the Leads list, not the Consultations list:
+  // no line for it — the same check completedConsultation makes further down.
+  if (classifyLead(l) === 'lead' && !real) return {};
+  const today = torontoDay(now.toISOString());
+  const done = !!completedConsultation(l, today);
+  const row = { ...consultRow(l, require('./consultPaymentService')), done };
+  // The list's own filter value for this row: 'over' is the list's "Consultation over".
+  const over = require('../routes/listSpecs').consultListSpec({ today: () => today }).facets.ready.get(row) === 'over';
+  const direct = isDirectConsult(l);
+  return {
+    ready: row.ready,
+    over,
+    agreement: row.agreementSigned ? { state: 'signed', date: row.agreementSigned.slice(0, 10) }
+      : row.agreementSent ? { state: 'sent' }
+        : { state: row.ready === 'notasked' ? 'notasked' : 'none' },
+    payment: !row.paid ? { state: 'none', alert: !direct && !done && !!day }
+      : row.paid === 'waived' ? { state: 'waived' }
+        : { state: 'paid', method: row.paid },
+  };
+}
+
 /** One Retainers row (the Retained tab adds its own fields on top). No email or phone — a list, not a record. */
 function retainerRow(l, consultPayment) {
   const s = (v) => String(v == null ? '' : v).trim();
@@ -3473,7 +3525,7 @@ module.exports = {
   createDirectClient, getDirectClientOptions, getDirectRetainerQueue, invalidateDirectRetainerQueue, findClientMatches, DIRECT_SOURCE,
   createStaffLead, STAFF_LEAD_SOURCES,
   invalidateLeadsQueue,
-  classifyLead, consultationDone, completedConsultation, listFor, convertRefusal, retainerTab, RETAINED_TAB, RETAINER_TABS, getConsultationsBoard, CASE_REFS_WAIT_MS, addCaseRefs,
+  classifyLead, consultationDone, completedConsultation, consultChecklist, listFor, convertRefusal, retainerTab, RETAINED_TAB, RETAINER_TABS, getConsultationsBoard, CASE_REFS_WAIT_MS, addCaseRefs,
   _recordPackageView: recordPackageView, _packageResultLine: packageResultLine,   // test seams
   // Direct consultation (step 2): the shared pieces its service reuses.
   buildConsultPaymentRecord, writeRecordedBooking, slotsOverlap, withRecordLock, postPortalNote, escHtmlNote,

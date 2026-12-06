@@ -427,6 +427,9 @@ startClock(); checkApiStatus(); load();
 
 // ─── Detail page ────────────────────────────────────────────────────────────────
 function buildLeadDetailHTML(leadId) {
+  // The card "AI triage notes" is called "AI briefing" when the switch CONSULT_CHECKLIST is on (2026-12-06, read on
+  // every page build). Only the name changes here; off = the page is exactly the old page.
+  const aiName = require('../../config/features').consultChecklistMode() === 'on' ? 'AI briefing' : 'AI triage notes';
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TDOT — Lead</title><style>
@@ -669,7 +672,7 @@ ${buildNavHeader('leads')}
           </div>
           <div id="act-msg" class="act-msg"></div>
         </div>
-        <div class="card"><div class="card-t">${I.cpu} AI triage notes</div><div id="c-ai"></div></div>
+        <div class="card"><div class="card-t">${I.cpu} ${aiName}</div><div id="c-ai"></div></div>
         <div class="card"><div class="card-t">💬 Updates</div>${updatesWidgetHtml('updw')}</div>
       </div>
     </div>
@@ -843,7 +846,7 @@ function render(d){
   if(d.aiTalkingPoints) ai+='<div class="subhead">Talking points</div><div class="longtext" style="margin-bottom:10px">'+escHtml(d.aiTalkingPoints)+'</div>';
   if(d.priorityReasons) ai+='<div class="subhead">Priority reasons</div><div class="longtext" style="margin-bottom:10px">'+escHtml(d.priorityReasons)+'</div>';
   if(d.aiComplianceFlags) ai+='<div class="subhead">Compliance flags</div><div class="longtext">'+escHtml(d.aiComplianceFlags)+'</div>';
-  document.getElementById('c-ai').innerHTML=ai||'<div class="notyet">No AI triage notes yet.</div>';
+  document.getElementById('c-ai').innerHTML=ai||'<div class="notyet">No ${aiName} yet.</div>';
 
   // Invite email: pre-fill the (AI-drafted or staff-saved) message. Booked
   // leads no longer need an invite — swap the card for the quick actions.
