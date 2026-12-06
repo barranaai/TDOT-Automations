@@ -55,6 +55,18 @@
  *   same day rule however it starts. The full list is on stampDay in
  *   utils/torontoTime.
  *   Read on every call, like CLIENT_IDS.
+ *
+ * And the switch for the checklist line on the consultation record
+ * (utils/consultChecklist, 2026-12-06):
+ *
+ *   CONSULT_CHECKLIST = off | on   (anything else, or unset, is off)
+ *     off — the record page, its answer from the server and the lead page are
+ *           exactly as before.
+ *     on  — the consultation record shows one line under the header (a Ready
+ *           pill, an Agreement chip and a Payment chip), and the card
+ *           "AI triage notes" is called "AI briefing" on the consultation
+ *           record and on the lead page.
+ *   Read on every call, like CLIENT_IDS.
  */
 
 const on = (v) => /^(1|true|yes|on)$/i.test(String(v || '').trim());
@@ -74,6 +86,12 @@ function stageEditMode() {
 /** 'off' | 'on' — the DATE_STAMPS_TORONTO switch; anything else is off. */
 function dateStampsTorontoMode() {
   const v = String(process.env.DATE_STAMPS_TORONTO == null ? '' : process.env.DATE_STAMPS_TORONTO).trim().toLowerCase();
+  return v === 'on' ? 'on' : 'off';
+}
+
+/** 'off' | 'on' — the CONSULT_CHECKLIST switch; anything else is off. */
+function consultChecklistMode() {
+  const v = String(process.env.CONSULT_CHECKLIST == null ? '' : process.env.CONSULT_CHECKLIST).trim().toLowerCase();
   return v === 'on' ? 'on' : 'off';
 }
 
@@ -104,4 +122,7 @@ module.exports = {
   // utils/torontoTime). Default OFF.
   dateStampsTorontoMode,
   dateStampsTorontoOn: () => dateStampsTorontoMode() === 'on',
+  // The checklist line on the consultation record, and the name "AI briefing" (2026-12-06). Default OFF.
+  consultChecklistMode,
+  consultChecklistOn: () => consultChecklistMode() === 'on',
 };

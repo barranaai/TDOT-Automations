@@ -25,6 +25,7 @@ const { listTableScript, LIST_TABLE_CSS } = require('./listFilters');   // one f
 const { consultListSpec, consultListOpts, retainerListSpec, retainerListOpts } = require('./listSpecs');
 const { DQ_CSS, DQ_JS, DQ_BUTTON_HTML, DQ_DONE_HTML, dqFormHtml } = require('./directConsultUi');   // "＋ Direct consultation" (step 2, 2026-11-09)
 const { SEARCH_SELECT_CSS, SEARCH_SELECT_UI_JS } = require('./searchSelectUi');   // search box on its "Case type" list (2026-11-26)
+const { CONSULT_CHECKLIST_CSS, CONSULT_CHECKLIST_HTML, CONSULT_CHECKLIST_JS } = require('./consultChecklistLine');   // the record's checklist line (2026-12-06, switch CONSULT_CHECKLIST)
 
 function escAttr(s) {
   return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -1013,6 +1014,9 @@ retOnChange(RetainerTable.state());   /* the address names the tab shown from th
 // and the back link point there. Opened any other way, the page works out the right list once the record has loaded.
 function buildDetailHTML(leadId, opts) {
   const fromRetainers = !!(opts && opts.from === 'retainers');
+  // The checklist line and the name "AI briefing" (switch CONSULT_CHECKLIST, read on every page build). Off = the page
+  // is exactly the old page: every piece below is an empty string.
+  const ckl = require('../../config/features').consultChecklistMode() === 'on';
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TDOT — Consultation</title><style>
@@ -1222,7 +1226,7 @@ ${REMARKS_CSS}
   .dqt input, .dqt select { width:100%; padding:9px 10px; border:1px solid #e2e8f0; border-radius:8px; font-size:16px; font-family:inherit; color:var(--navy); background:#fff; box-sizing:border-box; min-height:42px; }
   .dqt p { margin:6px 0; color:#334155; line-height:1.5; }
   .dqt .dqt-warn { background:#fffbeb; border:1px solid #fde68a; color:#92400e; border-radius:8px; padding:9px 12px; font-size:13px; margin-top:10px; line-height:1.45; }
-  .dqt .dqt-warn a { color:#1d4ed8; }
+  .dqt .dqt-warn a { color:#1d4ed8; }${ckl ? CONSULT_CHECKLIST_CSS : ''}
 </style></head><body>
 ${buildNavHeader(fromRetainers ? 'retainers' : 'consultations')}
 <main class="wrap">
@@ -1248,7 +1252,7 @@ ${buildNavHeader(fromRetainers ? 'retainers' : 'consultations')}
         <span id="c-pills" style="display:contents"></span>
         <span id="c-consultant" style="display:contents"></span>
       </div>
-    </div>
+    </div>${ckl ? '\n    ' + CONSULT_CHECKLIST_HTML : ''}
     <div id="bl-banner"></div>
     <div id="email-warn"></div>
 
@@ -1262,7 +1266,7 @@ ${buildNavHeader(fromRetainers ? 'retainers' : 'consultations')}
       <div class="col">
         <div class="card"><div class="card-t">${I.clip} Intake context</div><div id="c-intake" class="kvgrid"></div></div>
         <div class="card"><div class="card-t">${I.cap} Eligibility profile <span class="when" id="c-elig-when"></span></div><div id="c-elig" class="kvgrid"></div></div>
-        <div class="card"><div class="card-t">${I.cpu} AI triage notes</div><div id="c-ai"></div></div>
+        <div class="card"><div class="card-t">${I.cpu} ${ckl ? '<span id="c-ai-t">AI triage notes</span>' : 'AI triage notes'}</div><div id="c-ai"></div></div>
         <div class="card"><div class="card-t">💬 Updates</div>${updatesWidgetHtml('updw', { otter: true })}</div>
       </div>
 
@@ -2030,12 +2034,12 @@ function render(d){
   document.getElementById('c-ai').innerHTML=ai||'<div class="notyet">No AI notes on this lead.</div>';
 }
 
-function load(){
+${ckl ? CONSULT_CHECKLIST_JS + '\n' : ''}function load(){
   var key=getKey(); if(!key) return;
   fetch('/api/consultation/'+encodeURIComponent(LEAD_ID),{headers:{'X-Api-Key':key}})
    .then(function(r){ if(r.status===401||r.status===403){ window.location.href='/admin'; throw new Error('x'); }
      if(r.status===404) throw new Error('Consultation not found'); if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
-   .then(function(d){ render(d); document.getElementById('loading').style.display='none'; document.getElementById('content').style.display='block'; cpOpenFromLink(d); })
+   .then(function(d){ render(d);${ckl ? ' consultChecklistFill(d,document,escHtml);' : ''} document.getElementById('loading').style.display='none'; document.getElementById('content').style.display='block'; cpOpenFromLink(d); })
    .catch(function(e){ if(e.message==='x')return;
      document.getElementById('loading').style.display='none';
      var el=document.getElementById('error-msg'); el.textContent='Failed to load: '+e.message; el.style.display='block'; });

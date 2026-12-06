@@ -1,0 +1,347 @@
+'use strict';
+
+// The checklist line on the consultation record + the name "AI briefing" (Round 3 step 4, 2026-12-06) — ONE switch,
+// CONSULT_CHECKLIST (off | on, unset or anything else = off, read on every call).
+//   - the facts the server sends (consultantPortalService.consultChecklist): each chip state, the list's own Ready
+//     word, "Consultation over" by the list's own rule, nothing private;
+//   - the line's HTML and the page step that fills it (routes/consultChecklistLine.js): the exact words, anything
+//     missing = no line, a slip never touches the rest of the record, an old answer leaves the old page;
+//   - switched off: the two pages and the record's answer are exactly what they were;
+//   - the emitted page scripts parse (the inline-script rule).
+// Made-up people only. Nothing here reaches Monday, OneDrive or mail: the lead read is stubbed and the no-network
+// guard backs it.
+
+const test   = require('node:test');
+const assert = require('node:assert/strict');
+const vm     = require('node:vm');
+
+const features    = require('../config/features');
+const leadService = require('../src/services/leadService');
+const portal      = require('../src/services/consultantPortalService');
+const { consultReady, WORDS } = require('../src/utils/consultReady');
+const { consultListSpec } = require('../src/routes/listSpecs');
+const line = require('../src/routes/consultChecklistLine');
+const C    = require('../src/routes/adminConsultation');
+const L    = require('../src/routes/adminLeads');
+
+function stub(obj, key, fn) { const orig = obj[key]; obj[key] = fn; return () => { obj[key] = orig; }; }
+async function withSwitch(value, fn) {
+  const before = process.env.CONSULT_CHECKLIST;
+  if (value === undefined) delete process.env.CONSULT_CHECKLIST; else process.env.CONSULT_CHECKLIST = value;
+  try { return await fn(); } finally { if (before === undefined) delete process.env.CONSULT_CHECKLIST; else process.env.CONSULT_CHECKLIST = before; }
+}
+delete process.env.CONSULT_CHECKLIST;
+
+const NOW = new Date('2026-12-06T17:00:00Z');   // Toronto: 2026-12-06, midday
+const TODAY = '2026-12-06', LATER = '2026-12-09 10:00', EARLIER = '2026-12-01 10:00';
+const esc = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const fee = (over = {}) => JSON.stringify({ kind: 'cash', amountCents: 20000, on: '2026-12-01', by: 'Staff One', verified: true, ...over });
+const directCols = (kind) => ({ directConsult: kind, consultOption: JSON.stringify({ durationMin: 30, feeCents: 20000, directConsult: { kind, inSquare: true, by: 'Staff Two' } }) });
+const booked = (over = {}) => ({ id: '501', fullName: 'Test Person', bookingStatus: 'Booked', bookedSlot: LATER, ...over });
+const facts = (lead) => portal.consultChecklist(lead, { now: NOW });
+const html = (k) => line.consultChecklistHtml(k, esc);
+const text = (h) => h.replace(/<[^>]+>/g, '|').replace(/\|+/g, '|');
+
+/* ── the switch ── */
+
+test('the switch: CONSULT_CHECKLIST unset = off; only "on" turns it on; read on every call', async () => {
+  await withSwitch(undefined, () => { assert.equal(features.consultChecklistMode(), 'off'); assert.equal(features.consultChecklistOn(), false); });
+  for (const v of ['', ' ', '0', '1', 'true', 'yes', 'off', 'report', 'onn', 'on,off']) await withSwitch(v, () => assert.equal(features.consultChecklistMode(), 'off', JSON.stringify(v)));
+  for (const v of ['on', ' ON ', 'On']) await withSwitch(v, () => assert.equal(features.consultChecklistMode(), 'on', JSON.stringify(v)));
+});
+
+/* ── the facts ── */
+
+test('Ready: the same function and the same lead give the same word as the list — all six words', () => {
+  const leads = {
+    ready:     booked({ consultAgreementSent: '2026-12-01', consultAgreementSigned: '2026-12-02', preConsultSubmitted: 'Yes' }),
+    form:      booked({ consultAgreementSent: '2026-12-01', consultAgreementSigned: '2026-12-02' }),
+    agreement: booked({ consultAgreementSent: '2026-12-01', preConsultSubmitted: 'Yes' }),
+    both:      booked({ consultAgreementSent: '2026-12-01' }),
+    notsent:   booked({}),
+    notasked:  booked({ consultPayment: fee({ package: 'skip' }) }),
+  };
+  assert.deepEqual(Object.keys(leads), WORDS, 'every word the list knows');
+  const WORDS_SHOWN = { ready: 'Ready', agreement: 'Agreement not signed', form: 'Form not in', both: 'Agreement and form missing', notsent: 'Not sent', notasked: 'Not asked' };
+  for (const [word, lead] of Object.entries(leads)) {
+    const k = facts(lead);
+    assert.equal(consultReady(lead), word, 'the list\'s function: ' + word);
+    assert.equal(k.ready, word, 'the record carries the list\'s word: ' + word);
+    assert.equal(k.over, false, 'still to happen: ' + word);
+    assert.equal(text(html(k)).split('|')[1], WORDS_SHOWN[word], 'the pill\'s words: ' + word);
+  }
+});
+
+test('Ready: once the consultation day has passed it reads "Consultation over", as the list does', () => {
+  const spec = consultListSpec({ today: () => TODAY });
+  const cases = [
+    ['day passed, no outcome (the list: Needs outcome)', booked({ bookedSlot: EARLIER, consultAgreementSigned: '2026-11-30', preConsultSubmitted: 'Yes' }), true],
+    ['day passed, outcome Follow-Up (the list: Completed)', booked({ bookedSlot: EARLIER, outcome: 'Follow-Up' }), true],
+    ['outcome Retain before the day (the list: Completed at once)', booked({ outcome: 'Retain' }), true],
+    ['today, no outcome', booked({ bookedSlot: TODAY + ' 15:00' }), false],
+    ['a later day', booked({}), false],
+    ['booked by hand with no time (the list: No date)', booked({ bookedSlot: '' }), false],
+  ];
+  for (const [what, lead, over] of cases) {
+    const k = facts(lead);
+    // the list's own answer for the same lead: its row's Ready filter value
+    const done = !!portal.completedConsultation(lead, TODAY);
+    const listSays = spec.facets.ready.get({ bookedSlot: lead.bookedSlot, outcome: lead.outcome || '', ready: consultReady(lead), done });
+    assert.equal(listSays === 'over', over, 'the list: ' + what);
+    assert.equal(k.over, over, 'the record: ' + what);
+    assert.equal(text(html(k)).split('|')[1] === 'Consultation over', over, 'the pill: ' + what);
+    assert.equal(spec.facets.ready.text('over'), 'Consultation over', 'the list\'s own words');
+  }
+});
+
+test('Agreement chip: Signed + date / Sent, not signed / No agreement on record / Not asked', () => {
+  const cases = [
+    [booked({ consultAgreementSent: '2026-12-01', consultAgreementSigned: '2026-12-02' }), { state: 'signed', date: '2026-12-02' }, 'Signed 2026-12-02', 'green'],
+    [booked({ consultAgreementSigned: '2026-12-02' }), { state: 'signed', date: '2026-12-02' }, 'Signed 2026-12-02', 'green'],
+    [booked({ consultAgreementSent: '2026-12-01' }), { state: 'sent' }, 'Sent, not signed', 'blue'],
+    [booked({}), { state: 'none' }, 'No agreement on record', 'grey'],
+    [booked({ consultPayment: fee({ package: 'skip' }) }), { state: 'notasked' }, 'Not asked', 'grey'],
+    [booked({ ...directCols('New') }), { state: 'notasked' }, 'Not asked', 'grey'],
+  ];
+  for (const [lead, want, words, tone] of cases) {
+    const k = facts(lead);
+    assert.deepEqual(k.agreement, want);
+    assert.ok(html(k).includes('<span class="chip ' + tone + '"><span class="pk">Agreement</span> ' + words + '</span>'), words + ' — ' + html(k));
+  }
+});
+
+test('Payment chip: Paid + method / Waived / No payment recorded — grey, never red, on a direct consultation', () => {
+  const paid = (lead, method, words) => {
+    const k = facts(lead);
+    assert.deepEqual(k.payment, { state: 'paid', method });
+    assert.ok(html(k).includes('<span class="chip green"><span class="pk">Payment</span> ' + words + '</span>'), words + ' — ' + html(k));
+  };
+  paid(booked({ squareConsultTxnId: 'made-up-1', consultOption: JSON.stringify({ feeCents: 20000, paidCents: 22600 }) }), 'app', 'Paid · Online (app)');
+  paid(booked({ consultPayment: fee() }), 'cash', 'Paid · Cash');
+  paid(booked({ consultPayment: fee({ kind: 'e-transfer' }) }), 'e-transfer', 'Paid · E-transfer');
+  paid(booked({ consultPayment: fee({ kind: 'square' }) }), 'square', 'Paid · Square');
+  paid(booked({ consultPayment: fee({ kind: 'invoice' }) }), 'invoice', 'Paid · Invoice');
+  paid(booked({ consultPayment: fee({ kind: 'other' }) }), 'other', 'Paid · Other');
+
+  const waived = facts(booked({ consultPayment: JSON.stringify({ kind: 'waived', on: '2026-12-01', by: 'Staff One', note: 'a made-up reason' }) }));
+  assert.deepEqual(waived.payment, { state: 'waived' });
+  assert.ok(html(waived).includes('<span class="chip grey"><span class="pk">Payment</span> Waived</span>'));
+
+  // nothing recorded: red where the list's "Not paid" is red (it has a date and is not completed) …
+  const none = facts(booked({}));
+  assert.deepEqual(none.payment, { state: 'none', alert: true });
+  assert.ok(html(none).includes('<span class="chip red"><span class="pk">Payment</span> No payment recorded</span>'));
+  const needs = facts(booked({ bookedSlot: EARLIER }));
+  assert.deepEqual(needs.payment, { state: 'none', alert: true }, 'past and waiting for an outcome: still red, as on the list');
+  // … grey once completed, and with no date
+  for (const lead of [booked({ bookedSlot: EARLIER, outcome: 'Newsletter' }), booked({ bookedSlot: '' })]) {
+    const k = facts(lead);
+    assert.deepEqual(k.payment, { state: 'none', alert: false });
+    assert.ok(html(k).includes('<span class="chip grey"><span class="pk">Payment</span> No payment recorded</span>'));
+  }
+  // … and NEVER red on a direct consultation, whatever its date
+  for (const kind of ['New', 'Follow-up', 'Existing client']) for (const slot of [LATER, EARLIER, TODAY + ' 09:00']) {
+    const k = facts(booked({ bookedSlot: slot, ...directCols(kind) }));
+    assert.deepEqual(k.payment, { state: 'none', alert: false }, kind + ' ' + slot);
+    assert.ok(!html(k).includes('chip red"><span class="pk">Payment'), kind + ' ' + slot);
+  }
+});
+
+test('the facts: no consultation = nothing to show; nothing private ever leaves', () => {
+  for (const lead of [null, undefined, {}, { id: '9', bookingStatus: 'New' }, { bookingStatus: 'Slot Held', bookedSlot: LATER }, { bookingStatus: 'Abandoned', bookedSlot: EARLIER }]) {
+    assert.deepEqual(facts(lead), {}, JSON.stringify(lead));
+    assert.equal(portal.completedConsultation(lead || {}, TODAY), null, 'the list has no consultation for it either');
+    assert.equal(html(facts(lead)), '', 'no line');
+  }
+  assert.ok(Object.keys(facts({ consultationHeld: '2026-11-30' })).length, 'a held consultation counts');
+  const secret = booked({ leadToken: 'TOKEN-made-up', caseAccessToken: 'CASE-TOKEN-made-up', onedriveFolderId: 'FOLDER-made-up', clientAccountId: 'ACCOUNT-made-up',
+    email: 'person@example.test', phone: '555-0100', squareConsultTxnId: 'TXN-made-up', consultPayment: fee({ reference: 'REF-made-up', note: 'NOTE-made-up' }) });
+  const k = facts(secret), out = JSON.stringify(k) + html(k);
+  assert.deepEqual(Object.keys(k), ['ready', 'over', 'agreement', 'payment'], 'four facts and nothing else');
+  for (const bad of ['made-up', 'example.test', '555-0100', 'Staff One', 'Test Person', '501']) assert.ok(!out.includes(bad), bad);
+});
+
+/* ── the line's HTML ── */
+
+test('the line: three chips and the footnote, in the spec\'s words; text is escaped', () => {
+  const h = html({ ready: 'ready', over: false, agreement: { state: 'signed', date: '2026-12-02' }, payment: { state: 'paid', method: 'cash' } });
+  assert.equal(text(h), '|Ready|Agreement| Signed 2026-12-02|Payment| Paid · Cash|Shows what is recorded in the app now, not the state at meeting time.|');
+  assert.equal((h.match(/class="chip /g) || []).length, 3);
+  // a date that is not a day is left out, never printed raw
+  const odd = html({ ready: 'form', agreement: { state: 'signed', date: '<b>x</b>' }, payment: { state: 'waived' } });
+  assert.ok(odd.includes('</span> Signed</span>') && !odd.includes('<b>'));
+  // an unknown method: "Paid" alone
+  assert.ok(html({ ready: 'ready', agreement: { state: 'sent' }, payment: { state: 'paid', method: '<i>?</i>' } }).includes('</span> Paid</span>'));
+});
+
+test('the line: every field may be absent — anything missing or not understood hides the whole line, never a throw', () => {
+  const good = { ready: 'ready', over: false, agreement: { state: 'sent' }, payment: { state: 'none' } };
+  assert.ok(html(good));
+  const bads = [null, undefined, '', 0, 'x', [], {}, { ...good, ready: undefined }, { ...good, ready: 'toString' }, { ...good, ready: 'READY' }, { ...good, ready: 7 },
+    { ...good, agreement: undefined }, { ...good, agreement: null }, { ...good, agreement: 'signed' }, { ...good, agreement: {} }, { ...good, agreement: { state: 'constructor' } },
+    { ...good, payment: undefined }, { ...good, payment: null }, { ...good, payment: {} }, { ...good, payment: { state: 'hasOwnProperty' } }, { ...good, payment: { state: 'refunded' } }];
+  for (const k of bads) assert.equal(html(k), '', JSON.stringify(k));
+  assert.equal(line.consultChecklistHtml(good, null), '', 'no escaper');
+  assert.equal(line.consultChecklistHtml(good, () => { throw new Error('boom'); }), '', 'a throwing escaper');
+  const trap = new Proxy({}, { get() { throw new Error('boom'); } });
+  assert.equal(html(trap), '', 'a payload that throws when read');
+  // "over" is true only when it is exactly true
+  assert.ok(html({ ...good, over: 'yes' }).includes('>Ready<'));
+});
+
+/* ── the page step ── */
+
+function fakeDoc(ids) {
+  const els = {};
+  for (const [id, v] of Object.entries(ids)) els[id] = { innerHTML: v, textContent: v, hidden: true };
+  return { els, getElementById: (id) => els[id] || null };
+}
+const OLD_AI = '<div class="subhead">Talking points</div><div>made-up points</div>';
+const OLD_EMPTY = '<div class="notyet">No AI notes on this lead.</div>';
+const K = { ready: 'ready', over: false, agreement: { state: 'signed', date: '2026-12-02' }, payment: { state: 'waived' } };
+
+test('the page step: fills the line, and calls the card "AI briefing" with its grey line or its empty words', () => {
+  const doc = fakeDoc({ 'c-ckl': '', 'c-ai-t': 'AI triage notes', 'c-ai': OLD_AI });
+  line.consultChecklistFill({ checklist: K, aiTalkingPoints: 'made-up points' }, doc, esc);
+  assert.equal(doc.els['c-ckl'].hidden, false);
+  assert.equal(doc.els['c-ckl'].innerHTML, html(K));
+  assert.equal(doc.els['c-ai-t'].textContent, 'AI briefing');
+  assert.equal(doc.els['c-ai'].innerHTML, '<div class="ckl-ai-note">Written by AI when the client filled the website form. Not checked by staff.</div>' + OLD_AI);
+  // a second load (after an action) does not add the grey line twice
+  line.consultChecklistFill({ checklist: K, aiTalkingPoints: 'made-up points' }, doc, esc);
+  assert.equal(doc.els['c-ai'].innerHTML.split('ckl-ai-note').length, 2);
+
+  const empty = fakeDoc({ 'c-ckl': '', 'c-ai-t': 'AI triage notes', 'c-ai': OLD_EMPTY });
+  line.consultChecklistFill({ checklist: K }, empty, esc);
+  assert.equal(empty.els['c-ai'].innerHTML, '<div class="notyet">No AI briefing: this client did not come through the website form.</div>');
+
+  // no consultation: no line, the card still has its new name
+  const none = fakeDoc({ 'c-ckl': 'stale', 'c-ai-t': 'AI triage notes', 'c-ai': OLD_EMPTY });
+  none.els['c-ckl'].hidden = false;
+  line.consultChecklistFill({ checklist: {} }, none, esc);
+  assert.equal(none.els['c-ckl'].hidden, true); assert.equal(none.els['c-ckl'].innerHTML, '');
+  assert.equal(none.els['c-ai-t'].textContent, 'AI briefing');
+});
+
+test('the page step: a new page with an old answer (no "checklist") leaves the old page', () => {
+  for (const d of [{ aiTalkingPoints: 'made-up points' }, { checklist: null }, { checklist: 'on' }, {}, null, undefined]) {
+    const doc = fakeDoc({ 'c-ckl': '', 'c-ai-t': 'AI triage notes', 'c-ai': OLD_AI });
+    line.consultChecklistFill(d, doc, esc);
+    assert.equal(doc.els['c-ckl'].hidden, true, JSON.stringify(d));
+    assert.equal(doc.els['c-ckl'].innerHTML, '');
+    assert.equal(doc.els['c-ai-t'].textContent, 'AI triage notes');
+    assert.equal(doc.els['c-ai'].innerHTML, OLD_AI);
+  }
+});
+
+test('the page step: never throws — a broken page or answer cannot turn the record into "Failed to load"', () => {
+  const boom = () => { throw new Error('boom'); };
+  assert.doesNotThrow(() => line.consultChecklistFill({ checklist: K }, { getElementById: boom }, esc));
+  assert.doesNotThrow(() => line.consultChecklistFill({ checklist: K }, fakeDoc({}), esc), 'the elements are not on the page');
+  assert.doesNotThrow(() => line.consultChecklistFill({ checklist: K }, fakeDoc({ 'c-ckl': '' }), boom));
+  // the line failing does not stop the card's name, and the other way round
+  const doc = fakeDoc({ 'c-ai-t': 'AI triage notes', 'c-ai': OLD_AI });
+  Object.defineProperty(doc.els, 'c-ckl', { get: boom });
+  const safe = { els: doc.els, getElementById: (id) => (id === 'c-ckl' ? boom() : doc.els[id]) };
+  assert.doesNotThrow(() => line.consultChecklistFill({ checklist: K }, safe, esc));
+  assert.equal(doc.els['c-ai-t'].textContent, 'AI briefing');
+  const doc2 = fakeDoc({ 'c-ckl': '' });
+  const safe2 = { getElementById: (id) => (id === 'c-ckl' ? doc2.els[id] : boom()) };
+  assert.doesNotThrow(() => line.consultChecklistFill({ checklist: K }, safe2, esc));
+  assert.equal(doc2.els['c-ckl'].hidden, false);
+});
+
+/* ── the record's answer ── */
+
+test('the record\'s answer: "checklist" is sent only when the switch is on; off = exactly the old answer', async () => {
+  const lead = booked({ consultAgreementSent: '2026-12-01', consultAgreementSigned: '2026-12-02', preConsultSubmitted: 'Yes', consultPayment: fee() });
+  const restore = [stub(leadService, 'getLead', async () => ({ ...lead }))];
+  try {
+    const off = await withSwitch(undefined, () => portal.getConsultationDetail('501'));
+    assert.ok(!('checklist' in off), 'off: no new field');
+    const unknown = await withSwitch('yes', () => portal.getConsultationDetail('501'));
+    assert.ok(!('checklist' in unknown), 'an unknown value is off');
+    const on = await withSwitch('on', () => portal.getConsultationDetail('501'));
+    assert.deepEqual(Object.keys(on), [...Object.keys(off), 'checklist'], 'on: one new field, at the end');
+    assert.equal(on.checklist.ready, 'ready');
+    assert.deepEqual(on.checklist.agreement, { state: 'signed', date: '2026-12-02' });
+    assert.deepEqual(on.checklist.payment, { state: 'paid', method: 'cash' });
+    const { checklist, ...rest } = on;
+    assert.deepEqual(JSON.parse(JSON.stringify(rest)), JSON.parse(JSON.stringify(off)), 'everything else is untouched');
+  } finally { restore.forEach((r) => r()); }
+});
+
+test('the record\'s answer: a lead with no consultation still gets the flag (the card name), with no chips', async () => {
+  const restore = [stub(leadService, 'getLead', async () => ({ id: '502', fullName: 'Other Person', bookingStatus: 'New' }))];
+  try {
+    const on = await withSwitch('on', () => portal.getConsultationDetail('502'));
+    assert.deepEqual(on.checklist, {});
+  } finally { restore.forEach((r) => r()); }
+});
+
+/* ── the pages ── */
+
+const scriptsOf = (h) => [...h.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+
+test('switched off: the record page and the lead page carry nothing new', async () => {
+  for (const v of [undefined, 'off', 'yes', '1']) await withSwitch(v, () => {
+    const rec = C.buildDetailHTML('12345'), lead = L.buildLeadDetailHTML('12345');
+    for (const bad of ['c-ckl', 'c-ai-t', 'consultChecklist', 'ckl-', 'AI briefing', 'Consultation over', 'No payment recorded']) {
+      assert.ok(!rec.includes(bad), 'record page: ' + bad); assert.ok(!lead.includes(bad), 'lead page: ' + bad);
+    }
+    assert.ok(rec.includes(' AI triage notes</div><div id="c-ai"></div>') && rec.includes('No AI notes on this lead.'));
+    assert.ok(lead.includes(' AI triage notes</div><div id="c-ai"></div>') && lead.includes('No AI triage notes yet.'));
+    assert.ok(rec.includes('.then(function(d){ render(d); document.getElementById(\'loading\')'), 'load() is the old load()');
+  });
+  // off → on → off: the switch is read on every page build, and off gives the same bytes again
+  const a = await withSwitch(undefined, () => C.buildDetailHTML('12345') + L.buildLeadDetailHTML('12345'));
+  await withSwitch('on', () => C.buildDetailHTML('12345'));
+  const b = await withSwitch('off', () => C.buildDetailHTML('12345') + L.buildLeadDetailHTML('12345'));
+  assert.equal(a, b);
+});
+
+test('switched on: the record page — the line sits under the header, outside .ctx and .actions; filled after render(), not inside it', async () => {
+  const [off, on] = [await withSwitch(undefined, () => C.buildDetailHTML('12345')), await withSwitch('on', () => C.buildDetailHTML('12345'))];
+  // the markup: right after the header block closes, before the banners — so not inside .ctx
+  assert.ok(on.includes('      </div>\n    </div>\n    <div class="ckl" id="c-ckl" hidden></div>\n    <div id="bl-banner"></div>'), 'placed between the header and the banners');
+  const at = on.indexOf('id="c-ckl"'), ctx = on.indexOf('<div class="ctx">'), actions = on.indexOf('<div class="card actions">');
+  assert.ok(ctx !== -1 && ctx < at && at < actions, 'after the header starts, before the actions card starts');
+  assert.equal((on.match(/id="c-ckl"/g) || []).length, 1);
+  // the script: one call, right after render(d) in load(), and render() itself is the old render()
+  const s = scriptsOf(on).join('\n'), s0 = scriptsOf(off).join('\n');
+  assert.ok(s.includes('.then(function(d){ render(d); consultChecklistFill(d,document,escHtml); document.getElementById(\'loading\')'));
+  assert.equal(s.split('consultChecklistFill(').length - 1, 2, 'its definition and one call');
+  const body = (x) => x.slice(x.indexOf('function render(d){'), x.indexOf('\nfunction load(){') + 1);   // the page's own load(), at the line start
+  assert.ok(body(s).startsWith(body(s0)), 'render() is untouched');
+  assert.equal(body(s).slice(body(s0).length), line.CONSULT_CHECKLIST_JS + '\n', 'the two new functions sit between render() and load()');
+  assert.ok(!body(s0).includes('consultChecklist'));
+  // the card's name: its own element, so the page step can rename it; the old words stay until an answer says so
+  assert.ok(on.includes('<span id="c-ai-t">AI triage notes</span></div><div id="c-ai"></div>'));
+  // the page's other pieces are as they were
+  assert.ok(on.includes('<span class="pk">Pre-consult</span>') && on.includes('Type in Otter'), 'the Pre-consult pill and the Otter box stay');
+  assert.equal(on.split('<span class="pk">Pre-consult</span>').length, 2, 'and are not repeated');
+  // nothing private is named by the new code
+  for (const bad of ['leadToken', 'accessToken', 'FolderId', 'clientAccountId']) assert.ok(!line.CONSULT_CHECKLIST_JS.includes(bad), bad);
+});
+
+test('switched on: the lead page — only the card\'s name changes', async () => {
+  const [off, on] = [await withSwitch(undefined, () => L.buildLeadDetailHTML('12345')), await withSwitch('on', () => L.buildLeadDetailHTML('12345'))];
+  assert.ok(on.includes(' AI briefing</div><div id="c-ai"></div>') && on.includes('No AI briefing yet.'));
+  assert.ok(!on.includes('triage'));
+  assert.equal(on, off.replace(' AI triage notes</div>', ' AI briefing</div>').replace('No AI triage notes yet.', 'No AI briefing yet.'), 'two texts and nothing else');
+});
+
+test('inline scripts: both pages parse with the switch on and off; the injected code keeps to plain browser JavaScript', async () => {
+  for (const v of [undefined, 'on']) await withSwitch(v, () => {
+    for (const [name, h] of [['consultation record', C.buildDetailHTML('12345')], ['lead page', L.buildLeadDetailHTML('12345')], ['record, hostile id', C.buildDetailHTML('</script><img src=x onerror=alert(1)>')]]) {
+      const list = scriptsOf(h);
+      assert.ok(list.length >= 1, name);
+      for (const src of list) assert.doesNotThrow(() => new vm.Script(src), name + ' (' + String(v) + ')');
+    }
+  });
+  assert.ok(!line.CONSULT_CHECKLIST_JS.includes('</script'), 'cannot end the page\'s script block');
+  assert.ok(!line.CONSULT_CHECKLIST_JS.includes('`') && !/\b(const|let)\b|=>/.test(line.CONSULT_CHECKLIST_JS), 'var and function only, like the page around it');
+  // the injected text is the tested functions themselves
+  const box = {}; vm.runInNewContext(line.CONSULT_CHECKLIST_JS + '\nthis.h=consultChecklistHtml; this.f=consultChecklistFill;', box);
+  assert.equal(box.h(K, esc), html(K));
+});
