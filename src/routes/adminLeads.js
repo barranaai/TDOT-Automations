@@ -428,8 +428,12 @@ startClock(); checkApiStatus(); load();
 // ─── Detail page ────────────────────────────────────────────────────────────────
 function buildLeadDetailHTML(leadId) {
   // The card "AI triage notes" is called "AI briefing" when the switch CONSULT_CHECKLIST is on (2026-12-06, read on
-  // every page build). Only the name changes here; off = the page is exactly the old page.
-  const aiName = require('../../config/features').consultChecklistMode() === 'on' ? 'AI briefing' : 'AI triage notes';
+  // every page build). With it the card also carries the consultation record's grey "Written by AI" line
+  // — the same words and look, taken from consultChecklistLine.js — only when talking points or compliance flags have
+  // text. Off = the page is exactly the old page.
+  const cklOn = require('../../config/features').consultChecklistMode() === 'on';
+  const aiName = cklOn ? 'AI briefing' : 'AI triage notes';
+  const cklLine = cklOn ? require('./consultChecklistLine') : null;
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TDOT — Lead</title><style>
@@ -521,7 +525,7 @@ ${REMARKS_CSS}
   .kvgrid .kv .k { min-width:130px; }
   .kvgrid .kv { border-top:none; border-bottom:1px solid #f5f8fc; padding:6px 0; }
   .longtext { font-size:13px; color:var(--navy); line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; max-width:var(--read-max); }
-  .notyet { color:#94a3b8; font-size:13px; font-style:italic; padding:8px 0; }
+  .notyet { color:#94a3b8; font-size:13px; font-style:italic; padding:8px 0; }${cklOn ? cklLine.CONSULT_AI_NOTE_CSS : ''}
   .subhead { font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:.6px; color:#64748b; margin:0 0 6px; }
   .agroup { padding-top:13px; margin-top:13px; border-top:1px solid #f1f5f9; }
   .act-msg { display:none; padding:9px 12px; border-radius:8px; font-size:12.5px; margin:10px 0 0; font-weight:600; }
@@ -743,7 +747,7 @@ window.tdotEditEmail=function(){
 };
 function kv(k,v){ return '<div class="kv"><div class="k">'+escHtml(k)+'</div><div class="v">'+escHtml(v)+'</div></div>'; }
 
-function render(d){
+${cklOn ? cklLine.CONSULT_LEAD_AI_NOTE_JS + '\n' : ''}function render(d){
   LEAD_DETAIL=d;
   WANTS_TO=d.wantsTo||'';
   var la=document.getElementById('lead-address');
@@ -845,7 +849,7 @@ function render(d){
   var ai='';
   if(d.aiTalkingPoints) ai+='<div class="subhead">Talking points</div><div class="longtext" style="margin-bottom:10px">'+escHtml(d.aiTalkingPoints)+'</div>';
   if(d.priorityReasons) ai+='<div class="subhead">Priority reasons</div><div class="longtext" style="margin-bottom:10px">'+escHtml(d.priorityReasons)+'</div>';
-  if(d.aiComplianceFlags) ai+='<div class="subhead">Compliance flags</div><div class="longtext">'+escHtml(d.aiComplianceFlags)+'</div>';
+  if(d.aiComplianceFlags) ai+='<div class="subhead">Compliance flags</div><div class="longtext">'+escHtml(d.aiComplianceFlags)+'</div>';${cklOn ? "\n  /* the grey line: only above AI-written text; a slip here leaves the card as it is */\n  try{ if(ai) ai=consultLeadAiNote(d)+ai; }catch(e){}" : ''}
   document.getElementById('c-ai').innerHTML=ai||'<div class="notyet">No ${aiName} yet.</div>';
 
   // Invite email: pre-fill the (AI-drafted or staff-saved) message. Booked
