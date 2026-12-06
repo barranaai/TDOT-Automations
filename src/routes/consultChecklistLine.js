@@ -114,10 +114,14 @@ const CONSULT_AI_NOTE_HTML = (/<div class="ckl-ai-note">[^<']*<\/div>/.exec(cons
 
 /* d = the lead's payload. Gives the grey line only when something AI-written is shown (talking points or compliance
    flags); the priority reasons come from fixed rules, so a card with only those — or an empty card — gets ''.
+   A cell holding only spaces or a line break shows nothing, so it does not count as text.
    Plain browser JavaScript, sent with Function#toString; CONSULT_AI_NOTE is the page's own var (below). Never throws. */
 function consultLeadAiNote(d) {
-  try { return (d && typeof d === 'object' && (d.aiTalkingPoints || d.aiComplianceFlags) && typeof CONSULT_AI_NOTE === 'string') ? CONSULT_AI_NOTE : ''; }
-  catch (e) { return ''; }
+  try {
+    if (!d || typeof d !== 'object' || typeof CONSULT_AI_NOTE !== 'string') return '';
+    var has = function (v) { return !!v && /\S/.test(String(v)); };
+    return (has(d.aiTalkingPoints) || has(d.aiComplianceFlags)) ? CONSULT_AI_NOTE : '';
+  } catch (e) { return ''; }
 }
 
 /* What the lead page adds to its script when the switch is on. JSON.stringify makes the sentence a safe script string. */

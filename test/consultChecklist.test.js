@@ -469,6 +469,13 @@ test('the lead page\'s card: the grey line only above AI-written text, in the ex
   assert.equal(line.consultLeadAiNote({ aiTalkingPoints: 'x' }), '', 'no sentence on the page (the page\'s var is missing) = no line');
   const box = {}; vm.runInNewContext(line.CONSULT_LEAD_AI_NOTE_JS + '\nthis.f=consultLeadAiNote;', box);
   assert.equal(box.f({ aiComplianceFlags: 'x' }), NOTE); assert.equal(box.f({ priorityReasons: 'x' }), '');
+  // a cell holding only spaces or a line break shows nothing, so it gets no line; real text beside it still does
+  for (const blank of [' ', '\n', ' \r\n\t ']) {
+    assert.equal(box.f({ aiTalkingPoints: blank }), ''); assert.equal(box.f({ aiComplianceFlags: blank, aiTalkingPoints: blank }), '');
+    assert.equal(box.f({ aiTalkingPoints: blank, aiComplianceFlags: 'x' }), NOTE);
+    assert.ok(!leadAiCard(on, { aiTalkingPoints: blank }).includes('ckl-ai-note'), 'the page: no line above an empty-looking cell');
+  }
+  assert.equal(box.f({ aiTalkingPoints: 0, aiComplianceFlags: null }), '', 'what the card does not show gets no line');
   const s = scriptsOf(on).join('\n'), from = s.indexOf("  var ai='';"), to = s.indexOf('\n', s.indexOf("document.getElementById('c-ai').innerHTML=", from));
   const noHelper = { d: { aiTalkingPoints: 'made-up points' }, escHtml: esc, document: fakeDoc({ 'c-ai': '' }) };
   vm.runInNewContext(s.slice(from, to), noHelper);
