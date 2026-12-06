@@ -11,6 +11,10 @@
  *                           and the reason, never answered as some other period. month together with
  *                           from/to is refused too: one period per question.
  *
+ * The part "outcomes" (round 3 step 2: the "Consultation outcomes" bar) only ASKS the service for one more
+ * block in the same answer — for a month, a from–to period or all time alike. With it off the service is
+ * called exactly as before, so the answer is the one it always was.
+ *
  * With "periods" off, from and to are not read at all: they are ignored like any unknown query, so every
  * request gets exactly the answer it got before this file existed. (The page protects itself: it only
  * draws a week from an answer that carries that same week.)
@@ -24,14 +28,16 @@ async function kpis(req, res, deps) {
   try {
     const service = (deps && deps.service) || require('../services/kpiService');
     const q = req.query || {};
+    // Outcomes on: one more thing handed to the service. Off: nothing more, the calls below are the old ones.
+    const more = reportParts.on('outcomes') ? [{ outcomes: true }] : [];
     if ((given(q.from) || given(q.to)) && reportParts.on('periods')) {
       if (given(q.month) && String(q.month) !== '') return res.status(400).json({ error: 'Ask for a month, or for from and to — not both.' });
       const period = service.readPeriod(q.from, q.to);
       if (period.error) return res.status(400).json({ error: period.error });
-      return res.json(await service.getKpis('', period));
+      return res.json(await service.getKpis('', period, ...more));
     }
     const month = /^\d{4}-\d{2}$/.test(String(q.month || '')) ? String(q.month) : '';
-    res.json(await service.getKpis(month));
+    res.json(more.length ? await service.getKpis(month, null, ...more) : await service.getKpis(month));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

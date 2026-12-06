@@ -46,6 +46,28 @@
  * month, but a day window cannot place it — it is left out and reported as
  * period.unreadable (how many records have such a date in the months the period touches).
  * Without from/to nothing changes: the same numbers and the same keys as before.
+ *
+ * THE OUTCOME BAR (round 3 step 2 — "Consultation outcomes" on the page; switch REPORTS part
+ * "outcomes", decided by the route, never here): computeKpis(leads, month, { outcomes: true })
+ * adds K.outcomes. Left out, nothing changes: the same numbers and the same keys as before.
+ *   - Base N = a real booking (bookingKind, the rule above) whose time has passed (the same
+ *     "happened" as the held card) and whose CONSULTATION DAY is in the period: the booked
+ *     time's day, or the held date when there is no readable booked time. So a consultation
+ *     booked by hand that never got a held date IS counted (the "Consultations held" card
+ *     needs a held date and does not count it: noHeldDate says how many), and one booked
+ *     again counts where its new time is, not where an old held date is.
+ *   - Left out of N: the office's own test records (by name) and direct "Existing client"
+ *     consultations (about a current file — no outcome to set; existingClient says how many).
+ *   - Six groups, the first that fits wins, so they always add up to N:
+ *       signed     a Retainer Signed date (whenever it was signed — "signed so far")
+ *       retain     outcome Retain, or a Retainer Sent date, or a direct retainer client
+ *       followUp   outcome Follow-Up (the old "Ineligible" label reads as it)
+ *       newsletter outcome Newsletter
+ *       notWanted  outcome Not Wanted (the old label reads as it)
+ *       none       no outcome yet (Webinar is a mark on a lead, never an outcome)
+ *   - signedPaid = of the signed ones, how many have a Retainer Paid date. signedRate = the
+ *     signed share of N in percent, only on a base of OUTCOME_RATE_MIN or more (else null).
+ * Time passed is not attendance, and the outcome is the record's outcome as it is now.
  */
 
 'use strict';
@@ -133,6 +155,28 @@ function bookingKind(l, now = Date.now()) {
 }
 
 function inc(o, k) { o[k] = (o[k] || 0) + 1; }
+
+// The outcome bar (round 3 step 2).
+const OUTCOME_RATE_MIN = 5;   // a rate is shown only on a base of this many or more
+// The office's own test records, by name — the same words as the attention list's rule
+// (needsAttentionService TEST_NAME_RE; test/reportOutcomeBar.test.js keeps the two the same).
+const TEST_NAME_RE = /\btest client\b|\be2e\b/i;
+const isTestNamed = (l) => TEST_NAME_RE.test(String(l.fullName || '')) || TEST_NAME_RE.test(String(l.name || ''));
+/**
+ * Which of the six groups a consultation is in — the first that fits wins. PURE.
+ * @returns {'signed'|'retain'|'followUp'|'newsletter'|'notWanted'|'none'}
+ */
+function outcomeGroup(l) {
+  const outcomes = require('../../config/outcomes');
+  const { isDirectClient } = require('../utils/directClient');
+  if (monthKey(l.retainerSigned)) return 'signed';
+  const o = outcomes.canonicalOutcome(l.outcome);   // old labels read as their new meaning; Webinar and unknown text read as blank
+  if (o === outcomes.OUTCOME_RETAIN || monthKey(l.retainerSent) || isDirectClient(l)) return 'retain';
+  if (o === outcomes.OUTCOME_FOLLOW_UP) return 'followUp';
+  if (o === outcomes.OUTCOME_NEWSLETTER) return 'newsletter';
+  if (o === outcomes.OUTCOME_NOT_WANTED) return 'notWanted';
+  return 'none';
+}
 const SOURCE_BLANK = 'Not recorded';   // a lead with no Source / Reference
 
 /** Distinct 'YYYY-MM' present across the KPI dates, newest first — drives the month picker. */
@@ -186,6 +230,10 @@ function computeKpis(leads = [], month = '', opts = {}) {
       // The same leads as funnel.leads, by their Source / Reference (blank = "Not recorded") — always sums to funnel.leads.
       leadsBySource: {} },
   };
+  // The outcome bar — only when asked for (opts.outcomes === true); otherwise the answer has no such key.
+  const OB = opts.outcomes === true
+    ? { base: 0, groups: { signed: 0, retain: 0, followUp: 0, newsletter: 0, notWanted: 0, none: 0 }, signed: 0, signedPaid: 0, signedRate: null, existingClient: 0, noHeldDate: 0, testNamed: 0 }
+    : null;
   // Walk-in/referral clients enter at the retainer stage with no booking or
   // consultation — count their retentions separately so booked→retained
   // conversion isn't inflated by retentions that never entered the funnel.
@@ -251,6 +299,19 @@ function computeKpis(leads = [], month = '', opts = {}) {
         if (inM(l.consultationHeld)) { K.consultations.held++; if (inFunnel) K.funnel.consulted++; }
       } else if (inM(l.bookedSlot || l.consultationHeld)) K.consultations.upcoming++;
     }
+    // The outcome bar: a real booking, its time passed, counted on its consultation day — the booked time's day, or
+    // the held date when no booked time can be read (so a new booking is never placed by an old held date).
+    if (OB && bk === 'booked' && happened(l) && inM(monthKey(l.bookedSlot) ? l.bookedSlot : l.consultationHeld)) {
+      if (isTestNamed(l)) OB.testNamed++;                               // the office's own test records: left out
+      else if (dcKind === directConsult.EXISTING) OB.existingClient++;   // about a current file, no outcome to set: left out, said beside the bar
+      else {
+        OB.base++;
+        const g = outcomeGroup(l);
+        OB.groups[g]++;
+        if (g === 'signed' && monthKey(l.retainerPaid)) OB.signedPaid++;
+        if (!monthKey(l.consultationHeld)) OB.noHeldDate++;             // the "Consultations held" card needs a held date
+      }
+    }
     if (inM(l.retainerSent)) K.retainers.sent++;
     if (inM(l.retainerSigned)) {
       K.retainers.signed++;
@@ -276,6 +337,11 @@ function computeKpis(leads = [], month = '', opts = {}) {
     // Of this month's signers, how many have paid (same group on both sides: never >100%).
     paidOfSigners: pct(K.funnel.signersPaid, K.funnel.retained),
   };
+  if (OB) {
+    OB.signed = OB.groups.signed;
+    OB.signedRate = OB.base >= OUTCOME_RATE_MIN ? pct(OB.signed, OB.base) : null;   // no rate on a handful
+    K.outcomes = OB;
+  }
   if (period) K.period = { from: period.from, to: period.to, unreadable };
   return K;
 }
@@ -350,11 +416,14 @@ async function loadLeads() { return require('./leadSnapshot').leads(); }
  * Fetch (cached) + compute. Returns the KPI bundle plus the months that have data.
  * `period` ({ from, to } — only the /api/kpis route passes one, and only with REPORTS part "periods" on) answers
  * for those days instead of a month; left out, everything is as before. The same shared copy either way: no extra read.
+ * `more` ({ outcomes: true } — only the route passes it, and only with REPORTS part "outcomes" on) adds the outcome bar's
+ * block, counted from the same copy; left out, the answer is as before.
  */
-async function getKpis(month = '', period = null) {
+async function getKpis(month = '', period = null, more = null) {
   const leads = await loadLeads();
   const now = Date.now();
   const opts = period ? { now, from: period.from, to: period.to } : { now };
+  if (more && more.outcomes === true) opts.outcomes = true;   // the outcome bar: only the route asks, with REPORTS part "outcomes" on
   return { ...computeKpis(leads, period ? '' : month, opts), months: distinctMonths(leads, now) };
 }
 
@@ -364,4 +433,4 @@ async function getTrend(month = '', months = 12) {
   return computeTrend(leads, { month, months, now: Date.now() });
 }
 
-module.exports = { getKpis, getTrend, computeKpis, computeTrend, trendPoint, lastMonths, distinctMonths, monthKey, dayKey, readPeriod, MAX_PERIOD_DAYS, trPrOf, bookingKind, SOURCE_BLANK };
+module.exports = { getKpis, getTrend, computeKpis, computeTrend, trendPoint, lastMonths, distinctMonths, monthKey, dayKey, readPeriod, MAX_PERIOD_DAYS, trPrOf, bookingKind, SOURCE_BLANK, outcomeGroup, OUTCOME_RATE_MIN, TEST_NAME_RE };
