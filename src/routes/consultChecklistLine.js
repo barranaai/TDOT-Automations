@@ -55,7 +55,8 @@ function consultChecklistHtml(k, esc) {
       none: [p.alert === true ? 'red' : 'grey', 'No payment recorded'] };
     if (typeof p.state !== 'string' || !has(PAY, p.state)) return '';
 
-    return chip(r[0], '', r[1], 'Ready = the consultation agreement is signed and the pre-consultation form is in.') +
+    /* the hover text explains "Ready"; it does not belong on "Consultation over" */
+    return chip(r[0], '', r[1], k.over === true ? '' : 'Ready = the consultation agreement is signed and the pre-consultation form is in.') +
       chip(AG[a.state][0], 'Agreement', AG[a.state][1]) +
       chip(PAY[p.state][0], 'Payment', PAY[p.state][1]) +
       '<span class="ckl-note">Shows what is recorded in the app now, not the state at meeting time.</span>';
@@ -81,6 +82,8 @@ function consultChecklistFill(d, doc, esc) {
     t.textContent = 'AI briefing';
     var any = !!(d.aiTalkingPoints || d.aiComplianceFlags || d.priorityReasons);
     if (!any) { box.innerHTML = '<div class="notyet">No AI briefing: this client did not come through the website form.</div>'; return; }
+    /* "Written by AI" is said only when something in the card was: the priority reasons come from fixed rules, not from AI */
+    if (!(d.aiTalkingPoints || d.aiComplianceFlags)) return;
     if (String(box.innerHTML).indexOf('ckl-ai-note') === -1) box.innerHTML = '<div class="ckl-ai-note">Written by AI when the client filled the website form. Not checked by staff.</div>' + box.innerHTML;
   } catch (e) { /* the card stays as render() left it */ }
 }
@@ -89,7 +92,8 @@ const CONSULT_CHECKLIST_CSS = `
   /* The checklist line (CONSULT_CHECKLIST): under the header, outside it — the header's own pills are not repeated */
   .ckl { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:0 0 14px; padding:0 4px; }
   .ckl[hidden] { display:none; }
-  .ckl-note, .ckl-ai-note { font-size:12px; color:var(--light); }
+  /* the two notes are warnings staff must be able to read: the dark grey of the grey chips, not the page's faint grey */
+  .ckl-note, .ckl-ai-note { font-size:12px; color:var(--st-grey-fg); }
   .ckl-ai-note { margin-bottom:8px; }`;
 
 const CONSULT_CHECKLIST_HTML = '<div class="ckl" id="c-ckl" hidden></div>';

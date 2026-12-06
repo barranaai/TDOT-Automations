@@ -161,6 +161,28 @@ test('the facts: no consultation = nothing to show; nothing private ever leaves'
   for (const bad of ['made-up', 'example.test', '555-0100', 'Staff One', 'Test Person', '501']) assert.ok(!out.includes(bad), bad);
 });
 
+test('the facts: a lead that was never booked (only a typed time) is on the Leads list — no line, no red chip', () => {
+  for (const st of ['Not Yet', '', 'New']) for (const slot of [EARLIER, LATER]) {
+    const lead = { id: '503', fullName: 'Third Person', bookingStatus: st, bookedSlot: slot };
+    assert.equal(portal.classifyLead(lead), 'lead', 'the Leads list holds it');
+    assert.deepEqual(facts(lead), {}, JSON.stringify([st, slot]));
+    assert.equal(html(facts(lead)), '');
+  }
+  // … but one whose consultation was held, or whose retainer has gone out, still has its line
+  assert.ok(html(facts({ bookingStatus: 'Not Yet', bookedSlot: EARLIER, consultationHeld: '2026-12-01' })));
+  assert.ok(html(facts({ bookingStatus: 'Not Yet', bookedSlot: EARLIER, retainerSent: '2026-12-02' })));
+});
+
+test('the facts: "day passed" is the Toronto day — an evening consultation is not over at 7 pm Toronto time just because the UTC day has turned', () => {
+  const evening = new Date('2026-12-07T02:00:00Z');   // Toronto: still 6 December, 9 pm
+  const k = portal.consultChecklist(booked({ bookedSlot: TODAY + ' 20:00' }), { now: evening });
+  assert.equal(k.over, false);
+  assert.deepEqual(k.payment, { state: 'none', alert: true });
+  assert.ok(text(html(k)).split('|')[1] === 'Not sent');
+  // the next Toronto day it is over
+  assert.equal(portal.consultChecklist(booked({ bookedSlot: TODAY + ' 20:00' }), { now: new Date('2026-12-07T17:00:00Z') }).over, true);
+});
+
 /* ── the line's HTML ── */
 
 test('the line: three chips and the footnote, in the spec\'s words; text is escaped', () => {
@@ -172,6 +194,16 @@ test('the line: three chips and the footnote, in the spec\'s words; text is esca
   assert.ok(odd.includes('</span> Signed</span>') && !odd.includes('<b>'));
   // an unknown method: "Paid" alone
   assert.ok(html({ ready: 'ready', agreement: { state: 'sent' }, payment: { state: 'paid', method: '<i>?</i>' } }).includes('</span> Paid</span>'));
+  // every text on a chip goes through the page's escaper: a marking escaper shows on each one
+  const mark = (v) => '[' + v + ']';
+  assert.equal(line.consultChecklistHtml({ ready: 'ready', over: false, agreement: { state: 'signed', date: '2026-12-02' }, payment: { state: 'paid', method: 'cash' } }, mark),
+    '<span class="chip green" title="[Ready = the consultation agreement is signed and the pre-consultation form is in.]">[Ready]</span>' +
+    '<span class="chip green"><span class="pk">[Agreement]</span> [Signed 2026-12-02]</span>' +
+    '<span class="chip green"><span class="pk">[Payment]</span> [Paid · Cash]</span>' +
+    '<span class="ckl-note">Shows what is recorded in the app now, not the state at meeting time.</span>');
+  // "Consultation over" does not carry the hover text that explains "Ready"
+  const over = html({ ready: 'ready', over: true, agreement: { state: 'sent' }, payment: { state: 'waived' } });
+  assert.ok(over.startsWith('<span class="chip grey">Consultation over</span>') && !over.includes('title='), over);
 });
 
 test('the line: every field may be absent — anything missing or not understood hides the whole line, never a throw', () => {
@@ -214,6 +246,17 @@ test('the page step: fills the line, and calls the card "AI briefing" with its g
   const empty = fakeDoc({ 'c-ckl': '', 'c-ai-t': 'AI triage notes', 'c-ai': OLD_EMPTY });
   line.consultChecklistFill({ checklist: K }, empty, esc);
   assert.equal(empty.els['c-ai'].innerHTML, '<div class="notyet">No AI briefing: this client did not come through the website form.</div>');
+
+  // only priority reasons (they come from fixed rules, not from AI): the card keeps what it shows and does NOT say "Written by AI"
+  const OLD_PR = '<div class="subhead">Priority reasons</div><div>made-up reasons</div>';
+  const pr = fakeDoc({ 'c-ckl': '', 'c-ai-t': 'AI triage notes', 'c-ai': OLD_PR });
+  line.consultChecklistFill({ checklist: K, priorityReasons: 'made-up reasons' }, pr, esc);
+  assert.equal(pr.els['c-ai-t'].textContent, 'AI briefing');
+  assert.equal(pr.els['c-ai'].innerHTML, OLD_PR);
+  // compliance flags alone are AI-written: the grey line is there
+  const fl = fakeDoc({ 'c-ckl': '', 'c-ai-t': 'AI triage notes', 'c-ai': OLD_PR });
+  line.consultChecklistFill({ checklist: K, aiComplianceFlags: 'made-up flags' }, fl, esc);
+  assert.ok(fl.els['c-ai'].innerHTML.startsWith('<div class="ckl-ai-note">Written by AI when the client filled the website form. Not checked by staff.</div>'));
 
   // no consultation: no line, the card still has its new name
   const none = fakeDoc({ 'c-ckl': 'stale', 'c-ai-t': 'AI triage notes', 'c-ai': OLD_EMPTY });
@@ -279,6 +322,23 @@ test('the record\'s answer: a lead with no consultation still gets the flag (the
   } finally { restore.forEach((r) => r()); }
 });
 
+test('the record\'s answer: a slip while working out the line sends an empty one — the record still loads, whole', async () => {
+  const lead = booked({ consultAgreementSent: '2026-12-01', consultPayment: fee() });
+  const specs = require('../src/routes/listSpecs');
+  const restore = [stub(leadService, 'getLead', async () => ({ ...lead }))];
+  try {
+    const good = await withSwitch('on', () => portal.getConsultationDetail('501'));
+    assert.equal(good.checklist.ready, 'both');
+    restore.push(stub(specs, 'consultListSpec', () => { throw new Error('boom'); }));   // only the line asks the list's rule
+    assert.throws(() => portal.consultChecklist(lead, { now: NOW }), /boom/, 'the facts themselves do throw here');
+    const on = await withSwitch('on', () => portal.getConsultationDetail('501'));
+    assert.deepEqual(on.checklist, {});
+    assert.deepEqual(Object.keys(on), Object.keys(good), 'every other key is there');
+    const { checklist, ...rest } = on, { checklist: c2, ...rest2 } = good;
+    assert.deepEqual(JSON.parse(JSON.stringify(rest)), JSON.parse(JSON.stringify(rest2)), 'and unchanged');
+  } finally { restore.reverse().forEach((r) => r()); }
+});
+
 /* ── the pages ── */
 
 const scriptsOf = (h) => [...h.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
@@ -294,6 +354,15 @@ test('switched off: the record page and the lead page carry nothing new', async 
     assert.ok(rec.includes('.then(function(d){ render(d); document.getElementById(\'loading\')'), 'load() is the old load()');
   });
   // off → on → off: the switch is read on every page build, and off gives the same bytes again
+  // the off record page is the on page with its five additions taken out — so nothing else differs, wherever it is
+  const on = await withSwitch('on', () => C.buildDetailHTML('12345')), off0 = await withSwitch(undefined, () => C.buildDetailHTML('12345'));
+  const cut = (x, piece) => { assert.equal(x.split(piece).length, 2, 'once: ' + piece.slice(0, 40)); return x.replace(piece, () => ''); };
+  let back = cut(on, line.CONSULT_CHECKLIST_CSS);
+  back = cut(back, '\n    ' + line.CONSULT_CHECKLIST_HTML);
+  back = cut(back, line.CONSULT_CHECKLIST_JS + '\n');
+  back = cut(back, ' consultChecklistFill(d,document,escHtml);');
+  back = back.replace('<span id="c-ai-t">AI triage notes</span>', () => 'AI triage notes');
+  assert.equal(back, off0);
   const a = await withSwitch(undefined, () => C.buildDetailHTML('12345') + L.buildLeadDetailHTML('12345'));
   await withSwitch('on', () => C.buildDetailHTML('12345'));
   const b = await withSwitch('off', () => C.buildDetailHTML('12345') + L.buildLeadDetailHTML('12345'));
@@ -315,6 +384,11 @@ test('switched on: the record page — the line sits under the header, outside .
   assert.ok(body(s).startsWith(body(s0)), 'render() is untouched');
   assert.equal(body(s).slice(body(s0).length), line.CONSULT_CHECKLIST_JS + '\n', 'the two new functions sit between render() and load()');
   assert.ok(!body(s0).includes('consultChecklist'));
+  // the line's look is on the page: its layout, and the two notes in a grey dark enough to read (not the faint --light)
+  const css = (x) => [...x.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('\n');
+  assert.ok(css(on).includes('.ckl {') && css(on).includes('.ckl[hidden]') && css(on).includes('.ckl-note, .ckl-ai-note { font-size:12px; color:var(--st-grey-fg); }'));
+  assert.ok(!css(off).includes('.ckl'));
+  assert.ok(css(on).includes('--st-grey-fg:'), 'the colour is defined on this page');
   // the card's name: its own element, so the page step can rename it; the old words stay until an answer says so
   assert.ok(on.includes('<span id="c-ai-t">AI triage notes</span></div><div id="c-ai"></div>'));
   // the page's other pieces are as they were

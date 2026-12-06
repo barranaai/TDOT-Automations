@@ -3394,8 +3394,8 @@ function consultRow(l, consultPayment) {
  *               alert: nothing is recorded on a consultation that has a date and is not completed — the list's own
  *               red "Not paid" rule — but NEVER on a direct consultation: its fee may be saved unpaid on purpose.
  *
- * {} = this lead has no consultation to speak of (the rule completedConsultation starts with), so the page shows no
- * line. The record shows what the app has NOW, not the state at meeting time.
+ * {} = this lead has no consultation to speak of (the rules completedConsultation uses: no real booking, or a lead
+ * still on the Leads list with only a typed time), so the page shows no line. The record shows what the app has NOW, not the state at meeting time.
  */
 function consultChecklist(lead, { now = new Date() } = {}) {
   const s = (v) => String(v == null ? '' : v).trim();
@@ -3404,6 +3404,9 @@ function consultChecklist(lead, { now = new Date() } = {}) {
   const day = (s(l.bookedSlot).match(/^(\d{4}-\d{2}-\d{2})/) || [])[1] || '';
   const real = st === 'Booked' || !!s(l.consultationHeld);
   if (isDirectClient(l) ? !real : !(real || (day && st !== 'Slot Held' && st !== 'Abandoned'))) return {};
+  // A lead that was never booked (it only has a hand-typed time) is on the Leads list, not the Consultations list:
+  // no line for it — the same check completedConsultation makes further down.
+  if (classifyLead(l) === 'lead' && !real) return {};
   const today = torontoDay(now.toISOString());
   const done = !!completedConsultation(l, today);
   const row = { ...consultRow(l, require('./consultPaymentService')), done };

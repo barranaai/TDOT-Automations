@@ -57,7 +57,8 @@
  *   Read on every call, like CLIENT_IDS.
  *
  * And the switch for the checklist line on the consultation record
- * (utils/consultChecklist, 2026-12-06):
+ * (services/consultantPortalService consultChecklist for the facts,
+ * routes/consultChecklistLine for the line, 2026-12-06):
  *
  *   CONSULT_CHECKLIST = off | on   (anything else, or unset, is off)
  *     off — the record page, its answer from the server and the lead page are
