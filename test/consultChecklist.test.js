@@ -398,11 +398,90 @@ test('switched on: the record page — the line sits under the header, outside .
   for (const bad of ['leadToken', 'accessToken', 'FolderId', 'clientAccountId']) assert.ok(!line.CONSULT_CHECKLIST_JS.includes(bad), bad);
 });
 
-test('switched on: the lead page — only the card\'s name changes', async () => {
+const NOTE = '<div class="ckl-ai-note">Written by AI when the client filled the website form. Not checked by staff.</div>';
+
+test('switched on: the lead page — the card\'s name, and the record\'s grey line (one copy of the sentence); off = on minus its additions', async () => {
   const [off, on] = [await withSwitch(undefined, () => L.buildLeadDetailHTML('12345')), await withSwitch('on', () => L.buildLeadDetailHTML('12345'))];
   assert.ok(on.includes(' AI briefing</div><div id="c-ai"></div>') && on.includes('No AI briefing yet.'));
   assert.ok(!on.includes('triage'));
-  assert.equal(on, off.replace(' AI triage notes</div>', ' AI briefing</div>').replace('No AI triage notes yet.', 'No AI briefing yet.'), 'two texts and nothing else');
+  // the sentence is the record's own: read out of the record's page step, not written a second time
+  assert.equal(line.CONSULT_AI_NOTE_HTML, NOTE);
+  assert.equal(line.consultChecklistFill.toString().split(NOTE).length, 2, 'the record\'s step holds it once');
+  const fs = require('node:fs'), path = require('node:path');
+  for (const f of ['consultChecklistLine.js', 'adminLeads.js', 'adminConsultation.js']) {
+    const n = fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', f), 'utf8').split('Not checked by staff').length - 1;
+    assert.equal(n, f === 'consultChecklistLine.js' ? 1 : 0, f + ': the sentence is typed once, in consultChecklistLine.js');
+  }
+  // the off page is the on page with its three additions taken out and the two old names put back — nothing else differs
+  const cut = (x, piece) => { assert.equal(x.split(piece).length, 2, 'once: ' + piece.slice(0, 40)); return x.replace(piece, () => ''); };
+  let back = cut(on, line.CONSULT_AI_NOTE_CSS);
+  back = cut(back, line.CONSULT_LEAD_AI_NOTE_JS + '\n');
+  back = cut(back, '\n  /* the grey line: only above AI-written text; a slip here leaves the card as it is */\n  try{ if(ai) ai=consultLeadAiNote(d)+ai; }catch(e){}');
+  back = back.replace(' AI briefing</div>', () => ' AI triage notes</div>').replace('No AI briefing yet.', () => 'No AI triage notes yet.');
+  assert.equal(back, off);
+  for (const bad of ['ckl-ai-note', 'consultLeadAiNote', 'CONSULT_AI_NOTE', 'Written by AI']) assert.ok(!off.includes(bad), 'off: ' + bad);
+  // the look: the note's rule only (the lead page has no checklist line), in a grey this page defines — #334155 on the white card
+  const css = (x) => [...x.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('\n');
+  assert.ok(css(on).includes('.ckl-note, .ckl-ai-note { font-size:12px; color:var(--st-grey-fg); }') && css(on).includes('.ckl-ai-note { margin-bottom:8px; }'));
+  assert.ok(!css(on).includes('.ckl {') && !on.includes('id="c-ckl"') && !on.includes('consultChecklistFill'), 'no checklist line on the lead page');
+  assert.ok(line.CONSULT_CHECKLIST_CSS.endsWith(line.CONSULT_AI_NOTE_CSS), 'the same rule the record page carries');
+  const lum = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const tok = (name) => (new RegExp('--' + name + ':\\s*(#[0-9a-fA-F]{6})').exec(css(on)) || [])[1];
+  assert.ok(tok('st-grey-fg') && tok('card'), 'both colours are defined on the lead page');
+  assert.ok(/\.card \{ background:var\(--card\);/.test(css(on)), 'the card\'s background is --card');
+  const ratio = (lum(tok('card')) + 0.05) / (lum(tok('st-grey-fg')) + 0.05);
+  assert.ok(ratio >= 4.5, 'contrast ' + ratio.toFixed(2));
+});
+
+/* The lead page's own lines that fill the AI card, run as the browser would: cut out of the page's script, with the page's helper. */
+function leadAiCard(pageHtml, d) {
+  const s = scriptsOf(pageHtml).join('\n');
+  const from = s.indexOf("  var ai='';"), endMark = "document.getElementById('c-ai').innerHTML=", to = s.indexOf('\n', s.indexOf(endMark, from));
+  assert.ok(from !== -1 && to > from);
+  const helper = s.includes('function consultLeadAiNote(') ? s.slice(s.indexOf('var CONSULT_AI_NOTE='), s.indexOf('function render(d){')) : '';
+  const box = { d, escHtml: esc, document: fakeDoc({ 'c-ai': 'stale' }) };
+  vm.runInNewContext(helper + '\n' + s.slice(from, to), box);
+  return box.document.els['c-ai'].innerHTML;
+}
+
+test('the lead page\'s card: the grey line only above AI-written text, in the exact words; the text stays escaped', async () => {
+  const [off, on] = [await withSwitch(undefined, () => L.buildLeadDetailHTML('12345')), await withSwitch('on', () => L.buildLeadDetailHTML('12345'))];
+  const TP = '<div class="subhead">Talking points</div><div class="longtext" style="margin-bottom:10px">made-up points</div>';
+  const PR = '<div class="subhead">Priority reasons</div><div class="longtext" style="margin-bottom:10px">made-up reasons</div>';
+  const CF = '<div class="subhead">Compliance flags</div><div class="longtext">made-up flags</div>';
+  // on: talking points, or compliance flags, or both — the line comes first, once
+  assert.equal(leadAiCard(on, { aiTalkingPoints: 'made-up points' }), NOTE + TP);
+  assert.equal(leadAiCard(on, { aiComplianceFlags: 'made-up flags' }), NOTE + CF);
+  assert.equal(leadAiCard(on, { aiTalkingPoints: 'made-up points', priorityReasons: 'made-up reasons', aiComplianceFlags: 'made-up flags' }), NOTE + TP + PR + CF);
+  // on: only rule-made priority reasons, or nothing at all — no line; the empty sentence is the lead page's own
+  assert.equal(leadAiCard(on, { priorityReasons: 'made-up reasons' }), PR);
+  assert.equal(leadAiCard(on, {}), '<div class="notyet">No AI briefing yet.</div>');
+  assert.equal(leadAiCard(on, { aiTalkingPoints: '', aiComplianceFlags: null }), '<div class="notyet">No AI briefing yet.</div>');
+  // escaped: AI text cannot bring markup in, and cannot fake or hide the line
+  const hostile = leadAiCard(on, { aiTalkingPoints: '<img src=x onerror=alert(1)> "q" & <div class="ckl-ai-note">' });
+  assert.equal(hostile, NOTE + '<div class="subhead">Talking points</div><div class="longtext" style="margin-bottom:10px">&lt;img src=x onerror=alert(1)&gt; &quot;q&quot; &amp; &lt;div class=&quot;ckl-ai-note&quot;&gt;</div>');
+  assert.equal(hostile.split('<div class="ckl-ai-note">').length, 2);
+  // off: the old card, whatever the lead holds
+  assert.equal(leadAiCard(off, { aiTalkingPoints: 'made-up points', aiComplianceFlags: 'made-up flags' }), TP + CF);
+  assert.equal(leadAiCard(off, {}), '<div class="notyet">No AI triage notes yet.</div>');
+  // guarded: the helper never throws, and the card is still filled if the helper is missing or broken
+  for (const bad of [undefined, null, 0, 'x', [], { get aiTalkingPoints() { throw new Error('boom'); } }]) assert.equal(line.consultLeadAiNote(bad), '');
+  assert.equal(line.consultLeadAiNote({ aiTalkingPoints: 'x' }), '', 'no sentence on the page (the page\'s var is missing) = no line');
+  const box = {}; vm.runInNewContext(line.CONSULT_LEAD_AI_NOTE_JS + '\nthis.f=consultLeadAiNote;', box);
+  assert.equal(box.f({ aiComplianceFlags: 'x' }), NOTE); assert.equal(box.f({ priorityReasons: 'x' }), '');
+  // a cell holding only spaces or a line break shows nothing, so it gets no line; real text beside it still does
+  for (const blank of [' ', '\n', ' \r\n\t ']) {
+    assert.equal(box.f({ aiTalkingPoints: blank }), ''); assert.equal(box.f({ aiComplianceFlags: blank, aiTalkingPoints: blank }), '');
+    assert.equal(box.f({ aiTalkingPoints: blank, aiComplianceFlags: 'x' }), NOTE);
+    assert.ok(!leadAiCard(on, { aiTalkingPoints: blank }).includes('ckl-ai-note'), 'the page: no line above an empty-looking cell');
+  }
+  assert.equal(box.f({ aiTalkingPoints: 0, aiComplianceFlags: null }), '', 'what the card does not show gets no line');
+  const s = scriptsOf(on).join('\n'), from = s.indexOf("  var ai='';"), to = s.indexOf('\n', s.indexOf("document.getElementById('c-ai').innerHTML=", from));
+  const noHelper = { d: { aiTalkingPoints: 'made-up points' }, escHtml: esc, document: fakeDoc({ 'c-ai': '' }) };
+  vm.runInNewContext(s.slice(from, to), noHelper);
+  assert.equal(noHelper.document.els['c-ai'].innerHTML, TP, 'helper missing: the card shows its text, without the line');
+  // plain browser JavaScript that cannot end the page's script block
+  assert.ok(!line.CONSULT_LEAD_AI_NOTE_JS.includes('</script') && !line.CONSULT_LEAD_AI_NOTE_JS.includes('`') && !/\b(const|let)\b|=>/.test(line.CONSULT_LEAD_AI_NOTE_JS));
 });
 
 test('inline scripts: both pages parse with the switch on and off; the injected code keeps to plain browser JavaScript', async () => {

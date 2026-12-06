@@ -88,17 +88,44 @@ function consultChecklistFill(d, doc, esc) {
   } catch (e) { /* the card stays as render() left it */ }
 }
 
-const CONSULT_CHECKLIST_CSS = `
-  /* The checklist line (CONSULT_CHECKLIST): under the header, outside it — the header's own pills are not repeated */
-  .ckl { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:0 0 14px; padding:0 4px; }
-  .ckl[hidden] { display:none; }
+/* The look of the two grey notes, apart from the line's layout, so the lead page (which has the AI card but no line)
+   can take just this. --st-grey-fg is #334155 (adminShared.js), on the white card of either page: about 10:1. */
+const CONSULT_AI_NOTE_CSS = `
   /* the two notes are warnings staff must be able to read: the dark grey of the grey chips, not the page's faint grey */
   .ckl-note, .ckl-ai-note { font-size:12px; color:var(--st-grey-fg); }
   .ckl-ai-note { margin-bottom:8px; }`;
+
+const CONSULT_CHECKLIST_CSS = `
+  /* The checklist line (CONSULT_CHECKLIST): under the header, outside it — the header's own pills are not repeated */
+  .ckl { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:0 0 14px; padding:0 4px; }
+  .ckl[hidden] { display:none; }` + CONSULT_AI_NOTE_CSS;
 
 const CONSULT_CHECKLIST_HTML = '<div class="ckl" id="c-ckl" hidden></div>';
 
 /* The script text the page adds when the switch is on. */
 const CONSULT_CHECKLIST_JS = consultChecklistHtml.toString() + '\n' + consultChecklistFill.toString();
 
-module.exports = { consultChecklistHtml, consultChecklistFill, CONSULT_CHECKLIST_CSS, CONSULT_CHECKLIST_HTML, CONSULT_CHECKLIST_JS };
+/* ── The lead page's AI card (same switch) ──
+   The lead page shows the same three fields in its own card, so it carries the same grey line under the same rule.
+   The sentence is written ONCE, inside consultChecklistFill above (that function is sent to the browser as text and
+   may refer to nothing outside itself); here it is read out of that text, so the two pages cannot drift apart.
+   Not found (someone reworded the code around it) = '' = no line on the lead page, never a broken page. */
+const CONSULT_AI_NOTE_HTML = (/<div class="ckl-ai-note">[^<']*<\/div>/.exec(consultChecklistFill.toString()) || [''])[0];
+
+/* d = the lead's payload. Gives the grey line only when something AI-written is shown (talking points or compliance
+   flags); the priority reasons come from fixed rules, so a card with only those — or an empty card — gets ''.
+   A cell holding only spaces or a line break shows nothing, so it does not count as text.
+   Plain browser JavaScript, sent with Function#toString; CONSULT_AI_NOTE is the page's own var (below). Never throws. */
+function consultLeadAiNote(d) {
+  try {
+    if (!d || typeof d !== 'object' || typeof CONSULT_AI_NOTE !== 'string') return '';
+    var has = function (v) { return !!v && /\S/.test(String(v)); };
+    return (has(d.aiTalkingPoints) || has(d.aiComplianceFlags)) ? CONSULT_AI_NOTE : '';
+  } catch (e) { return ''; }
+}
+
+/* What the lead page adds to its script when the switch is on. JSON.stringify makes the sentence a safe script string. */
+const CONSULT_LEAD_AI_NOTE_JS = 'var CONSULT_AI_NOTE=' + JSON.stringify(CONSULT_AI_NOTE_HTML) + ';\n' + consultLeadAiNote.toString();
+
+module.exports = { consultChecklistHtml, consultChecklistFill, consultLeadAiNote, CONSULT_CHECKLIST_CSS, CONSULT_AI_NOTE_CSS, CONSULT_CHECKLIST_HTML,
+  CONSULT_CHECKLIST_JS, CONSULT_AI_NOTE_HTML, CONSULT_LEAD_AI_NOTE_JS };
