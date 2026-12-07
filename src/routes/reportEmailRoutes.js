@@ -17,6 +17,8 @@
  *   POST /admin/report-email/send-now   "Send now": this week's edition to the list of the mode. { again: true }
  *                                       only after the admin confirmed re-sending an edition that may have gone.
  *                                       The answer (and the question to confirm) names the week by its dates.
+ *                                       On a Monday before 08:00 Toronto the service refuses it — "It goes out at
+ *                                       8:00 am." — and that sentence is shown as it is, like any other refusal.
  *
  * SWITCH OFF: status and the two POSTs pass the request on untouched (next()) — the same "no such page" answer
  * as before this file existed, with no header set and nothing read. Only the preview answers.
@@ -102,8 +104,9 @@ async function sendNow(req, res, next, deps) {
     const r = await svc.sendNow({ again: !!(req.body && req.body.again === true) });
     const a = r && r.outcome === 'unknown'
       ? { ok: false, outcome: 'unknown', message: `No clear answer — ${String(r.reason || 'it may have been sent')}. It is not sent again on its own.` }
-      // The answer names the week it sent (the service hands back its dates — nothing else): pressed on a Monday
-      // before 08:00 it is already the NEW week's edition.
+      // A Monday before 08:00 Toronto: the service's own plain sentence, with nothing put before it.
+      : r && r.outcome === 'early' ? { ok: false, outcome: 'early', message: String(r.reason || 'It goes out at 8:00 am.') }
+      // The answer names the week it sent (the service hands back its dates — nothing else).
       : answerFor(r, `${r && r.week ? `The edition for ${String(r.week)}` : 'This week’s edition'} was sent to ${Number(r && r.to) || 0} address(es).`);
     res.status(a.ok ? 200 : 409).json(a);
   } catch (_) { res.status(500).json({ error: 'The weekly report email could not be sent.' }); }

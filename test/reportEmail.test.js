@@ -14,6 +14,8 @@
 //     one test per kind of failure; an old or failed Lead Board read → no send and no claim;
 //   - the send-once file's shape guard; the named-admin addresses; Engine Controls and the other pages
 //     byte for byte as they were while the switch is off.
+//   - "Send now" on a Monday before 08:00 Toronto is refused ("It goes out at 8:00 am.") with nothing read,
+//     claimed, written or sent; from 08:00 to Sunday night it is as before; a test and the preview at any hour.
 // Offline: the Lead Board, OneDrive and the mail sender are fakes behind the service's io seam. Every name,
 // email, phone and number below is made up (the retired labels and the two consultants are read from config).
 
@@ -1092,7 +1094,7 @@ test('the shape guard: no file = start one; not a JSON object, another version (
 
 // ─── "Send now" and "Send test to me" ────────────────────────────────────────
 
-test('"Send now": any day and hour, this week\'s edition to the list of the mode, through the same claim — and only once', async () => {
+test('"Send now": any day and hour but a Monday before 08:00, this week\'s edition to the list of the mode, through the same claim — and only once', async () => {
   const w = one({ now: Date.parse('2026-12-09T19:30:00Z') });   // Wednesday afternoon: the Monday window passed
   try {
     await modeOn(async () => {
@@ -1579,18 +1581,282 @@ test('a test copy: a failed sign-in or a set-up error is "not sent", any other w
   } finally { w.done(); }
 });
 
-test('"Send now" on a Monday BEFORE 08:00 sends the NEW week\'s edition — the answer and the question both name the week; the 08:00 check then leaves it', async () => {
-  const w = one({ now: Date.parse('2026-12-14T12:30:00Z') });   // Monday 14 Dec, 07:30 in Toronto
+// ─── "Send now" on a Monday before 08:00 Toronto: refused (Faran 2026-12-07) ─
+
+const EARLY = 'It goes out at 8:00 am.';
+const earlyAnswer = (label) => ({ ok: false, outcome: 'early', week: label, reason: `${EARLY} That is the edition for ${label}.` });
+/** Every call through the service's seam except the clock, by name — so "nothing" means nothing at all. */
+function watchAll(w) {
+  w.all = [];
+  for (const k of Object.keys(RE.io)) { if (k === 'now') continue; const f = RE.io[k]; RE.io[k] = (...a) => { w.all.push(k); return f(...a); }; }
+  return w;
+}
+const SENT_ANSWER = { ok: true, outcome: 'sent', to: 3, week: '30 Nov – 6 Dec 2026', reason: '' };
+
+test('"Send now" on a Monday BEFORE 08:00 Toronto is refused — "It goes out at 8:00 am." — nothing is read, claimed, written or sent; the 08:00 check then sends that edition, once', async () => {
+  assert.equal(RE.EARLY_WORDS, EARLY);
+  for (const run of [modeOn, modePreview]) {
+    const w = watchAll(one({ now: Date.parse('2026-12-14T05:00:00Z') }));
+    try {
+      await run(async () => {
+        // Monday 14 Dec in Toronto: 00:00, 04:15, 07:30, 07:59 and the last second before 08:00.
+        for (const at of ['2026-12-14T05:00:00Z', '2026-12-14T09:15:00Z', '2026-12-14T12:30:00Z', '2026-12-14T12:59:00Z', '2026-12-14T12:59:59Z']) {
+          w.now = Date.parse(at);
+          for (const again of [false, true]) {
+            assert.deepEqual(await RE.sendNow({ again }), earlyAnswer('7 Dec – 13 Dec 2026'), `${at}, again ${again}`);
+            assert.deepEqual(await RE.runEdition({ by: 'admin', again }), earlyAnswer('7 Dec – 13 Dec 2026'));
+          }
+        }
+        assert.deepEqual(w.all, [], 'not one call: no board, no notes, no file, no sign-in, no mail, no log line');
+        assert.deepEqual(w.touched, []);
+        assert.equal(w.text, null, 'no send-once file was started'); assert.equal(w.ver, 0); assert.equal(w.writes.length, 0);
+        assert.equal(w.leadReads, 0); assert.equal(w.reads, 0); assert.equal(w.signIns, 0); assert.equal(w.attempts, 0); assert.equal(w.sent.length, 0);
+        // Nothing was kept for the status line either: it reads as if the button had not been pressed.
+        const line = (await RE.status()).line;
+        assert.match(line, /the edition for 7 Dec – 13 Dec 2026 goes out today from 08:00 Toronto\.$/);
+        assert.doesNotMatch(line, /last check here/);
+        // 08:00: the hourly check sends the edition — the refusals did not use the week up.
+        w.now = Date.parse('2026-12-14T13:00:00Z');
+        const t = await RE.tick();
+        assert.equal(t.outcome, 'sent'); assert.equal(t.week, '7 Dec – 13 Dec 2026');
+        assert.deepEqual(Object.keys(w.file().weeks), ['2026-12-07']);
+        assert.equal(w.file().weeks['2026-12-07'].by, 'schedule');
+        assert.equal(w.sent.length, 1); assert.match(w.sent[0].subject, /TDOT weekly report — 7 Dec – 13 Dec 2026$/);
+        // …and from 08:00 "Send now" answers as it always did: this week's edition was already sent.
+        const after = await RE.sendNow({ again: true });
+        assert.equal(after.outcome, 'left'); assert.match(after.reason, /already sent/);
+        assert.equal(w.sent.length, 1);
+      });
+    } finally { w.done(); }
+  }
+});
+
+test('the refusal leaves what is already there as it is: before 08:00 an edition that "may have been sent" is neither asked about nor sent again — with "again: true" too; from 08:00 the question and the confirmed send are as before', async () => {
+  const sentEntry = { claimId: 'claim-old', claimedAt: '2026-12-07T13:00:01.000Z', by: 'schedule', mode: 'on', tries: 1, result: 'sent', status: '', sentAt: '2026-12-07T13:00:04.000Z', to: 3 };
+  // A claim on the NEW week with no result (as a press before 08:00 could leave behind under the older rule).
+  const openClaim = { claimId: 'claim-early', claimedAt: '2026-12-14T05:10:00.000Z', by: 'admin', mode: 'on', tries: 0, result: '', status: '', sentAt: '', to: 3 };
+  const text = JSON.stringify({ version: 1, weeks: { '2026-11-30': sentEntry, '2026-12-07': openClaim } });
+  const w = watchAll(one({ now: Date.parse('2026-12-14T12:30:00Z'), text, ver: 5 }));   // Monday 14 Dec, 07:30 in Toronto
+  try {
+    await modeOn(async () => {
+      for (const again of [false, true, false]) {
+        const r = await RE.sendNow({ again });
+        assert.deepEqual(r, earlyAnswer('7 Dec – 13 Dec 2026'));
+        assert.equal(r.needsConfirm, undefined, 'no question to confirm: there is nothing to confirm before 08:00');
+      }
+      assert.deepEqual(w.all, []);
+      assert.equal(w.text, text, 'the send-once file is the same text'); assert.equal(w.ver, 5); assert.equal(w.sent.length, 0);
+      // 08:00 — as before: the hourly check leaves it, "Send now" asks first, and sends only when confirmed.
+      w.now = Date.parse('2026-12-14T13:00:00Z');
+      const t = await RE.tick();
+      assert.equal(t.outcome, 'left'); assert.match(t.reason, /may already have been sent/);
+      const ask = await RE.sendNow();
+      assert.equal(ask.outcome, 'confirm'); assert.equal(ask.needsConfirm, true); assert.equal(ask.week, '7 Dec – 13 Dec 2026');
+      assert.equal(w.sent.length, 0);
+      const go = await RE.sendNow({ again: true });
+      assert.equal(go.outcome, 'sent'); assert.equal(go.week, '7 Dec – 13 Dec 2026');
+      assert.equal(w.sent.length, 1);
+      assert.deepEqual(w.file().weeks['2026-11-30'], sentEntry, 'the week before is not touched');
+    });
+  } finally { w.done(); }
+});
+
+test('"Send now" from Monday 08:00 to Sunday night is as it was: 08:00, 16:59, 17:00, Tuesday, Sunday 23:59 → sent through the same claim, only once', async () => {
+  const times = [
+    ['2026-12-07T13:00:00Z', 'Monday 08:00'], ['2026-12-07T21:59:59Z', 'Monday 16:59'], ['2026-12-07T22:00:00Z', 'Monday 17:00'],
+    ['2026-12-08T04:59:59Z', 'Monday 23:59'], ['2026-12-08T05:00:00Z', 'Tuesday 00:00'], ['2026-12-08T12:00:00Z', 'Tuesday 07:00 (before 08:00, but not a Monday)'],
+    ['2026-12-10T15:00:00Z', 'Thursday 10:00'], ['2026-12-13T12:00:00Z', 'Sunday 07:00'], ['2026-12-14T04:59:59Z', 'Sunday 23:59'],
+  ];
+  for (const [at, what] of times) {
+    const w = one({ now: Date.parse(at) });
+    try {
+      await modeOn(async () => {
+        assert.equal(RE.beforeSendHour(w.now), false, what);
+        assert.deepEqual(await RE.sendNow(), SENT_ANSWER, what);
+        assert.equal(w.sent.length, 1, what);
+        assert.equal(w.sent[0].subject, 'TDOT weekly report — 30 Nov – 6 Dec 2026');
+        assert.deepEqual(w.sent[0].to, ['owner@tdotimm.com', 'manager@tdotimm.com', 'front.desk@tdotimm.com']);
+        assert.equal(w.leadReads, 1, 'one fresh read');
+        assert.deepEqual(Object.keys(w.file().weeks), ['2026-11-30']);
+        assert.equal(w.file().weeks['2026-11-30'].by, 'admin');
+        const again = await RE.sendNow({ again: true });
+        assert.equal(again.outcome, 'left', what); assert.match(again.reason, /already sent/);
+        assert.equal(w.sent.length, 1);
+        if (what === 'Sunday 23:59') {
+          // One second later it is Monday 00:00: the NEW week's edition, and that one waits for 08:00.
+          const text = w.text;
+          w.now += 1000; w.touched.length = 0;
+          assert.deepEqual(await RE.sendNow(), earlyAnswer('7 Dec – 13 Dec 2026'));
+          assert.deepEqual(w.touched, []); assert.equal(w.text, text); assert.equal(w.sent.length, 1);
+        }
+      });
+    } finally { w.done(); }
+  }
+});
+
+test('the hours "Send now" is refused: Monday 00:00 to 07:59 in Toronto and no other hour — winter time, summer time, and across both clock changes; one Toronto clock in the service', () => {
+  const b = (z) => RE.beforeSendHour(Date.parse(z));
+  // Winter (UTC-5): Monday 00:00 = 05:00Z, 08:00 = 13:00Z.
+  assert.equal(b('2026-12-07T04:59:59Z'), false, 'Sunday 23:59:59');
+  assert.equal(b('2026-12-07T05:00:00Z'), true, 'Monday 00:00');
+  assert.equal(b('2026-12-07T12:59:59Z'), true, 'Monday 07:59:59');
+  assert.equal(b('2026-12-07T13:00:00Z'), false, 'Monday 08:00');
+  assert.equal(b('2026-12-07T22:00:00Z'), false, 'Monday 17:00');
+  assert.equal(b('2026-12-08T10:00:00Z'), false, 'Tuesday 05:00');
+  assert.equal(b('2026-12-06T10:00:00Z'), false, 'Sunday 05:00');
+  // Summer (UTC-4): Monday 00:00 = 04:00Z, 08:00 = 12:00Z.
+  assert.equal(b('2026-07-06T03:59:59Z'), false);
+  assert.equal(b('2026-07-06T04:00:00Z'), true);
+  assert.equal(b('2026-07-06T11:59:59Z'), true);
+  assert.equal(b('2026-07-06T12:00:00Z'), false);
+  // The clocks go forward on Sun 8 Mar 2026 and back on Sun 1 Nov 2026: every hour of the weeks around them.
+  for (const [from, to, mondays] of [['2026-02-28', '2026-03-17', ['2026-03-02', '2026-03-09', '2026-03-16']], ['2026-10-24', '2026-11-10', ['2026-10-26', '2026-11-02', '2026-11-09']]]) {
+    const hits = {};
+    for (let t = Date.parse(`${from}T00:00:00Z`); t < Date.parse(`${to}T00:00:00Z`); t += HOUR) {
+      if (!RE.beforeSendHour(t)) continue;
+      assert.equal(RE.inSendWindow(t), false, 'never an hour the hourly check sends in');
+      const day = new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/Toronto' });
+      (hits[day] = hits[day] || []).push(RE.torontoWeekdayHour(t).hour);
+    }
+    assert.deepEqual(Object.keys(hits), mondays, 'only the Mondays');
+    for (const d of mondays) assert.deepEqual(hits[d], [0, 1, 2, 3, 4, 5, 6, 7], `${d}: the eight hours before 08:00`);
+  }
+  // No second clock: the refusal reads the same Toronto weekday-and-hour helper as the hourly check.
+  const src = read('src/services/reportEmailService.js');
+  assert.equal((src.match(/Intl\.DateTimeFormat\(/g) || []).length, 1, 'one Toronto clock in the service');
+  assert.match(src, /function beforeSendHour\(ms\) \{\s*const c = torontoWeekdayHour\(ms\);\s*return c\.weekday === 'Mon' && c\.hour < SEND_FROM_HOUR;\s*\}/);
+  // …and it is asked before anything else an admin's run does: before the "already running" test and before the first file read.
+  const fn = src.slice(src.indexOf('async function runEdition('), src.indexOf('/** The scheduler\'s hourly call. */'));
+  const early = fn.indexOf('if (beforeSendHour(t))');
+  assert.ok(early > 0);
+  for (const later of ['if (_running)', '_running = true', 'remember(', 'readStateSafe()', 'io.mailSignIn()', 'readLeadsFresh(', 'io.writeState(', 'io.sendEmail(', 'recipients(m)']) assert.ok(fn.indexOf(later) > early, `${later} comes after the refusal`);
+  assert.ok(fn.indexOf('if (m === \'off\') return') < early, 'switched off is still answered first, without the clock');
+});
+
+test('the Mondays after the two clock changes, to the second: "Send now" is refused up to 07:59:59 Toronto with nothing touched, and works from 08:00', async () => {
+  const cases = [
+    // [08:00 Toronto in UTC, the week's key, its dates]
+    ['2026-03-09T12:00:00Z', '2026-03-02', '2 Mar – 8 Mar 2026'],      // the day after the clocks went forward (summer time)
+    ['2026-11-02T13:00:00Z', '2026-10-26', '26 Oct – 1 Nov 2026'],     // the day after the clocks went back (winter time)
+    ['2026-03-02T13:00:00Z', '2026-02-23', '23 Feb – 1 Mar 2026'],     // the Monday before each change, for the other offset
+    ['2026-10-26T12:00:00Z', '2026-10-19', '19 Oct – 25 Oct 2026'],
+  ];
+  for (const [eight, key, label] of cases) {
+    const at8 = Date.parse(eight);
+    const w = watchAll(one({ now: at8 - 8 * HOUR }));
+    try {
+      await modeOn(async () => {
+        assert.deepEqual(RE.torontoWeekdayHour(w.now), { weekday: 'Mon', hour: 0 }, `${eight} minus 8 hours is Monday 00:00`);
+        assert.deepEqual(await RE.sendNow(), earlyAnswer(label), 'Monday 00:00');
+        w.now = at8 - 60 * 1000;
+        assert.deepEqual(await RE.sendNow(), earlyAnswer(label), 'Monday 07:59');
+        w.now = at8 - 1000;
+        for (const again of [false, true]) assert.deepEqual(await RE.sendNow({ again }), earlyAnswer(label), 'Monday 07:59:59');
+        w.now = at8 - 8 * HOUR - 1000;   // Sunday 23:59:59: still the week before, and not refused for the hour
+        assert.equal(RE.beforeSendHour(w.now), false);
+        assert.deepEqual(w.all, [], 'nothing touched by the refusals'); assert.equal(w.text, null);
+        w.now = at8;
+        const r = await RE.sendNow();
+        assert.deepEqual(r, { ok: true, outcome: 'sent', to: 3, week: label, reason: '' }, 'Monday 08:00');
+        assert.deepEqual(Object.keys(w.file().weeks), [key]);
+        assert.equal(w.sent.length, 1); assert.equal(w.sent[0].subject, `TDOT weekly report — ${label}`);
+      });
+    } finally { w.done(); }
+  }
+});
+
+test('Monday 07:00: "Send test to me" and the on-screen preview work as at any hour (preview and on) — only "Send now" waits; the hourly check reads nothing until 08:00', async () => {
+  for (const [run, prefix] of [[modePreview, '[Preview] '], [modeOn, '']]) {
+    const w = one({ now: Date.parse('2026-12-14T12:00:00Z') });   // Monday 14 Dec, 07:00 in Toronto
+    try {
+      await run(async () => {
+        assert.deepEqual(await RE.sendTest({ email: OWNER }), { ok: true, outcome: 'sent', to: 1 });
+        assert.deepEqual(w.sent[0].to, [OWNER]); assert.equal(w.sent[0].replyTo, OWNER);
+        assert.equal(w.sent[0].subject, '[Test] TDOT weekly report — 7 Dec – 13 Dec 2026');
+        assert.equal(w.leadReads, 1, 'a test reads the board as it always did');
+        assert.equal(w.reads, 0); assert.equal(w.writes.length, 0); assert.equal(w.text, null, 'and never touches the send-once file');
+        const p = RE.preview();
+        assert.equal(p.ok, true); assert.equal(p.subject, `${prefix}TDOT weekly report — 7 Dec – 13 Dec 2026`);
+        // Through the addresses, as a named admin presses them.
+        const t = await call(routes.sendTest, { staff: ADMIN });
+        assert.equal(t.status, 200); assert.deepEqual(t.body, { ok: true, outcome: 'sent', message: 'A test copy was sent to your own address.' });
+        assert.deepEqual(w.sent[1].to, [ADMIN.email]);
+        const pv = await call(routes.preview, { staff: ADMIN });
+        assert.equal(pv.status, 200); assert.equal(pv.kind, 'html');
+        assert.ok(pv.body.includes(`<p class="subject">${prefix}TDOT weekly report — 7 Dec – 13 Dec 2026</p>`));
+        assert.equal(w.sent.length, 2, 'the preview sends nothing');
+        // The same minute: "Send now" is refused, and the hourly check is outside its hours.
+        w.touched.length = 0;
+        assert.equal((await RE.sendNow()).outcome, 'early');
+        assert.deepEqual(await RE.tick(), { ok: true, outcome: 'outside' });
+        assert.deepEqual(w.touched, []); assert.equal(w.sent.length, 2); assert.equal(w.text, null);
+        // The tests did not use the week up: at 08:00 the edition goes out.
+        w.now = Date.parse('2026-12-14T13:00:00Z');
+        assert.equal((await RE.tick()).outcome, 'sent');
+        assert.equal(w.sent[2].subject, `${prefix}TDOT weekly report — 7 Dec – 13 Dec 2026`);
+      });
+    } finally { w.done(); }
+  }
+});
+
+test('the "Send now" address on a Monday before 08:00: the plain sentence with nothing put before it (409), for a named admin only — and Engine Controls shows it like any other refusal', async () => {
+  const message = `${EARLY} That is the edition for 7 Dec – 13 Dec 2026.`;
+  const w = watchAll(one({ now: Date.parse('2026-12-14T12:00:00Z') }));   // Monday 14 Dec, 07:00 in Toronto
+  try {
+    await modeOn(async () => {
+      for (const body of [undefined, {}, { again: false }, { again: true }]) {
+        const r = await call(routes.sendNow, { staff: ADMIN, body });
+        assert.equal(r.status, 409); assert.equal(r.kind, 'json'); assert.equal(r.headers['Cache-Control'], 'private, no-store');
+        assert.deepEqual(r.body, { ok: false, outcome: 'early', message });
+      }
+      // The gate is still first: the team key alone, or a sign-in that is not a named admin's, never gets the sentence.
+      for (const [staff, status] of [[null, 401], [STAFF, 403]]) {
+        const r = await call(routes.sendNow, { staff, body: { again: true } });
+        assert.equal(r.status, status); assert.ok(!JSON.stringify(r.body).includes('8:00'));
+      }
+      assert.deepEqual(w.all, [], 'the address touched nothing either');
+      assert.equal(w.text, null); assert.equal(w.sent.length, 0);
+    });
+  } finally { w.done(); }
+  // What the address makes of the service's answer — with the week's dates, without them, with no words at all.
+  for (const [answer, words] of [[earlyAnswer('7 Dec – 13 Dec 2026'), message], [{ ok: false, outcome: 'early', week: '', reason: EARLY }, EARLY], [{ ok: false, outcome: 'early' }, EARLY]]) {
+    const r = await call(routes.sendNow, { staff: ADMIN, service: fakeService('on', { sendNow: answer }) });
+    assert.equal(r.status, 409); assert.deepEqual(r.body, { ok: false, outcome: 'early', message: words });
+    assert.doesNotMatch(r.body.message, /Nothing was sent|No clear answer/, 'the sentence alone');
+  }
+  // The page: the sentence goes into the result line as text; the button is free again; no second ask.
+  const { RE_SCRIPT } = require('../src/routes/adminEngines')._reportEmailParts;
+  const els = {}, posts = [], questions = [];
+  const el = (id) => (els[id] = els[id] || { style: {}, textContent: '', disabled: false });
+  const ctx = vm.createContext({
+    getKey: () => 'the-team-key', JSON, document: { getElementById: el },
+    confirm: (q) => { questions.push(q); return true; },
+    fetch: async (url, o) => {
+      if ((o && o.method) !== 'POST') return { ok: true, json: async () => ({ line: 'Weekly report email: a made-up line.', weekLabel: '7 Dec – 13 Dec 2026' }) };
+      posts.push([url, o.body]);
+      return { ok: false, status: 409, json: async () => ({ ok: false, outcome: 'early', message }) };
+    },
+  });
+  new vm.Script(RE_SCRIPT).runInContext(ctx);
+  ctx.loadReportEmailLine(); await settle();
+  ctx.reportEmailSendNow(false); await settle();
+  assert.equal(el('report-email-result').textContent, message);
+  assert.equal(el('btn-report-email-now').disabled, false);
+  assert.deepEqual(posts, [['/admin/report-email/send-now', '{"again":false}']], 'one ask — the refusal is not a question to confirm');
+  assert.equal(questions.length, 1, 'only the page\'s own question before the press');
+});
+
+test('"Send now" names the week: in its answer, and in the question the page asks before the press', async () => {
+  const w = one({ now: Date.parse('2026-12-14T13:00:00Z') });   // Monday 14 Dec, 08:00 in Toronto
   try {
     await modeOn(async () => {
       const st = await RE.status();
       assert.equal(st.weekLabel, '7 Dec – 13 Dec 2026', 'what the page puts in its question');
-      assert.match(st.line, /the edition for 7 Dec – 13 Dec 2026 goes out today from 08:00 Toronto\.$/);
       const r = await RE.sendNow();
       assert.deepEqual(r, { ok: true, outcome: 'sent', to: 3, week: '7 Dec – 13 Dec 2026', reason: '' });
       assert.equal(w.sent[0].subject, 'TDOT weekly report — 7 Dec – 13 Dec 2026');
       assert.deepEqual(Object.keys(w.file().weeks), ['2026-12-07']);
-      w.now = Date.parse('2026-12-14T13:00:00Z');   // 08:00
+      w.now = Date.parse('2026-12-14T14:00:00Z');   // 09:00: the hourly check leaves it
       const t = await RE.tick();
       assert.equal(t.outcome, 'left'); assert.match(t.reason, /already sent/);
       assert.equal(w.sent.length, 1);

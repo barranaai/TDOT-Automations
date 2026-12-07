@@ -62,8 +62,11 @@
  *
  * Named admins (Engine Controls, while the switch is preview or on): the status line, "Send test to me"
  * (their own sign-in address only, subject "[Test] …", the send-once file is not touched) and "Send now"
- * (the edition for the week that ended last Sunday — pressed on a Monday before 08:00 that is already the new
- * edition — to the list of the mode; refused when it was already sent; the question and the answer name the week).
+ * (the edition for the week that ended last Sunday, to the list of the mode; refused when it was already sent;
+ * the question and the answer name the week). On a Monday before 08:00 Toronto "Send now" is refused with "It goes
+ * out at 8:00 am." (Faran 2026-12-07): that edition is the 08:00 check's own, so nothing is read, claimed, written
+ * or sent and the send-once file is not looked at. From 08:00 on Monday to Sunday night it works as said above.
+ * "Send test to me" and the on-screen preview work at any hour.
  *
  * Never: a Monday write, a new column, an error's own text on the status line or in the file (a Microsoft
  * error can repeat addresses) — a status number or a fixed reason only.
@@ -84,6 +87,7 @@ const NOTES_MAX_AGE_MS = 22 * MIN;       // the notes copy is read every 10 minu
 const TOP_SOURCES = 5;
 const SUBJECT = 'TDOT weekly report';
 const REPORTING_PATH = '/admin/dashboard/summary#reporting';
+const EARLY_WORDS = 'It goes out at 8:00 am.';   // what "Send now" answers on a Monday before 08:00 Toronto
 
 const s = (v) => String(v == null ? '' : v).trim();
 const iso = (ms) => new Date(ms).toISOString();
@@ -153,6 +157,11 @@ function torontoWeekdayHour(ms) {
 function inSendWindow(ms) {
   const c = torontoWeekdayHour(ms);
   return c.weekday === 'Mon' && c.hour >= SEND_FROM_HOUR && c.hour < SEND_BEFORE_HOUR;
+}
+/** Is this moment a Monday before the sending hours begin — 00:00 to 07:59 in Toronto? PURE. */
+function beforeSendHour(ms) {
+  const c = torontoWeekdayHour(ms);
+  return c.weekday === 'Mon' && c.hour < SEND_FROM_HOUR;
 }
 /**
  * The two weeks an edition is about, at `now` — worked out by the Reporting page's own week rule
@@ -525,16 +534,28 @@ async function finish(key, claimId, edit) {
 
 /**
  * One edition. Never throws.
- * @param {{ by?: 'schedule'|'admin', again?: boolean }} opts   by 'admin' = "Send now" (no hour test; `again` = the
- *        admin has confirmed sending an edition that may already have gone out)
+ * @param {{ by?: 'schedule'|'admin', again?: boolean }} opts   by 'admin' = "Send now" (no hour test but one: on a
+ *        Monday before 08:00 it is refused; `again` = the admin has confirmed sending an edition that may already
+ *        have gone out)
  * @returns {Promise<{ ok: boolean, outcome: string, reason?: string, to?: number, week?: string, needsConfirm?: boolean }>}
- *   outcome: off · outside · skipped · stopped · failed · left · confirm · sent · refused · unknown
- *   week (with sent and confirm) = the dates of the week the edition is about
+ *   outcome: off · early · outside · skipped · stopped · failed · left · confirm · sent · refused · unknown
+ *   week (with sent, confirm and early) = the dates of the week the edition is about
  */
 async function runEdition(opts = {}) {
   const m = mode();
   if (m === 'off') return { ok: true, outcome: 'off' };   // off: nothing is read, nothing is remembered
   const by = opts.by === 'admin' ? 'admin' : 'schedule';
+  if (by === 'admin') {
+    // "Send now" on a Monday before 08:00 Toronto (Faran 2026-12-07): the week's edition is the 08:00 check's own,
+    // so it is refused here — before anything else. Only the clock is looked at: no file, no board, no mail, no
+    // claim, nothing remembered for the status line. Confirmed or not (`again`), the answer is the same.
+    const t = io.now();
+    if (beforeSendHour(t)) {
+      let week = '';
+      try { week = s(((weeks(t) || {}).last || {}).label); } catch (_) { /* the plain sentence alone */ }
+      return { ok: false, outcome: 'early', week, reason: week ? `${EARLY_WORDS} That is the edition for ${week}.` : EARLY_WORDS };
+    }
+  }
   if (_running) {
     const busy = { ok: by !== 'admin', outcome: 'skipped', reason: 'a send is already running' };
     if (by !== 'schedule') return busy;
@@ -777,9 +798,9 @@ async function status() {
 
 module.exports = {
   mode, tick, runEdition, sendNow, sendTest, preview, status, statusLine,
-  figures, buildEmail, totalsOf, weeks, torontoWeekdayHour, inSendWindow, firmAddress, recipients,
+  figures, buildEmail, totalsOf, weeks, torontoWeekdayHour, inSendWindow, beforeSendHour, firmAddress, recipients,
   shapeProblem, freshFile, editionState, classifySendError,
-  FILE_PATH, FIRM_DOMAIN, SEND_FROM_HOUR, SEND_BEFORE_HOUR, CLAIM_FRESH_MS, MAX_TRIES, WRITE_TRIES, TOP_SOURCES, NOTES_MAX_AGE_MS, READ_MAX_AGE_MS,
+  FILE_PATH, FIRM_DOMAIN, EARLY_WORDS, SEND_FROM_HOUR, SEND_BEFORE_HOUR, CLAIM_FRESH_MS, MAX_TRIES, WRITE_TRIES, TOP_SOURCES, NOTES_MAX_AGE_MS, READ_MAX_AGE_MS,
   io,
   _reset: () => { _running = false; _testing = false; _last = null; _handed.clear(); },
 };
