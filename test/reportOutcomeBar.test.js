@@ -558,7 +558,7 @@ test('page helper: the sub-heading, the bar\'s title, the six groups in words wi
     "'Time passed' does not mean the client came: a no-show is counted too.",
     "'Signed so far' is low for a recent period and goes up as more clients sign.",
     'The bar counts consultations, not people.',
-    "'Signed' in the bar is not the 'Retainers signed' card: the card counts every retainer signed in the period.",
+    "'Signed' in the bar is not the 'Retainers signed' card or the 'Signed' step of the Leads → Paid row: those count every retainer signed in the period.",
     'An outcome left from an earlier consultation on the same record counts for the later one.',
   ];
   for (const line of NOTES) assert.ok(t.includes(line), line);

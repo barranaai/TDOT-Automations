@@ -502,7 +502,7 @@ test('the email: subject, the lines, the footer with how each number is counted,
   assert.equal(m.text.split('https://app.example.test/admin/dashboard/summary#reporting').length - 1, 2);
   assert.match(m.html, /<a href="https:\/\/app\.example\.test\/admin\/dashboard\/summary#reporting">/);
   // The footer says why "Booked" is not the page's "Consultations booked" card, and what the last source count holds.
-  assert.ok(m.text.includes('- “Booked” is the outcome bar’s count, not the “Consultations booked” card. That card also counts consultations about an existing client’s current file, and it goes by the booked time only.\n'));
+  assert.ok(m.text.includes('- “Booked” here, and “consultations booked” in the first line, are not the “Consultations booked” card on the Reporting page. That card also counts consultations about an existing client’s current file, and it goes by the booked time only.\n'));
   assert.ok(m.text.includes('- The last source count holds the leads marked “Other”, every older label and the leads with no source recorded.\n'));
   assert.doesNotMatch(m.html, /<script|<img|<form|javascript:/i);
   // Money over a thousand reads with a comma; an unreadable date is said only when there is one.
@@ -600,7 +600,7 @@ test('the fee line: no "0 at the flat estimate" — the standard-fee count is sa
   // The block keeps its title, so the small print's "Consultation fees:" still points at it; only the quoted label moved.
   for (const m of [zero, two]) {
     assert.ok(m.text.split('\n').includes('Consultation fees'));
-    assert.ok(m.text.includes('- Consultation fees: the fee of each paid consultation with its day in the week, rounded to $10.\n- These are fees, not money received.\n- Counted at the standard fee: paid bookings with no fee on the record.\n'));
+    assert.ok(m.text.includes('- Consultation fees: the fee of each paid consultation whose day is in the week, rounded to $10.\n- These are fees charged, not money received.\n- Counted at the standard fee: bookings paid through the booking link with no fee on the record.\n'));
     for (const part of [m.text, m.html]) assert.doesNotMatch(part, /flat estimate/i);
   }
   // The number itself is untouched: still kept beside sentAt in the send-once file.
@@ -636,23 +636,23 @@ test('the small print ("How each number is counted") keeps every rule, one rule 
     '- Not a new lead: a walk-in retainer client, or a follow-up or existing-client consultation added by hand.',
     '- Sources: only the sources on today’s list are named, the ones with the most leads first.',
     '- The last source count holds the leads marked “Other”, every older label and the leads with no source recorded.',
-    '- Booked: real bookings whose consultation day is in the week. A time that is only held does not count.',
-    '- Time passed: of the booked ones, those whose time has passed. It does not say the client attended.',
-    '- Outcome recorded: of the ones whose time has passed, those with an outcome or a retainer step on the record now.',
-    '- Signed so far: of the ones whose time has passed, those with a Retainer Signed date now, whenever it was signed.',
+    '- Booked: bookings whose consultation day is in the week. A time that is only reserved (not paid yet) is not a booking.',
+    '- Time passed: of the booked ones, those whose consultation time has passed. It does not say the client came.',
+    '- Outcome recorded: of those, the ones that now have an outcome or a retainer step on the record.',
+    '- Signed so far: of the ones whose time has passed, those that now have a Retainer Signed date, whenever it was signed.',
     '- Consultations about an existing client’s current file are left out of these four numbers.',
     '- Booked for the week now starting: the same “Booked”, for 7 Dec – 13 Dec 2026, as the board stood when it was read.',
     '- Retainers sent, signed, first payment: records whose date for that step (Retainer Sent, Retainer Signed, Retainer Paid) is in the week.',
     '- The leads, bookings and signings of one week are not always the same clients.',
     '- A retainer sent, signed or paid in the evening may be counted one day late.',
-    '- Consultation fees: the fee of each paid consultation with its day in the week, rounded to $10.',
-    '- These are fees, not money received.',
-    '- Counted at the standard fee: paid bookings with no fee on the record.',
+    '- Consultation fees: the fee of each paid consultation whose day is in the week, rounded to $10.',
+    '- These are fees charged, not money received.',
+    '- Counted at the standard fee: bookings paid through the booking link with no fee on the record.',
     '- Waiting for an outcome: still on the Consultations list with no outcome, 2 full working days after the consultation day.',
     '- Follow-up date passed: the “Needs attention” list’s own count from its last check.',
     '- Invites expired: the Leads list’s Expired tab (no booking 7 days after the invite) minus the records that have an outcome. One person can have more than one record.',
     '- Test records are left out of every number here, so a number can be lower than the same card on the Reporting page.',
-    '- “Booked” is the outcome bar’s count, not the “Consultations booked” card. That card also counts consultations about an existing client’s current file, and it goes by the booked time only.',
+    '- “Booked” here, and “consultations booked” in the first line, are not the “Consultations booked” card on the Reporting page. That card also counts consultations about an existing client’s current file, and it goes by the booked time only.',
     '- Bookings made only in Square are not counted.',
     '- A percentage is shown only on 5 or more consultations whose time has passed. None is shown for a week in which only one consultant had consultations: it would be one person’s number.',
   ]);
@@ -2717,7 +2717,7 @@ test('a week whose only consultation is about an existing client\'s current file
   const TUE = Date.parse('2026-12-08T15:00:00Z');   // "Send now", a test or the on-screen preview on a Tuesday
   const rows = [consult('2026-12-02', { directConsult: 'Existing client', consultPayment: JSON.stringify({ kind: 'cash', amountCents: 20000, on: '2026-12-02' }) }), ...NEXT_WEEK];
   const F = RE.figures(rows, TUE, DEPS);
-  // Booked is the outcome bar's count (that consultation is left out of it); the fee line goes by the card's rule.
+  // Booked leaves that consultation out (as the outcome bar does); the fee line goes by the card's rule.
   assert.deepEqual([F.booked, F.timePassed, F.fees, F.bookedNext, F.weekStarting], [0, 0, 200, 3, false]);
   const m = RE.buildEmail(F, { asOf: TUE });
   const lines = m.text.split('\n'), at = lines.indexOf('Consultations with their day in the week');
@@ -2751,8 +2751,8 @@ test('the fee line and its small print use the same words: "counted at the stand
     const m = RE.buildEmail(G, { asOf: MON_8 });
     for (const part of [m.text, m.html]) {
       assert.doesNotMatch(part, /“At the standard fee”/);
-      assert.ok(part.includes('These are fees, not money received.'));
-      assert.ok(part.includes('Counted at the standard fee: paid bookings with no fee on the record.'));
+      assert.ok(part.includes('These are fees charged, not money received.'));
+      assert.ok(part.includes('Counted at the standard fee: bookings paid through the booking link with no fee on the record.'));
     }
   }
   assert.ok(RE.buildEmail({ ...F, flatEstimate: 2 }, { asOf: MON_8 }).text.includes(' — 2 of them counted at the standard fee (no fee on the record)\n'));
@@ -2772,23 +2772,23 @@ test('the tidied small print drops no rule: every rule of the older bullets is s
       'a walk-in retainer client', 'a follow-up or existing-client consultation added by hand',
       'only the sources on today’s list are named', 'the ones with the most leads first',
       'the leads marked “Other”, every older label and the leads with no source recorded',
-      'real bookings whose consultation day is in the week', 'A time that is only held does not count',
-      'those whose time has passed', 'It does not say the client attended',
-      'those with an outcome or a retainer step on the record now',
-      'those with a Retainer Signed date now, whenever it was signed',
+      'bookings whose consultation day is in the week', 'A time that is only reserved (not paid yet) is not a booking',
+      'those whose consultation time has passed', 'It does not say the client came',
+      'the ones that now have an outcome or a retainer step on the record',
+      'those that now have a Retainer Signed date, whenever it was signed',
       'Consultations about an existing client’s current file are left out of these four numbers',
       'as the board stood when it was read',
       'records whose date for that step (Retainer Sent, Retainer Signed, Retainer Paid) is in the week',
       'are not always the same clients',
       'A retainer sent, signed or paid in the evening may be counted one day late',
-      'the fee of each paid consultation with its day in the week, rounded to $10',
-      'fees, not money received', 'Counted at the standard fee: paid bookings with no fee on the record',
+      'the fee of each paid consultation whose day is in the week, rounded to $10',
+      'fees charged, not money received', 'Counted at the standard fee: bookings paid through the booking link with no fee on the record',
       'still on the Consultations list with no outcome, 2 full working days after the consultation day',
       'the “Needs attention” list’s own count from its last check',
       'the Leads list’s Expired tab (no booking 7 days after the invite) minus the records that have an outcome',
       'One person can have more than one record',
       'Test records are left out of every number here, so a number can be lower than the same card on the Reporting page',
-      '“Booked” is the outcome bar’s count, not the “Consultations booked” card',
+      '“Booked” here, and “consultations booked” in the first line, are not the “Consultations booked” card',
       'also counts consultations about an existing client’s current file, and it goes by the booked time only',
       'Bookings made only in Square are not counted',
       'A percentage is shown only on 5 or more',
@@ -2800,6 +2800,8 @@ test('the tidied small print drops no rule: every rule of the older bullets is s
     // The older wordings are gone from both parts.
     for (const part of [m.text, m.html]) {
       assert.doesNotMatch(part, /are different clients|A week’s leads|edition reads the board anew|left out of all four|— it does not say|card: that card/);
+      // and the review's fixes (2026-12-07): a hold is never "held", Booked is never "the outcome bar's count", only booking-link payments stand at the standard fee
+      assert.doesNotMatch(part, /only held|client attended|outcome bar’s count|paid bookings with no fee/);
       assert.doesNotMatch(part, /completed|retained/i);
     }
   }
@@ -2828,4 +2830,59 @@ test('the preview footer: "the real email reads the Lead Board again first" — 
   assert.ok(held.html.includes(`<p style="margin:12px 0 4px">${words}</p>`));
   const real = RE.buildEmail(F, { asOf: MON_8 });
   for (const part of [real.text, real.html]) assert.doesNotMatch(part, /this preview|again first|anew/);
+});
+
+// ─── Review fixes on the tidied small print (2026-12-07): the approved words where they are true, and every bullet true ──
+
+test('the small print uses the approved words where they are true: "reserved (not paid yet)", "the client came", "fees charged" — and never "held" for a hold', () => {
+  const m = RE.buildEmail(RE.figures(BOARD, MON_8, DEPS), { asOf: MON_8 });
+  const foot = m.text.split('How each number is counted\n')[1].split('\n\nFigures as of')[0].split('\n');
+  for (const line of [
+    '- Booked: bookings whose consultation day is in the week. A time that is only reserved (not paid yet) is not a booking.',
+    '- Time passed: of the booked ones, those whose consultation time has passed. It does not say the client came.',
+    '- Outcome recorded: of those, the ones that now have an outcome or a retainer step on the record.',
+    '- Signed so far: of the ones whose time has passed, those that now have a Retainer Signed date, whenever it was signed.',
+    '- Consultation fees: the fee of each paid consultation whose day is in the week, rounded to $10.',
+    '- These are fees charged, not money received.',
+  ]) assert.ok(foot.includes(line), line);
+  // On the Reporting page "Consultations held" means the meeting took place: the small print never calls a hold "held".
+  for (const part of [m.text, m.html]) assert.doesNotMatch(part, /only held|client attended/);
+  // The page's own words for a hold are "reserved and not yet paid"; kpiService counts such a hold as not a booking.
+  const hold = consult('2026-12-02', { bookingStatus: 'Slot Held', slotHeldUntil: iso(MON_8 + HOUR), consultationHeld: '' });
+  assert.equal(kpi.bookingKind(hold, MON_8), 'held');
+  assert.equal(RE.figures([hold], MON_8, DEPS).booked, 0);
+});
+
+test('"Counted at the standard fee" names only payments through the booking link — a staff-recorded payment with no amount is not counted at it (kpiService)', () => {
+  const F = RE.figures(BOARD, MON_8, DEPS);
+  const m = RE.buildEmail({ ...F, flatEstimate: 2 }, { asOf: MON_8 });
+  for (const part of [m.text, m.html]) {
+    assert.ok(part.includes('Counted at the standard fee: bookings paid through the booking link with no fee on the record.'));
+    assert.doesNotMatch(part, /paid bookings with no fee on the record/);
+  }
+  // The fee line keeps its own words, which the bullet repeats.
+  assert.ok(m.text.includes(' — 2 of them counted at the standard fee (no fee on the record)\n'));
+  // Why: an e-transfer recorded by staff with no amount is a paid booking with no fee on the record, yet it adds $0 and is
+  // not counted at the standard fee; a booking-link payment with no fee on the record is.
+  const staffNoAmount = consult('2026-12-02', { consultPayment: JSON.stringify({ kind: 'e-transfer', on: '2026-12-02' }) });
+  const linkNoFee = consult('2026-12-02', { squareConsultTxnId: 'pay_zz9' });
+  assert.deepEqual([RE.figures([staffNoAmount], MON_8, DEPS).flatEstimate, RE.figures([staffNoAmount], MON_8, DEPS).fees], [0, 0]);
+  assert.equal(RE.figures([linkNoFee], MON_8, DEPS).flatEstimate, 1);
+});
+
+test('the “Booked” bullet is true: it is not called the outcome bar’s count (the bar counts the time-passed ones), and it covers the first line’s “consultations booked”', () => {
+  const F = RE.figures(BOARD, MON_8, DEPS);
+  const m = RE.buildEmail(F, { asOf: MON_8 });
+  const words = '“Booked” here, and “consultations booked” in the first line, are not the “Consultations booked” card on the Reporting page. That card also counts consultations about an existing client’s current file, and it goes by the booked time only.';
+  assert.ok(m.text.includes(`- ${words}\n`));
+  for (const part of [m.text, m.html]) assert.doesNotMatch(part, /outcome bar/);
+  // The first line's figure is the same "Booked" the bullet explains.
+  assert.ok(m.text.split('\n')[0].includes(`${F.booked} consultations booked`));
+  assert.ok(m.text.includes(`- Booked: ${F.booked}\n`));
+  // "Booked" is the per-consultant totals' Booked (figures() reads it there); the outcome bar's own count is the
+  // time-passed ones. Mid-week, with one booking still ahead, the two differ — so "the outcome bar's count" was untrue.
+  const now = Date.parse('2026-12-03T17:00:00Z');   // Thursday 3 Dec 2026, 12:00 in Toronto
+  const rows = [consult('2026-12-01'), consult('2026-12-05', { consultationHeld: '' })];
+  const K = kpi.computeKpis(rows, '', { now, from: '2026-11-30', to: '2026-12-06', outcomes: true, consultants: true });
+  assert.deepEqual([K.consultants.totals.booked, K.outcomes.base], [2, 1]);
 });

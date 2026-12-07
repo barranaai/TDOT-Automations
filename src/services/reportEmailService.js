@@ -408,23 +408,29 @@ function buildEmail(F, o = {}) {
     'Not a new lead: a walk-in retainer client, or a follow-up or existing-client consultation added by hand.',
     'Sources: only the sources on today’s list are named, the ones with the most leads first.',
     'The last source count holds the leads marked “Other”, every older label and the leads with no source recorded.',
-    'Booked: real bookings whose consultation day is in the week. A time that is only held does not count.',
-    'Time passed: of the booked ones, those whose time has passed. It does not say the client attended.',
-    'Outcome recorded: of the ones whose time has passed, those with an outcome or a retainer step on the record now.',
-    'Signed so far: of the ones whose time has passed, those with a Retainer Signed date now, whenever it was signed.',
+    // "Reserved (not paid yet)", never "held": on the Reporting page "Consultations held" means the meeting took place.
+    'Booked: bookings whose consultation day is in the week. A time that is only reserved (not paid yet) is not a booking.',
+    'Time passed: of the booked ones, those whose consultation time has passed. It does not say the client came.',
+    'Outcome recorded: of those, the ones that now have an outcome or a retainer step on the record.',
+    // Its base is said in full: "of those" after the line above could read as "of the ones with an outcome".
+    'Signed so far: of the ones whose time has passed, those that now have a Retainer Signed date, whenever it was signed.',
     'Consultations about an existing client’s current file are left out of these four numbers.',
     `${nextName}: the same “Booked”, for ${F.nextWeek.label}, as the board stood when it was read.`,
     'Retainers sent, signed, first payment: records whose date for that step (Retainer Sent, Retainer Signed, Retainer Paid) is in the week.',
     'The leads, bookings and signings of one week are not always the same clients.',
     'A retainer sent, signed or paid in the evening may be counted one day late.',
-    'Consultation fees: the fee of each paid consultation with its day in the week, rounded to $10.',
-    'These are fees, not money received.',
-    'Counted at the standard fee: paid bookings with no fee on the record.',
+    'Consultation fees: the fee of each paid consultation whose day is in the week, rounded to $10.',
+    'These are fees charged, not money received.',
+    // Only a payment through the booking link with no fee on it stands at the standard fee (kpiService); a payment
+    // recorded by staff with no amount adds nothing. The words "counted at the standard fee" are the fee line's own.
+    'Counted at the standard fee: bookings paid through the booking link with no fee on the record.',
     `Waiting for an outcome: still on the Consultations list with no outcome, ${F.waitingDays} full working days after the consultation day.`,
     'Follow-up date passed: the “Needs attention” list’s own count from its last check.',
     'Invites expired: the Leads list’s Expired tab (no booking 7 days after the invite) minus the records that have an outcome. One person can have more than one record.',
     'Test records are left out of every number here, so a number can be lower than the same card on the Reporting page.',
-    '“Booked” is the outcome bar’s count, not the “Consultations booked” card. That card also counts consultations about an existing client’s current file, and it goes by the booked time only.',
+    // "Booked" is the per-consultant totals' Booked, not the outcome bar's count (the bar counts the time-passed ones);
+    // the first line's "consultations booked" is the same figure, so it is named too.
+    '“Booked” here, and “consultations booked” in the first line, are not the “Consultations booked” card on the Reporting page. That card also counts consultations about an existing client’s current file, and it goes by the booked time only.',
     'Bookings made only in Square are not counted.',
     'A percentage is shown only on 5 or more consultations whose time has passed. None is shown for a week in which only one consultant had consultations: it would be one person’s number.',
   ];

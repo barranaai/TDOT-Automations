@@ -188,3 +188,19 @@ test('the two 12-month charts: line "Signed", legend "From a lead turned into a 
     for (const s of [trendLabel, barLabel]) assert.ok(!OLD_WORDS.test(s), pg.name);
   }
 });
+
+test('two numbers called "Signed" are told apart: the outcome bar\'s note names the card AND the row\'s "Signed" step (review fix, 2026-12-07)', async () => {
+  const nov = kpisOf('2026-11', { outcomes: true });
+  // November on the made-up board: the bar's "Signed" (signed so far, of the consultations whose time has passed) is 3,
+  // the row's "Signed" step and the "Retainers signed" card (every retainer signed in the month, walk-ins too) are 6.
+  assert.deepEqual([nov.outcomes.groups.signed, nov.funnel.retained, nov.retainers.signed], [3, 6, 6]);
+  const NOTE = '&#39;Signed&#39; in the bar is not the &#39;Retainers signed&#39; card or the &#39;Signed&#39; step of the Leads → Paid row: those count every retainer signed in the period.';
+  assert.ok(reportOutcomesUi().FOOTNOTES.includes(NOTE));
+  const h = await pageHarness(PAGES[2], [{ status: 200, body: nov }]);
+  h.sandbox.loadKpis('2026-11'); await h.settle();
+  const out = h.els['kpi-body'].innerHTML;
+  assert.equal(step(out, 'Signed'), '6');
+  assert.ok(out.includes('Signed <b style="color:var(--navy);font-variant-numeric:tabular-nums">3</b>'), 'the bar\'s own Signed group');
+  assert.ok(out.includes('<div>' + NOTE + '</div>'), 'the note is drawn under the bar');
+  assert.ok(!out.includes('card: the card counts every retainer signed'), 'the older note, which named the card only, is gone');
+});

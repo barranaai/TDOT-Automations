@@ -38,7 +38,8 @@ function reportOutcomesUi() {
     '&#39;Time passed&#39; does not mean the client came: a no-show is counted too.',
     '&#39;Signed so far&#39; is low for a recent period and goes up as more clients sign.',
     'The bar counts consultations, not people.',
-    '&#39;Signed&#39; in the bar is not the &#39;Retainers signed&#39; card: the card counts every retainer signed in the period.',
+    /* The row under the cards also has a "Signed" step since 2026-12-07 (the card's number): the note names both. */
+    '&#39;Signed&#39; in the bar is not the &#39;Retainers signed&#39; card or the &#39;Signed&#39; step of the Leads → Paid row: those count every retainer signed in the period.',
     'An outcome left from an earlier consultation on the same record counts for the later one.'
   ];
 
