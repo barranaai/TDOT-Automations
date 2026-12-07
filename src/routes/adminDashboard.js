@@ -121,7 +121,7 @@ const SUMMARY_BODY_HTML = `
         <div class="chart-card">
           <div class="chart-title">Month by month — last 12 months</div>
           <div class="rp-chart-wrap" style="height:290px"><canvas id="chart-rp-trend" role="img" aria-label="Leads, booked, consulted, retained and paid this month, month by month"></canvas><div class="rp-empty" id="chart-rp-trend-empty">Loading the chart…</div></div>
-          <div class="rp-chart-note">Leads, Booked, Consulted and Retained are the same numbers as the row above for each month. Paid this month = retainer payments received in that month: the same number as the "Paid this month" card. It is not the "Paid" step in the row above, which counts how many of the month's signers have paid.</div>
+          <div class="rp-chart-note">Leads, Booked, Consulted and Retained are the same numbers as the Leads → Paid row for each month. Paid this month = retainer payments received in that month: the same number as the "Paid this month" card. It is not the "Paid" step in the Leads → Paid row, which counts how many of the month's signers have paid.</div>
         </div>
         <div class="chart-card">
           <div class="chart-title">Retained — where they came from</div>
@@ -660,8 +660,11 @@ const RP_CARD_NOTE_WK  = 'the same number as the "Paid in this period" card when
 // The small line above the cards gets an id (only then), so the page can say "by period" while a week is chosen.
 const RP_INTRO_TAG     = '<p class="rp-intro">Consultations and retainers by month.';
 const RP_INTRO_TAG_WK  = '<p class="rp-intro" id="rp-intro">Consultations and retainers by month.';
+// A place beside the Period box for the chosen week's dates ("30 Nov – 6 Dec 2026") — also only then; empty and hidden for a month or "All time".
+const RP_PERIOD_END    = '<option value="">All time</option></select></div>';
+const RP_PERIOD_END_WK = '<option value="">All time</option></select><span id="rp-week-dates" style="white-space:nowrap" hidden></span></div>';
 function summaryBodyHtml(periodsOn) {
-  return periodsOn ? SUMMARY_BODY_HTML.replace(RP_CARD_NOTE, RP_CARD_NOTE_WK).replace(RP_INTRO_TAG, RP_INTRO_TAG_WK) : SUMMARY_BODY_HTML;
+  return periodsOn ? SUMMARY_BODY_HTML.replace(RP_CARD_NOTE, RP_CARD_NOTE_WK).replace(RP_INTRO_TAG, RP_INTRO_TAG_WK).replace(RP_PERIOD_END, RP_PERIOD_END_WK) : SUMMARY_BODY_HTML;
 }
 
 function buildDashboardHTML(view = 'cases', opts) {
@@ -1132,25 +1135,34 @@ function buildDashboardHTML(view = 'cases', opts) {
     #reporting { scroll-margin-top: calc(var(--header-h) + 12px); }   /* under the sticky top bar when scrolled to */
     .rp-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin:0 0 12px; }
     .rp-intro { font-size:12.5px; color:#64748b; margin:0; max-width:640px; line-height:1.5; }
-    .rp-period { display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; color:#64748b; }
+    .rp-period { display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:12.5px; font-weight:600; color:#64748b; }
     .rp-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:14px; }
     .rp-card { background:#fff; border:1px solid #eef2f7; border-radius:12px; padding:13px 15px; box-shadow:0 1px 3px rgba(0,0,0,.06); }
-    .rp-card .rp-label { font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.6px; color:#94a3b8; }
+    .rp-card .rp-label { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.6px; color:var(--th-fg); }
     .rp-card .rp-num { font-size:23px; font-weight:800; color:var(--navy); margin-top:3px; font-variant-numeric:tabular-nums; }
-    .rp-card .rp-sub { font-size:11px; color:#64748b; margin-top:2px; }
+    .rp-card .rp-sub { font-size:12px; color:#64748b; margin-top:2px; }
     .rp-funnel { background:#fff; border:1px solid #eef2f7; border-radius:12px; padding:14px 16px; margin-bottom:14px; box-shadow:0 1px 3px rgba(0,0,0,.06); display:flex; align-items:center; gap:4px; flex-wrap:wrap; }
     .rp-funnel .rp-step { text-align:center; min-width:64px; }
     .rp-funnel .rp-n { font-size:19px; font-weight:800; color:var(--navy); font-variant-numeric:tabular-nums; }
-    .rp-funnel .rp-l { font-size:9.5px; text-transform:uppercase; color:#94a3b8; letter-spacing:.5px; }
-    .rp-funnel .rp-arrow { color:#cbd5e1; font-weight:700; font-size:12px; }
-    .rp-funnel .rp-arrow b { display:block; color:var(--st-green-fg); font-size:10px; font-weight:800; }
+    .rp-funnel .rp-l { font-size:10.5px; text-transform:uppercase; color:var(--th-fg); letter-spacing:.5px; }
+    .rp-funnel .rp-arrow { color:#94a3b8; font-weight:700; font-size:12px; }
+    .rp-funnel .rp-arrow b { display:block; color:var(--th-fg); font-size:10px; font-weight:800; }   /* a rate is a number, not a success: 0% and 180% are drawn like any other */
     .rp-2col { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; margin-bottom:28px; }
     .rp-mini { background:#fff; border:1px solid #eef2f7; border-radius:12px; padding:13px 15px; box-shadow:0 1px 3px rgba(0,0,0,.06); }
-    .rp-mini h4 { font-size:10.5px; font-weight:800; text-transform:uppercase; letter-spacing:.6px; color:#94a3b8; margin:0 0 8px; }
-    .rp-mini .rp-row { display:flex; justify-content:space-between; font-size:13px; padding:3px 0; color:#33425a; }
+    .rp-mini h4 { font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:.6px; color:var(--th-fg); margin:0 0 8px; }
+    .rp-mini .rp-row { display:flex; justify-content:space-between; gap:12px; font-size:13px; padding:3px 0; color:#33425a; }
     .rp-mini .rp-row b { color:var(--navy); font-variant-numeric:tabular-nums; }
     .rp-muted { font-size:12.5px; color:#64748b; margin-bottom:28px; }
     .rp-muted a { color:#2563eb; }
+    #kpi-body a { color:#2563eb; }   /* one link colour for the whole section (not the browser's blue and purple) */
+    /* The grey notes under a box: one note per line. */
+    .rp-notes { font-size:12.5px; color:#64748b; line-height:1.45; margin:8px 0 0; }
+    .rp-notes > div + div { margin-top:3px; }
+    /* Inside a box that runs edge to edge: its rows, table and notes stay within a readable width, so a label sits near its number. */
+    .rp-fit { max-width:760px; }
+    /* A table wider than a phone's screen moves sideways inside its own box — said in words under it, only on such a screen. */
+    .rp-slide { display:none; font-size:12px; color:#64748b; margin-top:4px; }
+    @media (max-width: 560px) { .rp-slide { display:block; } }
     /* Reporting charts: the height is reserved, so the page does not move while a chart loads or redraws */
     .rp-chart-wrap { position:relative; width:100%; min-width:0; }
     .rp-empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:0 16px; font-size:12.5px; color:#64748b; background:#fff; }
@@ -1425,15 +1437,15 @@ function loadData(fresh) {
 /* ── Reporting: the monthly consultation and retainer figures (moved here from the Consultations page, 2026-11-05) ── */
 function kpiMoney(n){ return '$'+Number(n||0).toLocaleString('en-CA'); }
 function kpiCard(label,num,sub){ return '<div class="rp-card"><div class="rp-label">'+label+'</div><div class="rp-num">'+num+'</div>'+(sub?'<div class="rp-sub">'+sub+'</div>':'')+'</div>'; }
-function kpiByList(obj){ var ks=Object.keys(obj||{}); if(!ks.length) return '<div class="rp-muted">None</div>'; return ks.sort(function(a,b){return obj[b]-obj[a];}).map(function(k){ return '<div class="rp-row"><span>'+escHtml(k)+'</span><b>'+obj[k]+'</b></div>'; }).join(''); }
+function kpiByList(obj){ var ks=Object.keys(obj||{}); if(!ks.length) return '<div class="rp-muted" style="margin:0">None</div>'; return ks.sort(function(a,b){return obj[b]-obj[a];}).map(function(k){ return '<div class="rp-row"><span>'+escHtml(k)+'</span><b>'+obj[k]+'</b></div>'; }).join(''); }
 function renderKpis(d){
   var c=d.consultations||{}, r=d.retainers||{}, f=d.funnel||{}, rt=(f.rates||{});
-  var cards = kpiCard('Consultations booked', c.booked||0, (c.virtual||0)+' virtual · '+(c.inPerson||0)+' in-person'+((c.phone||0)?' · '+c.phone+' phone':'')+' · Abandoned holds: '+(c.abandonedHolds||0)+((c.holdsInProgress||0)?' · '+c.holdsInProgress+' on hold now':''))
+  var cards = kpiCard('Consultations booked', c.booked||0, (c.virtual||0)+' virtual · '+(c.inPerson||0)+' in-person'+((c.phone||0)?' · '+c.phone+' phone':'')+' · not counted: '+(c.abandonedHolds||0)+((c.abandonedHolds||0)===1?' abandoned hold':' abandoned holds')+((c.holdsInProgress||0)?', '+c.holdsInProgress+' reserved and not yet paid':''))
     + kpiCard('Consultations held', c.held||0, 'Upcoming: '+(c.upcoming||0))
-    + kpiCard('Consultation revenue', kpiMoney(c.revenue||0), 'paid consults, fees before HST'+((c.paidByStaff||0)?' · '+c.paidByStaff+' recorded by staff':'')+((c.waived||0)?' · '+c.waived+' waived':''))
+    + kpiCard('Consultation revenue', kpiMoney(c.revenue||0), 'paid consultations, fees before HST'+((c.paidByStaff||0)?' · '+c.paidByStaff+' recorded by staff':'')+((c.waived||0)?' · '+c.waived+' waived':''))
     + kpiCard('Retainers signed', r.signed||0, (r.sent||0)+' sent')
     + kpiCard('${periodsOn ? 'Paid in this period' : 'Paid this month'}', f.paid||0, 'Of this ${periodsOn ? 'period' : 'month'}&#39;s signers: '+(f.signersPaid||0)+' of '+(f.retained||0)+' paid'+(rt.paidOfSigners!=null?' ('+rt.paidOfSigners+'%)':''))
-    + kpiCard('Retainer value', kpiMoney(r.feeValue||0), 'signed this period')
+    + kpiCard('Retainer value', kpiMoney(r.feeValue||0), 'signed in this period')
     + kpiCard('New / existing', (c.newClients||0)+' / '+(c.existingClients||0), 'clients booked'${breakdownsOn ? '+RPB.cardNote(d)' : ''});
   var arrow=function(rate){ return '<span class="rp-arrow">→'+(rate!=null?'<b>'+rate+'%</b>':'')+'</span>'; };
   var step=function(n,l){ return '<div class="rp-step"><div class="rp-n">'+n+'</div><div class="rp-l">'+l+'</div></div>'; };
@@ -1445,18 +1457,20 @@ function renderKpis(d){
     + step(f.signersPaid||0,'Paid')
     + '</div>';
   var rf=f.retainedFrom||{};
-  var split = '<div class="rp-muted" style="margin-top:6px">Retained: '+(rf.booked||0)+' from a booked consultation · '+(rf.converted||0)+' from a lead turned into a direct retainer · '+(rf.walkIn||0)+' walk-in (direct)'
+  var split = '<div class="rp-muted" style="margin:6px 0 0">Retained: '+(rf.booked||0)+' from a booked consultation · '+(rf.converted||0)+' from a lead turned into a direct retainer · '+(rf.walkIn||0)+' walk-in (direct)'
     + (rt.retainedFromBooked!=null?' · '+rt.retainedFromBooked+'% of booked consultations became a retainer':'')+'</div>'
-    + '<div class="rp-muted" style="margin-top:4px">Counting changed on 9 Nov 2026: abandoned holds and future consultations no longer count, and retained now includes walk-ins. Earlier months are shown the new way.</div>';
+    + '<div class="rp-muted" style="margin:4px 0 0">Counting changed on 9 Nov 2026: abandoned holds and future consultations no longer count, and retained now includes walk-ins. Earlier months are shown the new way.</div>'
+    /* why this row's Booked and Consulted can be under the cards: a direct consultation marked Follow-up or Existing client is not in the row */
+    + '<div class="rp-muted" style="margin:4px 0 0">This row leaves out follow-up and existing-client consultations added by hand, so its Booked and Consulted can be lower than the cards above.</div>';
   var unclassified=(r.signed||0)-(r.tr||0)-(r.pr||0);
-  var mini = '<div class="rp-2col">'
+  var mini = '<div class="rp-2col" style="margin-top:14px">'
     + '<div class="rp-mini"><h4>Retainers by type</h4>'
       + '<div class="rp-row"><span>Temporary (TR)</span><b>'+(r.tr||0)+'</b></div>'
       + '<div class="rp-row"><span>Permanent (PR)</span><b>'+(r.pr||0)+'</b></div>'
-      + (unclassified>0 ? '<div class="rp-muted" style="margin-top:4px">'+unclassified+' unclassified (case type not mapped)</div>' : '')
+      + (unclassified>0 ? '<div class="rp-muted" style="margin:4px 0 0">'+unclassified+' unclassified (case type not mapped)</div>' : '')
       + '</div>'
-    + '<div class="rp-mini"><h4>By consultant (booked)</h4>'+kpiByList(c.byConsultant)+'</div>'
-    + '<div class="rp-mini"><h4>Bookings by owner</h4>'+kpiByList(c.byLeadOwner)+'</div>'
+    + '<div class="rp-mini"><h4>Consultations booked, by consultant</h4>'+kpiByList(c.byConsultant)+'</div>'
+    + '<div class="rp-mini"><h4>Bookings by lead owner</h4>'+kpiByList(c.byLeadOwner)+'</div>'
     + '<div class="rp-mini"><h4>Retainers signed by consultant</h4>'+kpiByList(r.byConsultant)+'</div>'
     + '</div>';
   document.getElementById('kpi-body').innerHTML = ${outcomesOn ? 'RPO.heading() + ' : ''}'<div class="rp-grid">'+cards+'</div>' + ${outcomesOn ? 'RPO.bar(d) + ' : ''}${breakdownsOn ? 'RPB.lists(d) + ' : ''}funnel + split + ${periodsOn ? 'RPP.note(d) + ' : ''}mini${checksOn ? ' + RPC.card(d)' : ''}${consultantsOn ? ' + RPT.slot()' : ''};
@@ -1473,7 +1487,7 @@ function loadConsultants(q){
 function fillMonths(months, sel){
   var el=document.getElementById('kpi-month'); if(el.getAttribute('data-filled')) return; el.setAttribute('data-filled','1');
   var list=(months||[]).slice(); if(sel && list.indexOf(sel)<0) list.unshift(sel);
-  el.innerHTML='<option value="">All time</option>'+${periodsOn ? 'RPP.options()+' : ''}list.map(function(m){ return '<option value="'+m+'">'+m+'</option>'; }).join('');
+  el.innerHTML='<option value="">All time</option>'+${periodsOn ? 'RPP.options()+' : ''}list.map(function(m){ return '<option value="'+m+'">'+rpMonthOpt(m)+'</option>'; }).join('');
   el.value=sel||'';
   el.onchange=function(){ loadKpis(el.value); };
 }
@@ -1485,7 +1499,7 @@ function loadKpis(month){
   var sel = document.getElementById('kpi-month');
   if (!key) { body.innerHTML = '<div class="rp-muted">The monthly figures need the team key — sign in on the <a href="/admin">sign-in page</a> to see them.</div>'; if (sel) sel.disabled = true; rpMonthChartsFailed(); return; }
   var m = (month===undefined) ? new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit'}).format(new Date()) : month;   // the Toronto month
-  ${periodsOn ? "var wk = RPP.ask(m, Date.now()), rpAsk = RPP.begin(); RPP.intro(document.getElementById('rp-intro'), !!wk); " : ''}body.innerHTML='<div class="rp-muted">Loading the figures…</div>';
+  ${periodsOn ? "var wk = RPP.ask(m, Date.now()), rpAsk = RPP.begin(); RPP.intro(document.getElementById('rp-intro'), !!wk); RPP.dates(document.getElementById('rp-week-dates'), wk); " : ''}body.innerHTML='<div class="rp-muted">Loading the figures…</div>';
   fetch('/api/kpis'+${periodsOn ? '(wk ? wk.query : ' : ''}(m?('?month='+encodeURIComponent(m)):'')${periodsOn ? ')' : ''},{headers:{'X-Api-Key':key}})
    .then(function(r){
      if(r.status===401||r.status===403){ throw new Error('the team key was not accepted — sign in again on the sign-in page'); }
@@ -1501,7 +1515,7 @@ function loadKpis(month){
      ${periodsOn ? 'if (RPP.stale(rpAsk)) return; ' : ''}body.innerHTML='<div class="rp-muted">The figures could not be read: '+escHtml(e.message)+' — choose a period again, or reload the page.</div>';
      rpMonthChartsFailed();
      /* the Period box stays usable: choosing again is the retry */
-     if (sel && !sel.getAttribute('data-filled')) { sel.innerHTML='<option value="">All time</option>'+(m?'<option value="'+m+'" selected>'+m+'</option>':''); sel.onchange=function(){ loadKpis(sel.value); }; }
+     if (sel && !sel.getAttribute('data-filled')) { sel.innerHTML='<option value="">All time</option>'+(m?'<option value="'+m+'" selected>'+rpMonthOpt(m)+'</option>':''); sel.onchange=function(){ loadKpis(sel.value); }; }
    });
 }
 
@@ -1511,6 +1525,8 @@ function loadKpis(month){
    Chart is used only inside rpDraw, and only after a typeof check: figures still show if the chart library did not load. */
 var RP_MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 function rpMonthName(mk){ var m=/^([0-9]{4})-([0-9]{2})$/.exec(String(mk||'')); return m ? (RP_MON[Number(m[2])-1]||m[2])+' '+m[1] : 'All time'; }
+/* A month as the Period box shows it: "Dec 2026" — the option's value stays 2026-12. Anything that is not a month is shown as it is. */
+function rpMonthOpt(mk){ var n=rpMonthName(mk); return n==='All time' ? String(mk) : n; }
 /* Show (text) or clear (no text) the message that sits over a chart's reserved space. */
 function rpNote(id, text){
   var e=document.getElementById(id+'-empty'), c=document.getElementById(id);
@@ -1577,14 +1593,14 @@ function loadTrend(){
    .then(renderTrendCharts)
    .catch(function(){ _rpTrendAsked=false; fail('This chart could not be read — reload the page to try again.'); });
 }
-/* A name → count list as rows for a bar chart: biggest first; past max rows the rest are added up as "Other". */
+/* A name → count list as rows for a bar chart: biggest first; past max rows the rest are added up as "The rest" (a real source is called "Other"). */
 function rpRows(obj, max){
   var ks=Object.keys(obj||{}).filter(function(k){ return Number(obj[k])>0; });
   ks.sort(function(a,b){ return (obj[b]-obj[a]) || (a<b?-1:a>b?1:0); });
   var rows=ks.map(function(k){ return { name:k, n:Number(obj[k]) }; });
   if (max && rows.length>max) {
     var rest=rows.slice(max), other=0; rest.forEach(function(r){ other+=r.n; });
-    rows=rows.slice(0,max); rows.push({ name:'Other ('+rest.length+' more)', n:other });
+    rows=rows.slice(0,max); rows.push({ name:'The rest ('+rest.length+' more)', n:other });
   }
   return rows;
 }

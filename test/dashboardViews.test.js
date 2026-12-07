@@ -102,7 +102,7 @@ test('Reporting on the Summary (review 2026-11-05): a failed /api/kpis read is s
   const html = await renderRoute('/summary');
   assert.ok(html.includes("return r.json().catch(function(){ return {}; }).then(function(j){ if(!r.ok) throw new Error(j.error||('HTTP '+r.status)); return j; });"), 'a 500 goes to the catch');
   assert.ok(html.includes('<select id="kpi-month" class="filter-sel"><option value="">All time</option></select>'));
-  assert.ok(html.includes("if (sel && !sel.getAttribute('data-filled')) { sel.innerHTML='<option value=\"\">All time</option>'+(m?'<option value=\"'+m+'\" selected>'+m+'</option>':''); sel.onchange=function(){ loadKpis(sel.value); }; }"), 'after a first-load failure the Period box shows the month tried + All time: choosing again is a real retry');
+  assert.ok(html.includes("if (sel && !sel.getAttribute('data-filled')) { sel.innerHTML='<option value=\"\">All time</option>'+(m?'<option value=\"'+m+'\" selected>'+rpMonthOpt(m)+'</option>':''); sel.onchange=function(){ loadKpis(sel.value); }; }"), 'after a first-load failure the Period box shows the month tried (as "Dec 2026"; its value stays 2026-12) + All time: choosing again is a real retry');
   assert.ok(html.includes("if (VIEW === 'summary' && !window.__tdotHashDone && location.hash) {") && html.includes("frag.scrollIntoView({ block: 'start' })"), 'the fragment scroll, once');
   assert.ok(html.includes('#reporting { scroll-margin-top: calc(var(--header-h) + 12px); }'));
   assert.ok(!(await renderRoute('/')).includes('__tdotHashDone') || true);
@@ -168,18 +168,59 @@ test('Reporting step 6: the page scripts parse; renderKpis draws Bookings by own
   const ctx = { document: { getElementById: () => body }, escHtml: (x) => String(x) };
   vm.createContext(ctx);
   vm.runInContext(['kpiMoney', 'kpiCard', 'kpiByList', 'renderKpis'].map(pick).join('\n'), ctx);
-  ctx.renderKpis({
-    consultations: { booked: 3, held: 1, upcoming: 2, abandonedHolds: 1, byConsultant: { A: 3 }, byLeadOwner: { P: 2 } },
-    retainers: { signed: 3, byConsultant: { Shafoli: 2, Shermin: 1 } },
-    funnel: { leads: 5, booked: 3, consulted: 1, retained: 3, signersPaid: 2, paid: 4, retainedFrom: { booked: 1, converted: 1, walkIn: 1 }, rates: { paidOfSigners: 66.7 } },
-  });
-  const out = body.innerHTML;
-  assert.ok(out.includes('Bookings by owner') && !out.includes('Leads by owner'));
+  const draw = (consultations) => {
+    ctx.renderKpis({
+      consultations,
+      retainers: { signed: 3, byConsultant: { Shafoli: 2, Shermin: 1 } },
+      funnel: { leads: 5, booked: 3, consulted: 1, retained: 3, signersPaid: 2, paid: 4, retainedFrom: { booked: 1, converted: 1, walkIn: 1 }, rates: { paidOfSigners: 66.7 } },
+    });
+    return body.innerHTML;
+  };
+  const out = draw({ booked: 3, held: 1, upcoming: 2, abandonedHolds: 1, byConsultant: { A: 3 }, byLeadOwner: { P: 2 } });
+  // look-and-wording polish 2026-12-07: "Bookings by lead owner", and the two small lists named by the card they add up to
+  assert.ok(out.includes('<h4>Bookings by lead owner</h4>') && !out.includes('Bookings by owner') && !out.includes('Leads by owner'));
+  assert.ok(out.includes('<h4>Consultations booked, by consultant</h4>') && !out.includes('By consultant (booked)'));
   assert.ok(out.includes('Retainers signed by consultant') && out.includes('Shafoli'));
   assert.ok(out.includes('1 from a booked consultation') && out.includes('1 walk-in (direct)'));
   assert.ok(out.includes('Paid this month') && out.includes('2 of 3 paid (66.7%)'));
-  assert.ok(out.includes('Abandoned holds: 1') && out.includes('Upcoming: 2'));
+  // the holds are said as what they are — outside the booked number
+  assert.ok(out.includes('0 in-person · not counted: 1 abandoned hold<') && !out.includes('Abandoned holds:') && out.includes('Upcoming: 2'));
+  assert.ok(draw({ booked: 3, abandonedHolds: 0 }).includes(' · not counted: 0 abandoned holds<'), 'none is still said: it shows the holds are outside the number');
+  assert.ok(draw({ booked: 3, abandonedHolds: 2, holdsInProgress: 1 }).includes(' · not counted: 2 abandoned holds, 1 reserved and not yet paid<'), 'a hold still running is a time reserved, not paid yet');
+  assert.ok(!draw({ booked: 3, abandonedHolds: 2 }).includes('reserved'), 'no hold running: nothing is said about one');
+  assert.ok(out.includes('paid consultations, fees before HST') && out.includes('<div class="rp-sub">signed in this period</div>'));
   assert.ok(out.includes('Counting changed on 9 Nov 2026'));
+  // why the row's Booked and Consulted can be under the cards (kpiService: a direct consultation marked Follow-up or Existing client is not in the row)
+  assert.ok(out.includes('This row leaves out follow-up and existing-client consultations added by hand, so its Booked and Consulted can be lower than the cards above.'));
+  // the grey lines under the row sit together (no 28px band between them); the space comes once, above the small boxes
+  assert.equal((out.match(/<div class="rp-muted" style="margin:[46]px 0 0">/g) || []).length, 4, 'the split line, the counting note, the new line — and the "unclassified" line inside its box');
+  assert.ok(out.includes('<div class="rp-muted" style="margin:4px 0 0">3 unclassified (case type not mapped)</div>'));
+  assert.ok(!out.includes('<div class="rp-muted">') && !out.includes('<div class="rp-muted" style="margin-top:'), 'no grey line here keeps the 28px bottom margin of its class');
+  assert.ok(out.includes('<div class="rp-2col" style="margin-top:14px">'));
+  assert.ok(draw({ booked: 0 }).includes('<h4>Consultations booked, by consultant</h4><div class="rp-muted" style="margin:0">None</div>'), '"None" leaves no blank band inside its box');
+});
+
+test('Reporting look (polish 2026-12-07): the small labels use the tiles\' own grey at a readable size, a rate is not drawn as success, and the section has one link colour', async () => {
+  const html = await renderRoute('/summary');
+  for (const rule of [
+    '.rp-card .rp-label { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.6px; color:var(--th-fg); }',
+    '.rp-card .rp-sub { font-size:12px; color:#64748b; margin-top:2px; }',
+    '.rp-funnel .rp-l { font-size:10.5px; text-transform:uppercase; color:var(--th-fg); letter-spacing:.5px; }',
+    '.rp-funnel .rp-arrow { color:#94a3b8; font-weight:700; font-size:12px; }',
+    '.rp-funnel .rp-arrow b { display:block; color:var(--th-fg); font-size:10px; font-weight:800; }',
+    '.rp-mini h4 { font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:.6px; color:var(--th-fg); margin:0 0 8px; }',
+    '.rp-mini .rp-row { display:flex; justify-content:space-between; gap:12px; font-size:13px; padding:3px 0; color:#33425a; }',
+    '#kpi-body a { color:#2563eb; }',
+    '.rp-notes > div + div { margin-top:3px; }',
+    '.rp-fit { max-width:760px; }',
+    '@media (max-width: 560px) { .rp-slide { display:block; } }',
+  ]) assert.ok(html.includes(rule), rule);
+  assert.ok(html.includes('--th-fg:'), 'the shared colour the rules name is defined on the page');
+  const css = html.slice(html.indexOf('/* ── Reporting (monthly figures) ── */'), html.indexOf('/* Reporting charts: the height is reserved'));
+  assert.ok(css.length > 500 && !css.includes('--st-green-fg') && !css.includes('#cbd5e1'), 'no success green and no faint arrow left in the Reporting rules');
+  // the 12-month chart's note names the row it means
+  assert.ok(html.includes('are the same numbers as the Leads → Paid row for each month.') && html.includes('It is not the "Paid" step in the Leads → Paid row, which counts'));
+  assert.ok(!html.includes('the row above'));
 });
 
 // 2026-11-14 (Faran): the dark "Live Dashboard" band is gone from both pages; the data time and the refresh sit right of the

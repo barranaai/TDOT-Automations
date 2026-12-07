@@ -21,9 +21,12 @@
  *     earlier answer that arrives late — a month's or a week's, good or failed — is dropped, so the
  *     figures can never be for a period other than the one the box shows.
  *   - Follow-up answers (Faran 2026-12-05), both only while a week is chosen: under the week's figures
- *     the line "A retainer sent, signed or paid in the evening before [the week's Monday] may be
- *     counted one day late." (those stamps can carry the next day's date); and the small line above
- *     the cards says "by period" where it says "by month". A month and "All time" read as before.
+ *     the line "A retainer sent, signed or paid in the evening can carry the next day's date, so one
+ *     from the evening before [the week's Monday] may be counted in this week."; and the small line
+ *     above the cards says "by period" where it says "by month". A month and "All time" read as before.
+ *   - The chosen week's days are written beside the Period box ("30 Nov – 6 Dec 2026") — the days of the
+ *     very question that was asked, so the box and its dates always agree. The words "This week" and
+ *     "Last week" in the box carry no dates: they would go stale on a page left open over a Sunday night.
  */
 
 /* eslint-disable no-var */
@@ -100,7 +103,7 @@ function reportPeriodsUi() {
     var d = new Date(t);
     return d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()] + (withYear ? ' ' + d.getUTCFullYear() : '');
   }
-  /** "30 Nov – 6 Dec 2026" (the year on both days when they differ) — plain text, for the charts' period tag. */
+  /** "30 Nov – 6 Dec 2026" (the year on both days when they differ) — plain text, for the charts' period tag and beside the Period box. */
   function rangeLabel(p) {
     var from = String((p && p.from) || ''), to = String((p && p.to) || '');
     return dayLabel(from, from.slice(0, 4) !== to.slice(0, 4)) + ' – ' + dayLabel(to, true);
@@ -108,19 +111,19 @@ function reportPeriodsUi() {
 
   /**
    * The line under the figures when a week is shown: its days, the reminder that a week's steps are
-   * different clients, and — only when there are any — how many records have a date with no readable
+   * not always the same clients, and — only when there are any — how many records have a date with no readable
    * day (a hand-typed slot): a month still counts those, a week cannot. '' for a month or "All time".
    */
   function note(d) {
     var p = d && d.period;
     if (!p) return '';
     var n = Math.floor(Number(p.unreadable)) || 0;
-    var h = '<div class="rp-muted" style="margin-top:4px">Monday to Sunday, ' + esc(rangeLabel(p)) + '. A week&#39;s leads, bookings and signings are different clients.';
+    var h = '<div class="rp-muted" style="margin:4px 0 0">Monday to Sunday, ' + esc(rangeLabel(p)) + '. The leads, bookings and signings of one week are not always the same clients.';
     if (n > 0) h += ' <b>' + n + (n === 1 ? ' record' : ' records') + ' with an unreadable date</b> — counted under ' + (n === 1 ? 'its' : 'their') + ' month, not in a week.';
     h += '</div>';
     /* Sent, signed and paid stamps made in the evening can carry the next day's date, so one made on the evening
        before the week's Monday may be counted in this week. The day is written like every other day on the page. */
-    h += '<div class="rp-muted" style="margin-top:4px">A retainer sent, signed or paid in the evening before ' + esc(dayLabel(String(p.from || ''), true)) + ' may be counted one day late.</div>';
+    h += '<div class="rp-muted" style="margin:4px 0 0">A retainer sent, signed or paid in the evening can carry the next day&#39;s date, so one from the evening before ' + esc(dayLabel(String(p.from || ''), true)) + ' may be counted in this week.</div>';
     return h;
   }
 
@@ -138,7 +141,18 @@ function reportPeriodsUi() {
     if (want !== t) el.textContent = want;
   }
 
-  return { WEEKS: WEEKS, isWeek: isWeek, ask: ask, check: check, begin: begin, stale: stale, options: options, rangeLabel: rangeLabel, note: note, intro: intro, torontoToday: torontoToday };
+  /**
+   * Writes the days of the week that was asked beside the Period box (el = the place for them): "30 Nov – 6 Dec 2026".
+   * A month or "All time" (asked = null), or a week whose days could not be worked out: the place is emptied and hidden.
+   */
+  function dates(el, asked) {
+    if (!el) return;
+    var t = (asked && asked.from && asked.to) ? rangeLabel(asked) : '';
+    el.textContent = t;
+    el.hidden = !t;
+  }
+
+  return { WEEKS: WEEKS, isWeek: isWeek, ask: ask, check: check, begin: begin, stale: stale, options: options, rangeLabel: rangeLabel, note: note, intro: intro, dates: dates, torontoToday: torontoToday };
 }
 
 module.exports = { reportPeriodsUi };

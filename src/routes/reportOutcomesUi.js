@@ -11,7 +11,9 @@
  *   - heading(): the sub-heading "Consultation analytics" above the card row.
  *   - bar(d): under the cards, one stacked bar — "Consultation outcomes — N consultations whose time
  *     has passed in this period" — in six groups that always add up to N; then "X of N signed so far
- *     (Y%) · Z of those have a first payment"; then the two side lines and the footnotes.
+ *     (Y%) · Z of those have a first payment"; then the two side lines and the footnotes, one note per line.
+ *   - A period in which no consultation's time has passed at all (nothing in the bar and nothing left out of
+ *     it) says so in one line; the footnotes explain a bar, so they are not drawn without one.
  *   - Every group is also written out as words with its count, so the bar never depends on colour
  *     (a colour-blind reader, a grey printout and a screen reader all get the same numbers).
  *   - The rate (Y%) is the server's: it sends none on a base under 5, and then none is shown.
@@ -33,10 +35,10 @@ function reportOutcomesUi() {
     { key: 'none', label: 'No outcome yet', color: 'var(--st-grey-solid)' }
   ];
   var FOOTNOTES = [
-    'Time passed is not attendance; a no-show counts.',
-    'Signed so far: recent periods look low and rise later.',
-    'Per consultation, not per person.',
-    'The bar&#39;s Signed is not the &#39;Retainers signed&#39; card, which counts every signer in the period.',
+    '&#39;Time passed&#39; does not mean the client came: a no-show is counted too.',
+    '&#39;Signed so far&#39; is low for a recent period and goes up as more clients sign.',
+    'The bar counts consultations, not people.',
+    '&#39;Signed&#39; in the bar is not the &#39;Retainers signed&#39; card: the card counts every retainer signed in the period.',
     'An outcome left from an earlier consultation on the same record counts for the later one.'
   ];
 
@@ -71,9 +73,12 @@ function reportOutcomesUi() {
       h += '<div style="font-size:13px;color:#33425a;margin-top:6px"><b>' + num(o.signed) + ' of ' + n + ' signed so far' + rate + '</b> · ' + num(o.signedPaid) + ' of those have a first payment</div>';
     }
     var e = num(o.existingClient), noHeld = num(o.noHeldDate);
+    /* Nothing in the bar and nothing left out of it (no existing-client consultation, no test record): no time has passed at all. */
+    var nothing = n === 0 && e === 0 && num(o.testNamed) === 0;
+    if (nothing) h += '<div class="rp-muted" style="margin:0">No consultation time has passed yet in this period.</div>';
     if (e > 0) h += '<div class="rp-muted" style="margin:6px 0 0">' + e + (e === 1 ? ' existing-client consultation' : ' existing-client consultations') + ', not in the bar</div>';
-    if (noHeld > 0) h += '<div class="rp-muted" style="margin:4px 0 0">' + noHeld + ' of the ' + n + ' have no held date, so the &#39;Consultations held&#39; card does not count them</div>';
-    h += '<div class="rp-muted" style="margin:8px 0 0">' + FOOTNOTES.join(' ') + '</div>';
+    if (noHeld > 0) h += '<div class="rp-muted" style="margin:4px 0 0">' + noHeld + ' of the ' + n + ' have no Consultation Held date on the record, so the &#39;Consultations held&#39; card does not count them</div>';
+    if (!nothing) h += '<div class="rp-notes"><div>' + FOOTNOTES.join('</div><div>') + '</div></div>';
     h += '</div>';
     return h;
   }

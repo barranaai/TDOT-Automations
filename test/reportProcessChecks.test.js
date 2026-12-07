@@ -161,17 +161,18 @@ test('waiting for an outcome: the edge over a weekend — a Friday consultation 
   assert.equal(ck(fri).waiting.workingDays, 2);
 });
 
-test('waiting for an outcome: the card\'s sentence is the rule the number is counted by — a Monday consultation counts from Thursday', () => {
+test('waiting for an outcome: the card\'s sentence is the rule the number is counted by — a Monday consultation is counted from Thursday', () => {
   const mon = [consult('2026-12-07')];
   const cardOn = (day) => text(reportChecksUi().card({ checks: computeKpis(mon, '', { now: at(day), checks: true }).checks }));
   const wed = cardOn('2026-12-09'), thu = cardOn('2026-12-10');
-  const words = 'Booked, 2 full working days have gone by since the consultation day (a Monday consultation counts from Thursday), no outcome recorded';
+  const words = 'Consultations with no outcome recorded 2 full working days after the consultation day (a Monday consultation is counted from Thursday), and still at the consultation stage.';
   assert.ok(wed.includes('Waiting for an outcome 0 ' + words), wed);
   assert.ok(thu.includes('Waiting for an outcome 1 ' + words), thu);
   assert.ok(!/working days ago/.test(wed), 'not the words that would mean Wednesday');
   // the Monday example belongs to 2 working days only
   const three = text(reportChecksUi().card({ checks: { waiting: { count: 0, workingDays: 3 } } }));
-  assert.ok(three.includes('Booked, 3 full working days have gone by since the consultation day, no outcome recorded'), three);
+  assert.ok(three.includes('Consultations with no outcome recorded 3 full working days after the consultation day, and still at the consultation stage.'), three);
+  assert.ok(!three.includes('Monday consultation'));
 });
 
 test('waiting for an outcome: a label typed by hand in Monday is an outcome, as on the Needs outcome tab the count links to', () => {
@@ -668,16 +669,29 @@ const answerOf = (leads, checkFacts) => JSON.parse(JSON.stringify(computeKpis(le
 test('page helper: the card with its counts, the "as of" time, the links and the footnotes — and no word the cards must not say', () => {
   const a = answerOf(BOARD, CHECKED);
   const html = RPC.card(a), t = text(html);
-  assert.ok(t.startsWith('Process checks Open now — counted from today, whatever the Period box says.'), t);
-  assert.ok(t.includes('Waiting for an outcome 2 Booked, 2 full working days have gone by since the consultation day (a Monday consultation counts from Thursday), no outcome recorded, still at the consultation stage. The Needs outcome tab counts from the next day, so its number is higher.'), t);
-  assert.ok(t.includes('Follow-up date passed 4 As of the last check of the attention list, 9 Dec, 07:00 (Toronto).'), t);
+  // polish 2026-12-07: the same notes as full sentences, one per line; days and the time written as on the rest of the page and in the weekly email
+  assert.ok(t.startsWith('Process checks Open now — counted as of today; the Period box does not change these numbers. No names here: the link under each count opens the list.'), t);
+  assert.ok(t.includes('Waiting for an outcome 2 Consultations with no outcome recorded 2 full working days after the consultation day (a Monday consultation is counted from Thursday), and still at the consultation stage. The Needs outcome tab counts from the next day, so its number is higher. → Consultations list , Needs outcome tab'), t);
+  assert.ok(t.includes('Follow-up date passed 4 From the Needs attention list, last checked 9 Dec 2026, 7:00 am (Toronto). → Needs attention , at the top of this page · Follow-Up tab'), t);
   assert.ok(!t.includes('Follow-Up with no date'), 'not in the answer (its switch is off): not on the card');
-  assert.ok(t.includes('Package not complete, consultations of the last 7 days (2026-12-03 to 2026-12-09) — 3 consultations whose time has passed'), t);
-  assert.ok(t.includes('Client had not finished (sent; not signed, or the form not in) 1'), t);
+  assert.ok(t.includes('Package not complete, consultations of the last 7 days (3 Dec – 9 Dec 2026) — 3 consultations whose time has passed'), t);
+  assert.ok(html.includes('<div style="font-size:13px;font-weight:600;color:#33425a">Package not complete, consultations of the last 7 days'), 'it reads as the heading of the two rows under it');
+  assert.ok(t.includes('Sent, but the client had not signed the agreement or had not sent in the form 1'), t);
   assert.ok(t.includes('Not sent 1'), t);
-  assert.ok(t.includes('payment is not part of it. 1 had both in. Read from the record as it is now, not as it was at the meeting time.'), t);
-  assert.ok(t.includes('Recorded in the app: work done outside the app shows as a miss.'), t);
-  assert.ok(t.includes('Test records are left out.'));
+  assert.ok(t.includes('payment is not part of it. 1 had both done. Read from the record as it is now, not as it was at the meeting time. → Consultations list , All tab (Agreement and Pre-consult columns)'), t);
+  // the three notes under the card: the app sees only its own records; public holidays are not skipped (kpiService.addWorkingDays); test records
+  assert.deepEqual(RPC.FOOTNOTES, ['These checks see only what is recorded in the app: work done outside the app is counted as not done.',
+    'Working days are Monday to Friday; public holidays count as working days.', 'Test records are left out.']);
+  assert.ok(html.endsWith('<div class="rp-notes"><div>' + RPC.FOOTNOTES.join('</div><div>') + '</div></div></div></div>'), 'one note per line, last in the box');
+  assert.ok(!t.includes('Counts only'), 'said once, in the first line: "No names here: the link under each count opens the list."');
+  // one note per line under each count: the sentence(s), then the link on its own line
+  const under = (s) => '<div style="font-size:12px;color:#64748b;margin-top:3px">' + s + '</div>';
+  assert.ok(html.includes(under('The Needs outcome tab counts from the next day, so its number is higher.') + under('→ ' + RPC.LINKS.needsOutcome)));
+  assert.ok(html.includes(under('From the Needs attention list, last checked 9 Dec 2026, 7:00 am (Toronto).') + under('→ ' + RPC.LINKS.attention)));
+  assert.ok(html.includes(under('1 had both done.') + under('Read from the record as it is now, not as it was at the meeting time.') + under('→ ' + RPC.LINKS.consultations)));
+  // the box itself stays edge to edge like its neighbours (no width of its own); its rows and notes keep a readable width inside it
+  assert.ok(html.startsWith('<div class="rp-mini rp-ck" style="margin-bottom:28px"><h4>Process checks</h4><div class="rp-fit">'));
+  assert.ok(!/max-width/.test(html), 'the width limit is the page\'s rp-fit rule, on the content only');
   for (const href of ['href="/admin/consultations"', 'href="#na-panel"', 'href="/admin/retainers?outcome=Follow-Up"']) assert.ok(html.includes(href), href);
   assert.ok(!/completed|retained/i.test(t), 'never "completed" or "retained"');
   assert.ok(!t.includes('Made Up'), 'no name');
@@ -686,19 +700,34 @@ test('page helper: the card with its counts, the "as of" time, the links and the
 
 test('page helper: "not checked yet", "could not be checked", and the no-date row only when the answer carries it', () => {
   let t = text(RPC.card(answerOf(BOARD)));
-  assert.ok(t.includes('Follow-up date passed not checked yet The attention list has not been checked since the app last started.'), t);
+  assert.ok(t.includes('Follow-up date passed not checked yet The Needs attention list has not been checked since the app last started.'), t);
   assert.ok(!/Follow-up date passed 0/.test(t), 'never a 0 for "not known"');
   t = text(RPC.card(answerOf(BOARD, { followUpNeedsDate: true })));
   assert.ok(t.includes('Follow-Up with no date not checked yet'), t);
   t = text(RPC.card(answerOf(BOARD, { ...CHECKED, followUpNeedsDate: true })));
-  assert.ok(t.includes('Follow-up date passed 4 As of') && t.includes('Follow-Up with no date 2 As of the last check of the attention list, 9 Dec, 07:00 (Toronto).'), t);
+  assert.ok(t.includes('Follow-up date passed 4 From the Needs attention list, last checked') && t.includes('Follow-Up with no date 2 From the Needs attention list, last checked 9 Dec 2026, 7:00 am (Toronto).'), t);
   t = text(RPC.card(answerOf(BOARD, { followUps: { ...CHECKED.followUps, unchecked: true }, followUpNeedsDate: true })));
-  assert.ok(t.includes('Follow-up date passed could not be checked The last check of the attention list (9 Dec, 07:00, Toronto) could not read the client records.'), t);
+  assert.ok(t.includes('Follow-up date passed could not be checked The last check of the Needs attention list (9 Dec 2026, 7:00 am, Toronto) could not read the client records.'), t);
   assert.ok(t.includes('Follow-Up with no date could not be checked'), t);
   // the answer's own flag is not enough without a readable time: nothing is claimed
   const odd = answerOf(BOARD, CHECKED);
   odd.checks.followUps.checkedAt = 'yesterday';
   assert.ok(text(RPC.card(odd)).includes('Follow-up date passed not checked yet'));
+  // the time is Toronto's, whatever the season: an afternoon in July (EDT) and a minute past midnight in January (EST)
+  const at = (iso) => { const a = answerOf(BOARD, { followUps: { checkedAt: iso, due: 1, noDate: 0, unchecked: false } }); return text(RPC.card(a)); };
+  assert.ok(at('2026-07-15T19:05:00.000Z').includes('last checked 15 Jul 2026, 3:05 pm (Toronto).'));
+  assert.ok(at('2027-01-01T05:01:00.000Z').includes('last checked 1 Jan 2027, 12:01 am (Toronto).'));
+  assert.ok(at('2026-12-31T17:00:00.000Z').includes('last checked 31 Dec 2026, 12:00 pm (Toronto).'));
+});
+
+test('page helper: the package days are written "3 Dec – 9 Dec 2026" — the year on both when they differ, nothing when a day cannot be read', () => {
+  const pkg = (from, to) => text(RPC.card({ checks: { package: { days: 7, from, to, base: 2 } } }));
+  assert.ok(pkg('2026-12-03', '2026-12-09').includes('consultations of the last 7 days (3 Dec – 9 Dec 2026) — 2 consultations whose time has passed'));
+  assert.ok(pkg('2026-11-28', '2026-12-04').includes('(28 Nov – 4 Dec 2026)'));
+  assert.ok(pkg('2026-12-28', '2027-01-03').includes('(28 Dec 2026 – 3 Jan 2027)'));
+  for (const [from, to] of [['', '2026-12-09'], ['2026-12-03', ''], ['3 Dec', '9 Dec'], ['2026-13-03', '2026-12-09'], ['2026-12-03', '2026-00-09'], [null, undefined]]) {
+    assert.ok(pkg(from, to).includes('consultations of the last 7 days — 2 consultations whose time has passed'), JSON.stringify([from, to]));
+  }
 });
 
 test('page helper: the package line says which record was read — at the meeting time for some, as it is now for the rest', () => {
@@ -706,15 +735,18 @@ test('page helper: the package line says which record was read — at the meetin
   const some = answerOf([a, b], { meeting: { loadedAt: 'x', stamps: new Map([[`${a.id}|2026-12-07 10:00`, 'agreement']]) } });
   let t = text(RPC.card(some));
   assert.ok(t.includes('2 consultations whose time has passed'), t);
-  assert.ok(t.includes('Read from the record at the meeting time for 1 of them, and as it is now for 1.'), t);
-  assert.ok(t.includes('0 had both in.'), t);
+  assert.ok(t.includes('For 1 of them this is the record as it was at the meeting time; for the other 1, the record as it is now.'), t);
+  assert.ok(t.includes('0 had both done.'), t);
   const all = answerOf([a], { meeting: { loadedAt: 'x', stamps: new Map([[`${a.id}|2026-12-07 10:00`, 'agreement']]) } });
   t = text(RPC.card(all));
-  assert.ok(t.includes('1 consultation whose time has passed') && t.includes('Read from the record at the meeting time for 1 of them.'), t);
+  assert.ok(t.includes('1 consultation whose time has passed') && t.includes('For 1 of them this is the record as it was at the meeting time. →'), t);
   const none = answerOf([a, b], { meeting: { loadedAt: 'x', stamps: new Map() } });
   assert.ok(text(RPC.card(none)).includes('Read from the record as it is now, not as it was at the meeting time.'));
   const asked = answerOf([consult('2026-12-08', { directConsult: 'Existing client' })]);
-  assert.ok(text(RPC.card(asked)).includes('for 1 staff chose not to send it (not counted)'));
+  // "staff chose not to send it" is its own group: in the consultations counted above, in neither of the two rows (kpiService: notAsked)
+  assert.ok(text(RPC.card(asked)).includes('1 consultation whose time has passed') && text(RPC.card(asked)).includes('Sent, but the client had not signed the agreement or had not sent in the form 0 Not sent 0'));
+  assert.ok(text(RPC.card(asked)).includes('0 had both done. For 1, staff chose not to send it; those are not counted in the two rows above.'));
+  assert.ok(!text(RPC.card(none)).includes('staff chose not to send it'), 'nothing is said when there are none');
 });
 
 test('page helper: an answer with no block draws nothing; odd values never reach the page as text', () => {
@@ -745,8 +777,8 @@ function renderRoute(p) {
   return new Promise((resolve) => layer.route.stack[0].handle({ query: {}, headers: {} }, { type: () => ({ send: resolve }) }));
 }
 const scriptsOf = (html) => [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
-const ON_ONLY = ['RPC', 'reportChecksUi', 'Process checks', 'Waiting for an outcome', 'Follow-up date passed', 'Follow-Up with no date', 'Package not complete', 'had not finished', 'full working days',
-  'not checked yet', 'outside the app shows as a miss', 'rp-ck', 'meeting time'];
+const ON_ONLY = ['RPC', 'reportChecksUi', 'Process checks', 'Waiting for an outcome', 'Follow-up date passed', 'Follow-Up with no date', 'Package not complete', 'had not finished', 'had not signed the agreement', 'full working days',
+  'not checked yet', 'outside the app shows as a miss', 'outside the app is counted as not done', 'rp-ck', 'meeting time'];
 const HELPER = '\n/* The process checks (REPORTS part "checks"): the "Process checks" card, last in the Reporting figures. */\nvar RPC = (' + reportChecksUi.toString() + ')();';
 const OTHER_MIXES = ['periods', 'outcomes', 'breakdowns', 'periods,outcomes', 'outcomes,breakdowns', 'periods,breakdowns', 'periods,outcomes,breakdowns'];
 
@@ -840,7 +872,7 @@ test('page code, "checks" ON alone: a month and All time are asked exactly as be
   const pos = (w) => body.indexOf(w);
   assert.ok(pos('New / existing') < pos('rp-funnel') && pos('Retainers signed by consultant') < pos('Process checks'), 'cards · funnel · the small lists · the card');
   assert.ok(body.includes('Paid this month'), 'the other cards read as today');
-  assert.equal(h.els['kpi-month'].innerHTML, '<option value="">All time</option><option value="2026-12">2026-12</option><option value="2026-11">2026-11</option>');
+  assert.equal(h.els['kpi-month'].innerHTML, '<option value="">All time</option><option value="2026-12">Dec 2026</option><option value="2026-11">Nov 2026</option>');
   h.els['kpi-month'].value = ''; h.els['kpi-month'].onchange();
   await h.settle();
   assert.equal(h.fetched[1].url, '/api/kpis');
@@ -857,7 +889,7 @@ test('page code, all four parts ON: a week draws the heading, the cards, the bar
   const body = h.els['kpi-body'].innerHTML;
   const pos = (w) => body.indexOf(w);
   assert.ok(pos('Consultation analytics') < pos('Consultations booked') && pos('Consultation outcomes') < pos('By case type') && pos('Lead deadlines') < pos('rp-funnel')
-    && pos('rp-funnel') < pos('different clients') && pos('different clients') < pos('Process checks'));
+    && pos('rp-funnel') < pos('of one week are not always the same clients') && pos('of one week are not always the same clients') < pos('Process checks'));
   assert.ok(body.endsWith(RPC.card(week)));
   assert.ok(text(body).includes('Follow-Up with no date 2'));
   assert.ok(body.includes('Paid in this period'));

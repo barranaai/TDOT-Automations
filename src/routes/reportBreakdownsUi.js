@@ -9,7 +9,8 @@
  *
  * What it draws (Faran 2026-12-07), from the "breakdowns" block of the same /api/kpis answer as the cards:
  *   - lists(d): under the cards (and under the outcome bar when that part is on) four small boxes —
- *     "By case type", "How it was booked", "Retainer sent" and "Lead deadlines" — then the footnotes.
+ *     "By case type", "How it was booked", "Retainer sent" and "Lead deadlines" — then the footnotes,
+ *     one note per line.
  *     The first three follow the Period box. "Lead deadlines" is a look ahead from today and says so.
  *   - cardNote(d): the dated note for the "New / existing" card — a previous client now counts as
  *     existing. Only for an answer that carries the block: without it the server counted the card the
@@ -27,7 +28,7 @@ function reportBreakdownsUi() {
     { key: 'direct', label: 'Direct consultation' },
     { key: 'link', label: 'Paid through the booking link' },
     { key: 'staff', label: 'Recorded by staff' },
-    { key: 'other', label: 'Other / set in Monday' }
+    { key: 'other', label: 'Other / set on the Monday board' }
   ];
   var FOOTNOTES = [
     'Case type is what the client asked about unless staff confirmed it.',
@@ -48,7 +49,7 @@ function reportBreakdownsUi() {
     var b = d && d.breakdowns;
     if (!b || typeof b !== 'object') return '';
     var n = num(b.existingRule && b.existingRule.previousClients);
-    return ' · since ' + EXISTING_RULE_SINCE + ' a previous client counts as existing (' + n + ' here); all periods are shown the new way';
+    return ' · a previous client counts as existing since ' + EXISTING_RULE_SINCE + ' (' + n + ' in this period). All periods use this rule.';
   }
 
   /** The four boxes and the footnotes, for the answer d. '' when the answer carries no breakdowns block. */
@@ -57,10 +58,10 @@ function reportBreakdownsUi() {
     if (!b || typeof b !== 'object') return '';
     var booked = num(b.booked), i;
 
-    /* By case type: the named ones, then the rest together, then the rows with no case type. */
+    /* By case type: the named ones, then the rest together ("The rest": a case type of the board can itself be called "Other"), then the rows with no case type. */
     var ct = b.caseTypes || {}, top = (ct.top && typeof ct.top.length === 'number') ? ct.top : [], types = '';
     for (i = 0; i < top.length; i++) if (top[i] && num(top[i].count) > 0) types += row(esc(top[i].label), num(top[i].count));
-    if (num(ct.other) > 0) types += row('Other' + (num(ct.otherTypes) > 0 ? ' (' + num(ct.otherTypes) + (num(ct.otherTypes) === 1 ? ' more type' : ' more types') + ')' : ''), num(ct.other));
+    if (num(ct.other) > 0) types += row('The rest' + (num(ct.otherTypes) > 0 ? ' (' + num(ct.otherTypes) + (num(ct.otherTypes) === 1 ? ' more type' : ' more types') + ')' : ''), num(ct.other));
     if (num(ct.notRecorded) > 0) types += row('Not recorded', num(ct.notRecorded));
     if (!types) types = '<div style="font-size:12.5px;color:#64748b">None</div>';
 
@@ -74,18 +75,19 @@ function reportBreakdownsUi() {
     h += '<div class="rp-mini"><h4>By case type — ' + booked + ' booked</h4>' + types + '</div>';
     h += '<div class="rp-mini"><h4>How it was booked — ' + booked + ' booked</h4>' + hows + '</div>';
     h += '<div class="rp-mini"><h4>Retainer sent</h4>'
-      + '<div style="font-size:13px;color:#33425a"><b style="color:var(--navy)">' + sent + ' sent in this period, ' + num(s.signedSoFar) + ' signed so far</b></div>'
+      + '<div style="font-size:13px;color:#33425a"><b style="color:var(--navy)">' + sent + ' sent in this period; ' + num(s.signedSoFar) + ' of those signed so far</b></div>'
       + (noSent > 0 ? small(noSent + ' signed in this period had no Sent date') : '')
       + '</div>';
     h += '<div class="rp-mini"><h4>Lead deadlines</h4>'
       + '<div style="font-size:13px;color:#33425a"><b style="color:var(--navy)">' + num(dl.count) + '</b> — Website-form leads who gave a deadline in the next ' + (num(dl.days) || 30) + ' days (not a full deadline list)</div>'
-      + small('Not signed, not Not Wanted. Counted from today, whatever the Period box says.')
+      + small('Leads who have signed or are marked Not Wanted are left out. Counted as of today; the Period box does not change it.')
       + small('<a href="/admin/leads">Leads list</a> · <a href="/admin/dashboard?view=deadlines">Client Master → Deadlines</a>')
       + '</div>';
     h += '</div>';
     var t = num(b.testNamed);
-    h += '<div class="rp-muted" style="margin:0 0 14px">' + FOOTNOTES.join(' ')
-      + ' Test records are left out of these lists' + (t > 0 ? ' (' + t + (t === 1 ? ' booking' : ' bookings') + ' in the &#39;Consultations booked&#39; card)' : '') + '.</div>';
+    /* the card counts every booking, so it can be above the lists' "booked" by exactly the test bookings */
+    h += '<div class="rp-notes" style="margin:0 0 14px"><div>' + FOOTNOTES.join('</div><div>') + '</div>'
+      + '<div>Test records are left out of these lists' + (t > 0 ? '; the &#39;Consultations booked&#39; card still counts ' + t + (t === 1 ? ' test booking' : ' test bookings') : '') + '.</div></div>';
     return h;
   }
 

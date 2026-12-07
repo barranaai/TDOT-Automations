@@ -582,7 +582,9 @@ test('page helper: one row per consultant with the four counts, a total row, the
   const html = RPT.table(answerOf(RATED));
   const t = text(html);
   assert.ok(t.includes('By consultant'));
-  assert.ok(t.includes('Consultant Booked Time passed Outcome recorded Signed so far Signed so far, % of time passed'));
+  // the last column's name is short; what it is a share of is the first note under the table
+  assert.ok(t.includes('Consultant Booked Time passed Outcome recorded Signed so far % signed so far'));
+  assert.ok(!t.includes('% of time passed'));
   assert.ok(t.includes(`${OTHERS} 12 12 6 0 —`), 'no rate for the Others row');
   assert.ok(!html.includes(OTHER) && !html.includes('Manager'), 'the name of someone who is not a consultant is not on the page');
   assert.ok(t.includes(`${RCIC_A} 10 10 4 4 40%`));
@@ -594,10 +596,26 @@ test('page helper: one row per consultant with the four counts, a total row, the
   assert.ok(at(RCIC_A) > 0 && at(RCIC_A) < at(RCIC_B) && at(RCIC_B) < at(OTHERS) && at(OTHERS) < at('Unassigned') && at('Unassigned') < html.indexOf('>Total<'), 'the two consultants, Others, Unassigned, Total');
   assert.ok(t.includes('Others = consultations assigned to someone who is not one of the two consultants.'));
   assert.ok(t.includes('Shown to the listed viewers only'));
-  assert.ok(t.includes('only on 10 or more consultations whose time has passed'));
+  assert.ok(t.includes('The percentage is Signed so far out of Time passed. It is shown only for the two RCICs, and only on 10 or more consultations whose time has passed.'));
   assert.ok(t.includes('The consultant is the one on the record now.'));
-  assert.ok(t.includes('No-shows, phone work and work outside the app are not visible. The two consultants see different case types.'));
+  assert.ok(t.includes('No-shows, phone work and work outside the app are not visible. The two consultants handle different case types.'));
+  assert.ok(t.includes('Unassigned = no consultant on the record.'), 'the blank row is explained like the Others row');
+  assert.ok(t.includes("'Time passed' does not mean the client came: a no-show is counted too."), 'the outcome bar\'s own sentence');
+  assert.ok(require('../src/routes/reportOutcomesUi').reportOutcomesUi().FOOTNOTES.includes(RPT.FOOTNOTES[4]), 'word for word the same note as under the bar');
+  // why Booked here can be under the card: the same rows are left out as in the bar (kpiService: test records, direct "Existing client")
+  assert.ok(t.endsWith("Test records and existing-client consultations are left out, as in the outcome bar, so Booked here can be lower than the 'Consultations booked' card."));
   for (const f of RPT.FOOTNOTES) assert.ok(html.includes(f));
+  assert.equal(RPT.FOOTNOTES.length, 6);
+  // one note per line: the percentage rule first, then the six notes, each in its own line
+  assert.ok(html.endsWith('<div class="rp-notes"><div>The percentage is Signed so far out of Time passed. It is shown only for the two RCICs, and only on 10 or more consultations whose time has passed.</div><div>'
+    + RPT.FOOTNOTES.join('</div><div>') + '</div></div></div></div>'));
+  // the box stays edge to edge like its neighbours and now has room under it; the table and notes keep a readable width inside
+  assert.ok(html.startsWith('<div class="rp-pc" style="background:#fff;border:1px solid #eef2f7;border-radius:12px;padding:14px 16px;margin:14px 0 28px;box-shadow:0 1px 3px rgba(0,0,0,.06)">'));
+  assert.ok(!/max-width:\s*7/.test(html) && html.includes('<div class="rp-fit"><div class="rp-muted" style="margin:0 0 8px">Shown to the listed viewers only'), 'no width on the box itself: the limit is the page\'s rp-fit rule on the content');
+  // on a phone the table keeps its shape and is moved sideways inside its own wrapper (never the page); the line that says so is shown by the page's style only there
+  assert.ok(html.includes('<div style="overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch"><table style="border-collapse:collapse;width:100%;min-width:540px;font-size:13px;color:#33425a">'));
+  assert.ok(html.includes('</tbody></table></div><div class="rp-slide">Slide the table sideways to see every column.</div>'));
+  assert.ok(html.includes('<span style="color:#64748b">—</span>') && !html.includes('#8a94a6'), 'the dash for "no percentage" is readable grey');
   assert.ok(!/completed|retained|revenue|\$/i.test(t), 'no word the new cards must not say, and no money');
   assert.ok(!/onclick|sort/i.test(html), 'nothing to sort by');
   assert.equal(RPT.URL, '/admin/reports/consultants');
@@ -607,7 +625,8 @@ test('page helper: one row per consultant with the four counts, a total row, the
 test('page helper: an empty period says so; an answer with no table draws nothing; odd values never reach the page as text', () => {
   const none = RPT.table(answerOf([], '2026-12'));
   assert.ok(text(none).includes('No booked consultations in this period.'));
-  assert.ok(!none.includes('<table'));
+  assert.ok(none.includes('<div class="rp-muted" style="margin:0">No booked consultations in this period.</div>'), 'no blank band under the line');
+  assert.ok(!none.includes('<table') && !none.includes('rp-slide'), 'no table: nothing to slide');
   for (const bad of [undefined, null, {}, { consultants: null }, { consultants: 'x' }, { consultants: {} }, { consultants: { rows: 'x' } }, 'text', 7]) assert.equal(RPT.table(bad), '', JSON.stringify(bad));
   const html = RPT.table({ consultants: { rateMin: '<b>', totals: { booked: '<img>', timePassed: -3, outcomeRecorded: 2.9, signed: 'x' }, rows: [
     { name: '<script>alert(1)</script> & "Co" \'s', booked: '7<b>', timePassed: '5', outcomeRecorded: null, signed: {}, signedRate: '<i>' },

@@ -237,7 +237,7 @@ test('page code: trend lines + stacked bars are drawn from the trend, redraw des
   assert.equal(h.els['chart-rp-trend'].style.visibility, 'hidden');
 });
 
-test('page code: the month charts read the same answer as the cards; top 10 + Other; empty month says so', async () => {
+test('page code: the month charts read the same answer as the cards; top 10 + "The rest"; empty month says so', async () => {
   const h = await chartHarness();
   const k = JSON.parse(JSON.stringify(computeKpis(LEADS, '2026-10', { now: NOW })));
   h.sandbox.renderMonthCharts(k);
@@ -249,14 +249,16 @@ test('page code: the month charts read the same answer as the cards; top 10 + Ot
   assert.deepEqual([...cons.data.labels], ['Consultant A', 'Consultant B']);
   assert.deepEqual([...signed.data.datasets[0].data], [1, 1]);
   assert.ok(h.tags.every((t) => t.textContent === 'Oct 2026'));
-  // 13 sources → 10 bars + Other
-  const many = { month: '2026-10', funnel: { leadsBySource: {} }, consultations: { byConsultant: {} }, retainers: { byConsultant: {} } };
-  for (let i = 1; i <= 13; i++) many.funnel.leadsBySource['Source ' + String(i).padStart(2, '0')] = 20 - i;
+  // 13 sources → 10 bars + "The rest" (not "Other": a real source is called "Other", and it keeps its own bar beside it)
+  const many = { month: '2026-10', funnel: { leadsBySource: { Other: 30 } }, consultations: { byConsultant: {} }, retainers: { byConsultant: {} } };
+  for (let i = 1; i <= 12; i++) many.funnel.leadsBySource['Source ' + String(i).padStart(2, '0')] = 20 - i;
   h.sandbox.renderMonthCharts(many);
   const last = h.made[h.made.length - 1];
   assert.equal(last.data.labels.length, 11);
-  assert.equal(last.data.labels[10], 'Other (3 more)');
-  assert.equal(last.data.datasets[0].data[10], 9 + 8 + 7);
+  assert.equal(last.data.labels[0], 'Other', 'the real source called "Other"');
+  assert.equal(last.data.labels[10], 'The rest (3 more)');
+  assert.equal(last.data.labels.filter((l) => /^Other/.test(l)).length, 1, 'one bar is called Other, not two');
+  assert.equal(last.data.datasets[0].data[10], 10 + 9 + 8);
   assert.equal(last.data.datasets[0].data.reduce((a, b) => a + b, 0), Object.values(many.funnel.leadsBySource).reduce((a, b) => a + b, 0), 'nothing is dropped');
   assert.equal(h.els['chart-rp-consultant-empty'].textContent, 'Nothing to show for this month');
   assert.equal(h.els['chart-rp-signed-empty'].textContent, 'Nothing to show for this month');

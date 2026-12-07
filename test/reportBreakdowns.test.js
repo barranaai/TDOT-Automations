@@ -502,13 +502,18 @@ test('page helper: the four boxes with their counts, the links and the three foo
   const html = RPB.lists(answerOf(leads));
   const t = text(html);
   assert.ok(t.includes('By case type — 7 booked Visitor Visa 2 Study Permit 1 Work Permit 1 Not recorded 3'), t);
-  assert.ok(t.includes('How it was booked — 7 booked Direct consultation 1 Paid through the booking link 1 Recorded by staff 1 Other / set in Monday 4'), t);
-  assert.ok(t.includes('Retainer sent 1 sent in this period, 1 signed so far 1 signed in this period had no Sent date'), t);
+  assert.ok(t.includes('How it was booked — 7 booked Direct consultation 1 Paid through the booking link 1 Recorded by staff 1 Other / set on the Monday board 4'), t);
+  // "of those": signed so far is counted among the ones sent in the period (kpiService: BD.sent.signedSoFar)
+  assert.ok(t.includes('Retainer sent 1 sent in this period; 1 of those signed so far 1 signed in this period had no Sent date'), t);
   assert.ok(t.includes('Lead deadlines 1 — Website-form leads who gave a deadline in the next 30 days (not a full deadline list)'), t);
-  assert.ok(t.includes('Not signed, not Not Wanted. Counted from today, whatever the Period box says.'));
+  assert.ok(t.includes('Leads who have signed or are marked Not Wanted are left out. Counted as of today; the Period box does not change it.'));
+  assert.ok(!t.includes('not Not Wanted') && !t.includes('whatever the Period box says'));
   assert.ok(html.includes('<a href="/admin/leads">Leads list</a>') && html.includes('<a href="/admin/dashboard?view=deadlines">Client Master → Deadlines</a>'));
   for (const f of ['Case type is what the client asked about unless staff confirmed it.', 'Sent date is the latest send; a re-sent agreement counts in the later period.', "The deadline is the client's own answer on the website form."]) assert.ok(t.includes(f), f);
   assert.ok(t.endsWith('Test records are left out of these lists.'));
+  // one note per line (polish 2026-12-07): the three footnotes and the test-records line, each in its own line of the notes block
+  assert.ok(html.endsWith('<div class="rp-notes" style="margin:0 0 14px"><div>' + RPB.FOOTNOTES.join('</div><div>') + '</div><div>Test records are left out of these lists.</div></div>'));
+  assert.equal(RPB.FOOTNOTES.length, 3);
   assert.ok(!/median/i.test(t), 'no median');
   assert.ok(!/completed|retained/i.test(t), 'never "completed" or "retained"');
   assert.ok(!/%/.test(t), 'no rate is shown');
@@ -516,16 +521,19 @@ test('page helper: the four boxes with their counts, the links and the three foo
   assert.deepEqual(RPB.HOW.map((g) => g.key), Object.keys(answerOf(NOV).breakdowns.how), 'the four groups, in the server\'s order');
 });
 
-test('page helper: "Other" with how many types it holds; no Sent line when there is nothing to say; test records said when there are some', () => {
+test('page helper: "The rest" with how many types it holds; no Sent line when there is nothing to say; test records said when there are some', () => {
   const b = { booked: 12, testNamed: 2, caseTypes: { top: [{ label: 'A', count: 9 }], other: 3, otherTypes: 2, notRecorded: 0 }, how: { direct: 0, link: 12, staff: 0, other: 0 }, sent: { sent: 0, signedSoFar: 0, signedNoSent: 0 }, deadlines: { count: 0, days: 30 } };
   let t = text(RPB.lists({ breakdowns: b }));
-  assert.ok(t.includes('A 9 Other (2 more types) 3 How it was booked'), t);
+  // "The rest", not "Other": a case type on the board can itself be called "Other"
+  assert.ok(t.includes('A 9 The rest (2 more types) 3 How it was booked'), t);
+  assert.ok(!t.includes('Other ('));
   assert.ok(!t.includes('Not recorded'));
-  assert.ok(t.includes('Retainer sent 0 sent in this period, 0 signed so far Lead deadlines 0 —'), t);
+  assert.ok(t.includes('Retainer sent 0 sent in this period; 0 of those signed so far Lead deadlines 0 —'), t);
   assert.ok(!t.includes('had no Sent date'));
-  assert.ok(t.endsWith("Test records are left out of these lists (2 bookings in the 'Consultations booked' card)."), t);
+  // the card counts every booking and the lists leave the test records out: said as why the two numbers differ
+  assert.ok(t.endsWith("Test records are left out of these lists; the 'Consultations booked' card still counts 2 test bookings."), t);
   t = text(RPB.lists({ breakdowns: { ...b, testNamed: 1, caseTypes: { top: [], other: 1, otherTypes: 1, notRecorded: 0 } } }));
-  assert.ok(t.includes('Other (1 more type) 1') && t.includes('(1 booking in the'));
+  assert.ok(t.includes('The rest (1 more type) 1') && t.endsWith("the 'Consultations booked' card still counts 1 test booking."), t);
   // nothing booked: "None", never an empty box
   t = text(RPB.lists({ breakdowns: {} }));
   assert.ok(t.includes('By case type — 0 booked None How it was booked — 0 booked Direct consultation 0'), t);
@@ -546,9 +554,9 @@ test('page helper: an answer with no block draws nothing; a case type\'s text is
 
 test('page helper: the card note is dated, says how many moved, and is only for an answer that carries the block', () => {
   assert.equal(RPB.EXISTING_RULE_SINCE, 'Dec 2026');
-  assert.equal(RPB.cardNote({ breakdowns: { existingRule: { previousClients: 2 } } }), ' · since Dec 2026 a previous client counts as existing (2 here); all periods are shown the new way');
-  assert.ok(RPB.cardNote({ breakdowns: {} }).includes('(0 here)'));
-  assert.ok(RPB.cardNote({ breakdowns: { existingRule: { previousClients: '<b>' } } }).includes('(0 here)'));
+  assert.equal(RPB.cardNote({ breakdowns: { existingRule: { previousClients: 2 } } }), ' · a previous client counts as existing since Dec 2026 (2 in this period). All periods use this rule.');
+  assert.ok(RPB.cardNote({ breakdowns: {} }).includes('(0 in this period)'));
+  assert.ok(RPB.cardNote({ breakdowns: { existingRule: { previousClients: '<b>' } } }).includes('(0 in this period)'));
   assert.ok(!/completed|retained/i.test(RPB.cardNote({ breakdowns: {} })));
 });
 
@@ -569,7 +577,7 @@ function renderRoute(p) {
   return new Promise((resolve) => layer.route.stack[0].handle({ query: {}, headers: {} }, { type: () => ({ send: resolve }) }));
 }
 const scriptsOf = (html) => [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
-const ON_ONLY = ['RPB', 'reportBreakdownsUi', 'By case type', 'How it was booked', 'Paid through the booking link', 'Recorded by staff', 'set in Monday', 'Lead deadlines', 'not a full deadline list', 'had no Sent date',
+const ON_ONLY = ['RPB', 'reportBreakdownsUi', 'By case type', 'How it was booked', 'Paid through the booking link', 'Recorded by staff', 'set on the Monday board', 'Lead deadlines', 'not a full deadline list', 'had no Sent date',
   'previous client', 'counts as existing', 'latest send', 'website form', 'rp-bd', 'view=deadlines'];
 const HELPER = '\n/* The breakdowns (REPORTS part "breakdowns"): the small lists under the cards and the note on the "New / existing" card. */\nvar RPB = (' + reportBreakdownsUi.toString() + ')();';
 const CARD_OFF = "+ kpiCard('New / existing', (c.newClients||0)+' / '+(c.existingClients||0), 'clients booked');";
@@ -666,14 +674,15 @@ test('page code, "breakdowns" ON alone: a month and All time draw the cards, the
   assert.ok(body.includes(RPB.lists(month)));
   const at = (w) => body.indexOf(w);
   assert.ok(at('New / existing') < at('By case type') && at('Lead deadlines') < at('rp-funnel'), 'cards · lists · the funnel row');
-  assert.ok(text(body).includes('New / existing 5 / 1 clients booked · since Dec 2026 a previous client counts as existing (1 here); all periods are shown the new way'), text(body));
+  assert.ok(text(body).includes('New / existing 5 / 1 clients booked · a previous client counts as existing since Dec 2026 (1 in this period). All periods use this rule.'), text(body));
   assert.ok(body.includes('Paid this month'), 'the other cards read as today');
-  assert.equal(h.els['kpi-month'].innerHTML, '<option value="">All time</option><option value="2026-11">2026-11</option><option value="2026-10">2026-10</option>');
+  // the Period box names a month as the chart tags do ("Nov 2026"); what is asked for (the value) stays 2026-11
+  assert.equal(h.els['kpi-month'].innerHTML, '<option value="">All time</option><option value="2026-11">Nov 2026</option><option value="2026-10">Oct 2026</option>');
   h.els['kpi-month'].value = ''; h.els['kpi-month'].onchange();
   await h.settle();
   assert.equal(h.fetched[1].url, '/api/kpis');
   body = h.els['kpi-body'].innerHTML;
-  assert.ok(text(body).includes('By case type — 2 booked') && text(body).includes('(0 here)'));
+  assert.ok(text(body).includes('By case type — 2 booked') && text(body).includes('(0 in this period)'));
 });
 
 test('page code, all three parts ON: a week draws the heading, the cards, the bar, then the lists, with the week\'s own lines still there', async () => {
@@ -685,7 +694,7 @@ test('page code, all three parts ON: a week draws the heading, the cards, the ba
   assert.equal(h.fetched[0].url, '/api/kpis?from=2026-11-30&to=2026-12-06');
   const body = h.els['kpi-body'].innerHTML;
   const at = (w) => body.indexOf(w);
-  assert.ok(at('Consultation analytics') < at('Consultations booked') && at('Consultation outcomes') < at('By case type') && at('Lead deadlines') < at('rp-funnel') && at('rp-funnel') < at('different clients'));
+  assert.ok(at('Consultation analytics') < at('Consultations booked') && at('Consultation outcomes') < at('By case type') && at('Lead deadlines') < at('rp-funnel') && at('rp-funnel') < at('are not always the same clients'));
   assert.ok(body.includes(RPB.lists(week)));
   assert.ok(body.includes('Paid in this period'));
 });

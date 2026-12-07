@@ -553,16 +553,22 @@ test('page helper: the sub-heading, the bar\'s title, the six groups in words wi
   assert.deepEqual(widths, [20, 20, 20, 20, 20]);
   assert.equal(new Set(RPO.GROUPS.map((g) => g.color)).size, 6, 'six different colours — and never colour alone');
   assert.ok(t.includes('1 of 5 signed so far (20%) · 1 of those have a first payment'), t);
-  // the footnotes, word for word
-  for (const line of [
-    'Time passed is not attendance; a no-show counts.',
-    'Signed so far: recent periods look low and rise later.',
-    'Per consultation, not per person.',
-    "The bar's Signed is not the 'Retainers signed' card, which counts every signer in the period.",
+  // the footnotes, word for word (reworded as full sentences 2026-12-07 — the same five, the same meaning: "time passed", "so far")
+  const NOTES = [
+    "'Time passed' does not mean the client came: a no-show is counted too.",
+    "'Signed so far' is low for a recent period and goes up as more clients sign.",
+    'The bar counts consultations, not people.',
+    "'Signed' in the bar is not the 'Retainers signed' card: the card counts every retainer signed in the period.",
     'An outcome left from an earlier consultation on the same record counts for the later one.',
-  ]) assert.ok(t.includes(line), line);
+  ];
+  for (const line of NOTES) assert.ok(t.includes(line), line);
+  assert.deepEqual(RPO.FOOTNOTES.map((f) => f.replace(/&#39;/g, "'")), NOTES, 'the five notes, in this order');
+  // one note per line: each in its own line of the notes block, none joined to the next
+  assert.ok(h.endsWith('<div class="rp-notes"><div>' + RPO.FOOTNOTES.join('</div><div>') + '</div></div></div>'));
+  assert.equal(h.split('<div class="rp-notes">').length, 2);
+  assert.ok(!t.includes('No consultation time has passed yet'), 'there is a bar: that line is only for a period with nothing in it');
   // no side line when there is nothing to say
-  assert.ok(!t.includes('not in the bar') && !t.includes('no held date'));
+  assert.ok(!t.includes('not in the bar') && !t.includes('no Consultation Held date'));
   // the words the new part must never use
   assert.ok(!/completed|retained/i.test(t));
 });
@@ -588,7 +594,7 @@ test('page helper: the two side lines, only when there is something to say', () 
     { fullName: 'Made Up Person', createdAt: '2026-11-01T15:00:00Z', bookedSlot: '2026-11-16 14:00' }];
   const t = text(RPO.bar(answerOf(leads)));
   assert.ok(t.includes('2 existing-client consultations, not in the bar'), t);
-  assert.ok(t.includes("3 of the 9 have no held date, so the 'Consultations held' card does not count them"), t);
+  assert.ok(t.includes("3 of the 9 have no Consultation Held date on the record, so the 'Consultations held' card does not count them"), t);
   const one = text(RPO.bar(answerOf([...ONE_EACH, consult('2026-11-10', { directConsult: 'Existing client' })])));
   assert.ok(one.includes('1 existing-client consultation, not in the bar'));
   // an empty period: the title says 0, no bar and no "0 of 0" line — but an existing-client count is still said
@@ -596,7 +602,27 @@ test('page helper: the two side lines, only when there is something to say', () 
   assert.ok(text(empty).startsWith('Consultation outcomes — 0 consultations whose time has passed in this period'));
   assert.ok(!empty.includes('role="img"') && !text(empty).includes('signed so far (') && !text(empty).includes('0 of 0'));
   assert.ok(text(empty).includes('1 existing-client consultation, not in the bar'));
+  // a consultation's time HAS passed there (it is only left out of the bar): the page does not say that none has, and the notes stay
+  assert.ok(!text(empty).includes('No consultation time has passed yet') && empty.includes('<div class="rp-notes">'));
   assert.ok(text(RPO.bar(answerOf([consult('2026-11-10')]))).startsWith('Consultation outcomes — 1 consultation whose time has passed in this period'));
+});
+
+test('page helper: a period in which no consultation time has passed says so in one line — and only then are the notes about the bar left out', () => {
+  // nothing booked at all, and a consultation that is still ahead
+  for (const leads of [[], [consult('2026-11-28')]]) {
+    const a = answerOf(leads, '2026-11', { now: Date.parse('2026-11-20T17:00:00Z') });
+    assert.deepEqual([a.outcomes.base, a.outcomes.existingClient, a.outcomes.testNamed], [0, 0, 0]);
+    const h = RPO.bar(a);
+    assert.equal(text(h), 'Consultation outcomes — 0 consultations whose time has passed in this period No consultation time has passed yet in this period.');
+    assert.ok(h.includes('<div class="rp-muted" style="margin:0">No consultation time has passed yet in this period.</div>'), 'no blank band under the line');
+    assert.ok(!h.includes('rp-notes') && !h.includes('role="img"'), 'no bar, so no notes about one');
+  }
+  // only a test record's time has passed: the server left it out of the bar, so "no time has passed" would not be true — the notes stay as they were
+  const t = answerOf([consult('2026-11-10', { fullName: 'Test Client One' })]);
+  assert.deepEqual([t.outcomes.base, t.outcomes.testNamed], [0, 1]);
+  assert.ok(!text(RPO.bar(t)).includes('No consultation time has passed yet') && RPO.bar(t).includes('<div class="rp-notes">'));
+  // and with anything in the bar the line is never drawn
+  assert.ok(!text(RPO.bar(answerOf(ONE_EACH))).includes('No consultation time has passed yet'));
 });
 
 test('page helper: an answer with no outcomes block draws nothing; odd values never reach the page as text', () => {
@@ -626,7 +652,7 @@ function renderRoute(p) {
   return new Promise((resolve) => layer.route.stack[0].handle({ query: {}, headers: {} }, { type: () => ({ send: resolve }) }));
 }
 const scriptsOf = (html) => [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
-const ON_ONLY = ['RPO', 'reportOutcomesUi', 'Consultation analytics', 'Consultation outcomes', 'signed so far', 'first payment', 'not in the bar', 'no held date', 'No outcome yet', 'not signed yet', 'not attendance', 'rp-oc'];
+const ON_ONLY = ['RPO', 'reportOutcomesUi', 'Consultation analytics', 'Consultation outcomes', 'signed so far', 'first payment', 'not in the bar', 'no held date', 'no Consultation Held date', 'No outcome yet', 'not signed yet', 'not attendance', 'does not mean the client came', 'No consultation time has passed', 'rp-oc'];
 const HELPER = '\n/* The outcome bar (REPORTS part "outcomes"): the sub-heading above the cards and the bar under them. */\nvar RPO = (' + reportOutcomesUi.toString() + ')();';
 
 test('page, "outcomes" OFF (unset, an unknown word, or only "periods"): none of the bar\'s code or words', async () => {
@@ -725,7 +751,7 @@ test('page code, "outcomes" ON and "periods" OFF: a month and All time draw the 
   assert.ok(body.includes("kpiCard") === false && body.includes('Paid this month'), 'the cards read as today (no week wording without "periods")');
   // the Period box has no week choices without "periods"
   const box = h.els['kpi-month'];
-  assert.equal(box.innerHTML, '<option value="">All time</option><option value="2026-11">2026-11</option><option value="2026-10">2026-10</option>');
+  assert.equal(box.innerHTML, '<option value="">All time</option><option value="2026-11">Nov 2026</option><option value="2026-10">Oct 2026</option>');
   // All time
   box.value = ''; box.onchange();
   await h.settle();
@@ -746,8 +772,8 @@ test('page code, both parts ON: a week draws the bar for that week, with the wee
   assert.ok(body.startsWith(RPO.heading() + '<div class="rp-grid">'));
   assert.ok(body.includes(RPO.bar(week)));
   assert.ok(body.includes('Paid in this period'));
-  assert.ok(body.includes('A week&#39;s leads, bookings and signings are different clients.'));
-  assert.ok(body.indexOf('Consultation outcomes') < body.indexOf('rp-funnel') && body.indexOf('rp-funnel') < body.indexOf('different clients'));
+  assert.ok(body.includes('The leads, bookings and signings of one week are not always the same clients.'));
+  assert.ok(body.indexOf('Consultation outcomes') < body.indexOf('rp-funnel') && body.indexOf('rp-funnel') < body.indexOf('of one week are not always the same clients'));
 });
 
 test('page code, ON: an answer without the block (the part off on the server, an older server in a deploy) still draws the figures — just no bar', async () => {
