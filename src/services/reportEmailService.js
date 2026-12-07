@@ -401,19 +401,35 @@ function buildEmail(F, o = {}) {
       expiredLine,
     ] },
   ];
+  // The small print keeps every counting rule, one rule per bullet in short sentences (Faran 2026-12-07: keep it
+  // all, tidied — nothing removed, nothing made less exact). Each bullet must stay true to kpiService's counting.
   const counted = [
-    'New leads: records added to the Lead Board in the week. A walk-in retainer client, and a follow-up or existing-client consultation added by hand, is not a new lead.',
-    'Sources: only the sources on today’s list are named, the ones with the most leads first. The last count holds the leads marked “Other”, every older label and the leads with no source recorded.',
-    'Booked: real bookings (a time that is only held does not count) whose consultation day is in the week. Time passed: of those, the ones whose time has passed — it does not say the client attended. Outcome recorded: of those, the ones with an outcome or a retainer step on the record now. Signed so far: of those, the ones with a Retainer Signed date now, whenever it was signed. Consultations about an existing client’s current file are left out of all four.',
+    'New leads: records added to the Lead Board in the week.',
+    'Not a new lead: a walk-in retainer client, or a follow-up or existing-client consultation added by hand.',
+    'Sources: only the sources on today’s list are named, the ones with the most leads first.',
+    'The last source count holds the leads marked “Other”, every older label and the leads with no source recorded.',
+    'Booked: real bookings whose consultation day is in the week. A time that is only held does not count.',
+    'Time passed: of the booked ones, those whose time has passed. It does not say the client attended.',
+    'Outcome recorded: of the ones whose time has passed, those with an outcome or a retainer step on the record now.',
+    'Signed so far: of the ones whose time has passed, those with a Retainer Signed date now, whenever it was signed.',
+    'Consultations about an existing client’s current file are left out of these four numbers.',
     `${nextName}: the same “Booked”, for ${F.nextWeek.label}, as the board stood when it was read.`,
-    'Retainers sent, signed, first payment: records whose date for that step (Retainer Sent, Retainer Signed, Retainer Paid) is in the week. A week’s leads, bookings and signings are different clients. A retainer sent, signed or paid in the evening may be counted one day late.',
-    'Consultation fees: the fee of each paid consultation with its day in the week, rounded to $10 — fees, not money received. Counted at the standard fee: paid bookings with no fee on the record.',
-    `Waiting for an outcome: still on the Consultations list with no outcome, ${F.waitingDays} full working days after the consultation day. Follow-up date passed: the “Needs attention” list’s own count from its last check.`,
+    'Retainers sent, signed, first payment: records whose date for that step (Retainer Sent, Retainer Signed, Retainer Paid) is in the week.',
+    'The leads, bookings and signings of one week are not always the same clients.',
+    'A retainer sent, signed or paid in the evening may be counted one day late.',
+    'Consultation fees: the fee of each paid consultation with its day in the week, rounded to $10.',
+    'These are fees, not money received.',
+    'Counted at the standard fee: paid bookings with no fee on the record.',
+    `Waiting for an outcome: still on the Consultations list with no outcome, ${F.waitingDays} full working days after the consultation day.`,
+    'Follow-up date passed: the “Needs attention” list’s own count from its last check.',
     'Invites expired: the Leads list’s Expired tab (no booking 7 days after the invite) minus the records that have an outcome. One person can have more than one record.',
-    'Test records are left out of every number here, so a number can be lower than the same card on the Reporting page. “Booked” is the outcome bar’s count, not the “Consultations booked” card: that card also counts consultations about an existing client’s current file and goes by the booked time only. Bookings made only in Square are not counted. A percentage is shown only on 5 or more. None is shown for a week in which only one consultant had consultations: it would be one person’s number.',
+    'Test records are left out of every number here, so a number can be lower than the same card on the Reporting page.',
+    '“Booked” is the outcome bar’s count, not the “Consultations booked” card. That card also counts consultations about an existing client’s current file, and it goes by the booked time only.',
+    'Bookings made only in Square are not counted.',
+    'A percentage is shown only on 5 or more consultations whose time has passed. None is shown for a week in which only one consultant had consultations: it would be one person’s number.',
   ];
   if (F.unreadable > 0) counted.push(`${plural(F.unreadable, 'record has', 'records have')} a date with no readable day: counted under the month on the Reporting page, not in this week.`);
-  const asOf = `Figures as of ${when(o.asOf) || 'an unknown time'} — the Lead Board as it was read then${o.heldCopy ? ' (this preview shows the copy the app already holds; the real edition reads the board anew)' : ''}. A later edit to a record changes past weeks.`;
+  const asOf = `Figures as of ${when(o.asOf) || 'an unknown time'} — the Lead Board as it was read then${o.heldCopy ? ' (this preview shows the copy the app already holds; the real email reads the Lead Board again first)' : ''}. A later edit to a record changes past weeks.`;
   // Right after the numbers: a worded link at normal size. The plain address stays once, in the small print.
   const openWords = 'Open the Reporting page', openNote = ' (sign-in needed)';
   const linkLine = 'Reporting (sign-in needed):';
