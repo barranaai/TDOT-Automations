@@ -237,8 +237,9 @@ function figures(leads, now, deps = {}) {
   const totals = (K.consultants && K.consultants.totals) || {};
   const ob = K.outcomes || { base: 0, groups: { none: 0 }, signed: 0, signedRate: null };
   const fu = (K.checks && K.checks.followUps) || {};
-  // Every consultation of the week with one consultant (kpiService's own yes/no — no name comes with it): the
-  // signed share would then be that one person's rate, so it is not worked out at all (Faran 2026-12-07).
+  // Only one consultant named on the week's consultations (kpiService's own yes/no — no name comes with it; rows
+  // that name nobody do not change it): the signed share would then be read as that one person's rate, so it is
+  // not worked out at all (Faran 2026-12-07).
   const oneConsultant = K.oneConsultant === true;
 
   return {
@@ -326,10 +327,12 @@ function buildEmail(F, o = {}) {
   const sourceLine = sourceParts.length ? `By source${F.sourcesRest ? ' (top five)' : ''}: ${sourceParts.join(' · ')}` : '';
   // The spec's words on a Monday; on any other day ("Send now", a test, the preview) the week is already under way.
   const nextName = F.weekStarting === false ? 'Booked for this week' : 'Booked for the week now starting';
-  // The count is always said. The percentage: not on a handful (the older rule, said first), and not when every
-  // consultation of the week was with one consultant — that would be one person's rate. No name is said, ever.
+  // The count is always said. The percentage: not on a handful (the older rule, said first), and not when only
+  // one consultant had consultations in the week — that would be one person's rate. One wording for both cases
+  // (every row with that name, or some rows with nobody): "every consultation" would be untrue with blanks.
+  // No name is said, ever.
   const onePerson = F.oneConsultant === true;
-  const signedNote = onePerson && F.timePassed >= F.rateMin ? ' (no percentage this week: every consultation was with one consultant)'
+  const signedNote = onePerson && F.timePassed >= F.rateMin ? ' (no percentage this week: the consultations were with one consultant)'
     : F.signedRate != null && !onePerson ? ` (${F.signedRate}%)`
       : F.timePassed > 0 ? ` (no percentage on fewer than ${F.rateMin})` : '';
   const signedLine = `Signed so far: ${F.signedSoFar} of ${F.timePassed}${signedNote}`;
@@ -366,7 +369,7 @@ function buildEmail(F, o = {}) {
     'Consultation fees: the fee of each paid consultation with its day in the week, rounded to $10 — fees, not money received. “At the flat estimate” = paid bookings with no fee on the record, counted at the standard fee.',
     `Waiting for an outcome: still on the Consultations list with no outcome, ${F.waitingDays} full working days after the consultation day. Follow-up date passed: the “Needs attention” list’s own count from its last check.`,
     'Invites expired: the Leads list’s Expired tab (no booking 7 days after the invite) minus the records that have an outcome. One person can have more than one record.',
-    'Test records are left out of every number here, so a number can be lower than the same card on the Reporting page. “Booked” is the outcome bar’s count, not the “Consultations booked” card: that card also counts consultations about an existing client’s current file and goes by the booked time only. Bookings made only in Square are not counted. A percentage is shown only on 5 or more. None is shown for a week in which every consultation was with one consultant: it would be one person’s number.',
+    'Test records are left out of every number here, so a number can be lower than the same card on the Reporting page. “Booked” is the outcome bar’s count, not the “Consultations booked” card: that card also counts consultations about an existing client’s current file and goes by the booked time only. Bookings made only in Square are not counted. A percentage is shown only on 5 or more. None is shown for a week in which only one consultant had consultations: it would be one person’s number.',
   ];
   if (F.unreadable > 0) counted.push(`${plural(F.unreadable, 'record has', 'records have')} a date with no readable day: counted under the month on the Reporting page, not in this week.`);
   const asOf = `Figures as of ${when(o.asOf) || 'an unknown time'} — the Lead Board as it was read then${o.heldCopy ? ' (this preview shows the copy the app already holds; the real edition reads the board anew)' : ''}. A later edit to a record changes past weeks.`;

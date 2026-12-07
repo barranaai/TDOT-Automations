@@ -143,16 +143,19 @@
  *
  * ONE CONSULTANT ONLY (round 3 step 8 — the weekly email only; no page asks for it): computeKpis(leads, month,
  * { outcomes: true, oneConsultant: true }) adds K.oneConsultant — true or false, nothing else. Left out (or asked
- * without the outcome bar), nothing changes: the same numbers and the same keys as before. True = the OUTCOME BAR's
- * base has at least one row and EVERY row of it carries the same one Assigned Consultant. The base is the bar's own
+ * without the outcome bar), nothing changes: the same numbers and the same keys as before. True = the rows of the
+ * OUTCOME BAR's base that NAME a consultant all name the same ONE consultant — also when other rows of the base
+ * name nobody (5 with one consultant and 1 with nobody is a yes; so is 1 with a consultant and 5 with nobody).
+ * False = two or more different names, or no row that names anyone. The base is the bar's own
  * (counted in the same place of the loop, so the two can never disagree). It goes by what is typed on the record —
  * not by the table's row labels, where two different names can both be "Others" — compared by its letters and
  * digits alone (consultantNameKey below): capitals, spacing, a full stop, a hyphen, an accent or a character that
  * cannot be seen do not make a second name. A shorter or longer name (a first name alone, an initial) IS another
  * name: who is meant is never guessed. A row with no consultant is with nobody — an empty cell, a dash, or the
- * page's own word "Unassigned" typed by hand: one name and a blank is NOT one consultant, and all blank is not
- * either. The names stay inside the loop; only the yes/no comes out. Why: a "signed" share on such a base would be
- * one person's own rate (Faran 2026-12-07).
+ * page's own word "Unassigned" typed by hand: it is no second name, so it does not bring the percentage back
+ * beside one name; all blank is nobody's rate and stays a no. The names stay inside the loop; only the yes/no
+ * comes out. Why: a "signed" share on such a base would be one person's own rate, or close enough to it to be
+ * read as theirs (Faran 2026-12-07; the mixed case — one name beside blanks — is his answer A of the same day).
  */
 
 'use strict';
@@ -406,7 +409,7 @@ function computeKpis(leads = [], month = '', opts = {}) {
   const FN = opts.feeNotes === true ? { flatEstimate: 0 } : null;
   // "One consultant only" — only when asked for, with the outcome bar (opts.oneConsultant === true); otherwise the
   // answer has no such key. The names typed on the bar's rows are kept here and nowhere else: never in the answer.
-  const ONE = OB && opts.oneConsultant === true ? { names: new Set(), blank: 0 } : null;
+  const ONE = OB && opts.oneConsultant === true ? { names: new Set() } : null;
   const facts = CK && opts.checkFacts && typeof opts.checkFacts === 'object' ? opts.checkFacts : {};
   // The recorder's meeting-time stamps, when some were handed in: Map<'<lead id>|<slot>', consultReady word>.
   const stamps = CK && facts.meeting && facts.meeting.stamps instanceof Map ? facts.meeting.stamps : null;
@@ -531,9 +534,9 @@ function computeKpis(leads = [], month = '', opts = {}) {
         if (g === 'signed' && monthKey(l.retainerPaid)) OB.signedPaid++;
         if (!monthKey(l.consultationHeld)) OB.noHeldDate++;             // the "Consultations held" card needs a held date
         if (ONE) {
-          // The name as typed on the record, by its letters and digits alone. Blank = with nobody.
+          // The name as typed on the record, by its letters and digits alone. Blank = with nobody: no name to add.
           const typed = consultantNameKey(l.assignedConsultant);
-          if (typed) ONE.names.add(typed); else ONE.blank++;
+          if (typed) ONE.names.add(typed);
         }
       }
     }
@@ -641,8 +644,9 @@ function computeKpis(leads = [], month = '', opts = {}) {
     };
   }
   if (FN) K.feeNotes = FN;
-  // Only the yes/no leaves: every row of the bar's base with the same one name, none of them blank.
-  if (ONE) K.oneConsultant = OB.base > 0 && ONE.blank === 0 && ONE.names.size === 1;
+  // Only the yes/no leaves: the rows of the bar's base that name a consultant all name the same one. Rows that
+  // name nobody change nothing; no row with a name (or no row at all) is a no.
+  if (ONE) K.oneConsultant = ONE.names.size === 1;
   if (period) K.period = { from: period.from, to: period.to, unreadable };
   return K;
 }

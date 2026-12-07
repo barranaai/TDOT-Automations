@@ -1713,8 +1713,10 @@ test('a notes copy whose last full read was cut short: the expired count is prin
 });
 
 // ─── One consultant only: the count, never the percentage (Faran 2026-12-07) ─
-// When EVERY consultation of the week's base was with the same one consultant, "X of N (P%)" would be that one
-// person's own rate. The count stays, the percentage goes, a plain reason is said — and no name, anywhere.
+// When the consultations of the week's base that NAME a consultant all name the same one, "X of N (P%)" would be
+// that one person's own rate (or read as it). The count stays, the percentage goes, a plain reason is said — and
+// no name, anywhere. Rows that name nobody change nothing beside one name (the owner's answer A, 2026-12-07);
+// two or more different names, or no name at all, keep the percentage.
 
 const SOLO = 'Qqsolo Advisor', PAIR = 'Xxpair Helper';   // two made-up names that are not on the routing list
 const SOLO_RE = [/qqsolo/i, /xxpair/i];
@@ -1722,7 +1724,7 @@ const SIGNED = { outcome: 'Retain', retainerSent: '2026-12-03', retainerSigned: 
 /** A week (30 Nov – 6 Dec) of consultations whose time has passed: one per name handed in; the first `signed` are signed. */
 const weekOf = (names, signed = 0) => names.map((who, i) => consult(`2026-12-0${1 + (i % 4)}`, { assignedConsultant: who, ...(i < signed ? SIGNED : {}) }));
 const signedLineOf = (rows, now = MON_8) => RE.buildEmail(RE.figures(rows, now, DEPS), { asOf: now }).text.split('\n').find((x) => x.startsWith('- Signed so far'));
-const ONE_REASON = '(no percentage this week: every consultation was with one consultant)';
+const ONE_REASON = '(no percentage this week: the consultations were with one consultant)';
 const askOne = (rows, more = {}) => kpi.computeKpis(rows, '', { now: MON_8, from: '2026-11-30', to: '2026-12-06', outcomes: true, oneConsultant: true, ...more });
 
 test('one consultant only: a week of 6 all with one name → the count, NO percentage, the plain reason — and the name nowhere', () => withEnvs({ RENDER_URL: HOST }, () => {
@@ -1752,7 +1754,7 @@ test('one consultant only: a week of 6 all with one name → the count, NO perce
   assert.ok(forced.includes(`- Signed so far: 3 of 6 ${ONE_REASON}\n`)); assert.doesNotMatch(forced, /%/);
 }));
 
-test('one consultant only: two names, all blank, or one name beside a blank → the percentage as before', () => {
+test('one consultant only: two names, or nobody named at all → the percentage as before', () => {
   // Two names (the two consultants; a consultant and someone else).
   assert.equal(signedLineOf(weekOf([RCIC, RCIC, RCIC, RCIC, RCIC, RCIC_2], 3)), '- Signed so far: 3 of 6 (50%)');
   assert.equal(signedLineOf(weekOf([RCIC, SOLO, RCIC, RCIC, RCIC, RCIC], 2)), '- Signed so far: 2 of 6 (33.3%)');
@@ -1762,12 +1764,54 @@ test('one consultant only: two names, all blank, or one name beside a blank → 
     assert.equal(RE.figures(rows, MON_8, DEPS).oneConsultant, false, JSON.stringify(blank));
     assert.equal(signedLineOf(rows), '- Signed so far: 3 of 6 (50%)');
   }
-  // One name and a blank: not every consultation was with that one consultant.
-  assert.equal(signedLineOf(weekOf([SOLO, SOLO, SOLO, SOLO, SOLO, ''], 3)), '- Signed so far: 3 of 6 (50%)');
-  assert.equal(signedLineOf(weekOf([null, RCIC, RCIC, RCIC, RCIC, RCIC], 1)), '- Signed so far: 1 of 6 (16.7%)');
+  // Two names beside blanks: still two people, the blanks change nothing.
+  for (const blank of ['', null, kpi.CONSULTANT_BLANK, '-']) {
+    const rows = weekOf([SOLO, blank, PAIR, blank, SOLO, blank], 3);
+    assert.equal(askOne(rows).oneConsultant, false, JSON.stringify(blank));
+    assert.equal(signedLineOf(rows), '- Signed so far: 3 of 6 (50%)', JSON.stringify(blank));
+  }
+  assert.equal(signedLineOf(weekOf([RCIC, '', '', '', '', RCIC_2], 1)), '- Signed so far: 1 of 6 (16.7%)');
   // The usual board (the two consultants) reads as it always did.
   assert.equal(RE.figures(BOARD, MON_8, DEPS).oneConsultant, false);
   assert.equal(signedLineOf(BOARD), '- Signed so far: 2 of 6 (33.3%)');
+});
+
+// The owner's answer A (2026-12-07): the rows that NAME a consultant all name the same one → no percentage, also
+// when other rows of the base name nobody. (Before: one name beside a blank printed the percentage.)
+test('one consultant only: one name beside rows with nobody → NO percentage, the same plain reason — 5 + 1 blank, 1 + 5 blank, "Unassigned" typed by hand', () => {
+  // Every kind of blank 818105a knows: an empty cell, spaces, nothing at all, the page's own word typed by hand, a dash.
+  for (const blank of ['', '   ', null, undefined, kpi.CONSULTANT_BLANK, ' unassigned ', 'UNASSIGNED', 'Unassigned.', '(unassigned)', '-', '—', '?', '...', '\u200b']) {
+    // 5 with one consultant + 1 with nobody.
+    const five = weekOf([SOLO, SOLO, SOLO, SOLO, SOLO, blank], 3);
+    assert.equal(askOne(five).oneConsultant, true, `5 + 1: ${JSON.stringify(blank)}`);
+    assert.equal(askOne(five).outcomes.base, 6);
+    assert.equal(signedLineOf(five), `- Signed so far: 3 of 6 ${ONE_REASON}`, `5 + 1: ${JSON.stringify(blank)}`);
+    // 1 with a consultant + 5 with nobody — wherever the one named row sits.
+    for (const at of [0, 3, 5]) {
+      const one = weekOf(many(6, (i) => (i === at ? SOLO : blank)), 3);
+      assert.equal(askOne(one).oneConsultant, true, `1 + 5: ${JSON.stringify(blank)} at ${at}`);
+      assert.equal(signedLineOf(one), `- Signed so far: 3 of 6 ${ONE_REASON}`, `1 + 5: ${JSON.stringify(blank)} at ${at}`);
+    }
+  }
+  // One of the two consultants beside a blank is ruled the same as any other name.
+  assert.equal(signedLineOf(weekOf([null, RCIC, RCIC, RCIC, RCIC, RCIC], 1)), `- Signed so far: 1 of 6 ${ONE_REASON}`);
+  assert.equal(signedLineOf(weekOf(['', '', RCIC_2, '', kpi.CONSULTANT_BLANK, ''], 2)), `- Signed so far: 2 of 6 ${ONE_REASON}`);
+  // The same name typed two ways beside blanks is still one name.
+  assert.equal(signedLineOf(weekOf([SOLO, 'qqsolo advisor.', '', 'Unassigned', '-', null], 3)), `- Signed so far: 3 of 6 ${ONE_REASON}`);
+  // The figures hold a yes/no and no rate; the email has no percentage and no name, and the footer's sentence fits both cases.
+  const F = RE.figures(weekOf([SOLO, '', '', '', '', ''], 3), MON_8, DEPS), m = RE.buildEmail(F, { asOf: MON_8 });
+  assert.equal(F.oneConsultant, true); assert.equal(F.signedRate, null, 'the rate is not even worked out');
+  assert.ok(m.html.includes(`<li style="margin:0 0 4px">Signed so far: 3 of 6 ${ONE_REASON}</li>`));
+  assert.doesNotMatch(m.text, /%/); assert.doesNotMatch(m.html.replace(/<[^>]+>/g, ' '), /%/);
+  assert.doesNotMatch(m.text, /every consultation/, '"every consultation was with one consultant" would be untrue beside a blank');
+  for (const part of [m.subject, m.text, m.html, JSON.stringify(F), JSON.stringify(RE.totalsOf(F))]) for (const re of SOLO_RE) assert.doesNotMatch(part, re);
+  // The base is what counts for "fewer than 5", blanks included: 4 named + 1 blank = 5 → the one-consultant reason;
+  // 3 named + 1 blank = 4 → the older rule, said first.
+  assert.equal(signedLineOf(weekOf([SOLO, SOLO, SOLO, SOLO, ''], 2)), `- Signed so far: 2 of 5 ${ONE_REASON}`);
+  assert.equal(signedLineOf(weekOf([SOLO, SOLO, SOLO, ''], 2)), '- Signed so far: 2 of 4 (no percentage on fewer than 5)');
+  assert.equal(signedLineOf(weekOf([SOLO, '', '', ''], 1)), '- Signed so far: 1 of 4 (no percentage on fewer than 5)');
+  // A second name brings the percentage back, blanks or not.
+  assert.equal(signedLineOf(weekOf([SOLO, SOLO, SOLO, SOLO, PAIR, ''], 3)), '- Signed so far: 3 of 6 (50%)');
 });
 
 test('one consultant only: the same name typed with other capitals or spacing is ONE name; two different names that both fall under "Others" are TWO', () => {
@@ -1808,6 +1852,13 @@ test('one consultant only: it goes by the outcome bar\'s own base — a test rec
   assert.equal(signedLineOf([...solo, ...outside]), `- Signed so far: 3 of 6 ${ONE_REASON}`);
   // A real seventh consultation of the week with someone else: the percentage is back.
   assert.equal(signedLineOf([...solo, consult('2026-12-04', { assignedConsultant: PAIR })]), '- Signed so far: 3 of 7 (42.9%)');
+  // The other way round: the base names nobody, and the only name of the week sits on rows the bar leaves out —
+  // that is still "nobody named": the percentage stays.
+  const nobody = weekOf(many(6, () => ''), 3);
+  const named = outside.map((l) => ({ ...l, assignedConsultant: SOLO }));
+  named.push(consult('2026-12-02', { assignedConsultant: SOLO, directConsult: 'Existing client' }));
+  assert.equal(askOne([...nobody, ...named]).outcomes.base, 6); assert.equal(askOne([...nobody, ...named]).oneConsultant, false);
+  assert.equal(signedLineOf([...nobody, ...named]), '- Signed so far: 3 of 6 (50%)');
 });
 
 // Review 2026-12-07 (second round): two kinds of row the bar leaves out, each with ANOTHER name (or none) on it.
@@ -1869,8 +1920,10 @@ test('one consultant only: a cell that names nobody — the page\'s own word "Un
     const rows = weekOf(many(6, () => nobody), 3);
     assert.equal(askOne(rows).oneConsultant, false, JSON.stringify(nobody));
     assert.equal(signedLineOf(rows), '- Signed so far: 3 of 6 (50%)', `${JSON.stringify(nobody)}: nobody's rate — the percentage stays, and the "one consultant" reason is not said`);
-    // Beside one real name it is a blank beside a name, as an empty cell is.
-    assert.equal(askOne(weekOf([SOLO, SOLO, SOLO, SOLO, SOLO, nobody], 3)).oneConsultant, false, JSON.stringify(nobody));
+    // Beside one real name it is a blank, as an empty cell is: no second name, so it is still one consultant's week.
+    assert.equal(askOne(weekOf([SOLO, SOLO, SOLO, SOLO, SOLO, nobody], 3)).oneConsultant, true, JSON.stringify(nobody));
+    // …and it is not a name of its own: beside two real names there are two, not three and not one.
+    assert.equal(askOne(weekOf([SOLO, SOLO, PAIR, PAIR, nobody, nobody], 3)).oneConsultant, false, JSON.stringify(nobody));
   }
   // A real name that only contains the word is a name.
   assert.equal(askOne(weekOf(many(6, () => 'Unassigned Qqsolo'), 3)).oneConsultant, true);
@@ -1976,10 +2029,11 @@ test('one consultant only: the same rule in EVERY mode — the Monday edition, p
 });
 
 test('one consultant only: the footer says the rule in one short sentence, in every email', () => {
-  const rule = 'A percentage is shown only on 5 or more. None is shown for a week in which every consultation was with one consultant: it would be one person’s number.';
-  for (const rows of [BOARD, weekOf(many(6, () => SOLO), 3), weekOf(many(2, () => RCIC), 0), []]) {
+  const rule = 'A percentage is shown only on 5 or more. None is shown for a week in which only one consultant had consultations: it would be one person’s number.';
+  for (const rows of [BOARD, weekOf(many(6, () => SOLO), 3), weekOf([SOLO, '', '', '', '', ''], 3), weekOf(many(2, () => RCIC), 0), []]) {
     const m = RE.buildEmail(RE.figures(rows, MON_8, DEPS), { asOf: MON_8 });
     assert.ok(m.text.includes(rule)); assert.ok(m.html.includes(rule));
+    assert.doesNotMatch(m.text, /every consultation was with/, 'the older wording is gone: it is untrue beside a blank');
     const foot = m.text.split('How each number is counted')[1];
     assert.equal(foot.split('one consultant').length - 1, 1, 'said once in the footer');
   }
