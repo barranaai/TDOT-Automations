@@ -9,7 +9,7 @@
 //     the team key alone → refused; signed in but not listed → refused; listed or a named admin → 200;
 //   - the numbers: the outcome bar's own base grouped by Assigned Consultant — the columns add up to the
 //     bar's totals for a month, a week and all time; blank = "Unassigned"; test records and existing-client
-//     consultations left out; rows by name, never by rate; no money in the block;
+//     consultations left out; the two consultants by name, everyone else in one "Others" row (never named), never by rate; no money in the block;
 //   - the rate: only for a consultant the routing list names, only on 10 or more;
 //   - OFF = today: /api/kpis answers, the service calls and the Summary page are exactly as now, whatever
 //     the REPORTS parts say — and /api/kpis never carries the table, on or off;
@@ -40,7 +40,8 @@ const dash = require('../src/routes/adminDashboard');
 
 const NOW = Date.parse('2026-12-09T17:00:00Z');   // Wed 9 Dec 2026, 12:00 in Toronto
 const RCIC_A = routing.CONSULTANTS.shafoli.name, RCIC_B = routing.CONSULTANTS.shermin.name;   // the two the routing list names
-const OTHER = 'Made Up Manager';                  // holds consultations, not on the routing list
+const OTHER = 'Made Up Manager';                  // holds consultations, not on the routing list — counted under "Others", never named
+const OTHERS = K.CONSULTANT_OTHERS;
 const BLANK = K.CONSULTANT_BLANK;
 
 /** Run fn with some settings set (undefined = not set at all), then put them back. */
@@ -211,7 +212,8 @@ test('grouped by the Assigned Consultant on the record now: blank = "Unassigned"
     consult('2026-12-03', OTHER),
   ];
   const t = table(rows, '2026-12');
-  assert.deepEqual(t.rows.map((r) => [r.name, r.booked]), [[OTHER, 1], [RCIC_A, 2], [RCIC_B, 1], [BLANK, 4]].sort((a, b) => (a[0] === BLANK) - (b[0] === BLANK) || (a[0] < b[0] ? -1 : 1)));
+  const two = [[RCIC_A, 2], [RCIC_B, 1]].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  assert.deepEqual(t.rows.map((r) => [r.name, r.booked]), [...two, [OTHERS, 1], [BLANK, 4]]);
   assert.equal(t.rows[t.rows.length - 1].name, 'Unassigned', 'Unassigned comes last');
   assert.equal(BLANK, 'Unassigned');
 });
@@ -266,9 +268,10 @@ test('the rate: only for a consultant the routing list names, and only on 10 or 
   assert.equal(rowOf(t, RCIC_A).signedRate, 30);
   assert.equal(rowOf(t, RCIC_B).signedRate, null);
   assert.deepEqual([rowOf(t, RCIC_B).booked, rowOf(t, RCIC_B).timePassed], [14, 9]);
-  assert.equal(rowOf(t, OTHER).signedRate, null);
+  assert.equal(rowOf(t, OTHER), undefined, 'a name that is not on the routing list has no row of its own');
+  assert.equal(rowOf(t, RCIC_A.toUpperCase()), undefined, 'nor has another spelling of a consultant\'s name: it is counted in Others');
+  assert.deepEqual(rowOf(t, OTHERS), { name: OTHERS, booked: 23, timePassed: 23, outcomeRecorded: 17, signed: 17, signedRate: null }, 'Others: never a rate, on any base');
   assert.equal(rowOf(t, BLANK).signedRate, null);
-  assert.equal(rowOf(t, RCIC_A.toUpperCase()).signedRate, null);
   // one more for the second consultant: now a rate, to one decimal
   const t2 = table([...past(9, RCIC_B, 2), ...past(3, RCIC_B, 2)], '2026-12');
   assert.equal(rowOf(t2, RCIC_B).signedRate, 33.3);
@@ -284,10 +287,80 @@ test('rows come by name, never by rate or by count; there is no money and no rec
   const lo = past(10, [RCIC_A, RCIC_B].sort()[0], 1), hi = past(20, [RCIC_A, RCIC_B].sort()[1], 18);
   for (const leads of [[...lo, ...hi], [...hi, ...lo]]) {
     const t = table([...leads, ...past(30, 'Zed Made Up', 0), ...past(1, 'Abe Made Up', 1), ...past(40, '', 0)], '2026-12');
-    assert.deepEqual(t.rows.map((r) => r.name), ['Abe Made Up', ...[RCIC_A, RCIC_B].sort(), 'Zed Made Up', BLANK]);
+    assert.deepEqual(t.rows.map((r) => r.name), [...[RCIC_A, RCIC_B].sort(), OTHERS, BLANK]);
+    assert.deepEqual([rowOf(t, OTHERS).booked, rowOf(t, OTHERS).signed], [31, 1]);
     const json = JSON.stringify(t);
-    for (const word of ['revenue', 'fee', '4,500', '30000', 'example.test', '555-0100', 'Made Up Person', 'email', 'phone', 'id']) assert.ok(!json.includes(word), `no "${word}" in the block`);
+    for (const word of ['revenue', 'fee', '4,500', '30000', 'example.test', '555-0100', 'Made Up Person', 'Zed', 'Abe', 'email', 'phone', 'id']) assert.ok(!json.includes(word), `no "${word}" in the block`);
   }
+});
+
+/* ── "Others": everyone who is not one of the two consultants, in one row (Faran 2026-12-07) ── */
+
+const MANAGER = 'Made Up Manager', SECOND = 'Another Made Up Person';
+
+test('Others: a manager with 12 passed consultations is counted in Others — the name is in neither the answer nor the page', () => {
+  assert.equal(OTHERS, 'Others');
+  const leads = [
+    ...many(12, (i) => consult('2026-12-01', MANAGER, i < 5 ? { retainerSigned: '2026-12-02' } : i < 8 ? { outcome: outcomes.OUTCOME_FOLLOW_UP } : {})),
+    ...many(3, () => consult('2026-12-02', RCIC_A)),
+  ];
+  const k = computeKpis(leads, '2026-12', { now: NOW, outcomes: true, consultants: true });
+  assert.deepEqual(k.consultants.rows, [
+    { name: RCIC_A, booked: 3, timePassed: 3, outcomeRecorded: 0, signed: 0, signedRate: null },
+    { name: OTHERS, booked: 12, timePassed: 12, outcomeRecorded: 8, signed: 5, signedRate: null },
+  ], 'Others on a base of 12: counted, and no percentage');
+  const json = JSON.stringify(k.consultants);
+  assert.ok(!json.includes(MANAGER) && !json.includes('Manager'), 'the name is not in the answer');
+  const html = RPT.table({ month: k.month, consultants: JSON.parse(json) });
+  assert.ok(!html.includes(MANAGER) && !html.includes('Manager'), 'nor on the page');
+  assert.ok(text(html).includes('Others 12 12 8 5 —'));
+  assert.equal(k.consultants.totals.timePassed, k.outcomes.base);
+  assert.equal(k.consultants.totals.signed, k.outcomes.signed);
+});
+
+test('Others: two different names that are not consultants make ONE row; the order is the two consultants, Others, Unassigned', () => {
+  const leads = [
+    consult('2026-12-01', SECOND), consult('2026-12-01', MANAGER), consult('2026-12-02', MANAGER, { retainerSigned: '2026-12-03' }),
+    consult('2026-12-02', ''), consult('2026-12-03', RCIC_B), consult('2026-12-03', RCIC_A),
+    consult('2026-12-03', RCIC_A.toLowerCase()),      // another spelling of a consultant: exact names only, so Others
+    consult('2026-12-03', 'Unassigned'),              // the word typed as a name is a name, not a blank cell
+    consult('2026-12-03', 'Others'),
+  ];
+  const t = table(leads, '2026-12');
+  assert.deepEqual(t.rows.map((r) => [r.name, r.booked, r.signed, r.signedRate]), [
+    ...[[RCIC_A, 1, 0, null], [RCIC_B, 1, 0, null]].sort((a, b) => (a[0] < b[0] ? -1 : 1)),
+    [OTHERS, 6, 1, null], [BLANK, 1, 0, null],
+  ]);
+  assert.equal(t.rows.filter((r) => r.name === OTHERS).length, 1);
+  const json = JSON.stringify(t);
+  for (const name of [MANAGER, SECOND, RCIC_A.toLowerCase()]) assert.ok(!json.includes(name), 'no name outside the routing list');
+  // the answer of the route is the same block: only the two names can ever be in it
+  for (const r of t.rows) assert.ok([RCIC_A, RCIC_B, OTHERS, BLANK].includes(r.name));
+});
+
+test('Others: no row when nobody but the two consultants (or nobody) is on the records', () => {
+  const t = table([consult('2026-12-01', RCIC_A), consult('2026-12-01', RCIC_B), consult('2026-12-02', '')], '2026-12');
+  assert.deepEqual(t.rows.map((r) => r.name), [...[RCIC_A, RCIC_B].sort(), BLANK]);
+  assert.equal(rowOf(t, OTHERS), undefined);
+  const html = RPT.table({ consultants: t });
+  assert.ok(!html.includes('<td style="padding:6px 10px;text-align:left">Others</td>'), 'no Others row drawn');
+  // a period where the non-consultant has nothing: no row either
+  assert.equal(rowOf(table([consult('2026-11-03', MANAGER), consult('2026-12-01', RCIC_A)], '2026-12'), OTHERS), undefined);
+});
+
+test('Others: the columns still add up to the outcome bar — a month, a week and all time, with every kind of name on the board', () => {
+  for (const [month, per] of PERIODS) {
+    const k = computeKpis(BOARD, month, { now: NOW, outcomes: true, consultants: true, ...per });
+    const t = k.consultants, sum = (c) => t.rows.reduce((n, r) => n + r[c], 0);
+    for (const c of ['booked', 'timePassed', 'outcomeRecorded', 'signed']) assert.equal(sum(c), t.totals[c], `${c} ${month} ${JSON.stringify(per)}`);
+    assert.equal(t.totals.timePassed, k.outcomes.base);
+    assert.equal(t.totals.signed, k.outcomes.signed);
+    assert.equal(t.totals.outcomeRecorded, k.outcomes.base - k.outcomes.groups.none);
+    assert.ok(!JSON.stringify(t).includes(OTHER), 'the board\'s non-consultant is never named');
+    for (const r of t.rows) assert.ok([RCIC_A, RCIC_B, OTHERS, BLANK].includes(r.name));
+    if (rowOf(t, OTHERS)) assert.equal(rowOf(t, OTHERS).signedRate, null);
+  }
+  assert.ok(rowOf(table(BOARD, ''), OTHERS).booked > 0, 'the board does have an Others row');
 });
 
 /* ── the service ── */
@@ -510,13 +583,16 @@ test('page helper: one row per consultant with the four counts, a total row, the
   const t = text(html);
   assert.ok(t.includes('By consultant'));
   assert.ok(t.includes('Consultant Booked Time passed Outcome recorded Signed so far Signed so far, % of time passed'));
-  assert.ok(t.includes(`${OTHER} 12 12 6 0 —`), 'no rate for someone who is not on the routing list');
+  assert.ok(t.includes(`${OTHERS} 12 12 6 0 —`), 'no rate for the Others row');
+  assert.ok(!html.includes(OTHER) && !html.includes('Manager'), 'the name of someone who is not a consultant is not on the page');
   assert.ok(t.includes(`${RCIC_A} 10 10 4 4 40%`));
   assert.ok(t.includes(`${RCIC_B} 1 0 0 0 —`));
   assert.ok(t.includes('Unassigned 1 1 0 0 —'));
   assert.ok(t.includes('Total 24 23 10 4'));
   assert.equal(html.split('<tr').length - 1, 6, 'a heading row, four consultants, a total');
-  assert.ok(html.indexOf(OTHER) < html.indexOf(RCIC_A) && html.indexOf(RCIC_A) < html.indexOf(RCIC_B) && html.indexOf(RCIC_B) < html.indexOf('Unassigned'), 'in the order the server sent');
+  const at = (label) => html.indexOf('<td style="padding:6px 10px;text-align:left">' + label + '</td>');
+  assert.ok(at(RCIC_A) > 0 && at(RCIC_A) < at(RCIC_B) && at(RCIC_B) < at(OTHERS) && at(OTHERS) < at('Unassigned') && at('Unassigned') < html.indexOf('>Total<'), 'the two consultants, Others, Unassigned, Total');
+  assert.ok(t.includes('Others = consultations assigned to someone who is not one of the two consultants.'));
   assert.ok(t.includes('Shown to the listed viewers only'));
   assert.ok(t.includes('only on 10 or more consultations whose time has passed'));
   assert.ok(t.includes('The consultant is the one on the record now.'));

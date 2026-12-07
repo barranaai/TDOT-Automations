@@ -12,9 +12,11 @@
  *   - slot(): an empty place, last in the Reporting figures. It stays empty for everyone who is not a
  *     listed viewer (the server refuses them, and nothing is drawn — no message either).
  *   - table(t): one row per consultant — booked, time passed, outcome recorded, signed so far — and a
- *     total row. The rate is the server's: it sends one only for the two RCICs and only on 10 or more,
+ *     total row. The server sends a row by name only for the two consultants; everyone else a record names
+ *     comes as one row, "Others", with a footnote saying what it is.
+ *     The rate is the server's: it sends one only for the two RCICs and only on 10 or more,
  *     and where it sends none a dash is drawn. No money column. The rows come in the server's order
- *     (by name); nothing here sorts.
+ *     (the consultants by name, then "Others", then "Unassigned"); nothing here sorts.
  *   - A consultant's name is text from a record: it is always escaped before it is drawn. The counts
  *     are whole numbers the server sent; anything else reads as 0.
  *   - begin() / stale(): only the answer to the LAST question is drawn, so a slow answer for an earlier
@@ -30,6 +32,7 @@ function reportConsultantsUi() {
   var FOOTNOTES = [
     'The consultant is the one on the record now. A consultation moved to an RCIC so the retainer could be sent counts for that RCIC.',
     'No-shows, phone work and work outside the app are not visible. The two consultants see different case types.',
+    'Others = consultations assigned to someone who is not one of the two consultants.',
     'Time passed is not attendance; a no-show counts.',
     'Test records and existing-client consultations are left out, as in the outcome bar.'
   ];

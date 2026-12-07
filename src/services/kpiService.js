@@ -121,13 +121,18 @@
  * K.consultants. Left out, nothing changes: the same numbers and the same keys as before. It is the OUTCOME BAR's
  * own base, grouped by the Assigned Consultant on the record now (blank = "Unassigned") — the same test in the
  * same place of the loop, the same outcomeGroup(), the same rows left out (test records, direct "Existing client"
- * consultations). One row per consultant, by name (never by rate), "Unassigned" last:
+ * consultations). Only the two consultants the routing list names (config/consultantRouting CONSULTANTS) get a row
+ * of their own. EVERY other name on a record — a manager, a name typed by hand, a consultant's name spelled another
+ * way (the match is exact, as the routing list writes it) — is counted in ONE row, "Others", and the name itself is
+ * never in the answer (Faran 2026-12-07). Rows: the two consultants by name (never by rate), then "Others" (only
+ * when it has something), then "Unassigned":
  *     booked           a real booking whose consultation day is in the period, its time passed or still ahead
  *     timePassed       of those, the ones whose time has passed — these add up to the bar's N
  *     outcomeRecorded  of timePassed, every group but "none" — adds up to N minus the bar's "No outcome yet"
  *     signed           of timePassed, the "signed" group — adds up to the bar's Signed
  *     signedRate       signed of timePassed in percent — ONLY for a consultant the routing list names (an RCIC:
  *                      config/consultantRouting CONSULTANTS) and only on CONSULTANT_RATE_MIN or more; else null.
+ *                      "Others" and "Unassigned" never get one.
  * No money in it. totals = the sums of the four columns.
  */
 
@@ -249,6 +254,7 @@ function outcomeGroup(l) {
 // The per-consultant table (round 3 step 6).
 const CONSULTANT_RATE_MIN = 10;   // a consultant's rate is shown only on this many or more consultations whose time has passed
 const CONSULTANT_BLANK = 'Unassigned';   // no Assigned Consultant on the record
+const CONSULTANT_OTHERS = 'Others';      // every name that is not one of the routing list's consultants, together — the name is never sent
 // The breakdowns (round 3 step 5).
 const BREAKDOWN_TOP = 8;      // case types shown by name; the rest are "Other"
 const DEADLINE_DAYS = 30;     // the lead-deadline look-ahead: today and the next 30 days, both ends in
@@ -358,7 +364,9 @@ function computeKpis(leads = [], month = '', opts = {}) {
       sent: { sent: 0, signedSoFar: 0, signedNoSent: 0 }, deadlines: 0 }
     : null;
   // The per-consultant table — only when asked for (opts.consultants === true); otherwise the answer has no such key.
-  const PC = opts.consultants === true ? new Map() : null;   // consultant name → its four counts
+  const PC = opts.consultants === true ? new Map() : null;   // row label (a routing-list consultant, "Others" or "Unassigned") → its four counts
+  // The names the routing list writes — the only names that may be a row label. Asked for only with the table.
+  const PC_NAMES = PC ? new Set(Object.values(require('../../config/consultantRouting').CONSULTANTS).map((c) => c.name)) : null;
   const today = nowW.slice(0, 10), deadlineTo = BD ? addDays(today, DEADLINE_DAYS) : '';
   // The process checks — only when asked for (opts.checks === true); otherwise the answer has no such key.
   const CK = opts.checks === true
@@ -464,7 +472,9 @@ function computeKpis(leads = [], month = '', opts = {}) {
     const obPassed = obIn && happened(l) && slotCame;
     // The per-consultant table: the same base and the same rows left out, under the consultant on the record now.
     if (PC && obIn && !isTestNamed(l) && dcKind !== directConsult.EXISTING) {
-      const who = String(l.assignedConsultant == null ? '' : l.assignedConsultant).trim() || CONSULTANT_BLANK;
+      // Blank = "Unassigned"; one of the two consultants = their own row; anyone else = "Others" (their name goes no further).
+      const typed = String(l.assignedConsultant == null ? '' : l.assignedConsultant).trim();
+      const who = !typed ? CONSULTANT_BLANK : PC_NAMES.has(typed) ? typed : CONSULTANT_OTHERS;
       if (!PC.has(who)) PC.set(who, { booked: 0, timePassed: 0, outcomeRecorded: 0, signed: 0 });
       const row = PC.get(who);
       row.booked++;
@@ -543,14 +553,15 @@ function computeKpis(leads = [], month = '', opts = {}) {
     K.outcomes = OB;
   }
   if (PC) {
-    // A rate only for a consultant the routing list names (the two RCICs) — never for anyone else, never for "Unassigned".
-    const { isUnknownConsultant } = require('../../config/consultantRouting');
-    const names = [...PC.keys()].sort((a, b) => (a === CONSULTANT_BLANK) - (b === CONSULTANT_BLANK) || (a < b ? -1 : a > b ? 1 : 0));
+    // A rate only for a consultant the routing list names (the two RCICs) — never for "Others", never for "Unassigned".
+    // The order: the consultants by name, then "Others", then "Unassigned".
+    const rank = (n) => (n === CONSULTANT_BLANK ? 2 : n === CONSULTANT_OTHERS ? 1 : 0);
+    const names = [...PC.keys()].sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0));
     const totals = { booked: 0, timePassed: 0, outcomeRecorded: 0, signed: 0 };
     const rows = names.map((name) => {
       const r = PC.get(name);
       for (const k of Object.keys(totals)) totals[k] += r[k];
-      const rated = name !== CONSULTANT_BLANK && !isUnknownConsultant(name) && r.timePassed >= CONSULTANT_RATE_MIN;
+      const rated = rank(name) === 0 && PC_NAMES.has(name) && r.timePassed >= CONSULTANT_RATE_MIN;
       return { name, ...r, signedRate: rated ? pct(r.signed, r.timePassed) : null };
     });
     K.consultants = { rateMin: CONSULTANT_RATE_MIN, rows, totals };
@@ -703,4 +714,4 @@ async function getTrend(month = '', months = 12) {
   return computeTrend(leads, { month, months, now: Date.now() });
 }
 
-module.exports = { getKpis, getTrend, computeKpis, computeTrend, trendPoint, lastMonths, distinctMonths, monthKey, dayKey, readPeriod, MAX_PERIOD_DAYS, trPrOf, bookingKind, SOURCE_BLANK, outcomeGroup, OUTCOME_RATE_MIN, TEST_NAME_RE, bookedHow, caseTypeOf, isPreviousClient, BREAKDOWN_TOP, DEADLINE_DAYS, FREE_BOOKING_ID, checkFacts, addWorkingDays, atConsultationStage, WAITING_WORKING_DAYS, PACKAGE_DAYS, CONSULTANT_RATE_MIN, CONSULTANT_BLANK };
+module.exports = { getKpis, getTrend, computeKpis, computeTrend, trendPoint, lastMonths, distinctMonths, monthKey, dayKey, readPeriod, MAX_PERIOD_DAYS, trPrOf, bookingKind, SOURCE_BLANK, outcomeGroup, OUTCOME_RATE_MIN, TEST_NAME_RE, bookedHow, caseTypeOf, isPreviousClient, BREAKDOWN_TOP, DEADLINE_DAYS, FREE_BOOKING_ID, checkFacts, addWorkingDays, atConsultationStage, WAITING_WORKING_DAYS, PACKAGE_DAYS, CONSULTANT_RATE_MIN, CONSULTANT_BLANK, CONSULTANT_OTHERS };
