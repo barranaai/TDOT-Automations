@@ -376,3 +376,26 @@ test('the rule is ONE helper: every rate of the row goes through it, it is on ev
   const cm = await withEnvs({ REPORTS: undefined, REPORT_CONSULTANTS: undefined }, () => renderRoute('/'));
   for (const s of scriptsOf(cm)) new vm.Script(s);
 });
+
+test('the note beside the arrow style says what the rule says: nowhere in the served page is a rate above 100 said to be drawn', async () => {
+  // The note sits in the page's own <style>, so it is sent with the page. It used to read "0% and 180% are drawn like any
+  // other" — the opposite of the rule. A later reader who trusts it could put "180%" back on the arrow.
+  const STYLE = '.rp-funnel .rp-arrow b { display:block; color:var(--th-fg); font-size:10px; font-weight:800; }';
+  const pages = [];
+  for (const pg of PAGES) pages.push([pg.name, await pageOf(pg)]);
+  pages.push(['Client Master page', await withEnvs({ REPORTS: undefined, REPORT_CONSULTANTS: undefined }, () => renderRoute('/'))]);
+  for (const [name, html] of pages) {
+    const lines = html.split('\n').filter((l) => l.includes('.rp-funnel .rp-arrow b {'));
+    assert.equal(lines.length, 1, `${name}: the arrow's number has one style line`);
+    assert.ok(lines[0].includes(STYLE), `${name}: the style itself is as it was`);
+    const note = lines[0].slice(lines[0].indexOf(STYLE) + STYLE.length);
+    assert.ok(/^\s*\/\* [^*]* \*\/\s*$/.test(note), `${name}: one plain note after the style: ${JSON.stringify(note)}`);
+    assert.ok(!/180%/.test(note), `${name}: the note does not say a rate above 100 is drawn: ${note.trim()}`);
+    assert.ok(/0% [^;*]*is drawn like any other/.test(note), `${name}: a true 0% is still said to be drawn`);
+    assert.ok(/above 100 is never drawn/.test(note), `${name}: the note carries the cap`);
+    // and nowhere else: every "180%" on the page is the rule's own "is not 180%"
+    const said = [...html.matchAll(/[^\n]{0,40}180%[^\n]{0,30}/g)].map((m) => m[0]);
+    for (const x of said) assert.ok(/is not "180%"/.test(x), `${name}: "180%" only as what is NOT shown: ${x}`);
+    assert.ok(!/180% (are|is) drawn/.test(html), name);
+  }
+});

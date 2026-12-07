@@ -1149,7 +1149,7 @@ function buildDashboardHTML(view = 'cases', opts) {
     .rp-funnel .rp-n { font-size:19px; font-weight:800; color:var(--navy); font-variant-numeric:tabular-nums; }
     .rp-funnel .rp-l { font-size:10.5px; text-transform:uppercase; color:var(--th-fg); letter-spacing:.5px; }
     .rp-funnel .rp-arrow { color:#94a3b8; font-weight:700; font-size:12px; }
-    .rp-funnel .rp-arrow b { display:block; color:var(--th-fg); font-size:10px; font-weight:800; }   /* a rate is a number, not a success: 0% and 180% are drawn like any other */
+    .rp-funnel .rp-arrow b { display:block; color:var(--th-fg); font-size:10px; font-weight:800; }   /* a rate is a number, not a success: a true 0% on 5 or more is drawn like any other; above 100 is never drawn */
     .rp-2col { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; margin-bottom:28px; }
     .rp-mini { background:#fff; border:1px solid #eef2f7; border-radius:12px; padding:13px 15px; box-shadow:0 1px 3px rgba(0,0,0,.06); }
     .rp-mini h4 { font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:.6px; color:var(--th-fg); margin:0 0 8px; }
