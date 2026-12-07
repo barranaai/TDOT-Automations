@@ -61,7 +61,9 @@ const RE_SCRIPT = `
   var reportEmailWeek = '';   /* the dates of the week "Send now" would send, from the status answer */
   var reportEmailList = '';   /* who "Send now" would send to — the count and the list of the mode, from the status answer */
   /* The colour of the box, from what the status answer already says (no new field): red = stopped, nobody on the
-     list, not sent, or nobody knows; green = sent; amber = not sent yet. An answer with no mode = no colour. */
+     list, not sent, or nobody knows; green = sent; amber = not sent yet. An answer with no mode = no colour.
+     The colour is a 4px strip inside the left edge (an inset shadow): the box keeps its own thin edge on all four
+     sides whatever is set or taken off here, and its words stay in line with the box above. */
   function reportEmailTone(d) {
     if (d.mode !== 'preview' && d.mode !== 'on') return '';
     if (d.stopReason || !d.to || d.state === 'refused' || d.state === 'unknown' || d.state === 'bad') return 'red';
@@ -81,7 +83,7 @@ const RE_SCRIPT = `
         var list = d.mode === 'preview' ? 'preview list' : d.mode === 'on' ? 'send list' : '';
         reportEmailList = !list ? '' : d.to === 1 ? 'the 1 address on the ' + list : d.to > 1 ? 'the ' + d.to + ' addresses on the ' + list : 'the ' + list;
         var tone = reportEmailTone(d);
-        box.style.borderLeft = tone ? '4px solid var(--st-' + tone + '-solid)' : '';
+        box.style.boxShadow = tone ? 'inset 4px 0 0 var(--st-' + tone + '-solid)' : '';
         el.style.color = tone === 'red' ? 'var(--st-red-fg)' : '';
         box.style.display = '';
       })

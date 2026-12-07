@@ -598,15 +598,18 @@ test('page helper: one row per consultant with the four counts, a total row, the
   assert.ok(t.includes('Shown to the listed viewers only'));
   assert.ok(t.includes('The percentage is Signed so far out of Time passed. It is shown only for the two RCICs, and only on 10 or more consultations whose time has passed.'));
   assert.ok(t.includes('The consultant is the one on the record now.'));
-  assert.ok(t.includes('No-shows, phone work and work outside the app are not visible. The two consultants handle different case types.'));
+  assert.ok(t.includes('No-shows, phone work and work outside the app are not visible.') && t.includes('The two consultants handle different case types.'));
+  // two different points, so two lines (one note per line): neither sentence shares its line with the other
+  assert.ok(html.includes('<div>No-shows, phone work and work outside the app are not visible.</div><div>The two consultants handle different case types.</div>'));
+  for (const f of RPT.FOOTNOTES) assert.ok(!/visible\. The two/.test(f), f);
   assert.ok(t.includes('Unassigned = no consultant on the record.'), 'the blank row is explained like the Others row');
   assert.ok(t.includes("'Time passed' does not mean the client came: a no-show is counted too."), 'the outcome bar\'s own sentence');
-  assert.ok(require('../src/routes/reportOutcomesUi').reportOutcomesUi().FOOTNOTES.includes(RPT.FOOTNOTES[4]), 'word for word the same note as under the bar');
+  assert.ok(require('../src/routes/reportOutcomesUi').reportOutcomesUi().FOOTNOTES.includes(RPT.FOOTNOTES[5]), 'word for word the same note as under the bar');
   // why Booked here can be under the card: the same rows are left out as in the bar (kpiService: test records, direct "Existing client")
   assert.ok(t.endsWith("Test records and existing-client consultations are left out, as in the outcome bar, so Booked here can be lower than the 'Consultations booked' card."));
   for (const f of RPT.FOOTNOTES) assert.ok(html.includes(f));
-  assert.equal(RPT.FOOTNOTES.length, 6);
-  // one note per line: the percentage rule first, then the six notes, each in its own line
+  assert.equal(RPT.FOOTNOTES.length, 7);
+  // one note per line: the percentage rule first, then the seven notes, each in its own line
   assert.ok(html.endsWith('<div class="rp-notes"><div>The percentage is Signed so far out of Time passed. It is shown only for the two RCICs, and only on 10 or more consultations whose time has passed.</div><div>'
     + RPT.FOOTNOTES.join('</div><div>') + '</div></div></div></div>'));
   // the box stays edge to edge like its neighbours and now has room under it; the table and notes keep a readable width inside

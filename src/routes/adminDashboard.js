@@ -662,7 +662,7 @@ const RP_INTRO_TAG     = '<p class="rp-intro">Consultations and retainers by mon
 const RP_INTRO_TAG_WK  = '<p class="rp-intro" id="rp-intro">Consultations and retainers by month.';
 // A place beside the Period box for the chosen week's dates ("30 Nov – 6 Dec 2026") — also only then; empty and hidden for a month or "All time".
 const RP_PERIOD_END    = '<option value="">All time</option></select></div>';
-const RP_PERIOD_END_WK = '<option value="">All time</option></select><span id="rp-week-dates" style="white-space:nowrap" hidden></span></div>';
+const RP_PERIOD_END_WK = '<option value="">All time</option></select><span id="rp-week-dates" style="white-space:nowrap;color:var(--th-fg)" hidden></span></div>';
 function summaryBodyHtml(periodsOn) {
   return periodsOn ? SUMMARY_BODY_HTML.replace(RP_CARD_NOTE, RP_CARD_NOTE_WK).replace(RP_INTRO_TAG, RP_INTRO_TAG_WK).replace(RP_PERIOD_END, RP_PERIOD_END_WK) : SUMMARY_BODY_HTML;
 }
@@ -1138,7 +1138,10 @@ function buildDashboardHTML(view = 'cases', opts) {
     .rp-period { display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:12.5px; font-weight:600; color:#64748b; }
     .rp-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:14px; }
     .rp-card { background:#fff; border:1px solid #eef2f7; border-radius:12px; padding:13px 15px; box-shadow:0 1px 3px rgba(0,0,0,.06); }
-    .rp-card .rp-label { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.6px; color:var(--th-fg); }
+    .rp-card .rp-label { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.3px; line-height:1.4; color:var(--th-fg); }
+    /* On a laptop-wide window or less a long label ("Consultations booked") takes two lines and a short one takes one: every label
+       keeps the room of two lines there, so the big numbers of a row stay on one line. A wider window has room for each on one line. */
+    @media (max-width: 1450px) { .rp-card .rp-label { min-height:2.8em; } }
     .rp-card .rp-num { font-size:23px; font-weight:800; color:var(--navy); margin-top:3px; font-variant-numeric:tabular-nums; }
     .rp-card .rp-sub { font-size:12px; color:#64748b; margin-top:2px; }
     .rp-funnel { background:#fff; border:1px solid #eef2f7; border-radius:12px; padding:14px 16px; margin-bottom:14px; box-shadow:0 1px 3px rgba(0,0,0,.06); display:flex; align-items:center; gap:4px; flex-wrap:wrap; }
@@ -1155,6 +1158,8 @@ function buildDashboardHTML(view = 'cases', opts) {
     .rp-muted { font-size:12.5px; color:#64748b; margin-bottom:28px; }
     .rp-muted a { color:#2563eb; }
     #kpi-body a { color:#2563eb; }   /* one link colour for the whole section (not the browser's blue and purple) */
+    /* A note that sits on the page's own grey (not inside a white box): the labels' darker grey, to stay readable there. */
+    #kpi-body > .rp-muted, #kpi-body > .rp-notes { color:var(--th-fg); }
     /* The grey notes under a box: one note per line. */
     .rp-notes { font-size:12.5px; color:#64748b; line-height:1.45; margin:8px 0 0; }
     .rp-notes > div + div { margin-top:3px; }
@@ -1162,7 +1167,7 @@ function buildDashboardHTML(view = 'cases', opts) {
     .rp-fit { max-width:760px; }
     /* A table wider than a phone's screen moves sideways inside its own box — said in words under it, only on such a screen. */
     .rp-slide { display:none; font-size:12px; color:#64748b; margin-top:4px; }
-    @media (max-width: 560px) { .rp-slide { display:block; } }
+    @media (max-width: 620px) { .rp-slide { display:block; } }
     /* Reporting charts: the height is reserved, so the page does not move while a chart loads or redraws */
     .rp-chart-wrap { position:relative; width:100%; min-width:0; }
     .rp-empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:0 16px; font-size:12.5px; color:#64748b; background:#fff; }

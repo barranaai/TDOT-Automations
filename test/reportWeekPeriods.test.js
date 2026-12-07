@@ -674,7 +674,7 @@ test('page, switch ON: the scripts parse; the helper is on the page as written; 
   // the box starts as it always did (the weeks arrive with the first answer), and the first load is still the month
   assert.ok(html.includes('<select id="kpi-month" class="filter-sel"><option value="">All time</option></select>'));
   // beside the box: an empty, hidden place for the chosen week's dates — once
-  assert.ok(html.includes('<div class="rp-period"><label for="kpi-month">Period</label><select id="kpi-month" class="filter-sel"><option value="">All time</option></select><span id="rp-week-dates" style="white-space:nowrap" hidden></span></div>'));
+  assert.ok(html.includes('<div class="rp-period"><label for="kpi-month">Period</label><select id="kpi-month" class="filter-sel"><option value="">All time</option></select><span id="rp-week-dates" style="white-space:nowrap;color:var(--th-fg)" hidden></span></div>'), 'the dates sit on the page\'s grey background: the labels\' darker grey, written on the element itself');
   assert.equal(html.split('id="rp-week-dates"').length, 2);
   assert.ok(html.includes("if (VIEW === 'summary') { loadKpis(); loadTrend(); }"));
   // everything else on the page is the same: take the week pieces out and the two pages are equal
@@ -684,7 +684,7 @@ test('page, switch ON: the scripts parse; the helper is on the page as written; 
     .replace('+ funnel + split + RPP.note(d) + mini;', '+ funnel + split + mini;')
     .replace("'<option value=\"\">All time</option>'+RPP.options()+list.map(", "'<option value=\"\">All time</option>'+list.map(")
     .replace("  var wk = RPP.ask(m, Date.now()), rpAsk = RPP.begin(); RPP.intro(document.getElementById('rp-intro'), !!wk); RPP.dates(document.getElementById('rp-week-dates'), wk); body.innerHTML=", '  body.innerHTML=')
-    .replace('</select><span id="rp-week-dates" style="white-space:nowrap" hidden></span></div>', '</select></div>')
+    .replace('</select><span id="rp-week-dates" style="white-space:nowrap;color:var(--th-fg)" hidden></span></div>', '</select></div>')
     .replace('<p class="rp-intro" id="rp-intro">Consultations and retainers by month.', '<p class="rp-intro">Consultations and retainers by month.')
     .replace("fetch('/api/kpis'+(wk ? wk.query : (m?('?month='+encodeURIComponent(m)):'')),{", "fetch('/api/kpis'+(m?('?month='+encodeURIComponent(m)):''),{")
     .replace('     if (RPP.stale(rpAsk)) return; RPP.check(wk, d); fillMonths(d.months, m);', '     fillMonths(d.months, m);')

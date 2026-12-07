@@ -203,7 +203,11 @@ test('Reporting step 6: the page scripts parse; renderKpis draws Bookings by own
 test('Reporting look (polish 2026-12-07): the small labels use the tiles\' own grey at a readable size, a rate is not drawn as success, and the section has one link colour', async () => {
   const html = await renderRoute('/summary');
   for (const rule of [
-    '.rp-card .rp-label { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.6px; color:var(--th-fg); }',
+    '.rp-card .rp-label { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.3px; line-height:1.4; color:var(--th-fg); }',
+    // a long label takes two lines on a laptop-wide window: every label keeps that room there, so the numbers of a row line up
+    '@media (max-width: 1450px) { .rp-card .rp-label { min-height:2.8em; } }',
+    // the notes on the page's own grey background (not in a white box): the labels' darker grey
+    '#kpi-body > .rp-muted, #kpi-body > .rp-notes { color:var(--th-fg); }',
     '.rp-card .rp-sub { font-size:12px; color:#64748b; margin-top:2px; }',
     '.rp-funnel .rp-l { font-size:10.5px; text-transform:uppercase; color:var(--th-fg); letter-spacing:.5px; }',
     '.rp-funnel .rp-arrow { color:#94a3b8; font-weight:700; font-size:12px; }',
@@ -213,7 +217,8 @@ test('Reporting look (polish 2026-12-07): the small labels use the tiles\' own g
     '#kpi-body a { color:#2563eb; }',
     '.rp-notes > div + div { margin-top:3px; }',
     '.rp-fit { max-width:760px; }',
-    '@media (max-width: 560px) { .rp-slide { display:block; } }',
+    // the table needs 540px and the page and its box take 62px: the hint is there wherever the table can slide
+    '@media (max-width: 620px) { .rp-slide { display:block; } }',
   ]) assert.ok(html.includes(rule), rule);
   assert.ok(html.includes('--th-fg:'), 'the shared colour the rules name is defined on the page');
   const css = html.slice(html.indexOf('/* ── Reporting (monthly figures) ── */'), html.indexOf('/* Reporting charts: the height is reserved'));

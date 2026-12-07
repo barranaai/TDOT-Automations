@@ -194,12 +194,12 @@ function firmAddress(v) {
   // address refuses the whole email (everybody is on one To line). Left out here, the rest still get it.
   return m[1].endsWith('.') || m[1].includes('..') ? '' : a;
 }
+/** The list's plain name on the status line and in the answers: "preview list" or "send list". PURE. */
+const listName = (m) => (m === 'preview' ? 'preview list' : 'send list');
 /**
  * The list for a mode: preview = REPORT_EMAIL_PREVIEW_TO only, on = REPORT_EMAIL_TO only — never both.
  * @returns {{ to: string[], dropped: number, setting: string }}   dropped = how many entries were not firm addresses
  */
-/** The list's plain name on the status line and in the answers: "preview list" or "send list". PURE. */
-const listName = (m) => (m === 'preview' ? 'preview list' : 'send list');
 function recipients(m = mode(), env = process.env) {
   const setting = m === 'preview' ? 'REPORT_EMAIL_PREVIEW_TO' : m === 'on' ? 'REPORT_EMAIL_TO' : '';
   const out = { to: [], dropped: 0, setting };
@@ -339,7 +339,8 @@ function buildEmail(F, o = {}) {
   // The first line of the body: the four main numbers of the week, to be read at a glance (the subject already
   // says "TDOT weekly report" and the dates, so the body does not repeat it as a heading). The week is always the
   // one that ended last Sunday — also for "Send now", a test and the preview on another day.
-  const headline = `Last week: ${plural(F.leads, 'new lead', 'new leads')} · ${plural(F.booked, 'consultation booked', 'consultations booked')} · ${plural(F.signed, 'retainer signed', 'retainers signed')} · ${plural(F.paid, 'first payment', 'first payments')}`;
+  const headParts = [`Last week: ${plural(F.leads, 'new lead', 'new leads')}`, plural(F.booked, 'consultation booked', 'consultations booked'), plural(F.signed, 'retainer signed', 'retainers signed'), plural(F.paid, 'first payment', 'first payments')];
+  const headline = headParts.join(' · ');
   const intro = `Week of ${F.week.label}, Monday to Sunday, Toronto time. Counts only — no client is named.`;
 
   const sourceParts = [
@@ -372,13 +373,16 @@ function buildEmail(F, o = {}) {
   const expiredLine = F.expired != null
     ? ['Invites expired, no booking and no outcome: ', B(F.expired), ` ${F.expired === 1 ? 'record' : 'records'}${F.expiredCutShort ? ' (the notes copy was cut short this time, so the count may be off)' : ''}`]
     : `Invites expired, no booking and no outcome: not counted this time (${expiredWhy})`;
-  // A week with no booking at all: one plain line instead of "0", "0 of 0", "0 of 0", "0 of 0".
+  // A week with no booking at all: one plain line instead of "0", "0 of 0", "0 of 0", "0 of 0". "Counted here":
+  // a consultation about an existing client's current file is left out of Booked, so one may have had its day in
+  // the week all the same (its fee is then in the fee line below). The week is named by its dates — "this week"
+  // is the week under way, on the line that follows.
   const noConsultations = F.booked === 0 && F.timePassed === 0;
 
   const sections = [
     { title: 'New leads', items: [['Added in the week: ', B(F.leads)], sourceLine].filter(Boolean) },
     { title: 'Consultations with their day in the week', items: [
-      ...(noConsultations ? ['No consultations had their day in this week.'] : [
+      ...(noConsultations ? [`No consultations counted here had their day in the week of ${F.week.label}.`] : [
         ['Booked: ', B(F.booked)],
         ['Time passed: ', B(`${F.timePassed} of ${F.booked}`)],
         ['Outcome recorded: ', B(`${F.outcomeRecorded} of ${F.timePassed}`)],
@@ -403,7 +407,7 @@ function buildEmail(F, o = {}) {
     'Booked: real bookings (a time that is only held does not count) whose consultation day is in the week. Time passed: of those, the ones whose time has passed — it does not say the client attended. Outcome recorded: of those, the ones with an outcome or a retainer step on the record now. Signed so far: of those, the ones with a Retainer Signed date now, whenever it was signed. Consultations about an existing client’s current file are left out of all four.',
     `${nextName}: the same “Booked”, for ${F.nextWeek.label}, as the board stood when it was read.`,
     'Retainers sent, signed, first payment: records whose date for that step (Retainer Sent, Retainer Signed, Retainer Paid) is in the week. A week’s leads, bookings and signings are different clients. A retainer sent, signed or paid in the evening may be counted one day late.',
-    'Consultation fees: the fee of each paid consultation with its day in the week, rounded to $10 — fees, not money received. “At the standard fee” = paid bookings with no fee on the record, counted at the standard fee.',
+    'Consultation fees: the fee of each paid consultation with its day in the week, rounded to $10 — fees, not money received. Counted at the standard fee: paid bookings with no fee on the record.',
     `Waiting for an outcome: still on the Consultations list with no outcome, ${F.waitingDays} full working days after the consultation day. Follow-up date passed: the “Needs attention” list’s own count from its last check.`,
     'Invites expired: the Leads list’s Expired tab (no booking 7 days after the invite) minus the records that have an outcome. One person can have more than one record.',
     'Test records are left out of every number here, so a number can be lower than the same card on the Reporting page. “Booked” is the outcome bar’s count, not the “Consultations booked” card: that card also counts consultations about an existing client’s current file and goes by the booked time only. Bookings made only in Square are not counted. A percentage is shown only on 5 or more. None is shown for a week in which only one consultant had consultations: it would be one person’s number.',
@@ -427,10 +431,13 @@ function buildEmail(F, o = {}) {
   // comments to every other mail program). It places a list's bullets by the margin and takes no padding, so the
   // lists are indented by margin. Line heights are in pixels.
   const li = (x) => `<li style="margin:0 0 4px">${htmlOf(x)}</li>`;
+  // The headline is a little wider than the column: each part is held together with no-break spaces (the HTML
+  // only — the words are the text part's), so the line breaks after a " ·" and never leaves one word alone.
+  const headHtml = headParts.map((p) => esc(p).replace(/ /g, '&nbsp;')).join('&nbsp;· ');
   const html = [
     '<!--[if mso]><table role="presentation" width="640" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->',
     '<table role="presentation" width="640" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:640px;border-collapse:collapse" lang="en"><tr><td style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#1f2937">',
-    `<p style="font-size:16px;line-height:24px;margin:0 0 4px"><b>${esc(headline)}</b></p>`,
+    `<p style="font-size:16px;line-height:24px;margin:0 0 4px"><b>${headHtml}</b></p>`,
     `<p style="margin:0 0 14px;color:#4b5563">${esc(intro)}</p>`,
     ...sections.map((sec) => `<h3 style="font-size:15px;margin:16px 0 6px">${esc(sec.title)}</h3><ul style="margin:0 0 0 24px;padding:0">${sec.items.map(li).join('')}</ul>`),
     `<p style="margin:16px 0 0"><a href="${esc(link)}">${esc(openWords)}</a>${esc(openNote)}</p>`,
@@ -782,8 +789,10 @@ function statusLine(st) {
   if (!st || (st.mode !== 'preview' && st.mode !== 'on')) return 'Weekly report email: switched off (REPORT_EMAIL). Nothing is sent, read or written.';
   const parts = [st.mode === 'preview' ? 'PREVIEW mode — it goes only to the preview list' : 'switched on'];
   // Who gets it, in plain words first — the setting's name after it, for the person who has to change the list.
+  // "Not a plain … address": an entry can name the firm's domain and still be left out (a name with <…> around the
+  // address, a stray dot) — "not a tdotimm.com address" would be untrue of it and no help in finding the slip.
   const who = `${listName(st.mode)}: ${st.to ? plural(st.to, `${FIRM_DOMAIN} address`, `${FIRM_DOMAIN} addresses`) : `no ${FIRM_DOMAIN} address — nothing will be sent`} (setting ${st.setting})`;
-  parts.push(st.dropped ? `${who}, ${st.dropped === 1 ? `1 entry left out (not a ${FIRM_DOMAIN} address)` : `${st.dropped} entries left out (not ${FIRM_DOMAIN} addresses)`}` : who);
+  parts.push(st.dropped ? `${who}, ${st.dropped === 1 ? `1 entry left out (not a plain ${FIRM_DOMAIN} address)` : `${st.dropped} entries left out (not plain ${FIRM_DOMAIN} addresses)`}` : who);
   if (st.stopReason) parts.push(`STOPPED — ${st.stopReason}. Nothing is sent until the file is put right`);
   else if (st.unread) parts.push('the send-once file could not be read just now');
   else {

@@ -479,7 +479,7 @@ test('the email: subject, the lines, the footer with how each number is counted,
   for (const part of [m.text, m.html]) assert.doesNotMatch(part, /flat estimate|counted today, not for last week|records, not people|the attention list’s check of|the rest of today’s sources|consultation day in the week\)/);
   // The HTML says the same words, escaped, and nothing else is in it. (A bold figure and the worded link sit inside
   // their line, so those two tags are taken out before the lines are cut at the others.)
-  const words = (html) => html.replace(/<\/?b>|<a [^>]*>|<\/a>/g, '').replace(/<[^>]+>/g, '\n').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"');
+  const words = (html) => html.replace(/<\/?b>|<a [^>]*>|<\/a>/g, '').replace(/<[^>]+>/g, '\n').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"');   // a no-break space (the headline's) is a space
   const fromHtml = words(m.html).split('\n').map((x) => x.trim()).filter(Boolean);
   const linkOnly = (ln) => ln.startsWith('Reporting (sign-in needed):') || ln.startsWith('Open the Reporting page (sign-in needed):');
   for (const ln of lines.map((x) => x.replace(/^- /, '').trim()).filter(Boolean)) {
@@ -535,7 +535,15 @@ test('the first line: the week at a glance — four counts, one or many said rig
   assert.equal(wed.week.label, '30 Nov – 6 Dec 2026'); assert.match(first(wed, WED), /^Last week: /);
   // In the HTML it is the first thing in the body, bold, in place of a heading; the grey line stays under it.
   const m = RE.buildEmail(F, { asOf: MON_8, prefix: '[Preview]' });
-  assert.ok(m.html.includes(`<p style="font-size:16px;line-height:24px;margin:0 0 4px"><b>${first(F)}</b></p><p style="margin:0 0 14px;color:#4b5563">Week of 30 Nov – 6 Dec 2026, Monday to Sunday, Toronto time. Counts only — no client is named.</p>`));
+  // Each of the four parts is held together by no-break spaces, so a column narrower than the line breaks it after a
+  // " ·" and never leaves one word alone on the next line. The words are the text part's, space for space.
+  const held = (line) => line.split(' · ').map((p) => p.replace(/ /g, '&nbsp;')).join('&nbsp;· ');
+  assert.equal(held('Last week: 37 new leads · 15 consultations booked'), 'Last&nbsp;week:&nbsp;37&nbsp;new&nbsp;leads&nbsp;· 15&nbsp;consultations&nbsp;booked');
+  const headHtml = /^<p style="font-size:16px;line-height:24px;margin:0 0 4px"><b>(.*?)<\/b><\/p>/.exec(m.html.split('<td ')[1].replace(/^[^>]*>/, ''))[1];
+  assert.equal(headHtml, held(first(F)));
+  assert.equal(headHtml.replace(/&nbsp;/g, ' '), first(F), 'the same words as the text part');
+  assert.equal(headHtml.split(' ').length, 4, 'the only places the line may break: after each of the three dots');
+  assert.ok(m.html.includes(`<p style="font-size:16px;line-height:24px;margin:0 0 4px"><b>${held(first(F))}</b></p><p style="margin:0 0 14px;color:#4b5563">Week of 30 Nov – 6 Dec 2026, Monday to Sunday, Toronto time. Counts only — no client is named.</p>`));
   assert.doesNotMatch(m.html, /<h1|<h2/);
   // The subject is what it was: fixed words, the dates, the prefix of the mode.
   assert.equal(m.subject, '[Preview] TDOT weekly report — 30 Nov – 6 Dec 2026');
@@ -592,7 +600,7 @@ test('the fee line: no "0 at the flat estimate" — the standard-fee count is sa
   // The block keeps its title, so the small print's "Consultation fees:" still points at it; only the quoted label moved.
   for (const m of [zero, two]) {
     assert.ok(m.text.split('\n').includes('Consultation fees'));
-    assert.ok(m.text.includes('- Consultation fees: the fee of each paid consultation with its day in the week, rounded to $10 — fees, not money received. “At the standard fee” = paid bookings with no fee on the record, counted at the standard fee.\n'));
+    assert.ok(m.text.includes('- Consultation fees: the fee of each paid consultation with its day in the week, rounded to $10 — fees, not money received. Counted at the standard fee: paid bookings with no fee on the record.\n'));
     for (const part of [m.text, m.html]) assert.doesNotMatch(part, /flat estimate/i);
   }
   // The number itself is untouched: still kept beside sentAt in the send-once file.
@@ -604,8 +612,8 @@ test('a week with no consultations: one plain line instead of "0 of 0" three tim
   assert.deepEqual([F.booked, F.timePassed, F.outcomeRecorded, F.signedSoFar], [0, 0, 0, 0]); assert.equal(F.bookedNext, 3);
   const m = RE.buildEmail(F, { asOf: MON_8 });
   const lines = m.text.split('\n'), at = lines.indexOf('Consultations with their day in the week');
-  assert.deepEqual(lines.slice(at, at + 4), ['Consultations with their day in the week', '- No consultations had their day in this week.', '- Booked for the week now starting (7 Dec – 13 Dec 2026): 3', '']);
-  assert.ok(m.html.includes('<li style="margin:0 0 4px">No consultations had their day in this week.</li><li style="margin:0 0 4px">Booked for the week now starting (7 Dec – 13 Dec 2026): <b>3</b></li>'));
+  assert.deepEqual(lines.slice(at, at + 4), ['Consultations with their day in the week', '- No consultations counted here had their day in the week of 30 Nov – 6 Dec 2026.', '- Booked for the week now starting (7 Dec – 13 Dec 2026): 3', '']);
+  assert.ok(m.html.includes('<li style="margin:0 0 4px">No consultations counted here had their day in the week of 30 Nov – 6 Dec 2026.</li><li style="margin:0 0 4px">Booked for the week now starting (7 Dec – 13 Dec 2026): <b>3</b></li>'));
   // Above the small print (which still explains the four words, as in every week) none of the four lines is left.
   const numbers = m.text.split('How each number is counted')[0], numbersHtml = m.html.split('<hr ')[0].replace(/<[^>]+>/g, '\n');
   for (const part of [numbers, numbersHtml]) assert.doesNotMatch(part, /0 of 0|Booked: |Time passed: |Outcome recorded: |Signed so far: |%/);
@@ -617,7 +625,7 @@ test('a week with no consultations: one plain line instead of "0 of 0" three tim
   // One booking is enough for the four lines to come back.
   const one = RE.buildEmail(RE.figures([consult('2026-12-02', {})], MON_8, DEPS), { asOf: MON_8 });
   assert.ok(one.text.includes('- Booked: 1\n- Time passed: 1 of 1\n- Outcome recorded: 0 of 1\n- Signed so far: 0 of 1 (no percentage on fewer than 5)\n'));
-  assert.doesNotMatch(one.text, /No consultations had their day/);
+  assert.doesNotMatch(one.text, /No consultations (counted here )?had their day/);
 });
 
 test('the small print ("How each number is counted") is word for word what it was — one quoted label apart', () => {
@@ -629,7 +637,7 @@ test('the small print ("How each number is counted") is word for word what it wa
     '- Booked: real bookings (a time that is only held does not count) whose consultation day is in the week. Time passed: of those, the ones whose time has passed — it does not say the client attended. Outcome recorded: of those, the ones with an outcome or a retainer step on the record now. Signed so far: of those, the ones with a Retainer Signed date now, whenever it was signed. Consultations about an existing client’s current file are left out of all four.',
     '- Booked for the week now starting: the same “Booked”, for 7 Dec – 13 Dec 2026, as the board stood when it was read.',
     '- Retainers sent, signed, first payment: records whose date for that step (Retainer Sent, Retainer Signed, Retainer Paid) is in the week. A week’s leads, bookings and signings are different clients. A retainer sent, signed or paid in the evening may be counted one day late.',
-    '- Consultation fees: the fee of each paid consultation with its day in the week, rounded to $10 — fees, not money received. “At the standard fee” = paid bookings with no fee on the record, counted at the standard fee.',
+    '- Consultation fees: the fee of each paid consultation with its day in the week, rounded to $10 — fees, not money received. Counted at the standard fee: paid bookings with no fee on the record.',
     '- Waiting for an outcome: still on the Consultations list with no outcome, 2 full working days after the consultation day. Follow-up date passed: the “Needs attention” list’s own count from its last check.',
     '- Invites expired: the Leads list’s Expired tab (no booking 7 days after the invite) minus the records that have an outcome. One person can have more than one record.',
     '- Test records are left out of every number here, so a number can be lower than the same card on the Reporting page. “Booked” is the outcome bar’s count, not the “Consultations booked” card: that card also counts consultations about an existing client’s current file and goes by the booked time only. Bookings made only in Square are not counted. A percentage is shown only on 5 or more. None is shown for a week in which only one consultant had consultations: it would be one person’s number.',
@@ -811,7 +819,7 @@ test('the main list unset = nothing is sent; an outside address is dropped, the 
       assert.equal(w.sent[0].replyTo, 'manager@tdotimm.com', 'the first address that is KEPT');
       assert.deepEqual(w.warns, ['[ReportEmail] 2 entries on REPORT_EMAIL_TO left out: not a firm address']);
       assertClean(said(w), 'the log');
-      assert.match((await RE.status()).line, /send list: 2 tdotimm\.com addresses \(setting REPORT_EMAIL_TO\), 2 entries left out \(not tdotimm\.com addresses\) · /);
+      assert.match((await RE.status()).line, /send list: 2 tdotimm\.com addresses \(setting REPORT_EMAIL_TO\), 2 entries left out \(not plain tdotimm\.com addresses\) · /);
     }, { REPORT_EMAIL_TO: 'zzmarker.friend@example.test, manager@tdotimm.com, Owner@TDOTIMM.com, owner@mail.tdotimm.com' });
   } finally { w.done(); }
 });
@@ -1632,7 +1640,7 @@ test('the status line: plain words, counts and times only', () => {
   assert.equal(RE.statusLine(null), 'Weekly report email: switched off (REPORT_EMAIL). Nothing is sent, read or written.');
   assert.equal(RE.statusLine({ mode: 'off' }), 'Weekly report email: switched off (REPORT_EMAIL). Nothing is sent, read or written.');
   assert.equal(RE.statusLine(base), 'Weekly report email: switched on · send list: 5 tdotimm.com addresses (setting REPORT_EMAIL_TO) · the edition for 30 Nov – 6 Dec 2026 is not sent yet — the next hourly check sends it.');
-  assert.equal(RE.statusLine({ ...base, to: 1, dropped: 1, state: 'sending' }), 'Weekly report email: switched on · send list: 1 tdotimm.com address (setting REPORT_EMAIL_TO), 1 entry left out (not a tdotimm.com address) · the edition for 30 Nov – 6 Dec 2026 is being sent right now.');
+  assert.equal(RE.statusLine({ ...base, to: 1, dropped: 1, state: 'sending' }), 'Weekly report email: switched on · send list: 1 tdotimm.com address (setting REPORT_EMAIL_TO), 1 entry left out (not a plain tdotimm.com address) · the edition for 30 Nov – 6 Dec 2026 is being sent right now.');
   assert.match(RE.statusLine({ ...base, state: 'refused', entry: { status: 403, tries: 3 } }), /was NOT sent — the mail service answered 403, 3 tries\./);
   assert.match(RE.statusLine({ ...base, state: 'bad' }), /UNKNOWN — it may have been sent/);
   assert.match(RE.statusLine({ ...base, stopReason: 'the send-once file is version 2, not 1' }), /· STOPPED — the send-once file is version 2, not 1\. Nothing is sent until the file is put right\.$/);
@@ -1648,14 +1656,14 @@ test('the status line: plain words, counts and times only', () => {
     assert.equal(line, 'Weekly report email: switched on · send list: no tdotimm.com address — nothing will be sent (setting REPORT_EMAIL_TO) · the edition for 30 Nov – 6 Dec 2026 cannot go out until an address is on the list.');
     assert.doesNotMatch(line, /goes out today|the next hourly check sends it/);
   }
-  assert.equal(RE.statusLine({ ...pre, to: 0, dropped: 2, window: 'after' }), 'Weekly report email: PREVIEW mode — it goes only to the preview list · preview list: no tdotimm.com address — nothing will be sent (setting REPORT_EMAIL_PREVIEW_TO), 2 entries left out (not tdotimm.com addresses) · the edition for 30 Nov – 6 Dec 2026 was NOT sent: it did not go out on Monday between 8:00 am and 5:00 pm (Toronto). It cannot go out until an address is on the list; then a named admin can press Send now.');
+  assert.equal(RE.statusLine({ ...pre, to: 0, dropped: 2, window: 'after' }), 'Weekly report email: PREVIEW mode — it goes only to the preview list · preview list: no tdotimm.com address — nothing will be sent (setting REPORT_EMAIL_PREVIEW_TO), 2 entries left out (not plain tdotimm.com addresses) · the edition for 30 Nov – 6 Dec 2026 was NOT sent: it did not go out on Monday between 8:00 am and 5:00 pm (Toronto). It cannot go out until an address is on the list; then a named admin can press Send now.');
   // An empty list changes only the "not sent yet" lines: what the file says about the edition is said as before.
   assert.match(RE.statusLine({ ...base, to: 0, state: 'sent', entry: { sentAt: iso(MON_8), to: 5 } }), /nothing will be sent \(setting REPORT_EMAIL_TO\) · the edition for 30 Nov – 6 Dec 2026 was sent 7 Dec 2026, 8:00 am \(Toronto\) to 5 addresses\.$/);
   for (const st of [base, pre, { ...base, to: 0 }, { ...base, window: 'after' }, { ...pre, dropped: 1 }]) assert.doesNotMatch(RE.statusLine(st), /firm address|08:00|17:00|other entr/);
 });
 
 test('Engine Controls: the box is coloured by what the status answer already says — green sent, amber not sent yet, red (and dark red words) for not sent, stopped, unknown or an empty list', async () => {
-  const { RE_SCRIPT } = require('../src/routes/adminEngines')._reportEmailParts;
+  const { RE_SCRIPT, RE_MARKUP } = require('../src/routes/adminEngines')._reportEmailParts;
   const els = {};
   const el = (id) => (els[id] = els[id] || { style: {}, textContent: '', disabled: false });
   let answer = {};
@@ -1674,7 +1682,7 @@ test('Engine Controls: the box is coloured by what the status answer already say
     ctx.loadReportEmailLine(); await settle();
     const what = JSON.stringify(more);
     assert.equal(ctx.reportEmailTone(st), tone, what);
-    assert.equal(el('report-email-box').style.borderLeft, `4px solid var(--st-${tone}-solid)`, what);
+    assert.equal(el('report-email-box').style.boxShadow, `inset 4px 0 0 var(--st-${tone}-solid)`, what);
     assert.equal(el('report-email-line').style.color, tone === 'red' ? 'var(--st-red-fg)' : '', what);
     assert.equal(el('report-email-line').textContent, answer.line, 'the words are the status line, as text');
     // The colour says what the words say: red goes with the line's own capital words or the empty list, green with "was sent".
@@ -1685,7 +1693,13 @@ test('Engine Controls: the box is coloured by what the status answer already say
   answer = { line: 'Weekly report email: a made-up line.' };
   ctx.loadReportEmailLine(); await settle();
   assert.equal(ctx.reportEmailTone(answer), '');
-  assert.equal(el('report-email-box').style.borderLeft, ''); assert.equal(el('report-email-line').style.color, '');
+  assert.equal(el('report-email-box').style.boxShadow, ''); assert.equal(el('report-email-line').style.color, '');
+  // The colour is a strip inside the box's left edge. The script never writes the box's border or its padding, so taking the
+  // colour off cannot take an edge off the box (clearing a border written by the markup's one "border" value would), and
+  // the words stay in line with the lead-history line above, which has the same box.
+  assert.deepEqual(Object.keys(el('report-email-box').style).sort(), ['boxShadow', 'display']);
+  assert.doesNotMatch(RE_SCRIPT, /\.style\.(border|padding)/);
+  assert.match(RE_MARKUP, /<div id="report-email-box" style="display:none;margin:18px 0 28px;padding:10px 14px;border:1px solid var\(--border,#e2e8f0\);/);
   // The colours are the shared status colours of every staff page — no new colour is written into the page.
   assert.doesNotMatch(RE_SCRIPT, /#[0-9a-fA-F]{3,6}\b/);
   for (const v of ['--st-green-solid', '--st-amber-solid', '--st-red-solid', '--st-red-fg']) assert.ok(require('../src/routes/adminShared').SHARED_CSS_VARS.includes(`${v}:`), v);
@@ -2165,7 +2179,7 @@ test('the refusal is the same sentence when the 08:00 check cannot send — no f
   const bad = JSON.stringify({ version: 2, weeks: {} });
   const cases = [
     [{}, { REPORT_EMAIL_TO: undefined }, /send list: no tdotimm\.com address — nothing will be sent \(setting REPORT_EMAIL_TO\) · the edition for 7 Dec – 13 Dec 2026 cannot go out until an address is on the list\.$/, 'skipped'],
-    [{}, { REPORT_EMAIL_TO: 'zzmarker.friend@example.test' }, /send list: no tdotimm\.com address — nothing will be sent \(setting REPORT_EMAIL_TO\), 1 entry left out \(not a tdotimm\.com address\) · the edition for 7 Dec – 13 Dec 2026 cannot go out until an address is on the list\.$/, 'skipped'],
+    [{}, { REPORT_EMAIL_TO: 'zzmarker.friend@example.test' }, /send list: no tdotimm\.com address — nothing will be sent \(setting REPORT_EMAIL_TO\), 1 entry left out \(not a plain tdotimm\.com address\) · the edition for 7 Dec – 13 Dec 2026 cannot go out until an address is on the list\.$/, 'skipped'],
     [{ text: bad, ver: 3 }, {}, /STOPPED — .+\. Nothing is sent until the file is put right/, 'stopped'],
   ];
   for (const [start, envs, line, at8] of cases) {
@@ -2455,7 +2469,7 @@ test('one consultant only: a base under 5 keeps "no percentage on fewer than 5";
   // "Signed so far" line, no percentage, no reason.
   const none = RE.buildEmail(RE.figures([lead('2026-12-01', 'Website')], MON_8, DEPS), { asOf: MON_8 });
   assert.equal(signedLineOf([lead('2026-12-01', 'Website')]), undefined);
-  assert.ok(none.text.includes('- No consultations had their day in this week.\n'));
+  assert.ok(none.text.includes('- No consultations counted here had their day in the week of 30 Nov – 6 Dec 2026.\n'));
   assert.doesNotMatch(none.text, /%|no percentage (this week|on fewer)/);
   // Booked but none with its time passed yet (numbers handed in): the bare count, nothing beside it.
   const ahead = RE.buildEmail({ ...RE.figures(weekOf([SOLO, PAIR], 0), MON_8, DEPS), timePassed: 0, outcomeRecorded: 0, signedSoFar: 0, signedRate: null, oneConsultant: false }, { asOf: MON_8 });
@@ -2680,4 +2694,50 @@ test('one consultant only: the footer says the rule in one short sentence, in ev
     const foot = m.text.split('How each number is counted')[1];
     assert.equal(foot.split('one consultant').length - 1, 1, 'said once in the footer');
   }
+});
+
+// ─── Review fixes to the polish (2026-12-07) ─────────────────────────────────
+
+test('a week whose only consultation is about an existing client\'s current file: the one line says "counted here" and names the week by its dates — "this week" is only the week under way', () => {
+  const TUE = Date.parse('2026-12-08T15:00:00Z');   // "Send now", a test or the on-screen preview on a Tuesday
+  const rows = [consult('2026-12-02', { directConsult: 'Existing client', consultPayment: JSON.stringify({ kind: 'cash', amountCents: 20000, on: '2026-12-02' }) }), ...NEXT_WEEK];
+  const F = RE.figures(rows, TUE, DEPS);
+  // Booked is the outcome bar's count (that consultation is left out of it); the fee line goes by the card's rule.
+  assert.deepEqual([F.booked, F.timePassed, F.fees, F.bookedNext, F.weekStarting], [0, 0, 200, 3, false]);
+  const m = RE.buildEmail(F, { asOf: TUE });
+  const lines = m.text.split('\n'), at = lines.indexOf('Consultations with their day in the week');
+  assert.deepEqual(lines.slice(at, at + 3), ['Consultations with their day in the week', '- No consultations counted here had their day in the week of 30 Nov – 6 Dec 2026.', '- Booked for this week (7 Dec – 13 Dec 2026): 3']);
+  assert.ok(lines.includes('- Before HST, refunds not deducted: about $200'), 'a fee is said two lines down: a consultation did have its day in the week');
+  for (const part of [m.text, m.html.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ')]) {
+    assert.doesNotMatch(part, /No consultations had their day/, 'never said without "counted here": it would be untrue this week');
+    assert.equal(part.split('How each number is counted')[0].split('this week').length - 1, 1, '"this week" above the small print is the week under way, once');
+  }
+  // On a Monday the next line says "the week now starting": "this week" is then not said above the small print at all.
+  const mon = RE.buildEmail(RE.figures(rows, MON_8, DEPS), { asOf: MON_8 }).text.split('How each number is counted')[0];
+  assert.ok(mon.includes('- No consultations counted here had their day in the week of 30 Nov – 6 Dec 2026.\n- Booked for the week now starting (7 Dec – 13 Dec 2026): 3\n'));
+  assert.doesNotMatch(mon, /this week/);
+});
+
+test('an entry that names tdotimm.com but is not a plain address (a name with <…>, a stray dot) is left out — and the status line does not say it is "not a tdotimm.com address"', () => {
+  const env = { REPORT_EMAIL_TO: 'Front Desk <desk@tdotimm.com>, owner@tdotimm.com, desk.@tdotimm.com' };
+  const rc = RE.recipients('on', env);
+  assert.deepEqual(rc.to, ['owner@tdotimm.com']); assert.equal(rc.dropped, 2);
+  const base = { mode: 'on', setting: rc.setting, weekLabel: '30 Nov – 6 Dec 2026', window: 'in', state: 'none' };
+  const many = RE.statusLine({ ...base, to: rc.to.length, dropped: rc.dropped });
+  assert.match(many, /send list: 1 tdotimm\.com address \(setting REPORT_EMAIL_TO\), 2 entries left out \(not plain tdotimm\.com addresses\) · /);
+  const single = RE.statusLine({ ...base, to: 1, dropped: 1 });
+  assert.match(single, /, 1 entry left out \(not a plain tdotimm\.com address\) · /);
+  for (const line of [many, single]) { assert.doesNotMatch(line, /left out \(not (a )?tdotimm/); assert.doesNotMatch(line, /@/, 'never an address'); }
+});
+
+test('the fee line and its small print use the same words: "counted at the standard fee" — no quoted label that the email does not print', () => {
+  const F = RE.figures(BOARD, MON_8, DEPS);
+  for (const G of [{ ...F, flatEstimate: 0 }, { ...F, flatEstimate: 2 }]) {
+    const m = RE.buildEmail(G, { asOf: MON_8 });
+    for (const part of [m.text, m.html]) {
+      assert.doesNotMatch(part, /“At the standard fee”/);
+      assert.ok(part.includes('fees, not money received. Counted at the standard fee: paid bookings with no fee on the record.'));
+    }
+  }
+  assert.ok(RE.buildEmail({ ...F, flatEstimate: 2 }, { asOf: MON_8 }).text.includes(' — 2 of them counted at the standard fee (no fee on the record)\n'));
 });

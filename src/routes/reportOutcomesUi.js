@@ -75,7 +75,7 @@ function reportOutcomesUi() {
     var e = num(o.existingClient), noHeld = num(o.noHeldDate);
     /* Nothing in the bar and nothing left out of it (no existing-client consultation, no test record): no time has passed at all. */
     var nothing = n === 0 && e === 0 && num(o.testNamed) === 0;
-    if (nothing) h += '<div class="rp-muted" style="margin:0">No consultation time has passed yet in this period.</div>';
+    if (nothing) h += '<div class="rp-muted" style="margin:0">No consultation time has passed in this period.</div>';
     if (e > 0) h += '<div class="rp-muted" style="margin:6px 0 0">' + e + (e === 1 ? ' existing-client consultation' : ' existing-client consultations') + ', not in the bar</div>';
     if (noHeld > 0) h += '<div class="rp-muted" style="margin:4px 0 0">' + noHeld + ' of the ' + n + ' have no Consultation Held date on the record, so the &#39;Consultations held&#39; card does not count them</div>';
     if (!nothing) h += '<div class="rp-notes"><div>' + FOOTNOTES.join('</div><div>') + '</div></div>';

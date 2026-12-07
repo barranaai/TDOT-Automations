@@ -34,7 +34,8 @@ function reportConsultantsUi() {
   var URL = '/admin/reports/consultants';
   var FOOTNOTES = [
     'The consultant is the one on the record now. A consultation moved to an RCIC so the retainer could be sent counts for that RCIC.',
-    'No-shows, phone work and work outside the app are not visible. The two consultants handle different case types.',
+    'No-shows, phone work and work outside the app are not visible.',
+    'The two consultants handle different case types.',
     'Others = consultations assigned to someone who is not one of the two consultants.',
     'Unassigned = no consultant on the record.',
     '&#39;Time passed&#39; does not mean the client came: a no-show is counted too.',
@@ -85,7 +86,7 @@ function reportConsultantsUi() {
         + '<tr style="border-top:2px solid #d9e1ec"><td style="padding:6px 10px;text-align:left;font-weight:700">Total</td>'
         + cell(num(tot.booked), true) + cell(num(tot.timePassed), true) + cell(num(tot.outcomeRecorded), true) + cell(num(tot.signed), true) + cell('') + '</tr>'
         + '</tbody></table></div>'
-        /* shown by the page's style only on a screen too narrow for the table (under 560px) */
+        /* shown by the page's style only on a screen too narrow for the table (620px or less: the table needs 540px, and the page and the box take 62px) */
         + '<div class="rp-slide">Slide the table sideways to see every column.</div>';
     }
     h += '<div class="rp-notes"><div>The percentage is Signed so far out of Time passed. It is shown only for the two RCICs, and only on ' + min + ' or more consultations whose time has passed.</div>'

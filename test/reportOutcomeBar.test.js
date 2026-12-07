@@ -566,7 +566,7 @@ test('page helper: the sub-heading, the bar\'s title, the six groups in words wi
   // one note per line: each in its own line of the notes block, none joined to the next
   assert.ok(h.endsWith('<div class="rp-notes"><div>' + RPO.FOOTNOTES.join('</div><div>') + '</div></div></div>'));
   assert.equal(h.split('<div class="rp-notes">').length, 2);
-  assert.ok(!t.includes('No consultation time has passed yet'), 'there is a bar: that line is only for a period with nothing in it');
+  assert.ok(!t.includes('No consultation time has passed in this period'), 'there is a bar: that line is only for a period with nothing in it');
   // no side line when there is nothing to say
   assert.ok(!t.includes('not in the bar') && !t.includes('no Consultation Held date'));
   // the words the new part must never use
@@ -603,7 +603,7 @@ test('page helper: the two side lines, only when there is something to say', () 
   assert.ok(!empty.includes('role="img"') && !text(empty).includes('signed so far (') && !text(empty).includes('0 of 0'));
   assert.ok(text(empty).includes('1 existing-client consultation, not in the bar'));
   // a consultation's time HAS passed there (it is only left out of the bar): the page does not say that none has, and the notes stay
-  assert.ok(!text(empty).includes('No consultation time has passed yet') && empty.includes('<div class="rp-notes">'));
+  assert.ok(!text(empty).includes('No consultation time has passed in this period') && empty.includes('<div class="rp-notes">'));
   assert.ok(text(RPO.bar(answerOf([consult('2026-11-10')]))).startsWith('Consultation outcomes — 1 consultation whose time has passed in this period'));
 });
 
@@ -613,16 +613,22 @@ test('page helper: a period in which no consultation time has passed says so in 
     const a = answerOf(leads, '2026-11', { now: Date.parse('2026-11-20T17:00:00Z') });
     assert.deepEqual([a.outcomes.base, a.outcomes.existingClient, a.outcomes.testNamed], [0, 0, 0]);
     const h = RPO.bar(a);
-    assert.equal(text(h), 'Consultation outcomes — 0 consultations whose time has passed in this period No consultation time has passed yet in this period.');
-    assert.ok(h.includes('<div class="rp-muted" style="margin:0">No consultation time has passed yet in this period.</div>'), 'no blank band under the line');
+    assert.equal(text(h), 'Consultation outcomes — 0 consultations whose time has passed in this period No consultation time has passed in this period.');
+    assert.ok(h.includes('<div class="rp-muted" style="margin:0">No consultation time has passed in this period.</div>'), 'no blank band under the line');
     assert.ok(!h.includes('rp-notes') && !h.includes('role="img"'), 'no bar, so no notes about one');
   }
+  // A period that is over (a past month with a lead and no booking): the line is as true there as in a period still
+  // under way — it never says "yet", which would promise something a finished period cannot bring.
+  const over = answerOf([{ id: '9001', name: 'Made Up Lead', fullName: 'Made Up Lead', createdAt: '2026-08-05T15:00:00Z', bookingStatus: 'Not Yet' }], '2026-08');
+  assert.deepEqual([over.outcomes.base, over.outcomes.existingClient, over.outcomes.testNamed], [0, 0, 0]);
+  assert.equal(text(RPO.bar(over)), 'Consultation outcomes — 0 consultations whose time has passed in this period No consultation time has passed in this period.');
+  for (const a of [over, answerOf([], '2026-11', { now: Date.parse('2026-11-20T17:00:00Z') })]) assert.doesNotMatch(text(RPO.bar(a)), /\byet\b/);
   // only a test record's time has passed: the server left it out of the bar, so "no time has passed" would not be true — the notes stay as they were
   const t = answerOf([consult('2026-11-10', { fullName: 'Test Client One' })]);
   assert.deepEqual([t.outcomes.base, t.outcomes.testNamed], [0, 1]);
-  assert.ok(!text(RPO.bar(t)).includes('No consultation time has passed yet') && RPO.bar(t).includes('<div class="rp-notes">'));
+  assert.ok(!text(RPO.bar(t)).includes('No consultation time has passed in this period') && RPO.bar(t).includes('<div class="rp-notes">'));
   // and with anything in the bar the line is never drawn
-  assert.ok(!text(RPO.bar(answerOf(ONE_EACH))).includes('No consultation time has passed yet'));
+  assert.ok(!text(RPO.bar(answerOf(ONE_EACH))).includes('No consultation time has passed in this period'));
 });
 
 test('page helper: an answer with no outcomes block draws nothing; odd values never reach the page as text', () => {
