@@ -94,6 +94,24 @@
  *   - The "New / existing" card, ONLY with this option: a "Previous client…" relationship counts as existing
  *     (the older rule misses that label). existingRule.previousClients says how many rows that moved. Without
  *     the option the card is counted exactly as it always was.
+ *
+ * THE PROCESS CHECKS (round 3 step 7 — the "Process checks" card; switch REPORTS part "checks", decided by the
+ * route, never here): computeKpis(leads, month, { checks: true, checkFacts }) adds K.checks. Left out, nothing
+ * changes: the same numbers and the same keys as before. Open-now COUNTS, counted from NOW whatever the period —
+ * never a name or a record id. The office's own test records (by name) are left out.
+ *   - waiting (waiting for an outcome): on the Consultations list (the lists' rule: Booked, no retainer under way,
+ *     not retained), no outcome, not a direct "Existing client" consultation, and its consultation day passed
+ *     WAITING_WORKING_DAYS full working days ago (Mon–Fri, holidays unknown — the attention list's own way of
+ *     counting working days): a Monday consultation counts from Thursday, a Friday one from Wednesday. The
+ *     "Needs outcome" tab counts from the next day, so its number is higher.
+ *   - followUps: NOT counted here. The numbers the attention list's last check left (checkFacts.followUps —
+ *     getKpis reads them from memory, it never starts a check): due, with the check's time. No check yet, or a
+ *     check that could not read the client records: due is null, never a 0 that would read as "none".
+ *   - followUpNoDate: in the answer ONLY when checkFacts.followUpNeedsDate is true (FOLLOWUP_DATE_REQUIRED on).
+ *   - package (consultations of the last PACKAGE_DAYS days whose time has passed): by consultReady's word —
+ *     notFinished (the agreement was sent; not signed, or the form is not in) · notSent · ready · notAsked (staff
+ *     chose not to send it). Payment is not part of it. The word is the lead history recorder's meeting-time
+ *     stamp for that very slot when checkFacts.meeting holds one (atMeeting), else the record as it is now (asNow).
  */
 
 'use strict';
@@ -232,6 +250,31 @@ function caseTypeOf(l) {
 /** 'YYYY-MM-DD' + n days, as plain calendar arithmetic. */
 function addDays(day, n) { return new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10); }
 const SOURCE_BLANK = 'Not recorded';   // a lead with no Source / Reference
+// The process checks (round 3 step 7).
+const WAITING_WORKING_DAYS = 2;   // "Waiting for an outcome" starts after this many full working days
+const PACKAGE_DAYS = 7;           // "Package not complete" looks at the consultations of the last 7 days
+/**
+ * 'YYYY-MM-DD' + n working days (Mon–Fri; holidays are not known). PURE. The same counting as the attention
+ * list's paidUnsignedGraceEnd (test/reportProcessChecks.test.js keeps the two the same).
+ */
+function addWorkingDays(day, n) {
+  let d = Date.parse(`${day}T12:00:00Z`), left = n;
+  while (left > 0) { d += 86400000; const wd = new Date(d).getUTCDay(); if (wd !== 0 && wd !== 6) left--; }
+  return new Date(d).toISOString().slice(0, 10);
+}
+/**
+ * Still at the consultation stage? PURE. The lists' own rule (consultantPortalService.classifyLead === 'consultation':
+ * Booked, not retained, no retainer under way, not a direct retainer client, outcome not Retain), written out here so
+ * this file stays free of that large module — test/reportProcessChecks.test.js keeps the two the same.
+ */
+function atConsultationStage(l) {
+  const s = (v) => String(v == null ? '' : v).trim();
+  if (s(l.conversionStatus) === 'Retained') return false;
+  if (require('../utils/directClient').isDirectClient(l) || s(l.retainerSent) || s(l.retainerSigned) || s(l.retainerPaid) || s(l.outcome) === 'Retain') return false;
+  return s(l.bookingStatus) === 'Booked';
+}
+/** A count handed in from outside: a whole number, never below 0; anything else is 0. */
+function countOf(v) { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 ? n : 0; }
 
 /** Distinct 'YYYY-MM' present across the KPI dates, newest first — drives the month picker. */
 function distinctMonths(leads, now = Date.now()) {
@@ -295,6 +338,19 @@ function computeKpis(leads = [], month = '', opts = {}) {
       sent: { sent: 0, signedSoFar: 0, signedNoSent: 0 }, deadlines: 0 }
     : null;
   const today = nowW.slice(0, 10), deadlineTo = BD ? addDays(today, DEADLINE_DAYS) : '';
+  // The process checks — only when asked for (opts.checks === true); otherwise the answer has no such key.
+  const CK = opts.checks === true
+    ? { waiting: 0, pkg: { base: 0, notFinished: 0, notSent: 0, ready: 0, notAsked: 0, atMeeting: 0, asNow: 0 } }
+    : null;
+  const facts = CK && opts.checkFacts && typeof opts.checkFacts === 'object' ? opts.checkFacts : {};
+  // The recorder's meeting-time stamps, when some were handed in: Map<'<lead id>|<slot>', consultReady word>.
+  const stamps = CK && facts.meeting && facts.meeting.stamps instanceof Map ? facts.meeting.stamps : null;
+  const pkgFrom = CK ? addDays(today, -PACKAGE_DAYS) : '';
+  const ckTools = CK ? {
+    canonicalOutcome: require('../../config/outcomes').canonicalOutcome,
+    consultReady: require('../utils/consultReady'),
+    cleanSlot: require('./leadHistoryService').cleanSlot,               // the slot exactly as the recorder writes it (the stamps' key)
+  } : null;
   // Walk-in/referral clients enter at the retainer stage with no booking or
   // consultation — count their retentions separately so booked→retained
   // conversion isn't inflated by retentions that never entered the funnel.
@@ -399,6 +455,25 @@ function computeKpis(leads = [], month = '', opts = {}) {
       const dl = dayKey(l.deadlineDate);
       if (dl && dl >= today && dl <= deadlineTo && !monthKey(l.retainerSigned) && !require('../../config/outcomes').isNotWanted(l.outcome)) BD.deadlines++;
     }
+    if (CK && bk === 'booked' && !isTestNamed(l)) {
+      // Waiting for an outcome: still on the Consultations list, nothing recorded, and two full working days gone.
+      const cDay = dayKey(l.bookedSlot);
+      if (cDay && today > addWorkingDays(cDay, WAITING_WORKING_DAYS) && dcKind !== directConsult.EXISTING
+        && atConsultationStage(l) && !ckTools.canonicalOutcome(l.outcome)) CK.waiting++;
+      // The package of a consultation of the last 7 days whose time has passed (a time with no hour: once its day is over).
+      const slot = ckTools.cleanSlot(l.bookedSlot), sDay = slot.slice(0, 10);
+      if (slot && dayKey(sDay) && sDay >= pkgFrom && (slot.length === 16 ? slot <= nowW : sDay < today)) {
+        const stamped = stamps ? stamps.get(`${String(l.id == null ? '' : l.id).trim()}|${slot}`) : '';
+        const atMeeting = ckTools.consultReady.WORDS.includes(stamped);
+        const word = atMeeting ? stamped : ckTools.consultReady.consultReady(l);
+        CK.pkg.base++;
+        if (atMeeting) CK.pkg.atMeeting++; else CK.pkg.asNow++;
+        if (word === 'ready') CK.pkg.ready++;
+        else if (word === 'notasked') CK.pkg.notAsked++;
+        else if (word === 'notsent') CK.pkg.notSent++;
+        else CK.pkg.notFinished++;   // form / agreement / both: sent, and the client had not finished
+      }
+    }
     if (inM(l.retainerSent)) K.retainers.sent++;
     if (inM(l.retainerSigned)) {
       K.retainers.signed++;
@@ -446,6 +521,20 @@ function computeKpis(leads = [], month = '', opts = {}) {
       existingRule: { previousClients: BD.previousClients },
       sent: BD.sent,
       deadlines: { count: BD.deadlines, from: today, to: deadlineTo, days: DEADLINE_DAYS },
+    };
+  }
+  if (CK) {
+    // The follow-up numbers are the attention list's own, from its last check — only repeated here, never counted.
+    const fu = facts.followUps && typeof facts.followUps === 'object' ? facts.followUps : null;
+    const checkedAt = fu && typeof fu.checkedAt === 'string' && Number.isFinite(Date.parse(fu.checkedAt)) ? fu.checkedAt : '';
+    const known = !!checkedAt && fu.unchecked !== true;   // a check has run AND it could read the client records
+    K.checks = {
+      today,
+      waiting: { count: CK.waiting, workingDays: WAITING_WORKING_DAYS },
+      followUps: { checked: !!checkedAt, checkedAt, unchecked: !!checkedAt && !known, due: known ? countOf(fu.due) : null },
+      // "Follow-Up with no date": only while "Follow-Up needs a date" is switched on — off, the key is not there at all.
+      ...(facts.followUpNeedsDate === true ? { followUpNoDate: known ? countOf(fu.noDate) : null } : {}),
+      package: { days: PACKAGE_DAYS, from: pkgFrom, to: today, ...CK.pkg, history: !!stamps },
     };
   }
   if (period) K.period = { from: period.from, to: period.to, unreadable };
@@ -513,6 +602,23 @@ function computeTrend(leads = [], opts = {}) {
   };
 }
 
+/**
+ * What the process checks need from outside the Lead Board copy — three things the app already holds IN MEMORY.
+ * No Monday call, no OneDrive read, and it never starts the attention list's check. Each is asked on its own:
+ * one that cannot be had is simply not known (the card then says "not checked yet" / "as it is now").
+ *   followUps          the attention list's last check: { checkedAt, due, noDate, unchecked }
+ *   followUpNeedsDate  the switch FOLLOWUP_DATE_REQUIRED, as it is right now
+ *   meeting            the lead history recorder's meeting-time stamps, or null (LEAD_HISTORY off / nothing loaded)
+ * `deps` is for the tests.
+ */
+function checkFacts(deps = {}) {
+  const out = { followUps: null, followUpNeedsDate: false, meeting: null };
+  try { out.followUps = (deps.attention || require('./needsAttentionService')).followUpCounts(); } catch (_) { /* not known */ }
+  try { out.followUpNeedsDate = (deps.outcomes || require('../../config/outcomes')).followUpDateRequired() === true; } catch (_) { /* off */ }
+  try { out.meeting = (deps.history || require('./leadHistoryService')).meetingStamps(); } catch (_) { /* as it is now */ }
+  return out;
+}
+
 // The shared Lead Board snapshot (leadSnapshot): one cached copy for every list
 // page and the KPIs, refreshed in the background — the KPIs no longer page the
 // whole board on their own.
@@ -524,7 +630,8 @@ async function loadLeads() { return require('./leadSnapshot').leads(); }
  * for those days instead of a month; left out, everything is as before. The same shared copy either way: no extra read.
  * `more` ({ outcomes: true } — only the route passes it, and only with REPORTS part "outcomes" on) adds the outcome bar's
  * block, counted from the same copy; left out, the answer is as before. { breakdowns: true } (REPORTS part "breakdowns")
- * adds the breakdowns block the same way, and the two can be asked together.
+ * adds the breakdowns block the same way, and the two can be asked together. { checks: true } (REPORTS part "checks")
+ * adds the process checks; only then checkFacts() is asked — three things already in memory, no read of any kind.
  */
 async function getKpis(month = '', period = null, more = null) {
   const leads = await loadLeads();
@@ -532,6 +639,7 @@ async function getKpis(month = '', period = null, more = null) {
   const opts = period ? { now, from: period.from, to: period.to } : { now };
   if (more && more.outcomes === true) opts.outcomes = true;   // the outcome bar: only the route asks, with REPORTS part "outcomes" on
   if (more && more.breakdowns === true) opts.breakdowns = true;   // the breakdowns: the same, with REPORTS part "breakdowns" on
+  if (more && more.checks === true) { opts.checks = true; opts.checkFacts = checkFacts(); }   // the process checks: the same, with REPORTS part "checks" on
   return { ...computeKpis(leads, period ? '' : month, opts), months: distinctMonths(leads, now) };
 }
 
@@ -541,4 +649,4 @@ async function getTrend(month = '', months = 12) {
   return computeTrend(leads, { month, months, now: Date.now() });
 }
 
-module.exports = { getKpis, getTrend, computeKpis, computeTrend, trendPoint, lastMonths, distinctMonths, monthKey, dayKey, readPeriod, MAX_PERIOD_DAYS, trPrOf, bookingKind, SOURCE_BLANK, outcomeGroup, OUTCOME_RATE_MIN, TEST_NAME_RE, bookedHow, caseTypeOf, isPreviousClient, BREAKDOWN_TOP, DEADLINE_DAYS, FREE_BOOKING_ID };
+module.exports = { getKpis, getTrend, computeKpis, computeTrend, trendPoint, lastMonths, distinctMonths, monthKey, dayKey, readPeriod, MAX_PERIOD_DAYS, trPrOf, bookingKind, SOURCE_BLANK, outcomeGroup, OUTCOME_RATE_MIN, TEST_NAME_RE, bookedHow, caseTypeOf, isPreviousClient, BREAKDOWN_TOP, DEADLINE_DAYS, FREE_BOOKING_ID, checkFacts, addWorkingDays, atConsultationStage, WAITING_WORKING_DAYS, PACKAGE_DAYS };

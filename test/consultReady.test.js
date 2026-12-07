@@ -95,7 +95,11 @@ test('consultReady: reads only what the list copy holds, makes no Monday call, a
   walk(path.join(__dirname, '..', 'src'));
   // …and one reader that only RECORDS it (2026-12-05): the lead history recorder keeps the word as it stood when the
   // consultation's time passed. It decides nothing, blocks nothing and writes nothing to Monday.
-  assert.deepEqual(users.sort(), ['routes/adminConsultation.js', 'routes/listSpecs.js', 'services/consultantPortalService.js', 'services/leadHistoryService.js', 'utils/consultReady.js']);
+  // …and one reader that only COUNTS it (2026-12-07, round 3 step 7): the "Process checks" card of Reporting counts the
+  // words of the last 7 days' consultations. Numbers on a page — it decides nothing, blocks nothing, writes nothing.
+  assert.deepEqual(users.sort(), ['routes/adminConsultation.js', 'routes/listSpecs.js', 'services/consultantPortalService.js', 'services/kpiService.js', 'services/leadHistoryService.js', 'utils/consultReady.js']);
+  const kpi = fs.readFileSync(require.resolve('../src/services/kpiService'), 'utf8');
+  for (const banned of ['mondayApi', 'updateLead', 'create_update', 'change_column']) assert.ok(!kpi.includes(banned), 'the figures never reach Monday: ' + banned);
   const recorder = fs.readFileSync(require.resolve('../src/services/leadHistoryService'), 'utf8');
   assert.equal((recorder.match(/consultReady\(/g) || []).length, 1, 'read once, for the package stamp');
   for (const banned of ['mondayApi', 'updateLead', 'create_update', 'change_column']) assert.ok(!recorder.includes(banned), 'the recorder never reaches Monday: ' + banned);

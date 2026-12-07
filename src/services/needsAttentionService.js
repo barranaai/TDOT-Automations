@@ -1483,6 +1483,28 @@ function view(viewer, { ensure = false, opensRecords = false } = {}) {
 }
 
 /**
+ * How many follow-up lines the LAST check left on the list — for the "Process checks" card of Reporting
+ * (round 3 step 7). It only looks at the list in memory: it never starts a check, reads nothing and waits
+ * for nothing. Numbers and the check's time only — never a name, a key or a record id.
+ *   checkedAt  when that check finished ('' = no check yet since the app started: nothing is known)
+ *   due        lines "Follow-up date passed"
+ *   noDate     lines "Follow-Up with no follow-up date" (the check lists them only while FOLLOWUP_DATE_REQUIRED is on)
+ *   unchecked  true when that check could not read the client records at all, so it could not look at
+ *              follow-up dates: the two numbers are then not a count of anything
+ * A line marked handled here since the check is left out, exactly as on the list.
+ */
+function followUpCounts() {
+  if (!_snap) return { checkedAt: '', due: 0, noDate: 0, unchecked: false };
+  let due = 0, noDate = 0;
+  for (const e of _snap.entries) {
+    if (_handledHere.has(e.key)) continue;
+    if (e.kind === 'followup-due') due++;
+    else if (e.kind === 'followup-no-date') noDate++;
+  }
+  return { checkedAt: _snap.checkedAt, due, noDate, unchecked: !!(_snap.partialAlso && _snap.partialAlso.length) };
+}
+
+/**
  * "Check now". One check at a time; not again within two minutes of the last
  * one (20 seconds when the last one failed).
  */
@@ -1564,7 +1586,7 @@ function _resetForTests() {
 }
 
 module.exports = {
-  refresh, view, requestRefresh, markHandled, isTorontoHour,
+  refresh, view, followUpCounts, requestRefresh, markHandled, isTorontoHour,
   detect, parseCase, caseNotes, newestPaymentNote, heldFor, handledKeys, handledNoteBody,   // pure
   refsNeedingChecklist, refsNeedingWorkFolders, buildSnapshot,
   io, KINDS, CLIENT_KINDS, CLIENT_ID_KINDS, clientIdEntries, NOTE, COL, CLOSED_STAGES, BEFORE_DOCS, NOT_CASE_GROUPS, DEADLINE_SINCE, PAID_UNSIGNED_WORKING_DAYS, paidUnsignedGraceEnd, _resetForTests,

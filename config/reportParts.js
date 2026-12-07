@@ -23,10 +23,15 @@
  *             "New / existing" card also counts a "Previous client…" as existing, with a dated note on
  *             the card. Works with any mix of the other parts. Off = the page and the answers are
  *             today's, to the letter (the card too).
+ *   checks — Summary → Reporting: the "Process checks" card (round 3 step 7) — open-now counts, no names:
+ *             waiting for an outcome, follow-up date passed (read from the attention list's last check),
+ *             Follow-Up with no date (only while FOLLOWUP_DATE_REQUIRED is on) and the package of the last
+ *             7 days' consultations; /api/kpis then carries a "checks" block. Works with any mix of the
+ *             other parts. Off = the page and the answers are today's, to the letter.
  * A later step adds its own word to BUILT when its code exists — not before.
  */
 
-const BUILT = ['periods', 'outcomes', 'breakdowns'];
+const BUILT = ['periods', 'outcomes', 'breakdowns', 'checks'];
 
 /** The parts that are on right now: the known words of REPORTS, each once. */
 function parts(env = process.env) {

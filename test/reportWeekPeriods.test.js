@@ -68,19 +68,19 @@ function lastDayOf(mk) { const [y, m] = mk.split('-').map(Number); return `${mk}
 /* ── the switch ── */
 
 test('REPORTS: unset, empty or an unknown word = off; "periods" in the list = on; read on every call', () => {
-  for (const v of [undefined, '', ' ', 'off', 'on', 'true', '1', 'yes', 'all', 'period', 'periodsx', 'weeks', 'checks,followups', 'periods outcomes', ';periods']) {
+  for (const v of [undefined, '', ' ', 'off', 'on', 'true', '1', 'yes', 'all', 'period', 'periodsx', 'weeks', 'weekly,followups', 'periods outcomes', ';periods']) {
     const env = v === undefined ? {} : { REPORTS: v };
     assert.equal(reportParts.on('periods', env), false, `REPORTS=${JSON.stringify(v)} is off`);
     assert.deepEqual(reportParts.parts(env), []);
   }
-  for (const v of ['periods', 'PERIODS', ' Periods ', 'periods,followups', 'followups, periods ,checks', 'periods,periods', 'nonsense,periods']) {
+  for (const v of ['periods', 'PERIODS', ' Periods ', 'periods,followups', 'followups, periods ,weekly', 'periods,periods', 'nonsense,periods']) {
     assert.equal(reportParts.on('periods', { REPORTS: v }), true, `REPORTS=${JSON.stringify(v)} is on`);
     assert.deepEqual(reportParts.parts({ REPORTS: v }), ['periods'], 'each part once; a word that is not built is ignored');
   }
   // a part that is not built is never on, whatever the setting says
   // ("outcomes" was in these lists until round 3 step 2 built it — its own tests are in test/reportOutcomeBar.test.js;
-  //  "breakdowns" until step 5 — test/reportBreakdowns.test.js)
-  for (const p of ['checks', 'followups', '', undefined, 'constructor', 'toString']) assert.equal(reportParts.on(p, { REPORTS: 'periods,outcomes,breakdowns,checks,followups,constructor' }), false, String(p));
+  //  "breakdowns" until step 5 — test/reportBreakdowns.test.js; "checks" until step 7 — test/reportProcessChecks.test.js)
+  for (const p of ['followups', '', undefined, 'constructor', 'toString']) assert.equal(reportParts.on(p, { REPORTS: 'periods,outcomes,breakdowns,checks,followups,constructor' }), false, String(p));
   assert.deepEqual(reportParts.BUILT.slice(0, 2), ['periods', 'outcomes']);   // later steps add their own words after these
 });
 

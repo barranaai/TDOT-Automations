@@ -320,6 +320,36 @@ function applyCheck(data, leads, activityFor, now, copyAt) {
 
 let _running = false;
 let _last = null;   // the last check of THIS app copy: { at, outcome: 'ok'|'skipped'|'stopped'|'failed', reason, added }
+// The meeting-time package stamps (`at`) as the last GOOD check of this app copy left them in the file — kept in
+// memory only, for the "Process checks" card of Reporting (round 3 step 7). Nothing is read for it: it is a copy of
+// what the hourly check already held. Lead ids, slots and consultReady's fixed words — nothing else.
+let _meeting = null;   // { loadedAt: ISO, stamps: Map<'<lead id>|<slot>', ready word> }
+function rememberMeeting(data, now) {
+  try {
+    const READY_WORDS = require('../utils/consultReady').WORDS;
+    const stamps = new Map();
+    for (const id of Object.keys((data && data.leads) || {})) {
+      const list = data.leads[id] && data.leads[id].at;
+      if (!leadIdOk(id) || !Array.isArray(list)) continue;
+      for (const x of list) {
+        // Only a stamp that IS the meeting-time state: not one from the baseline (already so when recording began)
+        // and not a late one (a missed check — the package may have changed since the meeting).
+        if (!x || x.late || x.how !== HOWS.seen || !READY_WORDS.includes(x.ready) || !s(x.slot)) continue;
+        stamps.set(`${id}|${s(x.slot)}`, x.ready);
+      }
+    }
+    _meeting = { loadedAt: iso(now), stamps };
+  } catch (_) { _meeting = null; }   // never a reason for the check itself to fail: the card then says "as it is now"
+}
+/**
+ * The meeting-time package stamps this app copy holds in memory, or null (the switch is off, or no good check has
+ * run here yet — after a restart, until the next hourly check). NO I/O: it never reads the file, OneDrive or Monday.
+ * The caller must not change the Map. A key is '<lead id>|<slot as cleanSlot writes it>', a value one of consultReady's words.
+ */
+function meetingStamps() {
+  if (mode() !== 'record' || !_meeting) return null;
+  return { loadedAt: _meeting.loadedAt, stamps: _meeting.stamps };
+}
 const remember = (r) => { _last = { at: iso(io.now()), outcome: r.outcome, reason: r.reason || '', added: r.added || 0 }; return r; };
 
 /** Why the two copies cannot be trusted right now ('' = they can). Reads no file, starts no read. */
@@ -372,13 +402,15 @@ async function runOnce() {
       const lastMs = got ? Date.parse(s(got.data.checkedAt)) : NaN;
       if (Number.isFinite(lastMs) && Math.abs(now - lastMs) < SAME_CHECK_MS) {
         io.log('[LeadHistory] check left alone: the history file was checked moments ago (another app copy)');
+        rememberMeeting(got.data, now);
         return remember({ ok: true, outcome: 'ok', added: 0, wrote: false });
       }
       const data = got ? got.data : freshFile(now);
       const r = applyCheck(data, ready.copy.leads, io.activityFor, now, ready.copy.at);   // the same `now` and the same copy on every try
-      if (!r.changed) return remember({ ok: true, outcome: 'ok', added: 0, wrote: false });
+      if (!r.changed) { rememberMeeting(data, now); return remember({ ok: true, outcome: 'ok', added: 0, wrote: false }); }
       try {
         await io.write(data, got ? (got.etag || '') : '');
+        rememberMeeting(data, now);   // only what was really written
         io.log(`[LeadHistory] check done: ${r.added} new stamp(s)${r.baseline ? ' (the baseline)' : ''}, ${r.leads} lead(s) tracked`);
         return remember({ ok: true, outcome: 'ok', added: r.added, wrote: true });
       } catch (err) {
@@ -442,9 +474,9 @@ async function status() {
 }
 
 module.exports = {
-  mode, tick, runOnce, status, statusLine,
+  mode, tick, runOnce, status, statusLine, meetingStamps,
   factsOf, applyCheck, shapeProblem, freshFile, cleanSlot, slotPassed,
   FILE_PATH, LEAD_COPY_MAX_AGE_MS, NOTES_MAX_AGE_MS, SAME_NOTE_MS, SAME_CHECK_MS, AT_LATE_MS, WRITE_TRIES, MAX_STAMPS,
   io,
-  _reset: () => { _running = false; _last = null; },
+  _reset: () => { _running = false; _last = null; _meeting = null; },
 };

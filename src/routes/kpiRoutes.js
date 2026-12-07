@@ -18,6 +18,9 @@
  * The part "breakdowns" (round 3 step 5: the small lists under the cards) asks the same way for its own block,
  * alone or together with "outcomes". Off, nothing about it is handed to the service.
  *
+ * The part "checks" (round 3 step 7: the "Process checks" card) asks the same way for its own block, with any
+ * mix of the others. Off, nothing about it is handed to the service.
+ *
  * With "periods" off, from and to are not read at all: they are ignored like any unknown query, so every
  * request gets exactly the answer it got before this file existed. (The page protects itself: it only
  * draws a week from an answer that carries that same week.)
@@ -36,6 +39,7 @@ async function kpis(req, res, deps) {
     const want = {};
     if (reportParts.on('outcomes')) want.outcomes = true;
     if (reportParts.on('breakdowns')) want.breakdowns = true;
+    if (reportParts.on('checks')) want.checks = true;
     const more = Object.keys(want).length ? [want] : [];
     if ((given(q.from) || given(q.to)) && reportParts.on('periods')) {
       if (given(q.month) && String(q.month) !== '') return res.status(400).json({ error: 'Ask for a month, or for from and to — not both.' });

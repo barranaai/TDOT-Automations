@@ -59,11 +59,11 @@ const ONE_EACH = [
 /* ── the switch ── */
 
 test('REPORTS part "outcomes": unset, empty or an unknown word = off; in the list = on, with or without "periods"', () => {
-  for (const v of [undefined, '', ' ', 'off', 'on', 'true', '1', 'yes', 'all', 'outcome', 'outcomesx', 'periods', 'periods outcomes', 'bar', 'breakdowns,checks']) {
+  for (const v of [undefined, '', ' ', 'off', 'on', 'true', '1', 'yes', 'all', 'outcome', 'outcomesx', 'periods', 'periods outcomes', 'bar', 'breakdowns,followups']) {
     const env = v === undefined ? {} : { REPORTS: v };
     assert.equal(reportParts.on('outcomes', env), false, `REPORTS=${JSON.stringify(v)} is off`);
   }
-  for (const v of ['outcomes', 'OUTCOMES', ' Outcomes ', 'outcomes,outcomes', 'nonsense,outcomes', 'followups, outcomes ,checks']) {
+  for (const v of ['outcomes', 'OUTCOMES', ' Outcomes ', 'outcomes,outcomes', 'nonsense,outcomes', 'followups, outcomes ,weekly']) {
     assert.equal(reportParts.on('outcomes', { REPORTS: v }), true, `REPORTS=${JSON.stringify(v)} is on`);
     assert.equal(reportParts.on('periods', { REPORTS: v }), false, 'and it does not turn the weeks on');
     assert.deepEqual(reportParts.parts({ REPORTS: v }), ['outcomes']);
