@@ -21,8 +21,8 @@
  * and groups, "signed so far", the process checks). Nothing is counted a second way here: this file only
  * picks numbers out of that answer. Two things differ from the page, and the email's footer says both:
  *   - the office's own test records (by name) are left out of EVERY number (the page's older cards count them);
- *   - only today's source labels are printed; every other label — three old ones are people's names — and a
- *     lead with no source is counted under "Other".
+ *   - only today's source labels are named (the most leads first); every other label — three old ones are
+ *     people's names — and a lead with no source is counted with "Other", which is said last and never ranked.
  * It does not matter which REPORTS parts are switched on for the page.
  *
  * ONE FRESH READ per edition: the Lead Board is read anew (leadSnapshot, fresh), and the email says when
@@ -40,21 +40,30 @@
  *     status, sentAt, to, totals } } }
  *   One entry per week whatever the mode (a week sent as a preview is not sent again when the switch goes
  *   to "on": a mode change applies from the next edition). Numbers, times and fixed words only.
- *   The order: read the file → read the board → build the email → CLAIM the week (write, only over the version
- *   that was read; no file yet = only if there is still none) → send → write sentAt and the totals.
- *   A second app copy (a deploy overlapping the hour) loses the claim write, reads again, sees the claim and
- *   stops: one send.
- *   The send is tried again only when the mail was certainly NOT sent: Microsoft answered 4xx (not 429), or
- *   the mail could not be handed over at all (sign-in or set-up). 3 tries at most, then the week is closed
- *   as "not sent". A timeout, a network error, 5xx or 429, or a claim older than 15 minutes with no sentAt
- *   (the app stopped mid-send) = "unknown, may have been sent": never sent again on its own. Staff emails
- *   keep no Sent copy, so the app cannot look it up. A named admin may press "Send now".
+ *   The order: read the file → the mail sign-in → read the board → build the email → CLAIM the week (ONE write,
+ *   only over the version that was read; no file yet = only if there is still none) → send → write sentAt and
+ *   the totals. A claim write that gives no clear answer is looked up once: our own claim in the file = carry on.
+ *   A second app copy (a deploy overlapping the hour) loses the claim write and stops there — no second read,
+ *   no second claim (nothing else writes this file, so a clash is always the other copy on this edition): one send.
+ *   What a failed send means:
+ *     - Microsoft answered 4xx (not 429): certainly NOT sent. Tried again in the same run, 3 tries at most,
+ *       then the week is closed as "not sent".
+ *     - the mail was never handed over (the mail sign-in failed, or the sender's own set-up error): certainly
+ *       NOT sent. Nothing is closed: the sign-in is asked for before the claim, so a failure leaves no claim;
+ *       after the claim, the claim is taken back. The next hourly check tries again, as after a failed read.
+ *     - anything else — a timeout, a network error, 5xx, 429, an error in any other wording — or a claim older
+ *       than 15 minutes with no sentAt (the app stopped mid-send) = "unknown, may have been sent": never sent
+ *       again on its own. Staff emails keep no Sent copy, so the app cannot look it up.
+ *   A named admin may press "Send now".
+ *   This app copy also remembers the weeks it handed to the mail service: if the file is removed or the week's
+ *   entry goes missing, it still does not send that week again on its own (a restart forgets this).
  *   Shape guard (the lead history recorder's): no file = start one; not a JSON object, a version other than 1
  *   (higher too) or no `weeks` = write NOTHING, stop, say why on the status line.
  *
  * Named admins (Engine Controls, while the switch is preview or on): the status line, "Send test to me"
  * (their own sign-in address only, subject "[Test] …", the send-once file is not touched) and "Send now"
- * (this week's edition to the list of the mode; refused when it was already sent).
+ * (the edition for the week that ended last Sunday — pressed on a Monday before 08:00 that is already the new
+ * edition — to the list of the mode; refused when it was already sent; the question and the answer name the week).
  *
  * Never: a Monday write, a new column, an error's own text on the status line or in the file (a Microsoft
  * error can repeat addresses) — a status number or a fixed reason only.
@@ -113,6 +122,8 @@ const io = {
   writeState: (data, etag) => require('./oneDriveService').writeJsonFile(FILE_PATH, data, { etag }),
   /** The app's usual mail sender. Called with to, subject, html and replyTo only — never a tag. */
   sendEmail: (msg) => require('./microsoftMailService').sendEmail(msg),
+  /** The mail sign-in by itself (the mail sender's own, remembered) — throws when it fails. Nothing is handed back. */
+  mailSignIn: async () => { await require('./microsoftMailService').getAccessToken(); },
   /** After a 401 the remembered mail sign-in is dropped, so the next try signs in again. */
   dropMailSignIn: () => require('./microsoftMailService').invalidateAccessToken(),
   wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -165,11 +176,14 @@ const when = (v) => {
 
 // ─── Who gets it ─────────────────────────────────────────────────────────────
 
-/** A firm address, lower case — or '' for anything else (another domain, a sub-domain, a name with <…>, two @). PURE. */
+/** A firm address, lower case — or '' for anything else (another domain, a sub-domain, a name with <…>, two @, a stray dot). PURE. */
 function firmAddress(v) {
   const a = s(v).toLowerCase();
   const m = /^([a-z0-9][a-z0-9._+-]{0,62})@([a-z0-9.-]+)$/.exec(a);
-  return m && m[2] === FIRM_DOMAIN ? a : '';
+  if (!m || m[2] !== FIRM_DOMAIN) return '';
+  // A dot at the end of the name, or two in a row, is a typing slip the mail service refuses — and one refused
+  // address refuses the whole email (everybody is on one To line). Left out here, the rest still get it.
+  return m[1].endsWith('.') || m[1].includes('..') ? '' : a;
 }
 /**
  * The list for a mode: preview = REPORT_EMAIL_PREVIEW_TO only, on = REPORT_EMAIL_TO only — never both.
@@ -205,19 +219,18 @@ function figures(leads, now, deps = {}) {
   const K = kpi.computeKpis(list, '', { now, from: W.last.from, to: W.last.to, outcomes: true, consultants: true, checks: true, checkFacts: deps.checkFacts || null, feeNotes: true });
   const N = kpi.computeKpis(list, '', { now, from: W.next.from, to: W.next.to, consultants: true });
 
-  // Leads by source: only today's labels are printed. Every other label and "no source" go under "Other".
+  // Leads by source: only today's labels are named, the most leads first (a tie: the list's own order). "Other"
+  // is never ranked — it is said last, together with every other label (an old one, typed text) and the leads
+  // with no source. That last count is "the leads minus the named ones", so the counts always add up to
+  // New leads, whatever a label is called.
   const { LEAD_SOURCES } = require('../../config/leadSources');
-  const OTHER = 'Other';
-  const counts = new Map(LEAD_SOURCES.map((label) => [label, 0]));
-  if (!counts.has(OTHER)) counts.set(OTHER, 0);
-  for (const [label, n] of Object.entries(K.funnel.leadsBySource || {})) {
-    const k = LEAD_SOURCES.includes(label) ? label : OTHER;
-    counts.set(k, counts.get(k) + num(n));
-  }
-  const order = [...counts.keys()];
-  const ranked = [...counts.entries()].filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1] || order.indexOf(a[0]) - order.indexOf(b[0]));
+  const bySource = K.funnel.leadsBySource || {};
+  const own = (label) => (Object.prototype.hasOwnProperty.call(bySource, label) ? num(bySource[label]) : 0);
+  const order = LEAD_SOURCES.filter((label) => label !== 'Other');
+  const ranked = order.map((label) => [label, own(label)]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1] || order.indexOf(a[0]) - order.indexOf(b[0]));
   const top = ranked.slice(0, TOP_SOURCES).map(([label, count]) => ({ label, count }));
   const rest = ranked.slice(TOP_SOURCES).reduce((n, [, c]) => n + c, 0);
+  const other = Math.max(0, num(K.funnel.leads) - ranked.reduce((n, [, c]) => n + c, 0));
 
   // Booked / time passed / outcome recorded: the outcome bar's own base (the per-consultant table's TOTALS —
   // only the totals are read, never a row), so the three numbers sit inside one another.
@@ -228,10 +241,12 @@ function figures(leads, now, deps = {}) {
   return {
     key: W.key,
     week: W.last, nextWeek: W.next,
-    leads: num(K.funnel.leads), sources: top, sourcesRest: rest,
+    leads: num(K.funnel.leads), sources: top, sourcesRest: rest, sourcesOther: other,
     booked: num(totals.booked), timePassed: num(ob.base), outcomeRecorded: num(ob.base) - num(ob.groups.none),
     signedSoFar: num(ob.signed), signedRate: typeof ob.signedRate === 'number' ? ob.signedRate : null, rateMin: kpi.OUTCOME_RATE_MIN,
     bookedNext: num(N.consultants && N.consultants.totals && N.consultants.totals.booked),
+    // "The week now starting" is true on a Monday only; "Send now", a test and the preview can be on any day.
+    weekStarting: torontoWeekdayHour(now).weekday === 'Mon',
     sent: num(K.retainers.sent), signed: num(K.retainers.signed), paid: num(K.retainers.paid),
     fees: Math.round((Number(K.consultations.revenue) || 0) / 10) * 10, flatEstimate: num(K.feeNotes && K.feeNotes.flatEstimate),
     waiting: num(K.checks && K.checks.waiting && K.checks.waiting.count), waitingDays: kpi.WAITING_WORKING_DAYS,
@@ -246,10 +261,11 @@ function figures(leads, now, deps = {}) {
  * "Open now: invites expired with no booking and no outcome" — the Leads list's own Expired tab (the rows the
  * list shows, in the phase leadStatusService gives them) minus the rows whose Current status is an outcome.
  * Counted only when the notes copy can be trusted (read, recent, not waiting for a full re-read); else null
- * with the reason. Memory only: it never asks for the notes to be read.
+ * with the reason. A copy whose last full read was cut short is counted, and the email says so beside the number.
+ * Memory only: it never asks for the notes to be read.
  */
 function expiredInvites(list, now, deps) {
-  const skip = (why) => ({ expired: null, expiredWhy: why });
+  const skip = (why) => ({ expired: null, expiredWhy: why, expiredCutShort: false });
   try {
     if (typeof deps.notesState !== 'function' || typeof deps.activityFor !== 'function' || typeof deps.isLeadRow !== 'function') return skip('the notes copy was not ready');
     const notes = deps.notesState();
@@ -265,7 +281,10 @@ function expiredInvites(list, now, deps) {
       if (LS.leadStatus(l, act, now).key === 'outcome') continue;
       n++;
     }
-    return { expired: n, expiredWhy: '' };
+    // capped = the last full notes read stopped at its page cap: older invite notes are missing from the copy, so a
+    // lead can sit in another tab than its notes would put it. The count is the Leads list's own all the same —
+    // it is printed, with that said beside it.
+    return { expired: n, expiredWhy: '', expiredCutShort: notes.capped === true };
   } catch (_) { return skip('it could not be counted'); }
 }
 
@@ -295,14 +314,19 @@ function buildEmail(F, o = {}) {
   const link = `${baseUrl()}${REPORTING_PATH}`;
   const intro = `Week of ${F.week.label}, Monday to Sunday, Toronto time. Counts only — no client is named.`;
 
-  const sourceLine = F.sources.length
-    ? `By source${F.sourcesRest ? ' (top five)' : ''}: ${F.sources.map((x) => `${x.label} ${x.count}`).join(' · ')}${F.sourcesRest ? ` · all other sources ${F.sourcesRest}` : ''}`
-    : '';
+  const sourceParts = [
+    ...F.sources.map((x) => `${x.label} ${x.count}`),
+    ...(F.sourcesRest ? [`the rest of today’s sources ${F.sourcesRest}`] : []),
+    ...(F.sourcesOther ? [`Other, an older label or no source ${F.sourcesOther}`] : []),
+  ];
+  const sourceLine = sourceParts.length ? `By source${F.sourcesRest ? ' (top five)' : ''}: ${sourceParts.join(' · ')}` : '';
+  // The spec's words on a Monday; on any other day ("Send now", a test, the preview) the week is already under way.
+  const nextName = F.weekStarting === false ? 'Booked for this week' : 'Booked for the week now starting';
   const signedLine = `Signed so far: ${F.signedSoFar} of ${F.timePassed}${F.signedRate != null ? ` (${F.signedRate}%)` : F.timePassed > 0 ? ` (no percentage on fewer than ${F.rateMin})` : ''}`;
   const followLine = F.followUpsDue != null
     ? `Follow-up date passed: ${F.followUpsDue}${when(F.followUpsCheckedAt) ? ` (the attention list’s check of ${when(F.followUpsCheckedAt)})` : ''}`
     : `Follow-up date passed: not checked (${F.followUpsUnchecked ? 'the attention list’s last check could not read the client records' : 'the attention list has not run its check since the app last started'})`;
-  const expiredLine = `Open now: invites expired with no booking and no outcome (records, not people): ${F.expired != null ? F.expired : `not counted this time (${F.expiredWhy || 'the notes copy was not ready'})`}`;
+  const expiredLine = `Open now: invites expired with no booking and no outcome (records, not people): ${F.expired != null ? `${F.expired}${F.expiredCutShort ? ' (the notes copy was cut short this time, so the count may be off)' : ''}` : `not counted this time (${F.expiredWhy || 'the notes copy was not ready'})`}`;
 
   const sections = [
     { title: 'New leads', items: [`New leads: ${F.leads}`, sourceLine].filter(Boolean) },
@@ -311,7 +335,7 @@ function buildEmail(F, o = {}) {
       `Time passed: ${F.timePassed}`,
       `Outcome recorded: ${F.outcomeRecorded} of ${F.timePassed}`,
       signedLine,
-      `Booked for the week now starting (${F.nextWeek.label}): ${F.bookedNext}`,
+      `${nextName} (${F.nextWeek.label}): ${F.bookedNext}`,
     ] },
     { title: 'Retainers', items: [`Sent: ${F.sent}`, `Signed: ${F.signed}`, `First payment: ${F.paid}`] },
     { title: 'Consultation fees', items: [
@@ -325,14 +349,14 @@ function buildEmail(F, o = {}) {
   ];
   const counted = [
     'New leads: records added to the Lead Board in the week. A walk-in retainer client, and a follow-up or existing-client consultation added by hand, is not a new lead.',
-    'Sources: only the sources on today’s list are named. “Other” also holds every older label and the leads with no source recorded.',
+    'Sources: only the sources on today’s list are named, the ones with the most leads first. The last count holds the leads marked “Other”, every older label and the leads with no source recorded.',
     'Booked: real bookings (a time that is only held does not count) whose consultation day is in the week. Time passed: of those, the ones whose time has passed — it does not say the client attended. Outcome recorded: of those, the ones with an outcome or a retainer step on the record now. Signed so far: of those, the ones with a Retainer Signed date now, whenever it was signed. Consultations about an existing client’s current file are left out of all four.',
-    `Booked for the week now starting: the same “Booked”, for ${F.nextWeek.label}, as the board stood when it was read.`,
+    `${nextName}: the same “Booked”, for ${F.nextWeek.label}, as the board stood when it was read.`,
     'Retainers sent, signed, first payment: records whose date for that step (Retainer Sent, Retainer Signed, Retainer Paid) is in the week. A week’s leads, bookings and signings are different clients. A retainer sent, signed or paid in the evening may be counted one day late.',
     'Consultation fees: the fee of each paid consultation with its day in the week, rounded to $10 — fees, not money received. “At the flat estimate” = paid bookings with no fee on the record, counted at the standard fee.',
     `Waiting for an outcome: still on the Consultations list with no outcome, ${F.waitingDays} full working days after the consultation day. Follow-up date passed: the “Needs attention” list’s own count from its last check.`,
     'Invites expired: the Leads list’s Expired tab (no booking 7 days after the invite) minus the records that have an outcome. One person can have more than one record.',
-    'Test records are left out of every number here, so a number can be lower than the same card on the Reporting page. Bookings made only in Square are not counted. A percentage is shown only on 5 or more.',
+    'Test records are left out of every number here, so a number can be lower than the same card on the Reporting page. “Booked” is the outcome bar’s count, not the “Consultations booked” card: that card also counts consultations about an existing client’s current file and goes by the booked time only. Bookings made only in Square are not counted. A percentage is shown only on 5 or more.',
   ];
   if (F.unreadable > 0) counted.push(`${plural(F.unreadable, 'record has', 'records have')} a date with no readable day: counted under the month on the Reporting page, not in this week.`);
   const asOf = `Figures as of ${when(o.asOf) || 'an unknown time'} — the Lead Board as it was read then${o.heldCopy ? ' (this preview shows the copy the app already holds; the real edition reads the board anew)' : ''}. A later edit to a record changes past weeks.`;
@@ -379,15 +403,15 @@ function shapeProblem(got) {
 
 /**
  * Where one week's edition stands. PURE.
- *   none     no entry: nothing was claimed
+ *   none     no entry at all: nothing was claimed
  *   sent     sentAt is written
  *   refused  certainly NOT sent (a clear refusal, 3 tries) — closed for the hourly check
  *   sending  claimed under 15 minutes ago, no result yet: another app copy is sending right now
  *   unknown  it may have been sent: no clear answer, or a claim older than 15 minutes with no result
- *   bad      the entry is not one this build wrote — treated as "may have been sent"
+ *   bad      the entry is not one this build wrote (null too) — treated as "may have been sent"
  */
 function editionState(entry, now) {
-  if (entry == null) return 'none';
+  if (entry === undefined) return 'none';
   if (!isObj(entry)) return 'bad';
   if (s(entry.sentAt)) return 'sent';
   if (entry.result === 'refused') return 'refused';
@@ -397,25 +421,48 @@ function editionState(entry, now) {
 }
 
 /**
- * What a failed send means. PURE. The mail sender throws a plain error whose text starts "sendMail failed (<status>)"
- * once the mail was handed to Microsoft; anything else was thrown before that (no sender address, sign-in failed).
- * @returns {{ kind: 'refused'|'unknown', status: number|'before'|'no answer' }}
- *   refused = certainly not sent (may be tried again) · unknown = it may have been sent (never tried again)
+ * What a failed send means. PURE. Only what is positively known counts as "not sent" — every other wording is
+ * "nobody knows", the safe side:
+ *   - "sendMail failed (<4xx, not 429>)": Microsoft took the request and refused it;
+ *   - "Microsoft Mail: …": the mail sender's own set-up errors, thrown before anything is posted.
+ * (A failed mail sign-in is told apart one step earlier, by handOver: the sign-in is asked for by itself.)
+ * @returns {{ kind: 'refused'|'before'|'unknown', status: number|'before'|'no answer'|'unclear' }}
+ *   refused = Microsoft said no: certainly not sent, may be tried again in the same run
+ *   before  = never handed over: certainly not sent, nothing is closed — the next hourly check tries again
+ *   unknown = it may have been sent: never tried again on its own
  */
 function classifySendError(err) {
-  const m = /^sendMail failed \((\d{3}|undefined)\)/.exec(String((err && err.message) || ''));
-  if (!m) return { kind: 'refused', status: 'before' };
-  if (m[1] === 'undefined') return { kind: 'unknown', status: 'no answer' };
-  const st = Number(m[1]);
-  return st >= 400 && st < 500 && st !== 429 ? { kind: 'refused', status: st } : { kind: 'unknown', status: st };
+  const text = String((err && err.message) || '');
+  const m = /^sendMail failed \((\d{3}|undefined)\)/.exec(text);
+  if (m && m[1] === 'undefined') return { kind: 'unknown', status: 'no answer' };
+  if (m) {
+    const st = Number(m[1]);
+    return st >= 400 && st < 500 && st !== 429 ? { kind: 'refused', status: st } : { kind: 'unknown', status: st };
+  }
+  if (/^Microsoft Mail: /.test(text)) return { kind: 'before', status: 'before' };
+  return { kind: 'unknown', status: 'unclear' };
 }
-const statusWords = (st) => (st === 'before' ? 'the mail could not be handed over (mail sign-in or set-up)' : st === 'no answer' ? 'no answer from the mail service' : `the mail service answered ${st}`);
+const statusWords = (st) => (st === 'before' ? 'the mail could not be handed over (mail sign-in or set-up)' : st === 'no answer' ? 'no answer from the mail service' : st === 'unclear' ? 'no clear answer from the mail service' : `the mail service answered ${st}`);
+
+/**
+ * One try at handing the mail over. → null when the mail service took it, else what the failure means. Never throws.
+ * The mail sign-in is asked for by itself first (it is remembered, so a good one costs nothing): a failure there is
+ * known to be BEFORE anything was handed over.
+ */
+async function handOver(send) {
+  try { await io.mailSignIn(); } catch (_) { return { kind: 'before', status: 'before' }; }
+  try { await send(); return null; } catch (err) { return classifySendError(err); }
+}
 
 // ─── One edition ─────────────────────────────────────────────────────────────
 
-let _running = false;
-let _last = null;   // the last run of THIS app copy: { at, outcome, reason }
-const remember = (r) => { _last = { at: iso(io.now()), outcome: r.outcome, reason: r.reason || '' }; return r; };
+let _running = false;   // an edition (the hourly check or "Send now") is under way in this app copy
+let _testing = false;   // a "Send test to me" is under way — its own flag: a test never holds up the edition
+let _last = null;       // the last run of THIS app copy: { at, outcome, reason, week } (week = the edition's key)
+// The weeks THIS app copy handed to the mail service (sent, or no clear answer). Should the send-once file be
+// removed or lose the week's entry, such a week is still never sent again on its own. A restart forgets it.
+const _handed = new Set();
+const remember = (r, week) => { _last = { at: iso(io.now()), outcome: r.outcome, reason: r.reason || '', week: s(week) }; return r; };
 
 /** Read the send-once file, judged. → { got } or { stop: outcome, reason }. Never throws. */
 async function readStateSafe() {
@@ -456,7 +503,7 @@ async function finish(key, claimId, edit) {
     if (!got || shapeProblem(got)) return false;
     const e = got.data.weeks[key];
     if (!isObj(e) || e.claimId !== claimId) return false;   // no longer this run's claim: leave it alone
-    edit(e);
+    edit(e, got.data.weeks);
     try { await io.writeState(got.data, got.etag || ''); return true; }
     catch (err) { if (!(err && err.conflict)) return false; }
   }
@@ -467,107 +514,137 @@ async function finish(key, claimId, edit) {
  * One edition. Never throws.
  * @param {{ by?: 'schedule'|'admin', again?: boolean }} opts   by 'admin' = "Send now" (no hour test; `again` = the
  *        admin has confirmed sending an edition that may already have gone out)
- * @returns {Promise<{ ok: boolean, outcome: string, reason?: string, to?: number, needsConfirm?: boolean }>}
+ * @returns {Promise<{ ok: boolean, outcome: string, reason?: string, to?: number, week?: string, needsConfirm?: boolean }>}
  *   outcome: off · outside · skipped · stopped · failed · left · confirm · sent · refused · unknown
+ *   week (with sent and confirm) = the dates of the week the edition is about
  */
 async function runEdition(opts = {}) {
   const m = mode();
   if (m === 'off') return { ok: true, outcome: 'off' };   // off: nothing is read, nothing is remembered
   const by = opts.by === 'admin' ? 'admin' : 'schedule';
-  if (_running) return { ok: by !== 'admin', outcome: 'skipped', reason: 'a send is already running' };
+  if (_running) {
+    const busy = { ok: by !== 'admin', outcome: 'skipped', reason: 'a send is already running' };
+    if (by !== 'schedule') return busy;
+    // An hourly check inside the sending hours that stood aside is said on the status line; outside them, nothing.
+    const t = io.now();
+    return inSendWindow(t) ? remember(busy, (weeks(t) || {}).key) : busy;
+  }
   _running = true;
+  let key = '';
+  const note = (r) => remember(r, key);
   try {
     const t0 = io.now();
     if (by === 'schedule' && !inSendWindow(t0)) return { ok: true, outcome: 'outside' };   // not Monday 08:00–16:59 Toronto: nothing is read
     const W = weeks(t0);
-    if (!W) return remember({ ok: false, outcome: 'failed', reason: 'the week could not be worked out' });
+    if (!W) return note({ ok: false, outcome: 'failed', reason: 'the week could not be worked out' });
+    key = W.key;
     const rc = recipients(m);
     if (rc.dropped) io.warn(`[ReportEmail] ${plural(rc.dropped, 'entry', 'entries')} on ${rc.setting} left out: not a firm address`);
-    if (!rc.to.length) return remember({ ok: by !== 'admin', outcome: 'skipped', reason: `${rc.setting} holds no firm address — nothing is sent` });
+    if (!rc.to.length) return note({ ok: by !== 'admin', outcome: 'skipped', reason: `${rc.setting} holds no firm address — nothing is sent` });
 
     // 1. The send-once file: has this week been claimed?
     const first = await readStateSafe();
-    if (first.stop) { io.warn(`[ReportEmail] ${first.stop === 'stopped' ? 'STOPPED' : 'not sent'}: ${first.reason}`); return remember({ ok: false, outcome: first.stop, reason: first.reason }); }
+    if (first.stop) { io.warn(`[ReportEmail] ${first.stop === 'stopped' ? 'STOPPED' : 'not sent'}: ${first.reason}`); return note({ ok: false, outcome: first.stop, reason: first.reason }); }
     const before = first.got ? first.got.data.weeks[W.key] : undefined;
-    const state = editionState(before, t0);
-    if (state === 'sent') return remember({ ok: by !== 'admin', outcome: 'left', reason: 'this week’s edition was already sent' });
-    if (state === 'sending') return remember({ ok: by !== 'admin', outcome: 'left', reason: 'this week’s edition is being sent right now' });
+    let state = editionState(before, t0);
+    // The file no longer says it (removed, moved, the entry gone) — but THIS app copy handed this week's edition to
+    // the mail service: it may have been sent, whatever the file says.
+    const fileForgot = state === 'none' && _handed.has(W.key);
+    if (fileForgot) state = 'unknown';
+    if (state === 'sent') return note({ ok: by !== 'admin', outcome: 'left', reason: 'this week’s edition was already sent' });
+    if (state === 'sending') return note({ ok: by !== 'admin', outcome: 'left', reason: 'this week’s edition is being sent right now' });
     if (by === 'schedule' && state !== 'none') {
-      return remember({ ok: true, outcome: 'left', reason: state === 'refused' ? 'this week’s edition was refused by the mail service — it is not tried again on its own' : 'this week’s edition may already have been sent — it is never sent again on its own' });
+      return note({ ok: true, outcome: 'left', reason: state === 'refused' ? 'this week’s edition was refused by the mail service — it is not tried again on its own' : 'this week’s edition may already have been sent — it is never sent again on its own' });
     }
     if (by === 'admin' && (state === 'unknown' || state === 'bad') && opts.again !== true) {
-      return { ok: false, outcome: 'confirm', needsConfirm: true, reason: 'This week’s edition may already have gone out (the mail service gave no clear answer, or the app stopped mid-send). Send it again?' };
+      const why = fileForgot ? 'this app handed it to the mail service, and the send-once file no longer says so' : 'the mail service gave no clear answer, or the app stopped mid-send';
+      return { ok: false, outcome: 'confirm', needsConfirm: true, week: W.last.label, reason: `The edition for ${W.last.label} may already have gone out (${why}). Send it again?` };
     }
 
-    // 2. One fresh read of the Lead Board, then the email — before the claim, so a failed read leaves no claim.
+    // 2. The mail sign-in — before the board read and before the claim, so a sign-in that fails costs no read and
+    // leaves no claim: the next hourly check tries again.
+    try { await io.mailSignIn(); }
+    catch (err) {
+      io.warn(`[ReportEmail] not sent: the mail sign-in failed (${safeErr(err)}) — the next hourly check tries again`);
+      return note({ ok: false, outcome: 'failed', reason: 'the mail sign-in failed' });
+    }
+
+    // 3. One fresh read of the Lead Board, then the email — before the claim, so a failed read leaves no claim.
     const read = await readLeadsFresh(t0);
-    if (read.why) { io.log(`[ReportEmail] not sent: ${read.why} — the next hourly check tries again`); return remember({ ok: false, outcome: 'failed', reason: read.why }); }
+    if (read.why) { io.log(`[ReportEmail] not sent: ${read.why} — the next hourly check tries again`); return note({ ok: false, outcome: 'failed', reason: read.why }); }
     let F, mail;
     try {
       F = figures(read.leads, t0, memoryDeps());
       mail = buildEmail(F, { asOf: read.at, prefix: m === 'preview' ? '[Preview]' : '' });
     } catch (_) {
       io.warn('[ReportEmail] not sent: the figures could not be counted');
-      return remember({ ok: false, outcome: 'failed', reason: 'the figures could not be counted' });
+      return note({ ok: false, outcome: 'failed', reason: 'the figures could not be counted' });
     }
 
-    // 3. The claim: written only over the version that was read (no file yet: only if there is still none).
+    // 4. The claim: ONE write, only over the version that was read (no file yet: only if there is still none).
     const claimId = s(io.claimId());
     const claim = { claimId, claimedAt: iso(io.now()), by, mode: m, tries: 0, result: '', status: '', sentAt: '', to: rc.to.length };
-    const sameAsBefore = (e) => (before == null ? e == null : isObj(e) && isObj(before) && e.claimId === before.claimId && s(e.sentAt) === s(before.sentAt) && e.result === before.result);
-    let got = first.got;
-    for (let attempt = 0; ; attempt++) {
-      const data = got ? got.data : freshFile();
-      data.weeks[W.key] = claim;
-      try { await io.writeState(data, got ? (got.etag || '') : ''); break; }
-      catch (err) {
-        if (!(err && err.conflict)) { io.warn(`[ReportEmail] not sent: the send-once file could not be written (${safeErr(err)})`); return remember({ ok: false, outcome: 'failed', reason: 'the send-once file could not be written' }); }
-        if (attempt >= WRITE_TRIES - 1) { io.warn('[ReportEmail] not sent: the send-once file kept changing'); return remember({ ok: false, outcome: 'failed', reason: 'the send-once file kept changing' }); }
-        // Changed meanwhile. Read again: if the week is no longer as it was, another app copy has it — stop.
-        const again = await readStateSafe();
-        if (again.stop) { io.warn(`[ReportEmail] ${again.stop === 'stopped' ? 'STOPPED' : 'not sent'}: ${again.reason}`); return remember({ ok: false, outcome: again.stop, reason: again.reason }); }
-        if (!sameAsBefore(again.got ? again.got.data.weeks[W.key] : undefined)) {
-          io.log('[ReportEmail] left alone: another app copy has this week’s edition');
-          return remember({ ok: by !== 'admin', outcome: 'left', reason: 'another app copy has this week’s edition' });
-        }
-        got = again.got;
+    const data = first.got ? first.got.data : freshFile();
+    data.weeks[W.key] = claim;
+    try { await io.writeState(data, first.got ? (first.got.etag || '') : ''); }
+    catch (err) {
+      if (err && err.conflict) {
+        // Nothing but this service writes this file, so a clash means another app copy is on this very edition.
+        // Stop here: no second read, no second claim. (A read straight after the other copy's write can still hand
+        // back the older text; a claim built on that would send a second email.) The next hourly check — or the
+        // admin pressing again — reads the file anew and decides.
+        io.log('[ReportEmail] left alone: another app copy has this week’s edition');
+        return note({ ok: by !== 'admin', outcome: 'left', reason: 'another app copy has this week’s edition' });
       }
+      // No clear answer to the write: it may have been stored all the same. Look once — our own claim there = carry
+      // on to the send; anything else = not sent, and the next hourly check decides from what the file then says.
+      const check = await readStateSafe();
+      const e = check.got ? check.got.data.weeks[W.key] : undefined;
+      if (!(isObj(e) && e.claimId === claimId)) {
+        io.warn(`[ReportEmail] not sent: the send-once file could not be written (${safeErr(err)})`);
+        return note({ ok: false, outcome: 'failed', reason: 'the send-once file could not be written' });
+      }
+      io.log('[ReportEmail] the claim was stored although its write gave no answer — carrying on');
     }
 
-    // 4. The send. Tried again only after a clear refusal (certainly not sent), 3 tries at most.
-    let tries = 0, sent = false, fail = null;
+    // 5. The send. Tried again in this run only after a clear refusal (Microsoft answered 4xx), 3 tries at most.
+    let tries = 0, fail = null;
     for (;;) {
       tries++;
-      try {
-        await io.sendEmail({ to: rc.to, subject: mail.subject, html: mail.html, replyTo: rc.to[0] });
-        sent = true; break;
-      } catch (err) {
-        fail = classifySendError(err);
-        if (fail.kind !== 'refused' || tries >= MAX_TRIES) break;
-        if (fail.status === 401) { try { io.dropMailSignIn(); } catch (_) { /* the next try signs in as it can */ } }
-        await io.wait(RETRY_WAIT_MS);
-      }
+      fail = await handOver(async () => { await io.sendEmail({ to: rc.to, subject: mail.subject, html: mail.html, replyTo: rc.to[0] }); });
+      if (!fail || fail.kind !== 'refused' || tries >= MAX_TRIES) break;
+      if (fail.status === 401) { try { io.dropMailSignIn(); } catch (_) { /* the next try signs in as it can */ } }
+      await io.wait(RETRY_WAIT_MS);
     }
+    if (!fail || fail.kind === 'unknown') _handed.add(W.key);   // remembered before the result is written
 
-    // 5. The result, on our claim.
-    if (sent) {
+    // 6. The result, on our claim.
+    if (!fail) {
       const sentAt = iso(io.now());
       const wrote = await finish(W.key, claimId, (e) => { e.sentAt = sentAt; e.result = 'sent'; e.tries = tries; e.totals = totalsOf(F); });
       io.log(`[ReportEmail] the edition for the week of ${W.key} was sent to ${plural(rc.to.length, 'address', 'addresses')} (${m})`);
       if (!wrote) io.warn('[ReportEmail] sent, but the send-once file could not be updated — it will read "may have been sent" and is not sent again on its own');
-      return remember({ ok: true, outcome: 'sent', to: rc.to.length, reason: wrote ? '' : 'sent — the send-once file could not be updated, so the status line will say it may have been sent' });
+      return note({ ok: true, outcome: 'sent', to: rc.to.length, week: W.last.label, reason: wrote ? '' : 'sent — the send-once file could not be updated, so the status line will say it may have been sent' });
+    }
+    if (fail.kind === 'before') {
+      // Certainly never handed over (the tries before it, if any, were clear refusals). The claim is taken back —
+      // the week's entry is put back as it was read — so the next hourly check tries again, as after a failed read.
+      // If it cannot be taken back it stays, and reads "may have been sent": never a second send.
+      const freed = await finish(W.key, claimId, (e, all) => { if (before === undefined) delete all[W.key]; else all[W.key] = before; });
+      io.warn(`[ReportEmail] not sent: ${statusWords('before')} — ${freed ? 'the next hourly check tries again' : 'the claim could not be taken back, so it is not tried again on its own'}`);
+      return note({ ok: false, outcome: 'failed', reason: freed ? statusWords('before') : `${statusWords('before')} — the claim could not be taken back, so the status line will say it may have been sent` });
     }
     const result = fail.kind === 'refused' ? 'refused' : 'unknown';
     await finish(W.key, claimId, (e) => { e.result = result; e.status = fail.status; e.tries = tries; });
     if (result === 'refused') {
       io.warn(`[ReportEmail] NOT sent: ${statusWords(fail.status)}, ${plural(tries, 'try', 'tries')} — not tried again on its own`);
-      return remember({ ok: false, outcome: 'refused', reason: `not sent: ${statusWords(fail.status)} (${plural(tries, 'try', 'tries')})` });
+      return note({ ok: false, outcome: 'refused', reason: `not sent: ${statusWords(fail.status)} (${plural(tries, 'try', 'tries')})` });
     }
     io.warn(`[ReportEmail] UNKNOWN: ${statusWords(fail.status)} — the edition may have been sent; it is never sent again on its own`);
-    return remember({ ok: false, outcome: 'unknown', reason: `it may have been sent: ${statusWords(fail.status)}` });
+    return note({ ok: false, outcome: 'unknown', reason: `it may have been sent: ${statusWords(fail.status)}` });
   } catch (_) {
     io.warn('[ReportEmail] the check failed');
-    return remember({ ok: false, outcome: 'failed', reason: 'the check failed' });
+    return note({ ok: false, outcome: 'failed', reason: 'the check failed' });
   } finally { _running = false; }
 }
 
@@ -579,14 +656,15 @@ const sendNow = (opts = {}) => runEdition({ by: 'admin', again: opts.again === t
 /**
  * "Send test to me": one copy, subject "[Test] …", to the named admin's own sign-in address ONLY — and only when
  * that is a firm address. Needs the switch at preview or on. One fresh Lead Board read; the send-once file is
- * neither read nor written; one try, no retry. Never throws.
+ * neither read nor written; one try, no retry. It has its own "under way" flag, so a test never makes the hourly
+ * check stand aside. Never throws.
  */
 async function sendTest(actor) {
   if (mode() === 'off') return { ok: false, outcome: 'off', reason: 'The weekly report email is switched off (REPORT_EMAIL). A test needs preview or on.' };
   const to = firmAddress(actor && actor.email);
   if (!to) return { ok: false, outcome: 'skipped', reason: 'Your sign-in address is not a firm address — nothing was sent.' };
-  if (_running) return { ok: false, outcome: 'skipped', reason: 'a send is already running' };
-  _running = true;
+  if (_testing) return { ok: false, outcome: 'skipped', reason: 'a test is already being sent' };
+  _testing = true;
   try {
     const t0 = io.now();
     const read = await readLeadsFresh(t0);
@@ -594,16 +672,16 @@ async function sendTest(actor) {
     let mail;
     try { mail = buildEmail(figures(read.leads, t0, memoryDeps()), { asOf: read.at, prefix: '[Test]' }); }
     catch (_) { return { ok: false, outcome: 'failed', reason: 'not sent: the figures could not be counted' }; }
-    try { await io.sendEmail({ to: [to], subject: mail.subject, html: mail.html, replyTo: to }); }
-    catch (err) {
-      const fail = classifySendError(err);
+    const fail = await handOver(async () => { await io.sendEmail({ to: [to], subject: mail.subject, html: mail.html, replyTo: to }); });
+    if (fail) {
       io.warn(`[ReportEmail] test copy: ${statusWords(fail.status)}`);
-      return { ok: false, outcome: fail.kind, reason: fail.kind === 'refused' ? `not sent: ${statusWords(fail.status)}` : `it may have been sent: ${statusWords(fail.status)}` };
+      // refused / never handed over = certainly not sent; anything else = nobody knows.
+      return { ok: false, outcome: fail.kind === 'before' ? 'failed' : fail.kind, reason: fail.kind === 'unknown' ? `it may have been sent: ${statusWords(fail.status)}` : `not sent: ${statusWords(fail.status)}` };
     }
     io.log('[ReportEmail] a test copy was sent to the named admin who asked');
     return { ok: true, outcome: 'sent', to: 1 };
   } catch (_) { return { ok: false, outcome: 'failed', reason: 'the test could not be sent' }; }
-  finally { _running = false; }
+  finally { _testing = false; }
 }
 
 /**
@@ -646,8 +724,9 @@ function statusLine(st) {
   }
   // What this app copy's last check ran into, when the file cannot say it: a read that failed, nothing to send to,
   // or a send whose result could not be written (the file then reads "may have been sent").
+  // Only when it is about the week on this line: last Monday's reason says nothing about this Monday's edition.
   const lr = st.lastRun;
-  if (lr && lr.reason && ['failed', 'skipped', 'sent'].includes(lr.outcome)) parts.push(`last check here: ${lr.reason}`);
+  if (lr && lr.reason && ['failed', 'skipped', 'sent'].includes(lr.outcome) && (!lr.week || !st.week || lr.week === st.week)) parts.push(`last check here: ${lr.reason}`);
   return `Weekly report email: ${parts.join(' · ')}.`;
 }
 
@@ -677,6 +756,9 @@ async function status() {
     // Only what the line needs, and only in the shapes this build writes — nothing else from the file goes out.
     if (isObj(e)) st.entry = { sentAt: s(e.sentAt).slice(0, 30), to: num(e.to), tries: num(e.tries), mode: e.mode === 'preview' ? 'preview' : 'on', status: Number.isSafeInteger(e.status) ? e.status : e.status === 'no answer' ? 'no answer' : 'before' };
   }
+  // The file no longer says it, but this app copy handed the week's edition over: the hourly check will not send
+  // it again, and the line says the same.
+  if (W && st.state === 'none' && !st.stopReason && !st.unread && _handed.has(W.key)) st.state = 'unknown';
   return { ...st, line: statusLine(st) };
 }
 
@@ -686,5 +768,5 @@ module.exports = {
   shapeProblem, freshFile, editionState, classifySendError,
   FILE_PATH, FIRM_DOMAIN, SEND_FROM_HOUR, SEND_BEFORE_HOUR, CLAIM_FRESH_MS, MAX_TRIES, WRITE_TRIES, TOP_SOURCES, NOTES_MAX_AGE_MS, READ_MAX_AGE_MS,
   io,
-  _reset: () => { _running = false; _last = null; },
+  _reset: () => { _running = false; _testing = false; _last = null; _handed.clear(); },
 };

@@ -58,6 +58,7 @@ const RE_CALL = `
 const RE_SCRIPT = `
 
   /* ── Weekly report email: the status line, "Send test to me" and "Send now" (named admins) ── */
+  var reportEmailWeek = '';   /* the dates of the week "Send now" would send, from the status answer */
   function loadReportEmailLine() {
     var key = getKey(); if (!key) return;
     fetch('/admin/report-email/status', { headers: { 'X-Api-Key': key }, credentials: 'same-origin' })
@@ -66,6 +67,7 @@ const RE_SCRIPT = `
         var box = document.getElementById('report-email-box'), el = document.getElementById('report-email-line');
         if (!box || !el || !d || !d.line) return;
         el.textContent = d.line;
+        reportEmailWeek = d.weekLabel || '';
         box.style.display = '';
       })
       .catch(function() {});
@@ -90,7 +92,7 @@ const RE_SCRIPT = `
     reportEmailPost('/admin/report-email/send-test', {}, document.getElementById('btn-report-email-test'));
   }
   function reportEmailSendNow(again) {
-    if (!again && !confirm('Send the weekly report now, to everyone on the list of the current mode? It can be sent only once for a week.')) return;
+    if (!again && !confirm('Send the weekly report' + (reportEmailWeek ? ' for ' + reportEmailWeek : '') + ' now, to everyone on the list of the current mode? It can be sent only once for a week.')) return;
     reportEmailPost('/admin/report-email/send-now', { again: !!again }, document.getElementById('btn-report-email-now'), function(d) {
       if (d.needsConfirm && confirm(d.message)) reportEmailSendNow(true);
     });

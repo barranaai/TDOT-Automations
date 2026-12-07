@@ -110,11 +110,12 @@ const assertClean = (text, what) => { for (const re of FORBIDDEN) assert.doesNot
  * The file is kept as TEXT with a version number for its eTag, and the fake write refuses exactly as
  * writeJsonFile does (no etag = only when there is no file; an etag = only over that version).
  * sendPlan: what each send does, in order — nothing/'ok' = accepted, an Error = thrown, 'hang' = never answers.
+ * signInPlan: what each mail sign-in does, in order — nothing = good, an Error = thrown.
  */
 function world(o = {}) {
   return {
     now: MON_8, leads: BOARD, notes: NOTES, notesAt: null, facts: FACTS, leadAt: null, leadError: null, leadStale: false, heldAt: null, noHeld: false,
-    text: null, ver: 0, reads: 0, writes: [], leadReads: 0, sent: [], attempts: 0, sendPlan: [], waits: [], signInDrops: 0, logs: [], warns: [], touched: [],
+    text: null, ver: 0, reads: 0, writes: [], leadReads: 0, sent: [], attempts: 0, sendPlan: [], signIns: 0, signInPlan: [], waits: [], signInDrops: 0, logs: [], warns: [], touched: [],
     readError: null, writeError: null, beforeWrite: null, ...o,
   };
 }
@@ -160,6 +161,7 @@ function attach(mod, w) {
       w.sent.push(msg);
       return { sendId: null, via: 'default', stamped: false };
     },
+    mailSignIn: async () => { hit('mailSignIn'); w.signIns++; const step = w.signInPlan.shift(); if (step instanceof Error) throw step; },
     dropMailSignIn: () => { hit('dropMailSignIn'); w.signInDrops++; },
     wait: async (ms) => { w.waits.push(ms); },
     claimId: () => `claim-${++ids}-${w.sent.length}`,
@@ -304,7 +306,8 @@ test('the scheduler: one hourly job, the switch checked before anything else, no
 test('a firm address is exactly …@tdotimm.com — nothing that only looks like it', () => {
   for (const ok of ['owner@tdotimm.com', ' Owner@TDOTIMM.com ', 'front.desk+reports@tdotimm.com', 'a_b-c@tdotimm.com']) assert.equal(RE.firmAddress(ok), ok.trim().toLowerCase(), ok);
   for (const bad of ['', null, undefined, 'owner', 'owner@', '@tdotimm.com', 'owner@gmail.com', 'owner@mail.tdotimm.com', 'owner@tdotimm.com.evil.example', 'owner@tdotimm.co', 'owner@xtdotimm.com',
-    'Owner <owner@tdotimm.com>', 'owner@tdotimm.com>', 'a@b@tdotimm.com', 'owner@tdotimm.com, x@example.test', 'owner @tdotimm.com', 'owner@tdotimm.com\nBcc: x@example.test', '.owner@tdotimm.com', 'owner@tdotimm.com.']) {
+    'Owner <owner@tdotimm.com>', 'owner@tdotimm.com>', 'a@b@tdotimm.com', 'owner@tdotimm.com, x@example.test', 'owner @tdotimm.com', 'owner@tdotimm.com\nBcc: x@example.test', '.owner@tdotimm.com', 'owner@tdotimm.com.',
+    'owner.@tdotimm.com', 'front..desk@tdotimm.com', 'a...b@tdotimm.com', 'a.b.@tdotimm.com']) {
     assert.equal(RE.firmAddress(bad), '', JSON.stringify(bad));
   }
 });
@@ -347,12 +350,19 @@ test('every number is the Reporting page\'s own (computeKpis on the week), with 
   assert.equal(withTests.funnel.leads, 21); assert.equal(withTests.retainers.signed, 3);
 });
 
-test('leads by source: only today\'s labels are printed; a retired label, typed text and "no source" are counted under "Other"; the top five and the rest add up', () => {
+test('leads by source: only today\'s labels are named; "Other", a retired label, typed text and "no source" are ONE count, said last and never ranked; everything adds up', () => {
   const F = RE.figures(BOARD, MON_8, DEPS);
-  assert.deepEqual(F.sources, [{ label: 'Website', count: 6 }, { label: 'Other', count: 6 }, { label: 'Instagram', count: 3 }, { label: 'Phone', count: 2 }, { label: 'Email', count: 1 }]);
-  assert.equal(F.sourcesRest, 2, 'Facebook and TikTok: a tie goes by the list\'s own order (Website before Other, Email before Facebook)');
-  assert.equal(F.sources.reduce((n, x) => n + x.count, 0) + F.sourcesRest, F.leads);
-  for (const x of F.sources) assert.ok(LEAD_SOURCES.includes(x.label), `${x.label} is on today's list`);
+  assert.deepEqual(F.sources, [{ label: 'Website', count: 6 }, { label: 'Instagram', count: 3 }, { label: 'Phone', count: 2 }, { label: 'Email', count: 1 }, { label: 'Facebook', count: 1 }]);
+  assert.equal(F.sourcesRest, 1, 'TikTok: a tie goes by the list\'s own order (Email, Facebook, then TikTok)');
+  assert.equal(F.sourcesOther, 6, 'the one marked Other, three with an old label, one typed by hand, one with no source');
+  assert.equal(F.sources.reduce((n, x) => n + x.count, 0) + F.sourcesRest + F.sourcesOther, F.leads);
+  for (const x of F.sources) { assert.ok(LEAD_SOURCES.includes(x.label), `${x.label} is on today's list`); assert.notEqual(x.label, 'Other', '"Other" is never in the ranking'); }
+  // "Other" stays out of the ranking even when it is the biggest count — and there is one "other" on the line, not two.
+  const mostly = RE.figures([...many(5, () => lead('2026-12-01', 'Other')), lead('2026-12-01', 'Phone')], MON_8, DEPS);
+  assert.deepEqual([mostly.sources, mostly.sourcesRest, mostly.sourcesOther], [[{ label: 'Phone', count: 1 }], 0, 5]);
+  const line = RE.buildEmail(mostly, { asOf: MON_8 }).text.split('\n').find((x) => x.startsWith('- By source'));
+  assert.equal(line, '- By source: Phone 1 · Other, an older label or no source 5');
+  assert.equal(RE.buildEmail(RE.figures([lead('2026-12-01', '')], MON_8, DEPS), { asOf: MON_8 }).text.split('\n').find((x) => x.startsWith('- By source')), '- By source: Other, an older label or no source 1');
   for (const old of RETIRED_LEAD_SOURCES) assert.ok(!LEAD_SOURCES.includes(old), 'a retired label is not on today\'s list');
 });
 
@@ -429,7 +439,7 @@ test('the email: subject, the lines, the footer with how each number is counted,
   for (const want of [
     'Week of 30 Nov – 6 Dec 2026, Monday to Sunday, Toronto time. Counts only — no client is named.',
     '- New leads: 20',
-    '- By source (top five): Website 6 · Other 6 · Instagram 3 · Phone 2 · Email 1 · all other sources 2',
+    '- By source (top five): Website 6 · Instagram 3 · Phone 2 · Email 1 · Facebook 1 · the rest of today’s sources 1 · Other, an older label or no source 6',
     '- Booked (consultation day in the week): 6',
     '- Time passed: 6',
     '- Outcome recorded: 4 of 6',
@@ -453,6 +463,9 @@ test('the email: subject, the lines, the footer with how each number is counted,
     assert.ok(fromHtml.includes(ln), `in the HTML too: ${ln}`);
   }
   assert.match(m.html, /<a href="https:\/\/app\.example\.test\/admin\/dashboard\/summary#reporting">/);
+  // The footer says why "Booked" is not the page's "Consultations booked" card, and what the last source count holds.
+  assert.ok(m.text.includes('“Booked” is the outcome bar’s count, not the “Consultations booked” card: that card also counts consultations about an existing client’s current file and goes by the booked time only.'));
+  assert.ok(m.text.includes('The last count holds the leads marked “Other”, every older label and the leads with no source recorded.'));
   assert.doesNotMatch(m.html, /<script|<img|<form|javascript:/i);
   // Money over a thousand reads with a comma; an unreadable date is said only when there is one.
   assert.match(RE.buildEmail({ ...F, fees: 12340 }, { asOf: MON_8 }).text, /about \$12,340 — /);
@@ -501,7 +514,7 @@ test('Monday 08:00, switched on: one fresh read, the claim, ONE email to the lis
   try {
     await modeOn(async () => {
       const r = await RE.tick();
-      assert.deepEqual(r, { ok: true, outcome: 'sent', to: 3, reason: '' });
+      assert.deepEqual(r, { ok: true, outcome: 'sent', to: 3, week: '30 Nov – 6 Dec 2026', reason: '' });
       assert.equal(w.leadReads, 1, 'one Lead Board read');
       assert.equal(w.sent.length, 1);
       const msg = w.sent[0];
@@ -626,6 +639,8 @@ test('an old or failed Lead Board read = no send and NO claim; the next hourly c
     [{ leadError: Object.assign(new Error('the Lead Board could not be read zzmarker'), { code: 'ETIMEDOUT' }) }, 'the Lead Board could not be read'],
     [{ leadStale: true }, 'the Lead Board read handed back an older copy'],
     [{ leadAt: MON_8 - 10 * MIN }, 'the Lead Board read handed back an older copy'],
+    [{ leadAt: MON_8 - 2 * MIN }, 'the Lead Board read handed back an older copy'],   // read before the ask: not THIS edition's read, however recent
+    [{ leadAt: MON_8 - 61 * 1000 }, 'the Lead Board read handed back an older copy'],
     [{ leadAt: NaN }, 'the Lead Board read handed back an older copy'],
     [{ leads: [] }, 'the Lead Board read came back empty'],
     [{ leads: null }, 'the Lead Board read handed back an older copy'],
@@ -659,7 +674,7 @@ test('an old or failed Lead Board read = no send and NO claim; the next hourly c
   assert.match(read('src/services/reportEmailService.js'), /getLeadSnapshot\(\{ fresh: true \}\)/, 'the real read asks for a fresh one (a failed fresh read throws — no old copy instead)');
 });
 
-test('TWO app copies at the same hour → ONE email: the second loses the claim, reads again, sees it and stops', async () => {
+test('TWO app copies at the same hour → ONE email: the second loses the claim and stops there', async () => {
   const B = secondCopy();
   assert.notEqual(B, RE); assert.notEqual(B.io, RE.io);
   const w = world();
@@ -694,14 +709,40 @@ test('TWO app copies at the same hour → ONE email: the second loses the claim,
   } finally { doneA2(); doneB2(); }
 });
 
-test('a clash that is NOT about this week (the file changed, the week did not): read again and claim — still one send', async () => {
+test('ANY clash on the claim = stop, no second read and no second claim — even when the week itself did not change; the next hourly check sends it, once', async () => {
   const w = one({ text: JSON.stringify({ version: 1, weeks: {} }), ver: 1 });
   try {
     await modeOn(async () => {
       w.beforeWrite = () => { w.text = JSON.stringify({ version: 1, weeks: { '2026-11-23': { claimId: 'old', claimedAt: iso(MON_8 - 7 * DAY), sentAt: iso(MON_8 - 7 * DAY), result: 'sent' } } }); w.ver++; };
       const r = await RE.tick();
-      assert.equal(r.outcome, 'sent'); assert.equal(w.sent.length, 1);
-      assert.deepEqual(Object.keys(w.file().weeks).sort(), ['2026-11-23', '2026-11-30'], 'the other change is kept');
+      assert.deepEqual(r, { ok: true, outcome: 'left', reason: 'another app copy has this week’s edition' });
+      assert.equal(w.attempts, 0); assert.equal(w.writes.length, 0, 'nothing was written');
+      assert.equal(w.reads, 1, 'the file is not read a second time in this run');
+      assert.deepEqual(Object.keys(w.file().weeks), ['2026-11-23'], 'the other change is kept');
+      // An hour later the file reads cleanly: the edition goes out, once, and the other change is still there.
+      w.now = MON_8 + HOUR;
+      assert.equal((await RE.tick()).outcome, 'sent'); assert.equal(w.sent.length, 1);
+      assert.deepEqual(Object.keys(w.file().weeks).sort(), ['2026-11-23', '2026-11-30']);
+    });
+  } finally { w.done(); }
+});
+
+test('a read that lags behind the other copy\'s write (the new version number, the old text) never leads to a second email', async () => {
+  const w = one({ text: JSON.stringify({ version: 1, weeks: {} }), ver: 1 });
+  try {
+    await modeOn(async () => {
+      // Another app copy claims this very week between our read and our claim write …
+      const theirs = { claimId: 'other-copy', claimedAt: iso(MON_8), by: 'schedule', mode: 'on', tries: 0, result: '', status: '', sentAt: '', to: 3 };
+      w.beforeWrite = () => { w.text = JSON.stringify({ version: 1, weeks: { '2026-11-30': theirs } }); w.ver++; };
+      // … and every later read of ours hands back the file's NEW version number with its OLD text (no claim in it).
+      const realRead = RE.io.readState;
+      let reads = 0;
+      RE.io.readState = async () => { const r = await realRead(); return ++reads === 1 ? r : { data: { version: 1, weeks: {} }, etag: r.etag }; };
+      const r = await RE.tick();
+      assert.equal(r.outcome, 'left'); assert.equal(r.reason, 'another app copy has this week’s edition');
+      assert.equal(w.attempts, 0, 'our copy never reaches the mail sender'); assert.equal(w.sent.length, 0);
+      assert.deepEqual(w.file().weeks['2026-11-30'], theirs, 'the other copy\'s claim is not written over');
+      RE.io.readState = realRead;
     });
   } finally { w.done(); }
 });
@@ -731,7 +772,7 @@ test('claim, then the app stops mid-send: the next check does NOT send again —
       assert.match((await RE.status()).line, /the edition for 30 Nov – 6 Dec 2026: UNKNOWN — it may have been sent \(no clear answer from the mail service, or the app stopped mid-send\)\. It is never sent again on its own; a named admin can press Send now/);
       // A named admin decides: first asked to confirm, then it goes.
       const ask = await RE.sendNow();
-      assert.deepEqual(ask, { ok: false, outcome: 'confirm', needsConfirm: true, reason: 'This week’s edition may already have gone out (the mail service gave no clear answer, or the app stopped mid-send). Send it again?' });
+      assert.deepEqual(ask, { ok: false, outcome: 'confirm', needsConfirm: true, week: '30 Nov – 6 Dec 2026', reason: 'The edition for 30 Nov – 6 Dec 2026 may already have gone out (the mail service gave no clear answer, or the app stopped mid-send). Send it again?' });
       assert.equal(w.attempts, 1); assert.equal(w.leadReads, 1);
       const go = await RE.sendNow({ again: true });
       assert.equal(go.outcome, 'sent'); assert.equal(w.sent.length, 1);
@@ -743,22 +784,35 @@ test('claim, then the app stops mid-send: the next check does NOT send again —
   assert.equal(RE.editionState({ claimId: 'x', claimedAt: iso(MON_8 - 15 * MIN) }, MON_8), 'unknown');
   assert.equal(RE.editionState({ claimId: 'x', claimedAt: 'not a time' }, MON_8), 'unknown');
   assert.equal(RE.editionState('sent', MON_8), 'bad'); assert.equal(RE.editionState([], MON_8), 'bad');
-  assert.equal(RE.editionState(undefined, MON_8), 'none'); assert.equal(RE.editionState(null, MON_8), 'none');
+  assert.equal(RE.editionState(undefined, MON_8), 'none');
+  assert.equal(RE.editionState(null, MON_8), 'bad', 'an entry emptied by hand is not "never sent"');
+  // A claim stamped by a clock that runs ahead (another app copy's): judged by the distance, either way.
+  assert.equal(RE.editionState({ claimId: 'x', claimedAt: iso(MON_8 + 10 * MIN) }, MON_8), 'sending');
+  assert.equal(RE.editionState({ claimId: 'x', claimedAt: iso(MON_8 + 15 * MIN) }, MON_8), 'unknown');
+  assert.equal(RE.editionState({ claimId: 'x', claimedAt: iso(MON_8 + 20 * MIN) }, MON_8), 'unknown');
 });
 
 // ─── Each kind of failure ────────────────────────────────────────────────────
 
-test('what a failed send means: 4xx (not 429) or "never handed over" = certainly not sent; 429, 5xx, a timeout or a network error = may have been sent', () => {
+test('what a failed send means: only what is positively known is "not sent" — a 4xx (not 429), or the sender\'s own set-up error; every other wording = may have been sent', () => {
   const c = (m) => RE.classifySendError(new Error(m));
   for (const st of [400, 401, 403, 404, 413, 422]) assert.deepEqual(c(`sendMail failed (${st}): {"error":{}}`), { kind: 'refused', status: st });
   for (const st of [429, 500, 502, 503, 504]) assert.deepEqual(c(`sendMail failed (${st}): {"error":{}}`), { kind: 'unknown', status: st });
   assert.deepEqual(c('sendMail failed (undefined): timeout of 30000ms exceeded'), { kind: 'unknown', status: 'no answer' });
   assert.deepEqual(c('sendMail failed (undefined): socket hang up'), { kind: 'unknown', status: 'no answer' });
   assert.deepEqual(c('sendMail failed (302): moved'), { kind: 'unknown', status: 302 }, 'anything that is not a clear refusal is "unknown"');
-  for (const m of ['Microsoft Mail: MS_FROM_EMAIL must be set in .env', 'Microsoft Mail: no recipients provided', 'Request failed with status code 401', '']) assert.deepEqual(c(m), { kind: 'refused', status: 'before' }, m);
-  assert.deepEqual(RE.classifySendError(null), { kind: 'refused', status: 'before' });
+  // Never handed over: the sender's own set-up errors, thrown before anything is posted.
+  for (const m of ['Microsoft Mail: MS_FROM_EMAIL must be set in .env', 'Microsoft Mail: no recipients provided', 'Microsoft Mail: MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET must all be set in .env']) assert.deepEqual(c(m), { kind: 'before', status: 'before' }, m);
+  // Any other wording: nobody knows — the safe side. (A failed sign-in is told apart by asking for the sign-in by itself.)
+  for (const m of ['Request failed with status code 401', 'Request failed with status code 503', 'socket hang up', 'timeout of 30000ms exceeded', 'getaddrinfo ENOTFOUND', 'sendMail failed', 'it said: sendMail failed (400)', 'microsoft mail: lower case', '']) assert.deepEqual(c(m), { kind: 'unknown', status: 'unclear' }, m);
+  assert.deepEqual(RE.classifySendError(null), { kind: 'unknown', status: 'unclear' });
+  assert.deepEqual(RE.classifySendError({}), { kind: 'unknown', status: 'unclear' });
   // The mail sender really words its errors this way.
-  assert.match(read('src/services/microsoftMailService.js'), /return new Error\(`sendMail failed \(\$\{err\.response\?\.status\}\): \$\{detail\}`\);/);
+  const mailSrc = read('src/services/microsoftMailService.js');
+  assert.match(mailSrc, /return new Error\(`sendMail failed \(\$\{err\.response\?\.status\}\): \$\{detail\}`\);/);
+  assert.match(mailSrc, /throw new Error\('Microsoft Mail: MS_FROM_EMAIL must be set in \.env'\);/);
+  assert.match(mailSrc, /throw new Error\('Microsoft Mail: no recipients provided'\);/);
+  assert.match(read('src/services/reportEmailService.js'), /mailSignIn: async \(\) => \{ await require\('\.\/microsoftMailService'\)\.getAccessToken\(\); \},/, 'the sign-in is the mail sender\'s own; nothing of it is handed back');
 });
 
 test('Microsoft answers 4xx: tried again, 3 tries at most, then closed as "not sent" — never tried again on its own', async () => {
@@ -829,19 +883,121 @@ for (const [name, err, words] of [
   });
 }
 
-test('the mail could not be handed over at all (no sender address, sign-in failed): certainly not sent — 3 tries, then closed; nothing about it leaks', async () => {
-  const w = one({ sendPlan: [new Error('Microsoft Mail: MS_FROM_EMAIL must be set in .env'), new Error('Request failed with status code 400'), new Error('zzmarker secret detail')] });
+test('the mail could not be handed over (the sender\'s own set-up error): ONE try, the claim is taken back, and the next hourly check tries again', async () => {
+  const w = one({ sendPlan: [new Error('Microsoft Mail: MS_FROM_EMAIL must be set in .env')] });
   try {
     await modeOn(async () => {
       const r = await RE.tick();
-      assert.deepEqual(r, { ok: false, outcome: 'refused', reason: 'not sent: the mail could not be handed over (mail sign-in or set-up) (3 tries)' });
-      assert.equal(w.attempts, 3); assert.equal(w.file().weeks['2026-11-30'].status, 'before');
+      assert.deepEqual(r, { ok: false, outcome: 'failed', reason: 'the mail could not be handed over (mail sign-in or set-up)' });
+      assert.equal(w.attempts, 1, 'no retry in the same run'); assert.deepEqual(w.waits, []);
+      assert.equal(w.writes.length, 2, 'the claim, then the claim taken back');
+      assert.deepEqual(w.file(), { version: 1, weeks: {} }, 'no claim is left behind');
       assertClean(said(w), 'the log and the file');
+      assert.match((await RE.status()).line, /is not sent yet — the next hourly check sends it · last check here: the mail could not be handed over \(mail sign-in or set-up\)\.$/);
       w.now = MON_8 + HOUR;
-      assert.equal((await RE.tick()).outcome, 'left'); assert.equal(w.attempts, 3);
-      assert.match((await RE.status()).line, /was NOT sent — the mail could not be handed over \(mail sign-in or set-up\), 3 tries/);
+      assert.equal((await RE.tick()).outcome, 'sent'); assert.equal(w.sent.length, 1); assert.equal(w.attempts, 2);
     });
   } finally { w.done(); }
+});
+
+test('the mail sign-in fails at 08:00 and works at 09:00 → ONE send: a failed sign-in costs no board read, leaves no claim and closes nothing', async () => {
+  for (const err of [
+    Object.assign(new Error('Request failed with status code 503 zzmarker'), { response: { status: 503 } }),
+    Object.assign(new Error('timeout of 15000ms exceeded'), { code: 'ECONNABORTED' }),
+    Object.assign(new Error('getaddrinfo ENOTFOUND zzmarker.example.test'), { code: 'ENOTFOUND' }),
+  ]) {
+    const w = one({ signInPlan: [err] });
+    try {
+      await modeOn(async () => {
+        const r = await RE.tick();
+        assert.deepEqual(r, { ok: false, outcome: 'failed', reason: 'the mail sign-in failed' });
+        assert.equal(w.attempts, 0); assert.equal(w.leadReads, 0, 'the board is not read'); assert.equal(w.writes.length, 0); assert.equal(w.text, null, 'no claim');
+        assertClean(said(w), 'the log');
+        assert.match((await RE.status()).line, /is not sent yet — the next hourly check sends it · last check here: the mail sign-in failed\.$/);
+        w.now = MON_8 + HOUR;
+        assert.equal((await RE.tick()).outcome, 'sent');
+        assert.equal(w.sent.length, 1); assert.equal(w.attempts, 1);
+      });
+    } finally { w.done(); }
+  }
+  // Down the whole Monday: nine checks, nothing sent, nothing claimed — and after 17:00 the status line says why.
+  const down = one();
+  try {
+    await modeOn(async () => {
+      for (let h = 0; h < 9; h++) {
+        down.now = MON_8 + h * HOUR; down.signInPlan = [new Error('Request failed with status code 503')];
+        assert.equal((await RE.tick()).reason, 'the mail sign-in failed');
+      }
+      assert.equal(down.attempts, 0); assert.equal(down.text, null); assert.equal(down.leadReads, 0);
+      down.now = MON_8 + 9 * HOUR;
+      assert.match((await RE.status()).line, /was NOT sent: Monday 08:00–17:00 Toronto passed with no send\. A named admin can press Send now; the next edition goes out next Monday · last check here: the mail sign-in failed\.$/);
+    });
+  } finally { down.done(); }
+});
+
+test('a 401, then the new sign-in fails: nothing was handed over — the claim is taken back and the next hourly check sends it, once', async () => {
+  const w = one({ sendPlan: [mailFail(401)], signInPlan: [undefined, undefined, new Error('Request failed with status code 503')] });
+  try {
+    await modeOn(async () => {
+      const r = await RE.tick();
+      assert.deepEqual(r, { ok: false, outcome: 'failed', reason: 'the mail could not be handed over (mail sign-in or set-up)' });
+      assert.equal(w.attempts, 1); assert.equal(w.signInDrops, 1); assert.equal(w.signIns, 3, 'before the claim, before the first try, before the second');
+      assert.deepEqual(w.file().weeks, {});
+      w.now = MON_8 + HOUR;
+      assert.equal((await RE.tick()).outcome, 'sent'); assert.equal(w.sent.length, 1);
+    });
+  } finally { w.done(); }
+});
+
+test('taking the claim back puts the week\'s entry back AS IT WAS: an edition that "may have been sent" is not opened for the hourly check by a failed "Send now"', async () => {
+  const old = { claimId: 'old', claimedAt: iso(MON_8 - 30 * MIN), by: 'schedule', mode: 'on', tries: 1, result: 'unknown', status: 503, sentAt: '', to: 3 };
+  const w = one({ now: MON_8 + HOUR, text: JSON.stringify({ version: 1, weeks: { '2026-11-30': old } }), ver: 2, sendPlan: [new Error('Microsoft Mail: MS_FROM_EMAIL must be set in .env')] });
+  try {
+    await modeOn(async () => {
+      const r = await RE.sendNow({ again: true });
+      assert.equal(r.ok, false); assert.equal(r.outcome, 'failed');
+      assert.deepEqual(w.file().weeks['2026-11-30'], old, 'the earlier entry, to the letter');
+      w.now = MON_8 + 2 * HOUR;
+      const t = await RE.tick();
+      assert.equal(t.outcome, 'left'); assert.match(t.reason, /may already have been sent/);
+      assert.equal(w.attempts, 1); assert.equal(w.sent.length, 0);
+    });
+  } finally { w.done(); }
+  // The claim cannot be taken back (OneDrive fails just then): it stays — never a second send on its own.
+  const v = one({ sendPlan: [new Error('Microsoft Mail: MS_FROM_EMAIL must be set in .env')] });
+  try {
+    await modeOn(async () => {
+      let n = 0;
+      const write = RE.io.writeState;
+      RE.io.writeState = async (data, etag) => { if (++n > 1) { const e = new Error('upload failed'); e.response = { status: 503 }; throw e; } return write(data, etag); };
+      const r = await RE.tick();
+      assert.equal(r.outcome, 'failed'); assert.match(r.reason, /the claim could not be taken back, so the status line will say it may have been sent$/);
+      RE.io.writeState = write;
+      v.now = MON_8 + HOUR;
+      const t = await RE.tick();
+      assert.equal(t.outcome, 'left'); assert.match(t.reason, /may already have been sent/);
+      assert.equal(v.attempts, 1);
+    });
+  } finally { v.done(); }
+});
+
+test('an error in a wording nobody planned for: ONE try, "may have been sent" — never three sends', async () => {
+  for (const m of ['socket hang up', 'timeout of 30000ms exceeded', 'Request failed with status code 503', 'zzmarker secret detail', '']) {
+    const w = one({ sendPlan: [new Error(m), new Error(m), new Error(m)] });
+    try {
+      await modeOn(async () => {
+        const r = await RE.tick();
+        assert.deepEqual(r, { ok: false, outcome: 'unknown', reason: 'it may have been sent: no clear answer from the mail service' }, m);
+        assert.equal(w.attempts, 1, 'one try only'); assert.deepEqual(w.waits, []);
+        const e = w.file().weeks['2026-11-30'];
+        assert.equal(e.result, 'unknown'); assert.equal(e.status, 'unclear'); assert.equal(e.tries, 1);
+        assertClean(said(w), 'the log and the file');
+        w.now = MON_8 + HOUR;
+        assert.equal((await RE.tick()).outcome, 'left'); assert.equal(w.attempts, 1);
+        assert.equal((await RE.sendNow()).needsConfirm, true);
+      });
+    } finally { w.done(); }
+  }
 });
 
 test('sent, but the result could not be written: the claim stays — it reads "may have been sent" and is never sent again on its own', async () => {
@@ -1214,7 +1370,7 @@ test('Engine Controls: switch off = the page byte for byte as it was (for everyb
   assert.match(RE_SCRIPT, /out\.textContent = \(d && \(d\.message \|\| d\.error\)\) \|\| 'No answer\.';/);
   assert.doesNotMatch(RE_SCRIPT, /innerHTML/, 'server answers are set as text, never as HTML');
   assert.match(RE_SCRIPT, /fetch\(ep, \{ method: 'POST', headers: \{ 'X-Api-Key': key, 'Content-Type': 'application\/json' \}, credentials: 'same-origin', body: JSON\.stringify\(body \|\| \{\}\) \}\)/, 'the sends are POSTs with the sign-in cookie');
-  assert.match(RE_SCRIPT, /if \(!confirm\('Send a test copy[^']*'\)\) return;/); assert.match(RE_SCRIPT, /if \(!again && !confirm\('Send the weekly report now[^']*'\)\) return;/);
+  assert.match(RE_SCRIPT, /if \(!confirm\('Send a test copy[^']*'\)\) return;/); assert.match(RE_SCRIPT, /if \(!again && !confirm\('Send the weekly report' \+ \(reportEmailWeek \? ' for ' \+ reportEmailWeek : ''\) \+ ' now, to everyone on the list of the current mode\? It can be sent only once for a week\.'\)\) return;/);
   assert.match(RE_SCRIPT, /if \(d\.needsConfirm && confirm\(d\.message\)\) reportEmailSendNow\(true\);/);
   assert.equal((RE_MARKUP.match(/href="\/admin\/report-email\/preview"/g) || []).length, 1);
 
@@ -1287,4 +1443,271 @@ test('the status line: plain words, counts and times only', () => {
   assert.match(RE.statusLine({ ...base, stopReason: 'the send-once file is version 2, not 1' }), /· STOPPED — the send-once file is version 2, not 1\. Nothing is sent until the file is put right\.$/);
   assert.match(RE.statusLine({ ...base, lastRun: { outcome: 'failed', reason: 'the Lead Board could not be read' } }), /· last check here: the Lead Board could not be read\.$/);
   assert.doesNotMatch(RE.statusLine({ ...base, state: 'sent', entry: { sentAt: iso(MON_8), to: 5 }, lastRun: { outcome: 'sent', reason: '' } }), /last check here/);
+});
+
+// ─── Review fixes (2026-12-07) ───────────────────────────────────────────────
+
+const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise((resolve) => setImmediate(resolve)); };
+
+test('the send-once file is removed after the send (or the week\'s entry is emptied): this app copy still does not send the week again on its own', async () => {
+  const w = one();
+  try {
+    await modeOn(async () => {
+      assert.equal((await RE.tick()).outcome, 'sent');
+      w.text = null;   // somebody tidying OneDrive: the file is gone
+      for (const h of [1, 2, 8]) {
+        w.now = MON_8 + h * HOUR;
+        const r = await RE.tick();
+        assert.equal(r.outcome, 'left'); assert.equal(r.reason, 'this week’s edition may already have been sent — it is never sent again on its own');
+      }
+      assert.equal(w.sent.length, 1, 'one email'); assert.equal(w.leadReads, 1); assert.equal(w.text, null, 'and no new file is started');
+      assert.match((await RE.status()).line, /the edition for 30 Nov – 6 Dec 2026: UNKNOWN — it may have been sent/);
+      // A named admin is asked first, and told why.
+      const ask = await RE.sendNow();
+      assert.deepEqual(ask, { ok: false, outcome: 'confirm', needsConfirm: true, week: '30 Nov – 6 Dec 2026', reason: 'The edition for 30 Nov – 6 Dec 2026 may already have gone out (this app handed it to the mail service, and the send-once file no longer says so). Send it again?' });
+      assert.equal(w.sent.length, 1);
+      // The same when the entry alone is gone and the file is still there.
+      w.text = JSON.stringify({ version: 1, weeks: {} }); w.ver++;
+      assert.equal((await RE.tick()).outcome, 'left'); assert.equal(w.sent.length, 1);
+    });
+  } finally { w.done(); }
+  // "No clear answer" is remembered the same way.
+  const u = one({ sendPlan: [mailFail(503)] });
+  try {
+    await modeOn(async () => {
+      assert.equal((await RE.tick()).outcome, 'unknown');
+      u.text = null; u.now = MON_8 + HOUR;
+      assert.equal((await RE.tick()).outcome, 'left'); assert.equal(u.attempts, 1);
+    });
+  } finally { u.done(); }
+  // A clear refusal is NOT remembered as handed over (it certainly was not sent): "Send now" needs no confirmation.
+  const x = one({ sendPlan: [mailFail(403), mailFail(403), mailFail(403)] });
+  try {
+    await modeOn(async () => {
+      assert.equal((await RE.tick()).outcome, 'refused');
+      x.text = null;
+      assert.equal((await RE.sendNow()).outcome, 'sent');
+    });
+  } finally { x.done(); }
+  // An entry emptied by hand (null) is not "never sent".
+  const v = one({ text: JSON.stringify({ version: 1, weeks: { '2026-11-30': null } }), ver: 1 });
+  try {
+    await modeOn(async () => {
+      const r = await RE.tick();
+      assert.equal(r.outcome, 'left'); assert.equal(v.attempts, 0); assert.equal(v.leadReads, 0);
+      assert.equal((await RE.sendNow()).needsConfirm, true);
+    });
+  } finally { v.done(); }
+});
+
+test('the claim write gives no answer although OneDrive stored it: the file is looked at once, our own claim is there, and the edition goes out — once', async () => {
+  const w = one();
+  try {
+    await modeOn(async () => {
+      const write = RE.io.writeState;
+      let n = 0;
+      RE.io.writeState = async (data, etag) => { const r = await write(data, etag); if (++n === 1) throw Object.assign(new Error('timeout of 60000ms exceeded zzmarker'), { code: 'ECONNABORTED' }); return r; };
+      const r = await RE.tick();
+      assert.equal(r.outcome, 'sent'); assert.equal(w.sent.length, 1);
+      assert.equal(w.file().weeks['2026-11-30'].result, 'sent');
+      assertClean(said(w), 'the log');
+      RE.io.writeState = write;
+      w.now = MON_8 + HOUR;
+      assert.equal((await RE.tick()).outcome, 'left'); assert.equal(w.sent.length, 1);
+    });
+  } finally { w.done(); }
+  // Stored by ANOTHER copy meanwhile, or the look itself fails: not ours — no send.
+  for (const how of ['theirs', 'unread']) {
+    const v = one({ text: JSON.stringify({ version: 1, weeks: {} }), ver: 1 });
+    try {
+      await modeOn(async () => {
+        const write = RE.io.writeState;
+        RE.io.writeState = async () => {
+          if (how === 'theirs') { v.text = JSON.stringify({ version: 1, weeks: { '2026-11-30': { claimId: 'other-copy', claimedAt: iso(MON_8), result: '', sentAt: '' } } }); v.ver++; }
+          else v.readError = Object.assign(new Error('OneDrive JSON read failed'), { response: { status: 503 } });
+          throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+        };
+        const r = await RE.tick();
+        assert.deepEqual(r, { ok: false, outcome: 'failed', reason: 'the send-once file could not be written' }, how);
+        assert.equal(v.attempts, 0, 'no mail');
+        RE.io.writeState = write;
+      });
+    } finally { v.done(); }
+  }
+});
+
+test('"Send test to me" under way at the top of the hour does not hold up the edition (its own flag) — also at 16:00, the last check of the day', async () => {
+  const w = one({ now: Date.parse('2026-12-07T21:00:00Z'), sendPlan: ['hang'] });   // Monday 16:00 in Toronto
+  try {
+    await modeOn(async () => {
+      RE.sendTest({ email: OWNER });   // waiting on the mail service
+      await settle();
+      assert.equal(w.attempts, 1, 'the test is in flight');
+      const r = await RE.tick();
+      assert.equal(r.outcome, 'sent', 'the hourly check goes ahead');
+      assert.equal(w.sent.length, 1); assert.equal(w.sent[0].subject, 'TDOT weekly report — 30 Nov – 6 Dec 2026');
+      assert.deepEqual(await RE.sendTest({ email: OWNER }), { ok: false, outcome: 'skipped', reason: 'a test is already being sent' });
+    });
+  } finally { w.done(); }
+  // "Send now" under way when the hourly check comes: the check stands aside (the same edition) — and the status line says so.
+  const v = one({ sendPlan: ['hang'] });
+  try {
+    await modeOn(async () => {
+      RE.sendNow();
+      await settle();
+      assert.equal(v.attempts, 1);
+      assert.deepEqual(await RE.tick(), { ok: true, outcome: 'skipped', reason: 'a send is already running' });
+      assert.match((await RE.status()).line, /is being sent right now · last check here: a send is already running\.$/);
+      assert.equal(v.attempts, 1);
+    });
+  } finally { v.done(); }
+});
+
+test('a test copy: a failed sign-in or a set-up error is "not sent", any other wording is "may have been sent"', async () => {
+  const w = one({ now: Date.parse('2026-12-10T15:00:00Z') });
+  try {
+    await modeOn(async () => {
+      w.signInPlan = [new Error('Request failed with status code 503')];
+      assert.deepEqual(await RE.sendTest({ email: OWNER }), { ok: false, outcome: 'failed', reason: 'not sent: the mail could not be handed over (mail sign-in or set-up)' });
+      assert.equal(w.attempts, 0);
+      w.sendPlan = [new Error('Microsoft Mail: MS_FROM_EMAIL must be set in .env')];
+      assert.deepEqual(await RE.sendTest({ email: OWNER }), { ok: false, outcome: 'failed', reason: 'not sent: the mail could not be handed over (mail sign-in or set-up)' });
+      w.sendPlan = [new Error('socket hang up')];
+      assert.deepEqual(await RE.sendTest({ email: OWNER }), { ok: false, outcome: 'unknown', reason: 'it may have been sent: no clear answer from the mail service' });
+      assert.equal(w.writes.length, 0); assert.equal(w.reads, 0, 'a test never touches the send-once file');
+    });
+  } finally { w.done(); }
+});
+
+test('"Send now" on a Monday BEFORE 08:00 sends the NEW week\'s edition — the answer and the question both name the week; the 08:00 check then leaves it', async () => {
+  const w = one({ now: Date.parse('2026-12-14T12:30:00Z') });   // Monday 14 Dec, 07:30 in Toronto
+  try {
+    await modeOn(async () => {
+      const st = await RE.status();
+      assert.equal(st.weekLabel, '7 Dec – 13 Dec 2026', 'what the page puts in its question');
+      assert.match(st.line, /the edition for 7 Dec – 13 Dec 2026 goes out today from 08:00 Toronto\.$/);
+      const r = await RE.sendNow();
+      assert.deepEqual(r, { ok: true, outcome: 'sent', to: 3, week: '7 Dec – 13 Dec 2026', reason: '' });
+      assert.equal(w.sent[0].subject, 'TDOT weekly report — 7 Dec – 13 Dec 2026');
+      assert.deepEqual(Object.keys(w.file().weeks), ['2026-12-07']);
+      w.now = Date.parse('2026-12-14T13:00:00Z');   // 08:00
+      const t = await RE.tick();
+      assert.equal(t.outcome, 'left'); assert.match(t.reason, /already sent/);
+      assert.equal(w.sent.length, 1);
+    });
+  } finally { w.done(); }
+  // The address's answer says the week; with no week handed back, the older words.
+  const named = await call(routes.sendNow, { staff: ADMIN, service: fakeService('on', { sendNow: { ok: true, outcome: 'sent', to: 3, week: '7 Dec – 13 Dec 2026', reason: '' } }) });
+  assert.deepEqual(named.body, { ok: true, outcome: 'sent', message: 'The edition for 7 Dec – 13 Dec 2026 was sent to 3 address(es).' });
+  // The page: the question before "Send now" carries the dates from the status answer.
+  const { RE_SCRIPT } = require('../src/routes/adminEngines')._reportEmailParts;
+  const els = {}, asked = [];
+  const ctx = vm.createContext({
+    getKey: () => 'the-team-key', JSON, document: { getElementById: (id) => (els[id] = els[id] || { style: {}, textContent: '', disabled: false }) },
+    confirm: (q) => { asked.push(q); return false; },
+    fetch: async () => ({ ok: true, json: async () => ({ line: 'Weekly report email: a made-up line.', weekLabel: '7 Dec – 13 Dec 2026' }) }),
+  });
+  new vm.Script(RE_SCRIPT).runInContext(ctx);
+  ctx.reportEmailSendNow(false);
+  ctx.loadReportEmailLine(); await settle();
+  ctx.reportEmailSendNow(false);
+  assert.deepEqual(asked, [
+    'Send the weekly report now, to everyone on the list of the current mode? It can be sent only once for a week.',
+    'Send the weekly report for 7 Dec – 13 Dec 2026 now, to everyone on the list of the current mode? It can be sent only once for a week.',
+  ]);
+});
+
+test('"last check here" is shown only beside the week it is about: a failure at the 16:00 check is said that week, and is gone on the next Monday\'s line', async () => {
+  const w = one({ now: Date.parse('2026-12-07T21:00:00Z'), leadError: Object.assign(new Error('boom'), { code: 'ETIMEDOUT' }) });   // Monday 16:00 in Toronto
+  try {
+    await modeOn(async () => {
+      assert.equal((await RE.tick()).reason, 'the Lead Board could not be read');
+      w.now = Date.parse('2026-12-07T22:00:00Z');   // 17:00: the hours are over
+      assert.deepEqual(await RE.tick(), { ok: true, outcome: 'outside' });
+      assert.match((await RE.status()).line, /the edition for 30 Nov – 6 Dec 2026 was NOT sent: Monday 08:00–17:00 Toronto passed with no send\. A named admin can press Send now; the next edition goes out next Monday · last check here: the Lead Board could not be read\.$/);
+      w.now = Date.parse('2026-12-13T20:00:00Z');   // Sunday: still the same week's line
+      assert.match((await RE.status()).line, /last check here: the Lead Board could not be read\.$/);
+      w.now = Date.parse('2026-12-14T05:30:00Z');   // the next Monday, 00:30 in Toronto: another edition
+      const line = (await RE.status()).line;
+      assert.match(line, /the edition for 7 Dec – 13 Dec 2026 goes out today from 08:00 Toronto\.$/);
+      assert.doesNotMatch(line, /last check here/);
+    });
+  } finally { w.done(); }
+  const base = { mode: 'on', setting: 'REPORT_EMAIL_TO', to: 5, dropped: 0, week: '2026-12-07', weekLabel: '7 Dec – 13 Dec 2026', window: 'before', state: 'none' };
+  assert.doesNotMatch(RE.statusLine({ ...base, lastRun: { outcome: 'failed', reason: 'the Lead Board could not be read', week: '2026-11-30' } }), /last check here/);
+  assert.match(RE.statusLine({ ...base, lastRun: { outcome: 'failed', reason: 'the Lead Board could not be read', week: '2026-12-07' } }), /· last check here: the Lead Board could not be read\.$/);
+});
+
+test('the whole check (not only the hour test) on the Mondays after the two clock changes: sent at 08:00 Toronto with that week\'s key, nothing read an hour earlier', async () => {
+  for (const [at, key, label] of [['2026-03-09T12:00:00Z', '2026-03-02', '2 Mar – 8 Mar 2026'], ['2026-11-02T13:00:00Z', '2026-10-26', '26 Oct – 1 Nov 2026']]) {
+    const w = one({ now: Date.parse(at) - HOUR });
+    try {
+      await modeOn(async () => {
+        assert.deepEqual(await RE.tick(), { ok: true, outcome: 'outside' }, `${at} minus one hour is 07:00`);
+        assert.deepEqual(w.touched, []);
+        w.now = Date.parse(at);
+        const r = await RE.tick();
+        assert.equal(r.outcome, 'sent'); assert.equal(r.week, label);
+        assert.deepEqual(Object.keys(w.file().weeks), [key]);
+        assert.equal(w.sent[0].subject, `TDOT weekly report — ${label}`);
+        w.now = Date.parse(at) + HOUR;
+        assert.equal((await RE.tick()).outcome, 'left'); assert.equal(w.sent.length, 1);
+      });
+    } finally { w.done(); }
+  }
+});
+
+test('a Lead Board copy stamped up to a minute before the ask is this edition\'s read (it joined one just begun); older is not', async () => {
+  const w = one({ leadAt: MON_8 - 30 * 1000 });
+  try { await modeOn(async () => { assert.equal((await RE.tick()).outcome, 'sent'); }); } finally { w.done(); }
+});
+
+test('"Booked for the week now starting" on a Monday; on any other day ("Send now", a test, the preview) it is "Booked for this week"', () => {
+  const mon = RE.figures(BOARD, MON_8, DEPS);
+  assert.equal(mon.weekStarting, true);
+  const monText = RE.buildEmail(mon, { asOf: MON_8 }).text;
+  assert.ok(monText.includes('- Booked for the week now starting (7 Dec – 13 Dec 2026): 3\n'));
+  assert.ok(monText.includes('- Booked for the week now starting: the same “Booked”, for 7 Dec – 13 Dec 2026, as the board stood when it was read.\n'));
+  const WED = Date.parse('2026-12-09T19:30:00Z');
+  const wed = RE.figures(BOARD, WED, DEPS);
+  assert.equal(wed.weekStarting, false); assert.equal(wed.key, '2026-11-30');
+  const m = RE.buildEmail(wed, { asOf: WED });
+  assert.ok(m.text.includes(`- Booked for this week (7 Dec – 13 Dec 2026): ${wed.bookedNext}\n`));
+  assert.ok(m.text.includes('- Booked for this week: the same “Booked”, for 7 Dec – 13 Dec 2026, as the board stood when it was read.\n'));
+  for (const part of [m.text, m.html]) assert.doesNotMatch(part, /now starting/);
+  assert.equal(RE.figures(BOARD, Date.parse('2026-12-07T04:30:00Z'), DEPS).weekStarting, false, 'Sunday 23:30 in Toronto is not Monday yet');
+});
+
+test('a mistyped firm address (a stray dot) is left out and counted like an outside one — the rest still get the email', async () => {
+  assert.deepEqual(RE.recipients('on', { REPORT_EMAIL_TO: 'owner@tdotimm.com, manager.@tdotimm.com, front..desk@tdotimm.com' }), { to: ['owner@tdotimm.com'], dropped: 2, setting: 'REPORT_EMAIL_TO' });
+  const w = one();
+  try {
+    await modeOn(async () => {
+      const r = await RE.tick();
+      assert.equal(r.outcome, 'sent'); assert.equal(r.to, 2);
+      assert.deepEqual(w.sent[0].to, ['owner@tdotimm.com', 'front.desk@tdotimm.com']);
+      assert.deepEqual(w.warns, ['[ReportEmail] 1 entry on REPORT_EMAIL_TO left out: not a firm address']);
+    }, { REPORT_EMAIL_TO: 'owner@tdotimm.com, manager.@tdotimm.com, front.desk@tdotimm.com' });
+  } finally { w.done(); }
+});
+
+test('the source counts always add up to New leads — also when a label typed in Monday is a word JavaScript objects already have', () => {
+  const rows = [...many(12, () => lead('2026-12-01', 'Website')), lead('2026-12-02', 'constructor'), lead('2026-12-02', '__proto__'), lead('2026-12-02', 'toString'), lead('2026-12-02', 'hasOwnProperty')];
+  const F = RE.figures(rows, MON_8, DEPS);
+  assert.equal(F.leads, 16);
+  assert.deepEqual(F.sources, [{ label: 'Website', count: 12 }]);
+  assert.equal(F.sourcesOther, 4);
+  assert.equal(F.sources.reduce((n, x) => n + x.count, 0) + F.sourcesRest + F.sourcesOther, F.leads);
+  assert.ok(RE.buildEmail(F, { asOf: MON_8 }).text.includes('- By source: Website 12 · Other, an older label or no source 4\n'));
+});
+
+test('a notes copy whose last full read was cut short: the expired count is printed with that said beside it — never as if the copy were whole', () => {
+  const cut = RE.figures(BOARD, MON_8, { ...DEPS, notesState: () => ({ at: MON_8 - 4 * MIN, needsFull: false, capped: true }) });
+  assert.equal(cut.expired, 2); assert.equal(cut.expiredCutShort, true);
+  assert.ok(RE.buildEmail(cut, { asOf: MON_8 }).text.includes('- Open now: invites expired with no booking and no outcome (records, not people): 2 (the notes copy was cut short this time, so the count may be off)\n'));
+  const whole = RE.figures(BOARD, MON_8, DEPS);
+  assert.equal(whole.expiredCutShort, false);
+  assert.ok(RE.buildEmail(whole, { asOf: MON_8 }).text.includes('- Open now: invites expired with no booking and no outcome (records, not people): 2\n'));
+  assert.equal(RE.figures(BOARD, MON_8, { ...DEPS, notesState: () => ({ at: 0, capped: true }) }).expiredCutShort, false, 'not counted at all: nothing to add');
+  assert.match(read('src/services/leadStatusService.js'), /const copyState = \(\) => \(\{ at: _at, needsFull: _at > 0 && _fullAt === 0, capped: _fullCapped \}\);/, 'the notes copy still says when it was cut short');
 });
