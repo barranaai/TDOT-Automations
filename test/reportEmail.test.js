@@ -1929,6 +1929,21 @@ test('one consultant only: a cell that names nobody — the page\'s own word "Un
   assert.equal(askOne(weekOf(many(6, () => 'Unassigned Qqsolo'), 3)).oneConsultant, true);
 });
 
+// A known edge, kept on purpose (owner, 2026-12-07: a blank keeps its meaning — empty, "Unassigned" typed by hand,
+// punctuation alone). Any other word typed in the cell is read as a name, because the app cannot tell a placeholder
+// from a person. So 5 with one consultant + 1 whose cell says "N/A" is two names and the percentage is printed.
+// The app itself never writes such a word (it writes a consultant's name or nothing); only hand typing in Monday can.
+// This test is here so that a change to that rule is a decision, not an accident.
+test('one consultant only: a placeholder WORD typed in the cell ("N/A", "TBD", "None") is not a blank — it is read as a name, so beside one consultant the percentage stays', () => {
+  for (const word of ['N/A', 'n/a', 'TBD', 'None', 'Not assigned', 'null']) {
+    const rows = weekOf([SOLO, SOLO, SOLO, SOLO, SOLO, word], 3);
+    assert.equal(askOne(rows).oneConsultant, false, JSON.stringify(word));
+    assert.equal(signedLineOf(rows), '- Signed so far: 3 of 6 (50%)', JSON.stringify(word));
+    // On every row it is "one name", like any other single word: no percentage.
+    assert.equal(askOne(weekOf(many(6, () => word), 3)).oneConsultant, true, JSON.stringify(word));
+  }
+});
+
 test('one consultant only: computeKpis says a plain yes/no, only when asked with the outcome bar — otherwise the same keys and numbers as before; no page and no /api answer asks', () => {
   const solo = weekOf(many(6, () => SOLO), 3);
   for (const rows of [solo, BOARD]) {
