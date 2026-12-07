@@ -272,7 +272,7 @@ function figures(leads, now, deps = {}) {
 }
 
 /**
- * "Open now: invites expired with no booking and no outcome" — the Leads list's own Expired tab (the rows the
+ * "Invites expired, no booking and no outcome" (under "Open now") — the Leads list's own Expired tab (the rows the
  * list shows, in the phase leadStatusService gives them) minus the rows whose Current status is an outcome.
  * Counted only when the notes copy can be trusted (read, recent, not waiting for a full re-read); else null
  * with the reason. A copy whose last full read was cut short is counted, and the email says so beside the number.
@@ -315,6 +315,14 @@ function totalsOf(F) {
 
 const esc = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const money = (n) => `$${String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`;
+/**
+ * One line of the email is a list of pieces: plain words, or B(a figure). The HTML draws a figure bold; the plain
+ * text is the same pieces joined — so the two can never differ in a word.
+ */
+const B = (v) => ({ b: String(v) });
+const pieces = (line) => (Array.isArray(line) ? line : [line]);
+const plainOf = (line) => pieces(line).map((p) => (isObj(p) ? p.b : String(p))).join('');
+const htmlOf = (line) => pieces(line).map((p) => (isObj(p) ? `<b>${esc(p.b)}</b>` : esc(p))).join('');
 /** Where the app lives — as the other staff emails build their links. Read at call time. */
 const baseUrl = () => s(process.env.RENDER_URL || 'https://app.tdotimm.com').replace(/\/+$/, '');
 
@@ -326,14 +334,18 @@ const baseUrl = () => s(process.env.RENDER_URL || 'https://app.tdotimm.com').rep
 function buildEmail(F, o = {}) {
   const subject = `${o.prefix ? `${o.prefix} ` : ''}${SUBJECT} — ${F.week.label}`;
   const link = `${baseUrl()}${REPORTING_PATH}`;
+  // The first line of the body: the four main numbers of the week, to be read at a glance (the subject already
+  // says "TDOT weekly report" and the dates, so the body does not repeat it as a heading). The week is always the
+  // one that ended last Sunday — also for "Send now", a test and the preview on another day.
+  const headline = `Last week: ${plural(F.leads, 'new lead', 'new leads')} · ${plural(F.booked, 'consultation booked', 'consultations booked')} · ${plural(F.signed, 'retainer signed', 'retainers signed')} · ${plural(F.paid, 'first payment', 'first payments')}`;
   const intro = `Week of ${F.week.label}, Monday to Sunday, Toronto time. Counts only — no client is named.`;
 
   const sourceParts = [
-    ...F.sources.map((x) => `${x.label} ${x.count}`),
-    ...(F.sourcesRest ? [`the rest of today’s sources ${F.sourcesRest}`] : []),
-    ...(F.sourcesOther ? [`Other, an older label or no source ${F.sourcesOther}`] : []),
+    ...F.sources.map((x) => [`${x.label} `, B(x.count)]),
+    ...(F.sourcesRest ? [['other listed sources ', B(F.sourcesRest)]] : []),
+    ...(F.sourcesOther ? [['“Other”, an old label or no source ', B(F.sourcesOther)]] : []),
   ];
-  const sourceLine = sourceParts.length ? `By source${F.sourcesRest ? ' (top five)' : ''}: ${sourceParts.join(' · ')}` : '';
+  const sourceLine = sourceParts.length ? [`By source${F.sourcesRest ? ' (top five)' : ''}: `, ...sourceParts.flatMap((p, i) => (i ? [' · ', ...p] : p))] : null;
   // The spec's words on a Monday; on any other day ("Send now", a test, the preview) the week is already under way.
   const nextName = F.weekStarting === false ? 'Booked for this week' : 'Booked for the week now starting';
   // The count is always said. The percentage: not on a handful (the older rule, said first), and not when only
@@ -341,30 +353,44 @@ function buildEmail(F, o = {}) {
   // (every row with that name, or some rows with nobody): "every consultation" would be untrue with blanks.
   // No name is said, ever.
   const onePerson = F.oneConsultant === true;
+  const showRate = F.signedRate != null && !onePerson;
   const signedNote = onePerson && F.timePassed >= F.rateMin ? ' (no percentage this week: the consultations were with one consultant)'
-    : F.signedRate != null && !onePerson ? ` (${F.signedRate}%)`
+    : showRate ? ` (${F.signedRate}%)`
       : F.timePassed > 0 ? ` (no percentage on fewer than ${F.rateMin})` : '';
-  const signedLine = `Signed so far: ${F.signedSoFar} of ${F.timePassed}${signedNote}`;
+  // A percentage is a figure (bold, with its count); a reason for having none is a note beside the count.
+  const signedCount = `${F.signedSoFar} of ${F.timePassed}`;
+  const signedLine = showRate ? ['Signed so far: ', B(`${signedCount}${signedNote}`)] : ['Signed so far: ', B(signedCount), signedNote];
   const followLine = F.followUpsDue != null
-    ? `Follow-up date passed: ${F.followUpsDue}${when(F.followUpsCheckedAt) ? ` (the attention list’s check of ${when(F.followUpsCheckedAt)})` : ''}`
-    : `Follow-up date passed: not checked (${F.followUpsUnchecked ? 'the attention list’s last check could not read the client records' : 'the attention list has not run its check since the app last started'})`;
-  const expiredLine = `Open now: invites expired with no booking and no outcome (records, not people): ${F.expired != null ? `${F.expired}${F.expiredCutShort ? ' (the notes copy was cut short this time, so the count may be off)' : ''}` : `not counted this time (${F.expiredWhy || 'the notes copy was not ready'})`}`;
+    ? ['Follow-up date passed: ', B(F.followUpsDue), when(F.followUpsCheckedAt) ? ` — Needs attention list, checked ${when(F.followUpsCheckedAt)}` : '']
+    : `Follow-up date passed: not checked (${F.followUpsUnchecked ? 'the Needs attention list’s last check could not read the client records' : 'the Needs attention list has not been checked since the app restarted'})`;
+  // Why the invites could not be counted, in plain words: whatever kept the notes copy from being used (not read
+  // yet, too old, waiting for a full re-read) reads the same to staff. The exact reason stays in the figures.
+  const notReady = 'the app’s copy of the notes was not ready';
+  const expiredWhy = !F.expiredWhy || /^the notes copy /.test(F.expiredWhy) ? notReady : F.expiredWhy;
+  const expiredLine = F.expired != null
+    ? ['Invites expired, no booking and no outcome: ', B(F.expired), ` ${F.expired === 1 ? 'record' : 'records'}${F.expiredCutShort ? ' (the notes copy was cut short this time, so the count may be off)' : ''}`]
+    : `Invites expired, no booking and no outcome: not counted this time (${expiredWhy})`;
+  // A week with no booking at all: one plain line instead of "0", "0 of 0", "0 of 0", "0 of 0".
+  const noConsultations = F.booked === 0 && F.timePassed === 0;
 
   const sections = [
-    { title: 'New leads', items: [`New leads: ${F.leads}`, sourceLine].filter(Boolean) },
-    { title: 'Consultations', items: [
-      `Booked (consultation day in the week): ${F.booked}`,
-      `Time passed: ${F.timePassed}`,
-      `Outcome recorded: ${F.outcomeRecorded} of ${F.timePassed}`,
-      signedLine,
-      `${nextName} (${F.nextWeek.label}): ${F.bookedNext}`,
+    { title: 'New leads', items: [['Added in the week: ', B(F.leads)], sourceLine].filter(Boolean) },
+    { title: 'Consultations with their day in the week', items: [
+      ...(noConsultations ? ['No consultations had their day in this week.'] : [
+        ['Booked: ', B(F.booked)],
+        ['Time passed: ', B(`${F.timePassed} of ${F.booked}`)],
+        ['Outcome recorded: ', B(`${F.outcomeRecorded} of ${F.timePassed}`)],
+        signedLine,
+      ]),
+      [`${nextName} (${F.nextWeek.label}): `, B(F.bookedNext)],
     ] },
-    { title: 'Retainers', items: [`Sent: ${F.sent}`, `Signed: ${F.signed}`, `First payment: ${F.paid}`] },
+    { title: 'Retainers — each step dated in the week (can be other clients)', items: [['Sent: ', B(F.sent)], ['Signed: ', B(F.signed)], ['First payment: ', B(F.paid)]] },
     { title: 'Consultation fees', items: [
-      `Consultation fees, by consultation date (before HST, refunds not deducted): about ${money(F.fees)} — ${F.flatEstimate} at the flat estimate`,
+      // The standard-fee count is said only when there is one: "0 at the flat estimate" every week was noise.
+      ['Before HST, refunds not deducted: ', B(`about ${money(F.fees)}`), ...(F.flatEstimate > 0 ? [' — ', B(F.flatEstimate), ' of them counted at the standard fee (no fee on the record)'] : [])],
     ] },
-    { title: 'Open now (counted today, not for last week)', items: [
-      `Waiting for an outcome: ${F.waiting}`,
+    { title: 'Open now — from any week, counted today', items: [
+      ['Waiting for an outcome: ', B(F.waiting)],
       followLine,
       expiredLine,
     ] },
@@ -375,35 +401,45 @@ function buildEmail(F, o = {}) {
     'Booked: real bookings (a time that is only held does not count) whose consultation day is in the week. Time passed: of those, the ones whose time has passed — it does not say the client attended. Outcome recorded: of those, the ones with an outcome or a retainer step on the record now. Signed so far: of those, the ones with a Retainer Signed date now, whenever it was signed. Consultations about an existing client’s current file are left out of all four.',
     `${nextName}: the same “Booked”, for ${F.nextWeek.label}, as the board stood when it was read.`,
     'Retainers sent, signed, first payment: records whose date for that step (Retainer Sent, Retainer Signed, Retainer Paid) is in the week. A week’s leads, bookings and signings are different clients. A retainer sent, signed or paid in the evening may be counted one day late.',
-    'Consultation fees: the fee of each paid consultation with its day in the week, rounded to $10 — fees, not money received. “At the flat estimate” = paid bookings with no fee on the record, counted at the standard fee.',
+    'Consultation fees: the fee of each paid consultation with its day in the week, rounded to $10 — fees, not money received. “At the standard fee” = paid bookings with no fee on the record, counted at the standard fee.',
     `Waiting for an outcome: still on the Consultations list with no outcome, ${F.waitingDays} full working days after the consultation day. Follow-up date passed: the “Needs attention” list’s own count from its last check.`,
     'Invites expired: the Leads list’s Expired tab (no booking 7 days after the invite) minus the records that have an outcome. One person can have more than one record.',
     'Test records are left out of every number here, so a number can be lower than the same card on the Reporting page. “Booked” is the outcome bar’s count, not the “Consultations booked” card: that card also counts consultations about an existing client’s current file and goes by the booked time only. Bookings made only in Square are not counted. A percentage is shown only on 5 or more. None is shown for a week in which only one consultant had consultations: it would be one person’s number.',
   ];
   if (F.unreadable > 0) counted.push(`${plural(F.unreadable, 'record has', 'records have')} a date with no readable day: counted under the month on the Reporting page, not in this week.`);
   const asOf = `Figures as of ${when(o.asOf) || 'an unknown time'} — the Lead Board as it was read then${o.heldCopy ? ' (this preview shows the copy the app already holds; the real edition reads the board anew)' : ''}. A later edit to a record changes past weeks.`;
+  // Right after the numbers: a worded link at normal size. The plain address stays once, in the small print.
+  const openWords = 'Open the Reporting page', openNote = ' (sign-in needed)';
   const linkLine = 'Reporting (sign-in needed):';
 
   const text = [
-    `${SUBJECT} — ${F.week.label}`, intro, '',
-    ...sections.flatMap((sec) => [sec.title, ...sec.items.map((x) => `- ${x}`), '']),
+    headline, intro, '',
+    ...sections.flatMap((sec) => [sec.title, ...sec.items.map((x) => `- ${plainOf(x)}`), '']),
+    `${openWords}${openNote}: ${link}`, '',
     'How each number is counted', ...counted.map((x) => `- ${x}`), '',
     asOf, `${linkLine} ${link}`,
   ].join('\n');
 
-  const li = (x) => `<li style="margin:0 0 4px">${esc(x)}</li>`;
+  // The layout is made for the older Outlook on Windows too (it draws mail with Word): it takes no max-width, so
+  // the width is held by a table — and, for Outlook alone, by a fixed 640 table around it (the "if mso" lines are
+  // comments to every other mail program). It places a list's bullets by the margin and takes no padding, so the
+  // lists are indented by margin. Line heights are in pixels.
+  const li = (x) => `<li style="margin:0 0 4px">${htmlOf(x)}</li>`;
   const html = [
-    '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#1f2937;max-width:640px">',
-    `<h2 style="font-size:18px;margin:0 0 4px">${esc(SUBJECT)} — ${esc(F.week.label)}</h2>`,
+    '<!--[if mso]><table role="presentation" width="640" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->',
+    '<table role="presentation" width="640" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:640px;border-collapse:collapse" lang="en"><tr><td style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#1f2937">',
+    `<p style="font-size:16px;line-height:24px;margin:0 0 4px"><b>${esc(headline)}</b></p>`,
     `<p style="margin:0 0 14px;color:#4b5563">${esc(intro)}</p>`,
-    ...sections.map((sec) => `<h3 style="font-size:15px;margin:16px 0 6px">${esc(sec.title)}</h3><ul style="margin:0;padding-left:20px">${sec.items.map(li).join('')}</ul>`),
+    ...sections.map((sec) => `<h3 style="font-size:15px;margin:16px 0 6px">${esc(sec.title)}</h3><ul style="margin:0 0 0 24px;padding:0">${sec.items.map(li).join('')}</ul>`),
+    `<p style="margin:16px 0 0"><a href="${esc(link)}">${esc(openWords)}</a>${esc(openNote)}</p>`,
     '<hr style="border:0;border-top:1px solid #e5e7eb;margin:20px 0 12px">',
-    '<div style="font-size:12px;color:#6b7280">',
+    '<div style="font-size:12px;line-height:18px;color:#6b7280">',
     '<p style="margin:0 0 6px"><b>How each number is counted</b></p>',
-    `<ul style="margin:0;padding-left:18px">${counted.map(li).join('')}</ul>`,
+    `<ul style="margin:0 0 0 22px;padding:0">${counted.map(li).join('')}</ul>`,
     `<p style="margin:12px 0 4px">${esc(asOf)}</p>`,
     `<p style="margin:0">${esc(linkLine)} <a href="${esc(link)}">${esc(link)}</a></p>`,
-    '</div></div>',
+    '</div></td></tr></table>',
+    '<!--[if mso]></td></tr></table><![endif]-->',
   ].join('');
   return { subject, html, text };
 }
