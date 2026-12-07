@@ -1711,3 +1711,210 @@ test('a notes copy whose last full read was cut short: the expired count is prin
   assert.equal(RE.figures(BOARD, MON_8, { ...DEPS, notesState: () => ({ at: 0, capped: true }) }).expiredCutShort, false, 'not counted at all: nothing to add');
   assert.match(read('src/services/leadStatusService.js'), /const copyState = \(\) => \(\{ at: _at, needsFull: _at > 0 && _fullAt === 0, capped: _fullCapped \}\);/, 'the notes copy still says when it was cut short');
 });
+
+// ─── One consultant only: the count, never the percentage (Faran 2026-12-07) ─
+// When EVERY consultation of the week's base was with the same one consultant, "X of N (P%)" would be that one
+// person's own rate. The count stays, the percentage goes, a plain reason is said — and no name, anywhere.
+
+const SOLO = 'Qqsolo Advisor', PAIR = 'Xxpair Helper';   // two made-up names that are not on the routing list
+const SOLO_RE = [/qqsolo/i, /xxpair/i];
+const SIGNED = { outcome: 'Retain', retainerSent: '2026-12-03', retainerSigned: '2026-12-04' };
+/** A week (30 Nov – 6 Dec) of consultations whose time has passed: one per name handed in; the first `signed` are signed. */
+const weekOf = (names, signed = 0) => names.map((who, i) => consult(`2026-12-0${1 + (i % 4)}`, { assignedConsultant: who, ...(i < signed ? SIGNED : {}) }));
+const signedLineOf = (rows, now = MON_8) => RE.buildEmail(RE.figures(rows, now, DEPS), { asOf: now }).text.split('\n').find((x) => x.startsWith('- Signed so far'));
+const ONE_REASON = '(no percentage this week: every consultation was with one consultant)';
+const askOne = (rows, more = {}) => kpi.computeKpis(rows, '', { now: MON_8, from: '2026-11-30', to: '2026-12-06', outcomes: true, oneConsultant: true, ...more });
+
+test('one consultant only: a week of 6 all with one name → the count, NO percentage, the plain reason — and the name nowhere', () => withEnvs({ RENDER_URL: HOST }, () => {
+  for (const who of [SOLO, RCIC, RCIC_2]) {
+    const rows = weekOf(many(6, () => who), 3);
+    const F = RE.figures(rows, MON_8, DEPS);
+    assert.equal(F.timePassed, 6); assert.equal(F.signedSoFar, 3);
+    assert.equal(F.oneConsultant, true); assert.equal(F.signedRate, null, 'the rate is not even worked out');
+    const m = RE.buildEmail(F, { asOf: MON_8 });
+    assert.ok(m.text.split('\n').includes(`- Signed so far: 3 of 6 ${ONE_REASON}`), who === SOLO ? 'a name off the routing list' : 'one of the two consultants');
+    assert.ok(m.html.includes(`<li style="margin:0 0 4px">Signed so far: 3 of 6 ${ONE_REASON}</li>`));
+    assert.doesNotMatch(m.text, /%/, 'no percentage anywhere in the email');
+    assert.doesNotMatch(m.html.replace(/<[^>]+>/g, ' '), /%/);
+    for (const [part, what] of [[m.subject, 'subject'], [m.text, 'text'], [m.html, 'html'], [JSON.stringify(F), 'the figures'], [JSON.stringify(RE.totalsOf(F)), 'the totals']]) {
+      assertClean(part, what);
+      for (const re of SOLO_RE) assert.doesNotMatch(part, re, `${what}: ${re}`);
+    }
+    // Only a yes/no is kept — and nothing new goes into the send-once file's totals.
+    assert.deepEqual(Object.keys(F).filter((k) => /consultant/i.test(k)), ['oneConsultant']);
+    assert.deepEqual(Object.keys(RE.totalsOf(F)), ['leads', 'booked', 'timePassed', 'outcomeRecorded', 'signedSoFar', 'bookedNext', 'sent', 'signed', 'paid', 'fees', 'flatEstimate', 'waiting', 'followUpsDue', 'expired']);
+  }
+  // Exactly 5 (the smallest base that would have had a percentage) is ruled the same; none signed is still a count.
+  assert.equal(signedLineOf(weekOf(many(5, () => SOLO), 2)), `- Signed so far: 2 of 5 ${ONE_REASON}`);
+  assert.equal(signedLineOf(weekOf(many(7, () => SOLO), 0)), `- Signed so far: 0 of 7 ${ONE_REASON}`);
+  // Even numbers handed in with a rate are never printed with it.
+  const forced = RE.buildEmail({ ...RE.figures(weekOf(many(6, () => SOLO), 3), MON_8, DEPS), signedRate: 50 }, { asOf: MON_8 }).text;
+  assert.ok(forced.includes(`- Signed so far: 3 of 6 ${ONE_REASON}\n`)); assert.doesNotMatch(forced, /%/);
+}));
+
+test('one consultant only: two names, all blank, or one name beside a blank → the percentage as before', () => {
+  // Two names (the two consultants; a consultant and someone else).
+  assert.equal(signedLineOf(weekOf([RCIC, RCIC, RCIC, RCIC, RCIC, RCIC_2], 3)), '- Signed so far: 3 of 6 (50%)');
+  assert.equal(signedLineOf(weekOf([RCIC, SOLO, RCIC, RCIC, RCIC, RCIC], 2)), '- Signed so far: 2 of 6 (33.3%)');
+  // Nobody assigned at all: that is nobody's rate.
+  for (const blank of ['', '   ', null, undefined]) {
+    const rows = weekOf(many(6, () => blank), 3);
+    assert.equal(RE.figures(rows, MON_8, DEPS).oneConsultant, false, JSON.stringify(blank));
+    assert.equal(signedLineOf(rows), '- Signed so far: 3 of 6 (50%)');
+  }
+  // One name and a blank: not every consultation was with that one consultant.
+  assert.equal(signedLineOf(weekOf([SOLO, SOLO, SOLO, SOLO, SOLO, ''], 3)), '- Signed so far: 3 of 6 (50%)');
+  assert.equal(signedLineOf(weekOf([null, RCIC, RCIC, RCIC, RCIC, RCIC], 1)), '- Signed so far: 1 of 6 (16.7%)');
+  // The usual board (the two consultants) reads as it always did.
+  assert.equal(RE.figures(BOARD, MON_8, DEPS).oneConsultant, false);
+  assert.equal(signedLineOf(BOARD), '- Signed so far: 2 of 6 (33.3%)');
+});
+
+test('one consultant only: the same name typed with other capitals or spacing is ONE name; two different names that both fall under "Others" are TWO', () => {
+  const typed = ['Qqsolo Advisor', 'qqsolo advisor', '  QQSOLO ADVISOR ', 'Qqsolo  Advisor', 'Qqsolo\tAdvisor', 'qQSOLO aDVISOR '];
+  const same = weekOf(typed, 3);
+  assert.equal(askOne(same).oneConsultant, true);
+  assert.equal(signedLineOf(same), `- Signed so far: 3 of 6 ${ONE_REASON}`);
+  const rcicTyped = weekOf([RCIC, RCIC.toUpperCase(), ` ${RCIC.toLowerCase()} `, RCIC, RCIC, RCIC], 1);
+  assert.equal(signedLineOf(rcicTyped), `- Signed so far: 1 of 6 ${ONE_REASON}`, 'a consultant\'s name typed another way is still that consultant');
+  // Two names off the routing list: the table folds both into "Others" — the yes/no does not go by that label.
+  const two = weekOf([SOLO, SOLO, SOLO, PAIR, PAIR, PAIR], 3);
+  const K = askOne(two, { consultants: true });
+  assert.deepEqual(K.consultants.rows.map((r) => [r.name, r.timePassed]), [[kpi.CONSULTANT_OTHERS, 6]], 'one row in the table…');
+  assert.equal(K.oneConsultant, false, '…but two people');
+  assert.equal(signedLineOf(two), '- Signed so far: 3 of 6 (50%)');
+  // Nor is a name that only starts the same the same name.
+  assert.equal(signedLineOf(weekOf([SOLO, SOLO, SOLO, SOLO, SOLO, `${SOLO} Jr`], 3)), '- Signed so far: 3 of 6 (50%)');
+});
+
+test('one consultant only: a base under 5 keeps "no percentage on fewer than 5"; no consultation at all keeps the bare count', () => {
+  assert.equal(signedLineOf(weekOf(many(4, () => SOLO), 1)), '- Signed so far: 1 of 4 (no percentage on fewer than 5)');
+  assert.equal(signedLineOf(weekOf([RCIC, RCIC_2, RCIC, RCIC_2], 1)), '- Signed so far: 1 of 4 (no percentage on fewer than 5)');
+  assert.equal(signedLineOf(weekOf([SOLO], 1)), '- Signed so far: 1 of 1 (no percentage on fewer than 5)');
+  assert.equal(signedLineOf([lead('2026-12-01', 'Website')]), '- Signed so far: 0 of 0');
+  assert.equal(askOne([lead('2026-12-01', 'Website')]).oneConsultant, false, 'nobody at all is not "one consultant"');
+});
+
+test('one consultant only: it goes by the outcome bar\'s own base — a test record, another week\'s booking or a held time with another name does not count', () => {
+  const solo = weekOf(many(6, () => SOLO), 3);
+  const outside = [
+    consult('2026-12-02', { assignedConsultant: PAIR, fullName: 'Test Client Zzmarker', name: 'Test Client Zzmarker' }),            // the office's own test record
+    consult('2026-12-09', { assignedConsultant: PAIR }),                                                                              // next week, still ahead
+    consult('2026-11-24', { assignedConsultant: PAIR }),                                                                              // the week before
+    consult('2026-12-03', { assignedConsultant: PAIR, bookingStatus: 'Slot Held', slotHeldUntil: iso(MON_8 + HOUR), consultationHeld: '' }),   // a time only held
+  ];
+  const K = askOne([...solo, ...outside]);
+  assert.equal(K.outcomes.base, 6); assert.equal(K.oneConsultant, true);
+  assert.equal(signedLineOf([...solo, ...outside]), `- Signed so far: 3 of 6 ${ONE_REASON}`);
+  // A real seventh consultation of the week with someone else: the percentage is back.
+  assert.equal(signedLineOf([...solo, consult('2026-12-04', { assignedConsultant: PAIR })]), '- Signed so far: 3 of 7 (42.9%)');
+});
+
+test('one consultant only: computeKpis says a plain yes/no, only when asked with the outcome bar — otherwise the same keys and numbers as before; no page and no /api answer asks', () => {
+  const solo = weekOf(many(6, () => SOLO), 3);
+  for (const rows of [solo, BOARD]) {
+    for (const [month, opts] of [['2026-12', { outcomes: true }], ['', { outcomes: true, from: '2026-11-30', to: '2026-12-06' }], ['2026-12', { outcomes: true, breakdowns: true, checks: true, consultants: true, feeNotes: true }]]) {
+      const off = kpi.computeKpis(rows, month, { now: MON_8, ...opts });
+      assert.ok(!('oneConsultant' in off));
+      for (const v of [false, 'true', 1, 'on', null, undefined, {}]) assert.ok(!('oneConsultant' in kpi.computeKpis(rows, month, { now: MON_8, ...opts, oneConsultant: v })), `oneConsultant: ${String(v)} is not a yes`);
+      const { oneConsultant, ...rest } = kpi.computeKpis(rows, month, { now: MON_8, ...opts, oneConsultant: true });
+      assert.deepEqual(rest, off, 'every other figure is the same');
+      assert.equal(oneConsultant, rows === solo, 'a yes or a no — no name, no count');
+    }
+    // Without the outcome bar there is no base to speak of: no key at all.
+    for (const opts of [{}, { consultants: true }, { checks: true, breakdowns: true }]) assert.ok(!('oneConsultant' in kpi.computeKpis(rows, '2026-12', { now: MON_8, ...opts, oneConsultant: true })));
+    assert.equal(typeof askOne(rows).oneConsultant, 'boolean', 'the new key is a yes/no — it holds no name');
+  }
+  assert.ok(!('oneConsultant' in kpi.computeTrend(solo, { now: MON_8 })), 'the charts are not touched');
+  // Pure: frozen records, the same answer twice.
+  const frozen = Object.freeze(solo.map((l) => Object.freeze({ ...l })));
+  const before = JSON.stringify(frozen);
+  assert.deepEqual(askOne(frozen), askOne(frozen)); assert.equal(JSON.stringify(frozen), before);
+  // Only the weekly email asks: not the page, not /api/kpis, not the per-consultant table's route, not getKpis.
+  for (const f of ['src/routes/kpiRoutes.js', 'src/routes/adminDashboard.js', 'src/routes/reportConsultantsRoutes.js', 'src/routes/reportConsultantsUi.js', 'src/routes/reportOutcomesUi.js']) assert.doesNotMatch(read(f), /oneConsultant/, f);
+  assert.doesNotMatch(read('src/services/kpiService.js').split('async function getKpis')[1], /oneConsultant/, 'getKpis never passes it on');
+  // And the email reads the yes/no alone — never a row of the per-consultant table, never a name off a record.
+  assert.doesNotMatch(read('src/services/reportEmailService.js'), /consultants\.rows|assignedConsultant|byConsultant/);
+});
+
+test('one consultant only: the same rule in EVERY mode — the Monday edition, preview mode, "Send now", "Send test to me" and the on-screen preview — and no name in the email, the log, the file or the status line', async () => {
+  const solo = [...NEW_LEADS, ...weekOf(many(6, () => SOLO), 3), ...NEXT_WEEK, ...TEST_ROWS, ...EXPIRED];
+  const li = `<li style="margin:0 0 4px">Signed so far: 3 of 6 ${ONE_REASON}</li>`;
+  const clean = (part, what) => { assertClean(part, what); for (const re of SOLO_RE) assert.doesNotMatch(String(part), re, `${what}: ${re}`); };
+  const noRate = (html, what) => { assert.ok(html.includes(li), `${what}: the count with the reason`); assert.doesNotMatch(html.replace(/<[^>]+>/g, ' '), /%/, `${what}: no percentage`); clean(html, what); };
+  const fileIsClean = async (w, what) => {
+    clean(w.text, `${what}: the send-once file`); clean(said(w), `${what}: the log`);
+    assert.doesNotMatch(w.text, /oneConsultant|signedRate|%/, `${what}: the file keeps the counts alone`);
+    const totals = w.file().weeks['2026-11-30'].totals;
+    assert.equal(totals.signedSoFar, 3); assert.equal(totals.timePassed, 6);
+    assert.deepEqual(Object.values(totals).filter((v) => v !== null && typeof v !== 'number'), []);
+    const st = await RE.status();
+    clean(JSON.stringify(st), `${what}: the status answer`); assert.doesNotMatch(JSON.stringify(st), /%/);
+  };
+
+  // The Monday edition, switched on.
+  let w = one({ leads: solo });
+  try {
+    await modeOn(async () => {
+      assert.equal((await RE.tick()).outcome, 'sent');
+      assert.equal(w.sent[0].subject, 'TDOT weekly report — 30 Nov – 6 Dec 2026'); clean(w.sent[0].subject, 'on: subject');
+      noRate(w.sent[0].html, 'on');
+      await fileIsClean(w, 'on');
+      // The on-screen preview of the same board, as text and as the page a named admin opens.
+      const p = RE.preview();
+      assert.ok(p.text.includes(`- Signed so far: 3 of 6 ${ONE_REASON}\n`)); assert.doesNotMatch(p.text, /%/);
+      noRate(p.html, 'the on-screen preview'); clean(p.subject, 'the on-screen preview: subject'); clean(p.text, 'the on-screen preview: text');
+      const page = await call(routes.preview, { staff: ADMIN });
+      assert.equal(page.status, 200);
+      assert.ok(page.body.includes(`Signed so far: 3 of 6 ${ONE_REASON}`)); clean(page.body, 'the preview page');
+      assert.doesNotMatch(page.body, /\d\s*%/, 'no percentage on the page');
+    });
+  } finally { w.done(); }
+
+  // Preview mode: the Monday edition to the preview list.
+  w = one({ leads: solo });
+  try {
+    await modePreview(async () => {
+      assert.equal((await RE.tick()).outcome, 'sent');
+      assert.equal(w.sent[0].subject, '[Preview] TDOT weekly report — 30 Nov – 6 Dec 2026'); clean(w.sent[0].subject, 'preview mode: subject');
+      noRate(w.sent[0].html, 'preview mode');
+      await fileIsClean(w, 'preview mode');
+    });
+  } finally { w.done(); }
+
+  // "Send now" and "Send test to me" on a Wednesday.
+  w = one({ leads: solo, now: Date.parse('2026-12-09T19:30:00Z') });
+  try {
+    await modeOn(async () => {
+      assert.deepEqual(await RE.sendTest({ email: OWNER }), { ok: true, outcome: 'sent', to: 1 });
+      assert.equal(w.sent[0].subject, '[Test] TDOT weekly report — 30 Nov – 6 Dec 2026');
+      noRate(w.sent[0].html, 'a test copy'); clean(said(w), 'a test copy: the log');
+      assert.equal((await RE.sendNow()).outcome, 'sent');
+      noRate(w.sent[1].html, '"Send now"'); clean(w.sent[1].subject, '"Send now": subject');
+      await fileIsClean(w, '"Send now"');
+    });
+  } finally { w.done(); }
+
+  // Switched off: the on-screen preview (the one thing that answers) says the same, from the held copy.
+  w = one({ leads: solo });
+  try {
+    await withEnvs({ REPORT_EMAIL: undefined, REPORT_EMAIL_TO: TEAM, REPORT_EMAIL_PREVIEW_TO: OWNER, RENDER_URL: HOST }, async () => {
+      const p = RE.preview();
+      assert.equal(p.ok, true); noRate(p.html, 'off: the on-screen preview');
+      const page = await call(routes.preview, { staff: ADMIN });
+      assert.ok(page.body.includes(`Signed so far: 3 of 6 ${ONE_REASON}`)); clean(page.body, 'off: the preview page');
+      for (const k of ['readLeads', 'readState', 'writeState', 'sendEmail']) assert.ok(!w.touched.includes(k), `never ${k}`);
+      assert.equal(w.sent.length, 0); assert.equal(w.text, null);
+    });
+  } finally { w.done(); }
+});
+
+test('one consultant only: the footer says the rule in one short sentence, in every email', () => {
+  const rule = 'A percentage is shown only on 5 or more. None is shown for a week in which every consultation was with one consultant: it would be one person’s number.';
+  for (const rows of [BOARD, weekOf(many(6, () => SOLO), 3), weekOf(many(2, () => RCIC), 0), []]) {
+    const m = RE.buildEmail(RE.figures(rows, MON_8, DEPS), { asOf: MON_8 });
+    assert.ok(m.text.includes(rule)); assert.ok(m.html.includes(rule));
+    const foot = m.text.split('How each number is counted')[1];
+    assert.equal(foot.split('one consultant').length - 1, 1, 'said once in the footer');
+  }
+});

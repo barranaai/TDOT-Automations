@@ -140,6 +140,16 @@
  * keys as before. flatEstimate = how many of the booking-link payments counted in consultations.revenue had no fee
  * on the record, so the flat fee stood in for it (the "legacy lead" branch below) — counted in the same place of
  * the loop as the revenue itself, so the two can never disagree.
+ *
+ * ONE CONSULTANT ONLY (round 3 step 8 — the weekly email only; no page asks for it): computeKpis(leads, month,
+ * { outcomes: true, oneConsultant: true }) adds K.oneConsultant — true or false, nothing else. Left out (or asked
+ * without the outcome bar), nothing changes: the same numbers and the same keys as before. True = the OUTCOME BAR's
+ * base has at least one row and EVERY row of it carries the same one Assigned Consultant. The base is the bar's own
+ * (counted in the same place of the loop, so the two can never disagree). It goes by what is typed on the record —
+ * not by the table's row labels, where two different names can both be "Others" — compared without regard to
+ * capitals or spacing. A row with no consultant is with nobody: one name and a blank is NOT one consultant, and
+ * all blank is not either. The names stay inside the loop; only the yes/no comes out. Why: a "signed" share on
+ * such a base would be one person's own rate (Faran 2026-12-07).
  */
 
 'use strict';
@@ -380,6 +390,9 @@ function computeKpis(leads = [], month = '', opts = {}) {
     : null;
   // The fee note — only when asked for (opts.feeNotes === true); otherwise the answer has no such key.
   const FN = opts.feeNotes === true ? { flatEstimate: 0 } : null;
+  // "One consultant only" — only when asked for, with the outcome bar (opts.oneConsultant === true); otherwise the
+  // answer has no such key. The names typed on the bar's rows are kept here and nowhere else: never in the answer.
+  const ONE = OB && opts.oneConsultant === true ? { names: new Set(), blank: 0 } : null;
   const facts = CK && opts.checkFacts && typeof opts.checkFacts === 'object' ? opts.checkFacts : {};
   // The recorder's meeting-time stamps, when some were handed in: Map<'<lead id>|<slot>', consultReady word>.
   const stamps = CK && facts.meeting && facts.meeting.stamps instanceof Map ? facts.meeting.stamps : null;
@@ -503,6 +516,11 @@ function computeKpis(leads = [], month = '', opts = {}) {
         OB.groups[g]++;
         if (g === 'signed' && monthKey(l.retainerPaid)) OB.signedPaid++;
         if (!monthKey(l.consultationHeld)) OB.noHeldDate++;             // the "Consultations held" card needs a held date
+        if (ONE) {
+          // The name as typed on the record, capitals and spacing aside. Blank = with nobody.
+          const typed = String(l.assignedConsultant == null ? '' : l.assignedConsultant).trim().replace(/\s+/g, ' ').toLowerCase();
+          if (typed) ONE.names.add(typed); else ONE.blank++;
+        }
       }
     }
     if (BD && !isTestNamed(l)) {
@@ -609,6 +627,8 @@ function computeKpis(leads = [], month = '', opts = {}) {
     };
   }
   if (FN) K.feeNotes = FN;
+  // Only the yes/no leaves: every row of the bar's base with the same one name, none of them blank.
+  if (ONE) K.oneConsultant = OB.base > 0 && ONE.blank === 0 && ONE.names.size === 1;
   if (period) K.period = { from: period.from, to: period.to, unreadable };
   return K;
 }

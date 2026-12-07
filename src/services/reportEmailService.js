@@ -216,7 +216,7 @@ function figures(leads, now, deps = {}) {
   const isTest = (l) => kpi.TEST_NAME_RE.test(String((l && l.fullName) || '')) || kpi.TEST_NAME_RE.test(String((l && l.name) || ''));
   const list = (Array.isArray(leads) ? leads : []).filter((l) => l && !isTest(l));
 
-  const K = kpi.computeKpis(list, '', { now, from: W.last.from, to: W.last.to, outcomes: true, consultants: true, checks: true, checkFacts: deps.checkFacts || null, feeNotes: true });
+  const K = kpi.computeKpis(list, '', { now, from: W.last.from, to: W.last.to, outcomes: true, consultants: true, checks: true, checkFacts: deps.checkFacts || null, feeNotes: true, oneConsultant: true });
   const N = kpi.computeKpis(list, '', { now, from: W.next.from, to: W.next.to, consultants: true });
 
   // Leads by source: only today's labels are named, the most leads first (a tie: the list's own order). "Other"
@@ -237,13 +237,17 @@ function figures(leads, now, deps = {}) {
   const totals = (K.consultants && K.consultants.totals) || {};
   const ob = K.outcomes || { base: 0, groups: { none: 0 }, signed: 0, signedRate: null };
   const fu = (K.checks && K.checks.followUps) || {};
+  // Every consultation of the week with one consultant (kpiService's own yes/no — no name comes with it): the
+  // signed share would then be that one person's rate, so it is not worked out at all (Faran 2026-12-07).
+  const oneConsultant = K.oneConsultant === true;
 
   return {
     key: W.key,
     week: W.last, nextWeek: W.next,
     leads: num(K.funnel.leads), sources: top, sourcesRest: rest, sourcesOther: other,
     booked: num(totals.booked), timePassed: num(ob.base), outcomeRecorded: num(ob.base) - num(ob.groups.none),
-    signedSoFar: num(ob.signed), signedRate: typeof ob.signedRate === 'number' ? ob.signedRate : null, rateMin: kpi.OUTCOME_RATE_MIN,
+    signedSoFar: num(ob.signed), signedRate: !oneConsultant && typeof ob.signedRate === 'number' ? ob.signedRate : null, rateMin: kpi.OUTCOME_RATE_MIN,
+    oneConsultant,
     bookedNext: num(N.consultants && N.consultants.totals && N.consultants.totals.booked),
     // "The week now starting" is true on a Monday only; "Send now", a test and the preview can be on any day.
     weekStarting: torontoWeekdayHour(now).weekday === 'Mon',
@@ -322,7 +326,13 @@ function buildEmail(F, o = {}) {
   const sourceLine = sourceParts.length ? `By source${F.sourcesRest ? ' (top five)' : ''}: ${sourceParts.join(' · ')}` : '';
   // The spec's words on a Monday; on any other day ("Send now", a test, the preview) the week is already under way.
   const nextName = F.weekStarting === false ? 'Booked for this week' : 'Booked for the week now starting';
-  const signedLine = `Signed so far: ${F.signedSoFar} of ${F.timePassed}${F.signedRate != null ? ` (${F.signedRate}%)` : F.timePassed > 0 ? ` (no percentage on fewer than ${F.rateMin})` : ''}`;
+  // The count is always said. The percentage: not on a handful (the older rule, said first), and not when every
+  // consultation of the week was with one consultant — that would be one person's rate. No name is said, ever.
+  const onePerson = F.oneConsultant === true;
+  const signedNote = onePerson && F.timePassed >= F.rateMin ? ' (no percentage this week: every consultation was with one consultant)'
+    : F.signedRate != null && !onePerson ? ` (${F.signedRate}%)`
+      : F.timePassed > 0 ? ` (no percentage on fewer than ${F.rateMin})` : '';
+  const signedLine = `Signed so far: ${F.signedSoFar} of ${F.timePassed}${signedNote}`;
   const followLine = F.followUpsDue != null
     ? `Follow-up date passed: ${F.followUpsDue}${when(F.followUpsCheckedAt) ? ` (the attention list’s check of ${when(F.followUpsCheckedAt)})` : ''}`
     : `Follow-up date passed: not checked (${F.followUpsUnchecked ? 'the attention list’s last check could not read the client records' : 'the attention list has not run its check since the app last started'})`;
@@ -356,7 +366,7 @@ function buildEmail(F, o = {}) {
     'Consultation fees: the fee of each paid consultation with its day in the week, rounded to $10 — fees, not money received. “At the flat estimate” = paid bookings with no fee on the record, counted at the standard fee.',
     `Waiting for an outcome: still on the Consultations list with no outcome, ${F.waitingDays} full working days after the consultation day. Follow-up date passed: the “Needs attention” list’s own count from its last check.`,
     'Invites expired: the Leads list’s Expired tab (no booking 7 days after the invite) minus the records that have an outcome. One person can have more than one record.',
-    'Test records are left out of every number here, so a number can be lower than the same card on the Reporting page. “Booked” is the outcome bar’s count, not the “Consultations booked” card: that card also counts consultations about an existing client’s current file and goes by the booked time only. Bookings made only in Square are not counted. A percentage is shown only on 5 or more.',
+    'Test records are left out of every number here, so a number can be lower than the same card on the Reporting page. “Booked” is the outcome bar’s count, not the “Consultations booked” card: that card also counts consultations about an existing client’s current file and goes by the booked time only. Bookings made only in Square are not counted. A percentage is shown only on 5 or more. None is shown for a week in which every consultation was with one consultant: it would be one person’s number.',
   ];
   if (F.unreadable > 0) counted.push(`${plural(F.unreadable, 'record has', 'records have')} a date with no readable day: counted under the month on the Reporting page, not in this week.`);
   const asOf = `Figures as of ${when(o.asOf) || 'an unknown time'} — the Lead Board as it was read then${o.heldCopy ? ' (this preview shows the copy the app already holds; the real edition reads the board anew)' : ''}. A later edit to a record changes past weeks.`;
