@@ -65,7 +65,9 @@ function reportChecksUi() {
     h += '<div class="rp-muted" style="margin:0 0 8px">Open now — counted from today, whatever the Period box says. No names here: each count links to the list that shows the rows.</div>';
 
     h += line('Waiting for an outcome', num(w.count),
-      'Booked, the consultation day passed ' + wd + ' working days ago or more, no outcome recorded, still at the consultation stage. '
+      /* the words say what the count does: full working days AFTER the consultation day (2 = Monday's counts from Thursday) */
+      'Booked, ' + wd + ' full working days have gone by since the consultation day' + (wd === 2 ? ' (a Monday consultation counts from Thursday)' : '')
+      + ', no outcome recorded, still at the consultation stage. '
       + 'The Needs outcome tab counts from the next day, so its number is higher. → ' + LINKS.needsOutcome);
 
     /* The follow-up numbers are the attention list's: shown with the time of the check they come from, or not at all. */

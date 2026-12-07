@@ -161,6 +161,30 @@ test('waiting for an outcome: the edge over a weekend — a Friday consultation 
   assert.equal(ck(fri).waiting.workingDays, 2);
 });
 
+test('waiting for an outcome: the card\'s sentence is the rule the number is counted by — a Monday consultation counts from Thursday', () => {
+  const mon = [consult('2026-12-07')];
+  const cardOn = (day) => text(reportChecksUi().card({ checks: computeKpis(mon, '', { now: at(day), checks: true }).checks }));
+  const wed = cardOn('2026-12-09'), thu = cardOn('2026-12-10');
+  const words = 'Booked, 2 full working days have gone by since the consultation day (a Monday consultation counts from Thursday), no outcome recorded';
+  assert.ok(wed.includes('Waiting for an outcome 0 ' + words), wed);
+  assert.ok(thu.includes('Waiting for an outcome 1 ' + words), thu);
+  assert.ok(!/working days ago/.test(wed), 'not the words that would mean Wednesday');
+  // the Monday example belongs to 2 working days only
+  const three = text(reportChecksUi().card({ checks: { waiting: { count: 0, workingDays: 3 } } }));
+  assert.ok(three.includes('Booked, 3 full working days have gone by since the consultation day, no outcome recorded'), three);
+});
+
+test('waiting for an outcome: a label typed by hand in Monday is an outcome, as on the Needs outcome tab the count links to', () => {
+  const { consultListSpec } = require('../src/routes/listSpecs');
+  const outcomes = require('../config/outcomes');
+  const tab = consultListSpec({ today: () => '2026-12-09' }).facets.tab.get;
+  for (const [outcome, n, where] of [['Some New Label', 0, 'booked'], ['  ', 1, 'needs'], ['', 1, 'needs'], ['Webinar', 1, 'needs']]) {
+    const l = consult('2026-12-01', { outcome });
+    assert.equal(waiting([l]), n, JSON.stringify(outcome));
+    assert.equal(tab({ bookedSlot: l.bookedSlot, outcome: outcomes.consultOutcomeText(l.outcome), direct: '' }), where, JSON.stringify(outcome));
+  }
+});
+
 test('waiting for an outcome: only a booked row with no outcome that is still at the consultation stage', () => {
   const day = '2026-12-01';
   assert.equal(waiting([consult(day)]), 1);
@@ -193,7 +217,7 @@ test('waiting for an outcome: "still at the consultation stage" is the lists\' o
   const outcomes = require('../config/outcomes');
   const directConsult = require('../src/utils/directConsult');
   const rows = [];
-  for (const bookingStatus of ['Booked', '', 'Not Yet', 'Slot Held', 'Abandoned']) for (const conversionStatus of ['', 'Retained', 'Lead']) for (const outcome of ['', 'Retain', 'Follow-Up', 'Not Wanted', 'Webinar'])
+  for (const bookingStatus of ['Booked', '', 'Not Yet', 'Slot Held', 'Abandoned']) for (const conversionStatus of ['', 'Retained', 'Lead']) for (const outcome of ['', 'Retain', 'Follow-Up', 'Not Wanted', 'Webinar', 'Some New Label'])
     for (const extra of [{}, { retainerSent: '2026-12-02' }, { retainerSigned: '2026-12-02' }, { retainerPaid: '2026-12-02' }, { directClient: 'Yes' }, { sourceChannel: 'Direct Retainer' }, { directConsult: 'Existing client' }, { directConsult: 'New' }])
       rows.push(consult('2026-12-01', { bookingStatus, conversionStatus, outcome, ...extra }));
   let counted = 0;
@@ -205,6 +229,8 @@ test('waiting for an outcome: "still at the consultation stage" is the lists\' o
     const row = { bookedSlot: l.bookedSlot, outcome: outcomes.consultOutcomeText(l.outcome), direct: directConsult.isDirectConsult(l) ? directConsult.kindOf(l) : '' };
     assert.equal(tab(row), 'needs', JSON.stringify(l));
   }
+  // and the other way: an unknown label is never counted (the tab does not show it either)
+  assert.equal(waiting(rows.filter((l) => l.outcome === 'Some New Label')), 0);
   assert.ok(counted >= 2 && counted < rows.length);
 });
 
@@ -341,16 +367,24 @@ test('package: the two counts by the Ready rule (agreement + form) — payment i
   ];
   for (const l of leads.slice(0, 8)) assert.ok(consultReady.WORDS.includes(consultReady.consultReady(l)));
   const p = ck(leads).package;
-  assert.deepEqual(p, { days: 7, from: '2026-12-02', to: '2026-12-09', base: 8, notFinished: 3, notSent: 2, ready: 2, notAsked: 1, atMeeting: 0, asNow: 8, history: false });
+  assert.deepEqual(p, { days: 7, from: '2026-12-03', to: '2026-12-09', base: 8, notFinished: 3, notSent: 2, ready: 2, notAsked: 1, atMeeting: 0, asNow: 8, history: false });
   assert.equal(p.notFinished + p.notSent + p.ready + p.notAsked, p.base, 'the four always add up to the base');
   assert.equal(p.atMeeting + p.asNow, p.base);
   assert.equal(K.PACKAGE_DAYS, 7);
 });
 
-test('package: the window — the last 7 days, both ends in, and only once the consultation time has passed', () => {
+test('package: the window — the last 7 days are 7 calendar days (today and the 6 before it), both ends in, and only once the consultation time has passed', () => {
   const base = (leads, now = NOW) => computeKpis(leads, '', { now, checks: true }).checks.package.base;
-  assert.equal(base([consult('2026-12-02')]), 1, '7 days ago: in');
-  assert.equal(base([consult('2026-12-01')]), 0, '8 days ago: out');
+  assert.equal(base([consult('2026-12-03')]), 1, '6 days ago, the first of the 7 days: in');
+  assert.equal(base([consult('2026-12-02')]), 0, 'the same weekday a week ago is an 8th day: out');
+  assert.equal(base([consult('2026-12-01')]), 0);
+  // the from–to the card prints is the window that was counted: exactly `days` calendar days
+  const pk = ck([]).package;
+  assert.deepEqual([pk.days, pk.from, pk.to], [7, '2026-12-03', '2026-12-09']);
+  assert.equal((Date.parse(`${pk.to}T00:00:00Z`) - Date.parse(`${pk.from}T00:00:00Z`)) / 86400000 + 1, pk.days);
+  // one consultation on each of the last 9 days, at 10:00: seven are in — never two of the same weekday
+  const nine = ['01', '02', '03', '04', '05', '06', '07', '08', '09'].map((d) => consult(`2026-12-${d}`));
+  assert.equal(base(nine), 7);
   assert.equal(base([consult('2026-12-09')]), 1, 'today 10:00, now 12:00: its time has passed');
   assert.equal(base([consult('2026-12-09', { bookedSlot: '2026-12-09 12:00' })]), 1, 'this very minute');
   assert.equal(base([consult('2026-12-09', { bookedSlot: '2026-12-09 15:00' })]), 0, 'later today: not yet');
@@ -361,9 +395,9 @@ test('package: the window — the last 7 days, both ends in, and only once the c
   assert.equal(base([consult('2026-12-08', { bookedSlot: '' })]), 0);
   assert.equal(base([consult('2026-12-08', { bookingStatus: 'Abandoned', consultationHeld: '' })]), 0, 'an abandoned hold is not a consultation');
   assert.equal(base([consult('2026-12-08', { bookingStatus: '', consultationHeld: '' })]), 1, 'a time recorded by hand is a booking, as on the "Consultations booked" card');
-  // "today" is the Toronto day: at 23:30 in Toronto on the 9th the window still starts on the 2nd
-  assert.equal(base([consult('2026-12-02')], at('2026-12-09', '23:30')), 1);
-  assert.equal(base([consult('2026-12-02')], at('2026-12-10', '00:30')), 0);
+  // "today" is the Toronto day: at 23:30 in Toronto on the 9th the window still starts on the 3rd
+  assert.equal(base([consult('2026-12-03')], at('2026-12-09', '23:30')), 1);
+  assert.equal(base([consult('2026-12-03')], at('2026-12-10', '00:30')), 0);
 });
 
 test('package: the recorder\'s meeting-time stamp is used when there is one for that very slot — else the record as it is now', () => {
@@ -635,10 +669,10 @@ test('page helper: the card with its counts, the "as of" time, the links and the
   const a = answerOf(BOARD, CHECKED);
   const html = RPC.card(a), t = text(html);
   assert.ok(t.startsWith('Process checks Open now — counted from today, whatever the Period box says.'), t);
-  assert.ok(t.includes('Waiting for an outcome 2 Booked, the consultation day passed 2 working days ago or more, no outcome recorded, still at the consultation stage. The Needs outcome tab counts from the next day, so its number is higher.'), t);
+  assert.ok(t.includes('Waiting for an outcome 2 Booked, 2 full working days have gone by since the consultation day (a Monday consultation counts from Thursday), no outcome recorded, still at the consultation stage. The Needs outcome tab counts from the next day, so its number is higher.'), t);
   assert.ok(t.includes('Follow-up date passed 4 As of the last check of the attention list, 9 Dec, 07:00 (Toronto).'), t);
   assert.ok(!t.includes('Follow-Up with no date'), 'not in the answer (its switch is off): not on the card');
-  assert.ok(t.includes('Package not complete, consultations of the last 7 days (2026-12-02 to 2026-12-09) — 3 consultations whose time has passed'), t);
+  assert.ok(t.includes('Package not complete, consultations of the last 7 days (2026-12-03 to 2026-12-09) — 3 consultations whose time has passed'), t);
   assert.ok(t.includes('Client had not finished (sent; not signed, or the form not in) 1'), t);
   assert.ok(t.includes('Not sent 1'), t);
   assert.ok(t.includes('payment is not part of it. 1 had both in. Read from the record as it is now, not as it was at the meeting time.'), t);
@@ -711,7 +745,7 @@ function renderRoute(p) {
   return new Promise((resolve) => layer.route.stack[0].handle({ query: {}, headers: {} }, { type: () => ({ send: resolve }) }));
 }
 const scriptsOf = (html) => [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
-const ON_ONLY = ['RPC', 'reportChecksUi', 'Process checks', 'Waiting for an outcome', 'Follow-up date passed', 'Follow-Up with no date', 'Package not complete', 'had not finished', 'working days ago',
+const ON_ONLY = ['RPC', 'reportChecksUi', 'Process checks', 'Waiting for an outcome', 'Follow-up date passed', 'Follow-Up with no date', 'Package not complete', 'had not finished', 'full working days',
   'not checked yet', 'outside the app shows as a miss', 'rp-ck', 'meeting time'];
 const HELPER = '\n/* The process checks (REPORTS part "checks"): the "Process checks" card, last in the Reporting figures. */\nvar RPC = (' + reportChecksUi.toString() + ')();';
 const OTHER_MIXES = ['periods', 'outcomes', 'breakdowns', 'periods,outcomes', 'outcomes,breakdowns', 'periods,breakdowns', 'periods,outcomes,breakdowns'];

@@ -274,6 +274,16 @@ test('lead deadlines: today and the next 30 days, both ends in; not signed, not 
     lead('2026-12-10', { outcome: 'Retain', retainerSent: '2026-12-02' }),
   ];
   assert.equal(bd(who, '').deadlines.count, 3);
+  // a client the app lists as Retained is signed, with or without a Retainer Signed date (signed outside the app):
+  // off the Leads list, so not a lead still to act on. Any other Conversion Status stays in.
+  const retained = [
+    lead('2026-12-05', { conversionStatus: 'Retained' }),
+    lead('2026-12-05', { conversionStatus: ' Retained ' }),
+    lead('2026-12-05', { conversionStatus: 'Retained', retainerSigned: '2026-12-01' }),
+    lead('2026-12-05', { conversionStatus: 'Lead' }),
+    lead('2026-12-05', { conversionStatus: '' }),
+  ];
+  assert.equal(bd(retained, '').deadlines.count, 2);
 });
 
 test('lead deadlines: "today" is the Toronto day — at 23:30 in Toronto it is still that day', () => {

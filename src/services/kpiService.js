@@ -89,8 +89,9 @@
  *     Signed date (whenever); signedNoSent = rows SIGNED in the period with no readable Sent date. The Sent
  *     date is the latest send: an agreement sent again counts in the later period.
  *   - deadlines: leads whose website-form deadline (Deadline Date — the client's own answer) is from today
- *     to DEADLINE_DAYS days ahead, not signed, not Not Wanted. Counted from NOW, whatever the period — it is
- *     a look ahead, not a figure of the period. Not a full deadline list.
+ *     to DEADLINE_DAYS days ahead, not signed (no Retainer Signed date, and not marked Retained — a client signed
+ *     outside the app has no date but is off the Leads list), not Not Wanted. Counted from NOW, whatever the
+ *     period — it is a look ahead, not a figure of the period. Not a full deadline list.
  *   - The "New / existing" card, ONLY with this option: a "Previous client…" relationship counts as existing
  *     (the older rule misses that label). existingRule.previousClients says how many rows that moved. Without
  *     the option the card is counted exactly as it always was.
@@ -100,7 +101,8 @@
  * changes: the same numbers and the same keys as before. Open-now COUNTS, counted from NOW whatever the period —
  * never a name or a record id. The office's own test records (by name) are left out.
  *   - waiting (waiting for an outcome): on the Consultations list (the lists' rule: Booked, no retainer under way,
- *     not retained), no outcome, not a direct "Existing client" consultation, and its consultation day passed
+ *     not retained), no outcome (the Outcome cell is blank, the Needs outcome tab's own test — a label typed by hand in
+ *     Monday is an outcome there, so it is one here), not a direct "Existing client" consultation, and its consultation day passed
  *     WAITING_WORKING_DAYS full working days ago (Mon–Fri, holidays unknown — the attention list's own way of
  *     counting working days): a Monday consultation counts from Thursday, a Friday one from Wednesday. The
  *     "Needs outcome" tab counts from the next day, so its number is higher.
@@ -108,7 +110,8 @@
  *     getKpis reads them from memory, it never starts a check): due, with the check's time. No check yet, or a
  *     check that could not read the client records: due is null, never a 0 that would read as "none".
  *   - followUpNoDate: in the answer ONLY when checkFacts.followUpNeedsDate is true (FOLLOWUP_DATE_REQUIRED on).
- *   - package (consultations of the last PACKAGE_DAYS days whose time has passed): by consultReady's word —
+ *   - package (consultations of the last PACKAGE_DAYS days — today and the PACKAGE_DAYS - 1 days before it — whose
+ *     time has passed): by consultReady's word —
  *     notFinished (the agreement was sent; not signed, or the form is not in) · notSent · ready · notAsked (staff
  *     chose not to send it). Payment is not part of it. The word is the lead history recorder's meeting-time
  *     stamp for that very slot when checkFacts.meeting holds one (atMeeting), else the record as it is now (asNow).
@@ -269,7 +272,7 @@ function addDays(day, n) { return new Date(Date.parse(`${day}T00:00:00Z`) + n * 
 const SOURCE_BLANK = 'Not recorded';   // a lead with no Source / Reference
 // The process checks (round 3 step 7).
 const WAITING_WORKING_DAYS = 2;   // "Waiting for an outcome" starts after this many full working days
-const PACKAGE_DAYS = 7;           // "Package not complete" looks at the consultations of the last 7 days
+const PACKAGE_DAYS = 7;           // "Package not complete" looks at the consultations of the last 7 days: today and the 6 before it
 /**
  * 'YYYY-MM-DD' + n working days (Mon–Fri; holidays are not known). PURE. The same counting as the attention
  * list's paidUnsignedGraceEnd (test/reportProcessChecks.test.js keeps the two the same).
@@ -364,9 +367,9 @@ function computeKpis(leads = [], month = '', opts = {}) {
   const facts = CK && opts.checkFacts && typeof opts.checkFacts === 'object' ? opts.checkFacts : {};
   // The recorder's meeting-time stamps, when some were handed in: Map<'<lead id>|<slot>', consultReady word>.
   const stamps = CK && facts.meeting && facts.meeting.stamps instanceof Map ? facts.meeting.stamps : null;
-  const pkgFrom = CK ? addDays(today, -PACKAGE_DAYS) : '';
+  const pkgFrom = CK ? addDays(today, -(PACKAGE_DAYS - 1)) : '';   // 7 days with today — not 8
   const ckTools = CK ? {
-    canonicalOutcome: require('../../config/outcomes').canonicalOutcome,
+    consultOutcomeText: require('../../config/outcomes').consultOutcomeText,   // the Outcome cell as the Consultations list is sent it
     consultReady: require('../utils/consultReady'),
     cleanSlot: require('./leadHistoryService').cleanSlot,               // the slot exactly as the recorder writes it (the stamps' key)
   } : null;
@@ -488,13 +491,13 @@ function computeKpis(leads = [], month = '', opts = {}) {
       if (inM(l.retainerSigned) && !monthKey(l.retainerSent)) BD.sent.signedNoSent++;
       // The website-form deadline, from today to DEADLINE_DAYS days ahead — by the clock, not by the period.
       const dl = dayKey(l.deadlineDate);
-      if (dl && dl >= today && dl <= deadlineTo && !monthKey(l.retainerSigned) && !require('../../config/outcomes').isNotWanted(l.outcome)) BD.deadlines++;
+      if (dl && dl >= today && dl <= deadlineTo && !monthKey(l.retainerSigned) && String(l.conversionStatus == null ? '' : l.conversionStatus).trim() !== 'Retained' && !require('../../config/outcomes').isNotWanted(l.outcome)) BD.deadlines++;
     }
     if (CK && bk === 'booked' && !isTestNamed(l)) {
       // Waiting for an outcome: still on the Consultations list, nothing recorded, and two full working days gone.
       const cDay = dayKey(l.bookedSlot);
       if (cDay && today > addWorkingDays(cDay, WAITING_WORKING_DAYS) && dcKind !== directConsult.EXISTING
-        && atConsultationStage(l) && !ckTools.canonicalOutcome(l.outcome)) CK.waiting++;
+        && atConsultationStage(l) && !ckTools.consultOutcomeText(l.outcome)) CK.waiting++;
       // The package of a consultation of the last 7 days whose time has passed (a time with no hour: once its day is over).
       const slot = ckTools.cleanSlot(l.bookedSlot), sDay = slot.slice(0, 10);
       if (slot && dayKey(sDay) && sDay >= pkgFrom && (slot.length === 16 ? slot <= nowW : sDay < today)) {
