@@ -37,6 +37,10 @@ const { reportBreakdownsUi } = require('./reportBreakdownsUi');
 // The "Process checks" card in Reporting (round 3 step 7): the switch part "checks" and its small page helper — on the
 // page only when the part is on (buildDashboardHTML opts.checks).
 const { reportChecksUi } = require('./reportChecksUi');
+// The per-consultant table (round 3 step 6; switch REPORT_CONSULTANTS, config/reportViewers): its page helper. On the
+// Summary page only with the switch on; the table itself comes from its own route and only to the listed viewers.
+const reportViewers = require('../../config/reportViewers');
+const { reportConsultantsUi } = require('./reportConsultantsUi');
 
 // ─── View bodies ──────────────────────────────────────────────────────────
 // The dashboard renders ONE of these (user directive 2026-08-05): /admin/dashboard
@@ -673,6 +677,8 @@ function buildDashboardHTML(view = 'cases', opts) {
   const breakdownsOn = isSummary && !!(opts && opts.breakdowns === true);
   // The process checks: the same rule again (opts.checks), with any mix of the other three.
   const checksOn = isSummary && !!(opts && opts.checks === true);
+  // The per-consultant table: its own switch (opts.consultants), with any mix of the four parts.
+  const consultantsOn = isSummary && !!(opts && opts.consultants === true);
   const views = cmPageViews(todoOn);
   return `<!DOCTYPE html>
 <html lang="en">
@@ -1312,7 +1318,7 @@ var CM_PRE_ONBOARDING = ${clientMasterViews.PRE_ONBOARDING_INDEX};   // Case Sta
 var CM_TABCOLS = ${JSON.stringify(cmTabCols(views))};
 ${isSummary ? '' : 'var CMW = (' + clientMasterWindows.toString() + ')(); var CMU = (' + clientMasterUi.toString() + ')(CMW);'}${todoOn ? '\nvar TDU = (' + todoUi.toString() + ')(CMW, CMU);' : ''}
 // The columns a person chose for each tab (the Columns button; remembered on this browser): CMCOLS.ids(tab) is what is drawn.
-${isSummary ? '' : cmColumnsBoot(views)}${todoOn ? '\n' + todoPage.TODO_PAGE_JS : ''}${periodsOn ? '\n/* Week periods (REPORTS part "periods"): the week choices of the Period box. */\nvar RPP = (' + reportPeriodsUi.toString() + ')();' : ''}${outcomesOn ? '\n/* The outcome bar (REPORTS part "outcomes"): the sub-heading above the cards and the bar under them. */\nvar RPO = (' + reportOutcomesUi.toString() + ')();' : ''}${breakdownsOn ? '\n/* The breakdowns (REPORTS part "breakdowns"): the small lists under the cards and the note on the "New / existing" card. */\nvar RPB = (' + reportBreakdownsUi.toString() + ')();' : ''}${checksOn ? '\n/* The process checks (REPORTS part "checks"): the "Process checks" card, last in the Reporting figures. */\nvar RPC = (' + reportChecksUi.toString() + ')();' : ''}
+${isSummary ? '' : cmColumnsBoot(views)}${todoOn ? '\n' + todoPage.TODO_PAGE_JS : ''}${periodsOn ? '\n/* Week periods (REPORTS part "periods"): the week choices of the Period box. */\nvar RPP = (' + reportPeriodsUi.toString() + ')();' : ''}${outcomesOn ? '\n/* The outcome bar (REPORTS part "outcomes"): the sub-heading above the cards and the bar under them. */\nvar RPO = (' + reportOutcomesUi.toString() + ')();' : ''}${breakdownsOn ? '\n/* The breakdowns (REPORTS part "breakdowns"): the small lists under the cards and the note on the "New / existing" card. */\nvar RPB = (' + reportBreakdownsUi.toString() + ')();' : ''}${checksOn ? '\n/* The process checks (REPORTS part "checks"): the "Process checks" card, last in the Reporting figures. */\nvar RPC = (' + reportChecksUi.toString() + ')();' : ''}${consultantsOn ? '\n/* The per-consultant table (switch REPORT_CONSULTANTS): an empty place last in the Reporting figures, filled only for a listed viewer. */\nvar RPT = (' + reportConsultantsUi.toString() + ')();' : ''}
 
 /* ── Count-up animation ──────────────────────────────────────────── */
 function countUp(id, target) {
@@ -1453,8 +1459,17 @@ function renderKpis(d){
     + '<div class="rp-mini"><h4>Bookings by owner</h4>'+kpiByList(c.byLeadOwner)+'</div>'
     + '<div class="rp-mini"><h4>Retainers signed by consultant</h4>'+kpiByList(r.byConsultant)+'</div>'
     + '</div>';
-  document.getElementById('kpi-body').innerHTML = ${outcomesOn ? 'RPO.heading() + ' : ''}'<div class="rp-grid">'+cards+'</div>' + ${outcomesOn ? 'RPO.bar(d) + ' : ''}${breakdownsOn ? 'RPB.lists(d) + ' : ''}funnel + split + ${periodsOn ? 'RPP.note(d) + ' : ''}mini${checksOn ? ' + RPC.card(d)' : ''};
-}
+  document.getElementById('kpi-body').innerHTML = ${outcomesOn ? 'RPO.heading() + ' : ''}'<div class="rp-grid">'+cards+'</div>' + ${outcomesOn ? 'RPO.bar(d) + ' : ''}${breakdownsOn ? 'RPB.lists(d) + ' : ''}funnel + split + ${periodsOn ? 'RPP.note(d) + ' : ''}mini${checksOn ? ' + RPC.card(d)' : ''}${consultantsOn ? ' + RPT.slot()' : ''};
+}${consultantsOn ? `
+/* The per-consultant table: asked from its own address with the Monday sign-in only (no team key is sent — the key alone
+   is refused there). Anything but a good answer draws nothing: the rest of the team sees the page as it always was. */
+function loadConsultants(q){
+  var ask = RPT.begin();
+  fetch(RPT.URL + q, {credentials:'same-origin'})
+   .then(function(r){ return r.status===200 ? r.json() : null; })
+   .then(function(t){ var el = document.getElementById('rp-consultants'); if (el && t && !RPT.stale(ask)) el.innerHTML = RPT.table(t); })
+   .catch(function(){ /* nothing drawn */ });
+}` : ''}
 function fillMonths(months, sel){
   var el=document.getElementById('kpi-month'); if(el.getAttribute('data-filled')) return; el.setAttribute('data-filled','1');
   var list=(months||[]).slice(); if(sel && list.indexOf(sel)<0) list.unshift(sel);
@@ -1478,7 +1493,7 @@ function loadKpis(month){
      return r.json().catch(function(){ return {}; }).then(function(j){ if(!r.ok) throw new Error(j.error||('HTTP '+r.status)); return j; });
    })
    .then(function(d){
-     ${periodsOn ? 'if (RPP.stale(rpAsk)) return; RPP.check(wk, d); ' : ''}fillMonths(d.months, m); renderKpis(d);
+     ${periodsOn ? 'if (RPP.stale(rpAsk)) return; RPP.check(wk, d); ' : ''}fillMonths(d.months, m); renderKpis(d);${consultantsOn ? ' loadConsultants(' + (periodsOn ? '(wk ? wk.query : ' : '') + "(m?('?month='+encodeURIComponent(m)):'')" + (periodsOn ? ')' : '') + ');' : ''}
      /* the charts that follow the Period box: same answer, same numbers. A chart that fails never takes the figures down with it. */
      try { renderMonthCharts(d); } catch (e) { rpMonthChartsFailed(); }
    })
@@ -3404,8 +3419,9 @@ router.get('/', (req, res) => {
 // Required, portfolio charts, team workload, cases needing attention.
 // Week periods in Reporting: the switch REPORTS (part "periods") is read here on every request; off = the page as it was.
 // The outcome bar (part "outcomes"), the breakdowns and the process checks (part "checks") the same way; each part is on or off on its own.
+// The per-consultant table has its own switch (REPORT_CONSULTANTS), read here the same way; off = nothing about it on the page.
 router.get('/summary', (_req, res) => {
-  res.type('html').send(buildDashboardHTML('summary', { periods: reportParts.on('periods'), outcomes: reportParts.on('outcomes'), breakdowns: reportParts.on('breakdowns'), checks: reportParts.on('checks') }));
+  res.type('html').send(buildDashboardHTML('summary', { periods: reportParts.on('periods'), outcomes: reportParts.on('outcomes'), breakdowns: reportParts.on('breakdowns'), checks: reportParts.on('checks'), ...(reportViewers.on() ? { consultants: true } : {}) }));
 });
 
 // /admin/client-master (and with a slash) opens the page (block 3), keeping the query (?view=…).

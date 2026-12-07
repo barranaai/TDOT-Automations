@@ -918,6 +918,10 @@ app.post('/admin/email-leads/run', async (req, res) => {
 // (CLIENT_MAIL_FROM) on, can the app read that mailbox's Sent Items, and — with ?sendId= from a
 // POST /api/test-email {"client": true} — was the copy kept, and which stamp fields came back.
 app.get('/admin/client-mail/check', (req, res) => require('./routes/clientMailRoutes').check(req, res, { staff: tryStaffAuth, isAdminEmail: caseAccess.isAdminEmail }));
+// The per-consultant table on Summary → Reporting (round 3 step 6; switch REPORT_CONSULTANTS). OUTSIDE /api on purpose:
+// a Monday sign-in on REPORT_VIEWERS (or a named admin) only — the shared team key alone is refused. Read-only, counted
+// from the shared lead copy. Switch off = the request is passed on and gets the same "no such page" answer as before.
+app.get('/admin/reports/consultants', (req, res, next) => require('./routes/reportConsultantsRoutes').consultants(req, res, next, { staff: tryStaffAuth, isAdminEmail: caseAccess.isAdminEmail }));
 // Old no-reply replies (Faran 2026-11-19, "start with #1"): ONE read-only list of the cases and leads who wrote to the
 // old no-reply inbox, and whether info@ answered after. NAMED admins only; JSON, or ?format=csv as a download.
 app.get('/admin/client-mail/old-replies', (req, res) => require('./routes/clientMailRoutes').oldReplies(req, res, { staff: tryStaffAuth, isAdminEmail: caseAccess.isAdminEmail }));

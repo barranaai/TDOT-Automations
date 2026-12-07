@@ -112,6 +112,20 @@
  *     notFinished (the agreement was sent; not signed, or the form is not in) · notSent · ready · notAsked (staff
  *     chose not to send it). Payment is not part of it. The word is the lead history recorder's meeting-time
  *     stamp for that very slot when checkFacts.meeting holds one (atMeeting), else the record as it is now (asNow).
+ *
+ * THE PER-CONSULTANT TABLE (round 3 step 6 — listed viewers only; switch REPORT_CONSULTANTS, decided by its own
+ * route outside /api, never here and never by /api/kpis): computeKpis(leads, month, { consultants: true }) adds
+ * K.consultants. Left out, nothing changes: the same numbers and the same keys as before. It is the OUTCOME BAR's
+ * own base, grouped by the Assigned Consultant on the record now (blank = "Unassigned") — the same test in the
+ * same place of the loop, the same outcomeGroup(), the same rows left out (test records, direct "Existing client"
+ * consultations). One row per consultant, by name (never by rate), "Unassigned" last:
+ *     booked           a real booking whose consultation day is in the period, its time passed or still ahead
+ *     timePassed       of those, the ones whose time has passed — these add up to the bar's N
+ *     outcomeRecorded  of timePassed, every group but "none" — adds up to N minus the bar's "No outcome yet"
+ *     signed           of timePassed, the "signed" group — adds up to the bar's Signed
+ *     signedRate       signed of timePassed in percent — ONLY for a consultant the routing list names (an RCIC:
+ *                      config/consultantRouting CONSULTANTS) and only on CONSULTANT_RATE_MIN or more; else null.
+ * No money in it. totals = the sums of the four columns.
  */
 
 'use strict';
@@ -229,6 +243,9 @@ function outcomeGroup(l) {
   if (o === outcomes.OUTCOME_NOT_WANTED) return 'notWanted';
   return 'none';
 }
+// The per-consultant table (round 3 step 6).
+const CONSULTANT_RATE_MIN = 10;   // a consultant's rate is shown only on this many or more consultations whose time has passed
+const CONSULTANT_BLANK = 'Unassigned';   // no Assigned Consultant on the record
 // The breakdowns (round 3 step 5).
 const BREAKDOWN_TOP = 8;      // case types shown by name; the rest are "Other"
 const DEADLINE_DAYS = 30;     // the lead-deadline look-ahead: today and the next 30 days, both ends in
@@ -337,6 +354,8 @@ function computeKpis(leads = [], month = '', opts = {}) {
     ? { booked: 0, testNamed: 0, types: new Map(), how: { direct: 0, link: 0, staff: 0, other: 0 }, previousClients: 0,
       sent: { sent: 0, signedSoFar: 0, signedNoSent: 0 }, deadlines: 0 }
     : null;
+  // The per-consultant table — only when asked for (opts.consultants === true); otherwise the answer has no such key.
+  const PC = opts.consultants === true ? new Map() : null;   // consultant name → its four counts
   const today = nowW.slice(0, 10), deadlineTo = BD ? addDays(today, DEADLINE_DAYS) : '';
   // The process checks — only when asked for (opts.checks === true); otherwise the answer has no such key.
   const CK = opts.checks === true
@@ -430,14 +449,30 @@ function computeKpis(leads = [], month = '', opts = {}) {
     }
     // The outcome bar: a real booking, its time passed, counted on its consultation day — the booked time's day, or
     // the held date when no booked time can be read (so a new booking is never placed by an old held date).
-    const slotDay = OB ? dayKey(l.bookedSlot) : '', slotKey = OB ? (slotDay || monthKey(l.bookedSlot)) : '';
+    const slotDay = (OB || PC) ? dayKey(l.bookedSlot) : '', slotKey = (OB || PC) ? (slotDay || monthKey(l.bookedSlot)) : '';
     // A booked time typed by hand without a readable hour ("2026-12-20"): happened() then goes by the held date, which
     // can be an earlier meeting's. So the booked day (or, with no readable day, its month) must itself have come.
     const slotCame = !slotKey || slotKey <= nowW.slice(0, slotKey.length);
     // In a from–to period a booked time with a month but no readable day cannot be placed on a day: the held date
     // places it there, as the "Consultations held" card does. A month still goes by the booked month.
     const obDay = !slotKey || (period && !slotDay && dayKey(l.consultationHeld)) ? l.consultationHeld : l.bookedSlot;
-    if (OB && bk === 'booked' && happened(l) && slotCame && inM(obDay)) {
+    // The bar's base, said once: a real booking with its consultation day in the period (obIn), its time passed (obPassed).
+    const obIn = !!(OB || PC) && bk === 'booked' && inM(obDay);
+    const obPassed = obIn && happened(l) && slotCame;
+    // The per-consultant table: the same base and the same rows left out, under the consultant on the record now.
+    if (PC && obIn && !isTestNamed(l) && dcKind !== directConsult.EXISTING) {
+      const who = String(l.assignedConsultant == null ? '' : l.assignedConsultant).trim() || CONSULTANT_BLANK;
+      if (!PC.has(who)) PC.set(who, { booked: 0, timePassed: 0, outcomeRecorded: 0, signed: 0 });
+      const row = PC.get(who);
+      row.booked++;
+      if (obPassed) {
+        row.timePassed++;
+        const g = outcomeGroup(l);
+        if (g !== 'none') row.outcomeRecorded++;
+        if (g === 'signed') row.signed++;
+      }
+    }
+    if (OB && obPassed) {
       if (isTestNamed(l)) OB.testNamed++;                               // the office's own test records: left out
       else if (dcKind === directConsult.EXISTING) OB.existingClient++;   // about a current file, no outcome to set: left out, said beside the bar
       else {
@@ -503,6 +538,19 @@ function computeKpis(leads = [], month = '', opts = {}) {
     OB.signed = OB.groups.signed;
     OB.signedRate = OB.base >= OUTCOME_RATE_MIN ? pct(OB.signed, OB.base) : null;   // no rate on a handful
     K.outcomes = OB;
+  }
+  if (PC) {
+    // A rate only for a consultant the routing list names (the two RCICs) — never for anyone else, never for "Unassigned".
+    const { isUnknownConsultant } = require('../../config/consultantRouting');
+    const names = [...PC.keys()].sort((a, b) => (a === CONSULTANT_BLANK) - (b === CONSULTANT_BLANK) || (a < b ? -1 : a > b ? 1 : 0));
+    const totals = { booked: 0, timePassed: 0, outcomeRecorded: 0, signed: 0 };
+    const rows = names.map((name) => {
+      const r = PC.get(name);
+      for (const k of Object.keys(totals)) totals[k] += r[k];
+      const rated = name !== CONSULTANT_BLANK && !isUnknownConsultant(name) && r.timePassed >= CONSULTANT_RATE_MIN;
+      return { name, ...r, signedRate: rated ? pct(r.signed, r.timePassed) : null };
+    });
+    K.consultants = { rateMin: CONSULTANT_RATE_MIN, rows, totals };
   }
   if (BD) {
     // Case types: the most frequent first (the same count: by name, so the order never jumps about), the rest together.
@@ -632,6 +680,8 @@ async function loadLeads() { return require('./leadSnapshot').leads(); }
  * block, counted from the same copy; left out, the answer is as before. { breakdowns: true } (REPORTS part "breakdowns")
  * adds the breakdowns block the same way, and the two can be asked together. { checks: true } (REPORTS part "checks")
  * adds the process checks; only then checkFacts() is asked — three things already in memory, no read of any kind.
+ * { consultants: true } adds the per-consultant table's block — asked ONLY by its own route (routes/reportConsultantsRoutes,
+ * outside /api, listed viewers only), never by /api/kpis.
  */
 async function getKpis(month = '', period = null, more = null) {
   const leads = await loadLeads();
@@ -640,6 +690,7 @@ async function getKpis(month = '', period = null, more = null) {
   if (more && more.outcomes === true) opts.outcomes = true;   // the outcome bar: only the route asks, with REPORTS part "outcomes" on
   if (more && more.breakdowns === true) opts.breakdowns = true;   // the breakdowns: the same, with REPORTS part "breakdowns" on
   if (more && more.checks === true) { opts.checks = true; opts.checkFacts = checkFacts(); }   // the process checks: the same, with REPORTS part "checks" on
+  if (more && more.consultants === true) opts.consultants = true;   // the per-consultant table: only its own route asks
   return { ...computeKpis(leads, period ? '' : month, opts), months: distinctMonths(leads, now) };
 }
 
@@ -649,4 +700,4 @@ async function getTrend(month = '', months = 12) {
   return computeTrend(leads, { month, months, now: Date.now() });
 }
 
-module.exports = { getKpis, getTrend, computeKpis, computeTrend, trendPoint, lastMonths, distinctMonths, monthKey, dayKey, readPeriod, MAX_PERIOD_DAYS, trPrOf, bookingKind, SOURCE_BLANK, outcomeGroup, OUTCOME_RATE_MIN, TEST_NAME_RE, bookedHow, caseTypeOf, isPreviousClient, BREAKDOWN_TOP, DEADLINE_DAYS, FREE_BOOKING_ID, checkFacts, addWorkingDays, atConsultationStage, WAITING_WORKING_DAYS, PACKAGE_DAYS };
+module.exports = { getKpis, getTrend, computeKpis, computeTrend, trendPoint, lastMonths, distinctMonths, monthKey, dayKey, readPeriod, MAX_PERIOD_DAYS, trPrOf, bookingKind, SOURCE_BLANK, outcomeGroup, OUTCOME_RATE_MIN, TEST_NAME_RE, bookedHow, caseTypeOf, isPreviousClient, BREAKDOWN_TOP, DEADLINE_DAYS, FREE_BOOKING_ID, checkFacts, addWorkingDays, atConsultationStage, WAITING_WORKING_DAYS, PACKAGE_DAYS, CONSULTANT_RATE_MIN, CONSULTANT_BLANK };
