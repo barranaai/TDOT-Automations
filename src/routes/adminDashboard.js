@@ -120,12 +120,12 @@ const SUMMARY_BODY_HTML = `
       <div class="chart-row chart-row-2" style="margin-bottom:18px">
         <div class="chart-card">
           <div class="chart-title">Month by month — last 12 months</div>
-          <div class="rp-chart-wrap" style="height:290px"><canvas id="chart-rp-trend" role="img" aria-label="Leads, booked, consulted, retained and paid this month, month by month"></canvas><div class="rp-empty" id="chart-rp-trend-empty">Loading the chart…</div></div>
-          <div class="rp-chart-note">Leads, Booked, Consulted and Retained are the same numbers as the Leads → Paid row for each month. Paid this month = retainer payments received in that month: the same number as the "Paid this month" card. It is not the "Paid" step in the Leads → Paid row, which counts how many of the month's signers have paid.</div>
+          <div class="rp-chart-wrap" style="height:290px"><canvas id="chart-rp-trend" role="img" aria-label="Leads, booked, consulted, signed and paid this month, month by month"></canvas><div class="rp-empty" id="chart-rp-trend-empty">Loading the chart…</div></div>
+          <div class="rp-chart-note">Leads, Booked, Consulted and Signed are the same numbers as the Leads → Paid row for each month. Paid this month = retainer payments received in that month: the same number as the "Paid this month" card. It is not the "Paid" step in the Leads → Paid row, which counts how many of the month's signers have paid.</div>
         </div>
         <div class="chart-card">
-          <div class="chart-title">Retained — where they came from</div>
-          <div class="rp-chart-wrap" style="height:290px"><canvas id="chart-rp-retained" role="img" aria-label="Retained clients each month, by where they came from"></canvas><div class="rp-empty" id="chart-rp-retained-empty">Loading the chart…</div></div>
+          <div class="chart-title">Retainers signed — where they came from</div>
+          <div class="rp-chart-wrap" style="height:290px"><canvas id="chart-rp-retained" role="img" aria-label="Retainers signed each month, by where they came from"></canvas><div class="rp-empty" id="chart-rp-retained-empty">Loading the chart…</div></div>
           <div class="rp-chart-note">Each bar is one month's signed retainers: from a booked consultation, from a lead turned into a direct retainer, or a walk-in.</div>
         </div>
       </div>
@@ -1449,11 +1449,11 @@ function renderKpis(d){
      a percentage is shown only when the count it is out of is 5 or more, and never above 100. Decided from that count, not
      from the rate alone: 1 of 4 is not "25%", and more bookings than leads is not "180%". Anything unreadable shows no number. */
   var kpiRate=function(rate,base){ return (typeof rate==='number' && rate>=0 && rate<=100 && typeof base==='number' && base>=5) ? rate : null; };
-  var paidRate=kpiRate(rt.paidOfSigners, f.retained);   // the card and the Retained → Paid arrow: the same number, shown or not together
+  var paidRate=kpiRate(rt.paidOfSigners, f.retained);   // the card and the Signed → Paid arrow: the same number, shown or not together
   var fromBookedRate=kpiRate(rt.retainedFromBooked, f.booked);
   var cards = kpiCard('Consultations booked', c.booked||0, (c.virtual||0)+' virtual · '+(c.inPerson||0)+' in-person'+((c.phone||0)?' · '+c.phone+' phone':'')+' · not counted: '+(c.abandonedHolds||0)+((c.abandonedHolds||0)===1?' abandoned hold':' abandoned holds')+((c.holdsInProgress||0)?', '+c.holdsInProgress+' reserved and not yet paid':''))
     + kpiCard('Consultations held', c.held||0, 'Upcoming: '+(c.upcoming||0))
-    + kpiCard('Consultation revenue', kpiMoney(c.revenue||0), 'paid consultations, fees before HST'+((c.paidByStaff||0)?' · '+c.paidByStaff+' recorded by staff':'')+((c.waived||0)?' · '+c.waived+' waived':''))
+    + kpiCard('Consultation fees', kpiMoney(c.revenue||0), 'paid consultations, fees before HST'+((c.paidByStaff||0)?' · '+c.paidByStaff+' recorded by staff':'')+((c.waived||0)?' · '+c.waived+' waived':''))
     + kpiCard('Retainers signed', r.signed||0, (r.sent||0)+' sent')
     + kpiCard('${periodsOn ? 'Paid in this period' : 'Paid this month'}', f.paid||0, 'Of this ${periodsOn ? 'period' : 'month'}&#39;s signers: '+(f.signersPaid||0)+' of '+(f.retained||0)+' paid'+(paidRate!=null?' ('+paidRate+'%)':''))
     + kpiCard('Retainer value', kpiMoney(r.feeValue||0), 'signed in this period')
@@ -1464,13 +1464,13 @@ function renderKpis(d){
     + step(f.leads||0,'Leads') + arrow(kpiRate(rt.bookedFromLeads, f.leads))
     + step(f.booked||0,'Booked') + '<span class="rp-arrow">→</span>'
     + step(f.consulted||0,'Consulted') + '<span class="rp-arrow">→</span>'
-    + step(f.retained||0,'Retained') + arrow(paidRate)
+    + step(f.retained||0,'Signed') + arrow(paidRate)
     + step(f.signersPaid||0,'Paid')
     + '</div>';
   var rf=f.retainedFrom||{};
-  var split = '<div class="rp-muted" style="margin:6px 0 0">Retained: '+(rf.booked||0)+' from a booked consultation · '+(rf.converted||0)+' from a lead turned into a direct retainer · '+(rf.walkIn||0)+' walk-in (direct)'
+  var split = '<div class="rp-muted" style="margin:6px 0 0">Signed: '+(rf.booked||0)+' from a booked consultation · '+(rf.converted||0)+' from a lead turned into a direct retainer · '+(rf.walkIn||0)+' walk-in (direct)'
     + (fromBookedRate!=null?' · '+fromBookedRate+'% of booked consultations became a retainer':'')+'</div>'
-    + '<div class="rp-muted" style="margin:4px 0 0">Counting changed on 9 Nov 2026: abandoned holds and future consultations no longer count, and retained now includes walk-ins. Earlier months are shown the new way.</div>'
+    + '<div class="rp-muted" style="margin:4px 0 0">Counting changed on 9 Nov 2026: abandoned holds and future consultations no longer count, and signed retainers now include walk-ins. Earlier months are shown the new way.</div>'
     /* why this row's Booked and Consulted can be under the cards: a direct consultation marked Follow-up or Existing client is not in the row */
     + '<div class="rp-muted" style="margin:4px 0 0">This row leaves out follow-up and existing-client consultations added by hand, so its Booked and Consulted can be lower than the cards above.</div>';
   var unclassified=(r.signed||0)-(r.tr||0)-(r.pr||0);
@@ -1566,7 +1566,7 @@ function renderTrendCharts(t){
     { label:'Leads',     data:pick('leads'),         color:'#3b82f6', shape:'circle',   dash:[] },
     { label:'Booked',    data:pick('booked'),        color:'#8b5cf6', shape:'rect',     dash:[6,3] },
     { label:'Consulted', data:pick('consulted'),     color:'#06b6d4', shape:'triangle', dash:[2,3] },
-    { label:'Retained',  data:pick('retained'),      color:'#16a34a', shape:'rectRot',  dash:[] },
+    { label:'Signed',    data:pick('retained'),      color:'#16a34a', shape:'rectRot',  dash:[] },
     { label:'Paid this month', data:pick('paidThisMonth'), color:'#f97316', shape:'star',     dash:[8,3,2,3] }
   ];
   var any=series.some(function(s){ return sum(s.data)>0; });
@@ -1580,7 +1580,7 @@ function renderTrendCharts(t){
   }, 'Month by month, last 12 months. Latest month '+(labels[labels.length-1]||'')+': '+series.map(function(s){ return s.label+' '+s.data[s.data.length-1]; }).join(', ')+'.');
   var parts=[
     { label:'From a booked consultation', data:from('booked'),    color:'#3b82f6' },
-    { label:'From a converted lead',      data:from('converted'), color:'#8b5cf6' },
+    { label:'From a lead turned into a direct retainer', data:from('converted'), color:'#8b5cf6' },
     { label:'Walk-in',                    data:from('walkIn'),    color:'#f97316' }
   ];
   if (!pts.length || !parts.some(function(s){ return sum(s.data)>0; })) rpClear('chart-rp-retained', 'Nothing to show for the last 12 months');
@@ -1589,9 +1589,9 @@ function renderTrendCharts(t){
     data:{ labels:labels, datasets:parts.map(function(s){ return { label:s.label, data:s.data, backgroundColor:s.color, borderColor:'#fff', borderWidth:1, borderRadius:3 }; }) },
     options:{ responsive:true, maintainAspectRatio:false, interaction:{ mode:'index', intersect:false },
       plugins:{ legend:{ position:'bottom', labels:{ font:RP_FONT, padding:12, usePointStyle:true, pointStyle:'rect' } },
-        tooltip:{ callbacks:{ footer:function(items){ var n=0; items.forEach(function(i){ n+=Number(i.raw)||0; }); return 'Retained in the month: '+n; } } } },
+        tooltip:{ callbacks:{ footer:function(items){ var n=0; items.forEach(function(i){ n+=Number(i.raw)||0; }); return 'Signed in the month: '+n; } } } },
       scales:{ x:{ stacked:true, grid:{ display:false }, ticks:{ font:{ size:10, family:'Inter' }, maxRotation:35 } }, y:{ stacked:true, beginAtZero:true, grid:{ color:'#f0f4f8' }, ticks:{ font:{ size:10 }, callback:rpWhole } } } }
-  }, 'Retained by where they came from, last 12 months. Latest month '+(labels[labels.length-1]||'')+': '+parts.map(function(s){ return s.label+' '+s.data[s.data.length-1]; }).join(', ')+'.');
+  }, 'Retainers signed by where they came from, last 12 months. Latest month '+(labels[labels.length-1]||'')+': '+parts.map(function(s){ return s.label+' '+s.data[s.data.length-1]; }).join(', ')+'.');
 }
 var _rpTrendAsked=false;
 function loadTrend(){

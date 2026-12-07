@@ -699,7 +699,7 @@ test('page, "outcomes" ON: the scripts parse; the helper is on the page as writt
     assert.equal(back, off, `${onSetting}: these three places are the whole difference`);
     // the first four cards are the four of the analytics picture, in this order
     const cards = html.slice(html.indexOf("var cards = kpiCard("), html.indexOf("kpiCard('New / existing'"));
-    const order = ["kpiCard('Consultations booked'", "kpiCard('Consultations held'", "kpiCard('Consultation revenue'", "kpiCard('Retainers signed'"].map((c) => cards.indexOf(c));
+    const order = ["kpiCard('Consultations booked'", "kpiCard('Consultations held'", "kpiCard('Consultation fees'", "kpiCard('Retainers signed'"].map((c) => cards.indexOf(c));
     assert.ok(order.every((i) => i >= 0) && order.join() === order.slice().sort((a, b) => a - b).join());
   }
 });

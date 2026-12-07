@@ -3,7 +3,7 @@
 // Summary → Reporting: one rule for the percentages of the OLDER parts (owner, 2026-12-07) — the rule the newer parts
 // already follow: a percentage is shown only when the count it is out of is 5 or more, and never above 100.
 // Three places, all drawn by the page's own renderKpis (src/routes/adminDashboard.js):
-//   1. the row Leads → Booked → Consulted → Retained → Paid: the number on an arrow;
+//   1. the row Leads → Booked → Consulted → Signed → Paid: the number on an arrow;
 //   2. the card "Paid in this period" / "Paid this month": the bracket after "1 of 4 paid";
 //   3. the line under the row: "· 12% of booked consultations became a retainer".
 //
@@ -87,19 +87,19 @@ async function pageHarness(pg, answers = []) {
 /* ── reading the three places out of what was drawn ── */
 /** The four arrows of the row, left to right: '' = a plain arrow, else the text under it ("40%"). */
 function arrows(out) {
-  const row = out.slice(out.indexOf('<div class="rp-funnel">'), out.indexOf('<div class="rp-muted" style="margin:6px 0 0">Retained: '));
+  const row = out.slice(out.indexOf('<div class="rp-funnel">'), out.indexOf('<div class="rp-muted" style="margin:6px 0 0">Signed: '));
   const found = [...row.matchAll(/<span class="rp-arrow">→(.*?)<\/span>/g)].map((m) => m[1]);
   assert.equal(found.length, 4, 'the row has four arrows');
   for (const a of found) assert.ok(a === '' || /^<b>[0-9]+(\.[0-9])?%<\/b>$/.test(a), `an arrow is plain or carries one percentage, nothing else: ${JSON.stringify(a)}`);
   return found.map((a) => a.replace(/<\/?b>/g, ''));
 }
-/** The numbers of the row, left to right: Leads, Booked, Consulted, Retained, Paid. */
+/** The numbers of the row, left to right: Leads, Booked, Consulted, Signed, Paid. */
 const steps = (out) => [...out.matchAll(/<div class="rp-step"><div class="rp-n">([^<]*)<\/div><div class="rp-l">([^<]*)<\/div><\/div>/g)].map((m) => `${m[2]} ${m[1]}`);
 /** The line under the "Paid…" card's number. */
 const cardLine = (out) => { const m = /<div class="rp-sub">(Of this (?:month|period)&#39;s signers: [^<]*)<\/div>/.exec(out); assert.ok(m, 'the card has its line'); return m[1].replace(/^Of this (month|period)&#39;s signers: /, ''); };
 /** The line under the row. */
-const splitLine = (out) => { const m = /<div class="rp-muted" style="margin:6px 0 0">(Retained: [^<]*)<\/div>/.exec(out); assert.ok(m, 'the line under the row is there'); return m[1]; };
-const SPLIT = (b, c, w) => `Retained: ${b} from a booked consultation · ${c} from a lead turned into a direct retainer · ${w} walk-in (direct)`;
+const splitLine = (out) => { const m = /<div class="rp-muted" style="margin:6px 0 0">(Signed: [^<]*)<\/div>/.exec(out); assert.ok(m, 'the line under the row is there'); return m[1]; };
+const SPLIT = (b, c, w) => `Signed: ${b} from a booked consultation · ${c} from a lead turned into a direct retainer · ${w} walk-in (direct)`;
 
 /** A made-up answer with just what the row, its card and its line read. */
 function answer({ leads = 0, booked = 0, consulted = 0, retained = 0, signersPaid = 0, paid = 0, fromBooked = 0, rates } = {}) {
@@ -135,24 +135,24 @@ test('the row: Leads → Booked shows its rate only when Leads is 5 or more and 
   }
 });
 
-test('the row: Retained → Paid shows its rate only when Retained is 5 or more; the two middle arrows are always plain; the numbers of the row never change', async () => {
+test('the row: Signed → Paid shows its rate only when Signed is 5 or more; the two middle arrows are always plain; the numbers of the row never change', async () => {
   for (const pg of PAGES) {
     const h = await pageHarness(pg);
     const run = (a) => { const out = h.draw(answer(a)); NO_FILLER(out, pg.name); return { a: arrows(out), s: steps(out) }; };
     let r = run({ leads: 35, booked: 25, consulted: 12, retained: 4, signersPaid: 1, fromBooked: 3 });
     assert.deepEqual(r.a, ['71.4%', '', '', ''], `${pg.name}: 1 of 4 is not "25%"`);
-    assert.deepEqual(r.s, ['Leads 35', 'Booked 25', 'Consulted 12', 'Retained 4', 'Paid 1'], `${pg.name}: every number of the row is there`);
+    assert.deepEqual(r.s, ['Leads 35', 'Booked 25', 'Consulted 12', 'Signed 4', 'Paid 1'], `${pg.name}: every number of the row is there`);
     r = run({ leads: 35, booked: 25, consulted: 12, retained: 5, signersPaid: 1, fromBooked: 3 });
     assert.deepEqual(r.a, ['71.4%', '', '', '20%'], `${pg.name}: 1 of 5 is shown`);
-    assert.deepEqual(r.s, ['Leads 35', 'Booked 25', 'Consulted 12', 'Retained 5', 'Paid 1']);
+    assert.deepEqual(r.s, ['Leads 35', 'Booked 25', 'Consulted 12', 'Signed 5', 'Paid 1']);
     assert.deepEqual(run({ leads: 9, booked: 9, consulted: 9, retained: 5, signersPaid: 5 }).a, ['100%', '', '', '100%'], `${pg.name}: exactly 100 is shown`);
     assert.deepEqual(run({ leads: 9, booked: 9, consulted: 9, retained: 4, signersPaid: 4 }).a, ['100%', '', '', ''], `${pg.name}: 4 of 4 is not "100%"`);
     assert.deepEqual(run({ leads: 3, booked: 1, retained: 5, signersPaid: 0 }).a, ['', '', '', '0%'], `${pg.name}: a true 0% on 5 signers IS shown`);
     r = run({ leads: 5, booked: 9, consulted: 0, retained: 1, signersPaid: 0, fromBooked: 1 });
     assert.deepEqual(r.a, ['', '', '', ''], `${pg.name}: no "180%" and no "0%" on one signer`);
-    assert.deepEqual(r.s, ['Leads 5', 'Booked 9', 'Consulted 0', 'Retained 1', 'Paid 0']);
+    assert.deepEqual(r.s, ['Leads 5', 'Booked 9', 'Consulted 0', 'Signed 1', 'Paid 0']);
     assert.deepEqual(run({}).a, ['', '', '', ''], `${pg.name}: an empty period`);
-    assert.deepEqual(run({}).s, ['Leads 0', 'Booked 0', 'Consulted 0', 'Retained 0', 'Paid 0']);
+    assert.deepEqual(run({}).s, ['Leads 0', 'Booked 0', 'Consulted 0', 'Signed 0', 'Paid 0']);
     // a rate above 100 never shows here either, should the answer ever carry one
     assert.deepEqual(run({ leads: 50, booked: 20, retained: 40, signersPaid: 40, rates: { bookedFromLeads: 40, retainedFromBooked: 50, paidOfSigners: 100.1 } }).a, ['40%', '', '', '']);
   }
@@ -200,12 +200,12 @@ test('the line under the row: "· N% of booked consultations became a retainer" 
     assert.equal(line({ booked: 3, retained: 3, fromBooked: 0 }), SPLIT(0, 0, 3), `${pg.name}: no "0%" on 3 booked`);
     assert.equal(line({ booked: 0, retained: 2, fromBooked: 0 }), SPLIT(0, 0, 2), `${pg.name}: nothing booked`);
     assert.equal(line({ booked: 25, retained: 4, fromBooked: 3 }), SPLIT(3, 0, 1) + TAIL(12), `${pg.name}: an ordinary month reads as it did`);
-    // its base is Booked, not Retained: 4 signers on 9 bookings still has the part; 9 signers on 4 bookings does not
+    // its base is Booked, not Signed: 4 signers on 9 bookings still has the part; 9 signers on 4 bookings does not
     assert.equal(line({ booked: 9, retained: 4, fromBooked: 1 }), SPLIT(1, 0, 3) + TAIL(11.1));
     assert.equal(line({ booked: 4, retained: 9, fromBooked: 1 }), SPLIT(1, 0, 8));
-    // the two notes under the line are untouched
+    // the two notes under the line are untouched (the first one's words renamed: "signed retainers", owner 2026-12-07)
     const out = h.draw(answer({ booked: 4, retained: 2, fromBooked: 1 }));
-    assert.ok(out.includes('</div><div class="rp-muted" style="margin:4px 0 0">Counting changed on 9 Nov 2026: abandoned holds and future consultations no longer count, and retained now includes walk-ins. Earlier months are shown the new way.</div>'));
+    assert.ok(out.includes('</div><div class="rp-muted" style="margin:4px 0 0">Counting changed on 9 Nov 2026: abandoned holds and future consultations no longer count, and signed retainers now include walk-ins. Earlier months are shown the new way.</div>'));
     assert.ok(out.includes('This row leaves out follow-up and existing-client consultations added by hand, so its Booked and Consulted can be lower than the cards above.'));
   }
 });
@@ -226,7 +226,7 @@ test('a missing or unreadable rate, or a missing count, shows no percentage anyw
       { bookedFromLeads: '', retainedFromBooked: true, paidOfSigners: {} }]) {
       const out = h.draw(answer({ ...big, rates }));
       bare(out, `${pg.name}: rates ${JSON.stringify(rates)}`);
-      assert.deepEqual(steps(out), ['Leads 50', 'Booked 20', 'Consulted 15', 'Retained 10', 'Paid 5'], 'the counts are still drawn');
+      assert.deepEqual(steps(out), ['Leads 50', 'Booked 20', 'Consulted 15', 'Signed 10', 'Paid 5'], 'the counts are still drawn');
       assert.equal(cardLine(out), '5 of 10 paid');
       assert.equal(splitLine(out), SPLIT(8, 0, 2));
     }
@@ -303,7 +303,7 @@ test('through the real numbers: a month, a week and All time each follow the rul
   assert.equal(h.fetched[1], '/api/kpis?from=2026-11-30&to=2026-12-06');
   out = h.els['kpi-body'].innerHTML;
   assert.deepEqual(arrows(out), ['', '', '', ''], 'last week: 4 leads, 4 signers — no percentage on the row');
-  assert.deepEqual(steps(out), ['Leads 4', 'Booked 4', 'Consulted 4', 'Retained 4', 'Paid 1'], 'the counts are all there');
+  assert.deepEqual(steps(out), ['Leads 4', 'Booked 4', 'Consulted 4', 'Signed 4', 'Paid 1'], 'the counts are all there');
   assert.equal(cardLine(out), '1 of 4 paid');
   assert.equal(splitLine(out), SPLIT(4, 0, 0));
   NO_FILLER(out, 'last week');
@@ -363,10 +363,10 @@ test('the rule is ONE helper: every rate of the row goes through it, it is on ev
     // each of the three rates is read exactly once, and only as the helper's first argument, next to the count it is out of
     const reads = fn.match(/rt\.[A-Za-z]+/g) || [];
     assert.deepEqual(reads.slice().sort(), ['rt.bookedFromLeads', 'rt.paidOfSigners', 'rt.retainedFromBooked'], `${pg.name}: no rate is read past the helper`);
-    assert.ok(fn.includes('var paidRate=kpiRate(rt.paidOfSigners, f.retained);'), `${pg.name}: paid of signers — out of Retained`);
+    assert.ok(fn.includes('var paidRate=kpiRate(rt.paidOfSigners, f.retained);'), `${pg.name}: paid of signers — out of Signed`);
     assert.ok(fn.includes('var fromBookedRate=kpiRate(rt.retainedFromBooked, f.booked);'), `${pg.name}: from booked — out of Booked`);
     assert.ok(fn.includes("+ step(f.leads||0,'Leads') + arrow(kpiRate(rt.bookedFromLeads, f.leads))"), `${pg.name}: booked from leads — out of Leads`);
-    assert.ok(fn.includes("+ step(f.retained||0,'Retained') + arrow(paidRate)"));
+    assert.ok(fn.includes("+ step(f.retained||0,'Signed') + arrow(paidRate)"));
     assert.ok(fn.includes("' paid'+(paidRate!=null?' ('+paidRate+'%)':''))"));
     assert.ok(fn.includes("+ (fromBookedRate!=null?' · '+fromBookedRate+'% of booked consultations became a retainer':'')+'</div>'"));
     // the two middle arrows are written plain, as they were

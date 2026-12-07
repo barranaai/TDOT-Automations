@@ -243,11 +243,11 @@ test('pages: the Paid filter has the new choices, the row pill reads the kind, t
     "function paidOf(r) { return !s(r.paid) ? 'none' : r.paid === 'waived' ? 'waived' : r.paid === 'app' ? 'app' : 'staff'; }", "paid: { label: 'Paid', get: paidOf,",
     "text: function (v) { return ({ app: 'Paid (app)', staff: 'Paid — recorded by staff', waived: 'Waived', none: 'Not paid' })[v] || v; }",
     "{ id: 'paid', label: 'Paid', title: 'The consultation fee', menu: 'facet', facets: ['paid'], sort: 'paid', sortText: ['Paid first', 'Not paid first'], sortDirs: ASC }"]) assert.ok(q.includes(s), s);
-  // the Reporting card says how many were recorded by staff / waived — on the Summary page since 2026-11-05
+  // the Reporting card says how many were recorded by staff / waived — on the Summary page since 2026-11-05 (called "Consultation fees" since 2026-12-07)
   const dash = require('../src/routes/adminDashboard');
   const layer = dash.stack.find((l) => l.route && l.route.path === '/summary');
   const summary = await new Promise((resolve) => layer.route.stack[0].handle({ query: {} }, { type: () => ({ send: resolve }) }));
-  for (const s of ["' recorded by staff'", "' waived'", "kpiCard('Consultation revenue'"]) assert.ok(summary.includes(s), s);
+  for (const s of ["' recorded by staff'", "' waived'", "kpiCard('Consultation fees'"]) assert.ok(summary.includes(s), s);
   assert.ok(!q.includes('Not paid via app'), 'the old wording is gone');
   for (const s of ['id="cp-state"', 'id="cp-body"', 'id="btn-cp-record"', 'id="btn-cp-clear"', 'function hydrateConsultPayment(d){', 'function openConsultPaymentModal(d, clear){',
     "doAction('recordConsultPayment', JSON.stringify(payload), null, by);", 'hydrateConsultPayment(d);',

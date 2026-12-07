@@ -173,7 +173,7 @@ test('Summary page: the five chart canvases, each with reserved height, a title 
   }
   assert.ok(html.indexOf('id="reporting"') < html.indexOf('id="chart-rp-trend"'), 'the charts sit in the Reporting section');
   assert.ok(html.indexOf('id="chart-rp-signed"') < html.indexOf('Action Required'), 'and before the next section');
-  for (const title of ['Month by month — last 12 months', 'Retained — where they came from', 'Leads by source', 'Consultations by consultant', 'Retainers signed by consultant']) assert.ok(html.includes(title), title);
+  for (const title of ['Month by month — last 12 months', 'Retainers signed — where they came from', 'Leads by source', 'Consultations by consultant', 'Retainers signed by consultant']) assert.ok(html.includes(title), title);
   assert.ok(html.includes('Nothing to show for this month'));
   assert.ok(html.includes("if (VIEW === 'summary') { loadKpis(); loadTrend(); }"));
   for (const s of scriptsOf(html)) new vm.Script(s);
@@ -213,7 +213,7 @@ test('page code: trend lines + stacked bars are drawn from the trend, redraw des
   assert.equal(h.made.length, 2);
   const [line, bars] = h.made;
   assert.equal(line.type, 'line');
-  assert.deepEqual([...line.data.datasets.map((d) => d.label)], ['Leads', 'Booked', 'Consulted', 'Retained', 'Paid this month']);
+  assert.deepEqual([...line.data.datasets.map((d) => d.label)], ['Leads', 'Booked', 'Consulted', 'Signed', 'Paid this month']);
   assert.ok(!/label:'Paid',/.test(require('fs').readFileSync(require.resolve('../src/routes/adminDashboard.js'), 'utf8')), 'the line is never called just "Paid": that word is the signers-who-paid step in the row above');
   assert.equal(line.data.labels.length, 12);
   assert.equal(line.data.labels[11], 'Nov 2026');
@@ -224,7 +224,7 @@ test('page code: trend lines + stacked bars are drawn from the trend, redraw des
   assert.equal(bars.type, 'bar');
   assert.equal(bars.options.scales.x.stacked, true);
   assert.equal(bars.options.scales.y.stacked, true);
-  assert.deepEqual([...bars.data.datasets.map((d) => d.label)], ['From a booked consultation', 'From a converted lead', 'Walk-in']);
+  assert.deepEqual([...bars.data.datasets.map((d) => d.label)], ['From a booked consultation', 'From a lead turned into a direct retainer', 'Walk-in']);
   assert.deepEqual([...bars.data.datasets.map((d) => d.data[11])], [0, 1, 1]);
   assert.equal(h.els['chart-rp-trend-empty'].style.display, 'none');
   assert.match(h.els['chart-rp-trend'].attrs['aria-label'], /Leads 4/);
