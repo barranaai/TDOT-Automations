@@ -72,7 +72,13 @@ async function status(req, res, next, deps) {
   catch (_) { res.status(500).json({ error: 'The weekly report email status could not be read.' }); }
 }
 
-/** What the page shows after a button — plain words, built from the fixed outcome and reason only. */
+/** "1 address" / "3 addresses". */
+const addresses = (n) => (n === 1 ? '1 address' : `${n} addresses`);
+
+/**
+ * What the page shows after a button — plain words, built from the fixed outcome and reason only.
+ * "Nothing was sent:" is said once, here: the service's reasons do not open with "not sent" themselves.
+ */
 function answerFor(r, sentWords) {
   if (r && r.outcome === 'sent') return { ok: true, outcome: 'sent', message: r.reason ? `${sentWords} (${r.reason})` : sentWords };
   if (r && r.needsConfirm) return { ok: false, outcome: 'confirm', needsConfirm: true, message: String(r.reason || '') };
@@ -107,7 +113,7 @@ async function sendNow(req, res, next, deps) {
       // A Monday before 08:00 Toronto: the service's own plain sentence, with nothing put before it.
       : r && r.outcome === 'early' ? { ok: false, outcome: 'early', message: String(r.reason || 'It goes out at 8:00 am.') }
       // The answer names the week it sent (the service hands back its dates — nothing else).
-      : answerFor(r, `${r && r.week ? `The edition for ${String(r.week)}` : 'This week’s edition'} was sent to ${Number(r && r.to) || 0} address(es).`);
+      : answerFor(r, `${r && r.week ? `The edition for ${String(r.week)}` : 'This week’s edition'} was sent to ${addresses(Number(r && r.to) || 0)}.`);
     res.status(a.ok ? 200 : 409).json(a);
   } catch (_) { res.status(500).json({ error: 'The weekly report email could not be sent.' }); }
 }

@@ -198,6 +198,8 @@ function firmAddress(v) {
  * The list for a mode: preview = REPORT_EMAIL_PREVIEW_TO only, on = REPORT_EMAIL_TO only — never both.
  * @returns {{ to: string[], dropped: number, setting: string }}   dropped = how many entries were not firm addresses
  */
+/** The list's plain name on the status line and in the answers: "preview list" or "send list". PURE. */
+const listName = (m) => (m === 'preview' ? 'preview list' : 'send list');
 function recipients(m = mode(), env = process.env) {
   const setting = m === 'preview' ? 'REPORT_EMAIL_PREVIEW_TO' : m === 'on' ? 'REPORT_EMAIL_TO' : '';
   const out = { to: [], dropped: 0, setting };
@@ -610,7 +612,7 @@ async function runEdition(opts = {}) {
     key = W.key;
     const rc = recipients(m);
     if (rc.dropped) io.warn(`[ReportEmail] ${plural(rc.dropped, 'entry', 'entries')} on ${rc.setting} left out: not a firm address`);
-    if (!rc.to.length) return note({ ok: by !== 'admin', outcome: 'skipped', reason: `${rc.setting} holds no firm address — nothing is sent` });
+    if (!rc.to.length) return note({ ok: by !== 'admin', outcome: 'skipped', reason: `the ${listName(m)} holds no ${FIRM_DOMAIN} address` });
 
     // 1. The send-once file: has this week been claimed?
     const first = await readStateSafe();
@@ -621,8 +623,9 @@ async function runEdition(opts = {}) {
     // the mail service: it may have been sent, whatever the file says.
     const fileForgot = state === 'none' && _handed.has(W.key);
     if (fileForgot) state = 'unknown';
-    if (state === 'sent') return note({ ok: by !== 'admin', outcome: 'left', reason: 'this week’s edition was already sent' });
-    if (state === 'sending') return note({ ok: by !== 'admin', outcome: 'left', reason: 'this week’s edition is being sent right now' });
+    // Named by its dates: the edition is about LAST week, so "this week's edition" could be read either way.
+    if (state === 'sent') return note({ ok: by !== 'admin', outcome: 'left', reason: `the edition for ${W.last.label} was already sent` });
+    if (state === 'sending') return note({ ok: by !== 'admin', outcome: 'left', reason: `the edition for ${W.last.label} is being sent right now` });
     if (by === 'schedule' && state !== 'none') {
       return note({ ok: true, outcome: 'left', reason: state === 'refused' ? 'this week’s edition was refused by the mail service — it is not tried again on its own' : 'this week’s edition may already have been sent — it is never sent again on its own' });
     }
@@ -708,7 +711,8 @@ async function runEdition(opts = {}) {
     await finish(W.key, claimId, (e) => { e.result = result; e.status = fail.status; e.tries = tries; });
     if (result === 'refused') {
       io.warn(`[ReportEmail] NOT sent: ${statusWords(fail.status)}, ${plural(tries, 'try', 'tries')} — not tried again on its own`);
-      return note({ ok: false, outcome: 'refused', reason: `not sent: ${statusWords(fail.status)} (${plural(tries, 'try', 'tries')})` });
+      // No "not sent:" in front: the page already opens with "Nothing was sent:".
+      return note({ ok: false, outcome: 'refused', reason: `${statusWords(fail.status)} (${plural(tries, 'try', 'tries')})` });
     }
     io.warn(`[ReportEmail] UNKNOWN: ${statusWords(fail.status)} — the edition may have been sent; it is never sent again on its own`);
     return note({ ok: false, outcome: 'unknown', reason: `it may have been sent: ${statusWords(fail.status)}` });
@@ -732,7 +736,7 @@ const sendNow = (opts = {}) => runEdition({ by: 'admin', again: opts.again === t
 async function sendTest(actor) {
   if (mode() === 'off') return { ok: false, outcome: 'off', reason: 'The weekly report email is switched off (REPORT_EMAIL). A test needs preview or on.' };
   const to = firmAddress(actor && actor.email);
-  if (!to) return { ok: false, outcome: 'skipped', reason: 'Your sign-in address is not a firm address — nothing was sent.' };
+  if (!to) return { ok: false, outcome: 'skipped', reason: `your sign-in address is not a ${FIRM_DOMAIN} address` };   // the page puts "Nothing was sent:" before it
   if (_testing) return { ok: false, outcome: 'skipped', reason: 'a test is already being sent' };
   _testing = true;
   try {
@@ -777,8 +781,9 @@ function preview() {
 function statusLine(st) {
   if (!st || (st.mode !== 'preview' && st.mode !== 'on')) return 'Weekly report email: switched off (REPORT_EMAIL). Nothing is sent, read or written.';
   const parts = [st.mode === 'preview' ? 'PREVIEW mode — it goes only to the preview list' : 'switched on'];
-  const who = `${st.setting}: ${st.to ? plural(st.to, 'firm address', 'firm addresses') : 'no firm address — nothing will be sent'}`;
-  parts.push(st.dropped ? `${who}, ${plural(st.dropped, 'other entry', 'other entries')} left out` : who);
+  // Who gets it, in plain words first — the setting's name after it, for the person who has to change the list.
+  const who = `${listName(st.mode)}: ${st.to ? plural(st.to, `${FIRM_DOMAIN} address`, `${FIRM_DOMAIN} addresses`) : `no ${FIRM_DOMAIN} address — nothing will be sent`} (setting ${st.setting})`;
+  parts.push(st.dropped ? `${who}, ${st.dropped === 1 ? `1 entry left out (not a ${FIRM_DOMAIN} address)` : `${st.dropped} entries left out (not ${FIRM_DOMAIN} addresses)`}` : who);
   if (st.stopReason) parts.push(`STOPPED — ${st.stopReason}. Nothing is sent until the file is put right`);
   else if (st.unread) parts.push('the send-once file could not be read just now');
   else {
@@ -788,9 +793,13 @@ function statusLine(st) {
     else if (st.state === 'sending') parts.push(`${wk} is being sent right now`);
     else if (st.state === 'refused') parts.push(`${wk} was NOT sent — ${statusWords(typeof e.status === 'number' || e.status === 'before' ? e.status : 'before')}, ${plural(num(e.tries) || 1, 'try', 'tries')}. It is not tried again on its own; a named admin can press Send now`);
     else if (st.state === 'unknown' || st.state === 'bad') parts.push(`${wk}: UNKNOWN — it may have been sent (no clear answer from the mail service, or the app stopped mid-send). It is never sent again on its own; a named admin can press Send now`);
-    else if (st.window === 'before') parts.push(`${wk} goes out today from 08:00 Toronto`);
+    // Nobody on the list: the hourly check and "Send now" both send nothing, so the line must not say "goes out"
+    // or "the next hourly check sends it" right after "nothing will be sent".
+    else if (!st.to && st.window !== 'after') parts.push(`${wk} cannot go out until an address is on the list`);
+    else if (!st.to) parts.push(`${wk} was NOT sent: it did not go out on Monday between 8:00 am and 5:00 pm (Toronto). It cannot go out until an address is on the list; then a named admin can press Send now`);
+    else if (st.window === 'before') parts.push(`${wk} goes out today from 8:00 am (Toronto)`);
     else if (st.window === 'in') parts.push(`${wk} is not sent yet — the next hourly check sends it`);
-    else parts.push(`${wk} was NOT sent: Monday 08:00–17:00 Toronto passed with no send. A named admin can press Send now; the next edition goes out next Monday`);
+    else parts.push(`${wk} was NOT sent: it did not go out on Monday between 8:00 am and 5:00 pm (Toronto). A named admin can press Send now; the next edition goes out next Monday`);
   }
   // What this app copy's last check ran into, when the file cannot say it: a read that failed, nothing to send to,
   // or a send whose result could not be written (the file then reads "may have been sent").

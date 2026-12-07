@@ -44,10 +44,10 @@ const LH_SCRIPT = `
 const RE_MARKUP = `
 
   <!-- Weekly report email: status line + controls, named admins only (filled by loadReportEmailLine) -->
-  <div id="report-email-box" style="display:none;margin:18px 0 0;padding:10px 14px;border:1px solid var(--border,#e2e8f0);border-radius:10px;background:#fff;font-size:13px;line-height:1.5;color:var(--muted,#64748b)">
+  <div id="report-email-box" style="display:none;margin:18px 0 28px;padding:10px 14px;border:1px solid var(--border,#e2e8f0);border-radius:10px;background:#fff;font-size:13px;line-height:1.5;color:var(--muted,#64748b)">
     <div id="report-email-line" role="status"></div>
     <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-      <a href="/admin/report-email/preview" target="_blank" rel="noopener" style="padding:6px 11px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;color:#1e3a5f;font-size:12.5px;font-weight:600;text-decoration:none">Open the preview</a>
+      <a href="/admin/report-email/preview" target="_blank" rel="noopener" style="padding:6px 11px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;color:#1e3a5f;font-size:12.5px;font-weight:600;text-decoration:none">See the email on screen (sends nothing)</a>
       <button type="button" id="btn-report-email-test" onclick="reportEmailTest()" style="padding:6px 11px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;color:#1e3a5f;font-size:12.5px;font-weight:600;cursor:pointer">Send test to me</button>
       <button type="button" id="btn-report-email-now" onclick="reportEmailSendNow(false)" style="padding:6px 11px;border:1px solid #fdba74;border-radius:8px;background:#fff7ed;color:#7c2d12;font-size:12.5px;font-weight:600;cursor:pointer">Send now</button>
       <span id="report-email-result" role="status"></span>
@@ -59,6 +59,16 @@ const RE_SCRIPT = `
 
   /* ── Weekly report email: the status line, "Send test to me" and "Send now" (named admins) ── */
   var reportEmailWeek = '';   /* the dates of the week "Send now" would send, from the status answer */
+  var reportEmailList = '';   /* who "Send now" would send to — the count and the list of the mode, from the status answer */
+  /* The colour of the box, from what the status answer already says (no new field): red = stopped, nobody on the
+     list, not sent, or nobody knows; green = sent; amber = not sent yet. An answer with no mode = no colour. */
+  function reportEmailTone(d) {
+    if (d.mode !== 'preview' && d.mode !== 'on') return '';
+    if (d.stopReason || !d.to || d.state === 'refused' || d.state === 'unknown' || d.state === 'bad') return 'red';
+    if (d.state === 'sent') return 'green';
+    if (d.state === 'none' && !d.unread && d.window === 'after') return 'red';
+    return 'amber';
+  }
   function loadReportEmailLine() {
     var key = getKey(); if (!key) return;
     fetch('/admin/report-email/status', { headers: { 'X-Api-Key': key }, credentials: 'same-origin' })
@@ -68,6 +78,11 @@ const RE_SCRIPT = `
         if (!box || !el || !d || !d.line) return;
         el.textContent = d.line;
         reportEmailWeek = d.weekLabel || '';
+        var list = d.mode === 'preview' ? 'preview list' : d.mode === 'on' ? 'send list' : '';
+        reportEmailList = !list ? '' : d.to === 1 ? 'the 1 address on the ' + list : d.to > 1 ? 'the ' + d.to + ' addresses on the ' + list : 'the ' + list;
+        var tone = reportEmailTone(d);
+        box.style.borderLeft = tone ? '4px solid var(--st-' + tone + '-solid)' : '';
+        el.style.color = tone === 'red' ? 'var(--st-red-fg)' : '';
         box.style.display = '';
       })
       .catch(function() {});
@@ -92,7 +107,7 @@ const RE_SCRIPT = `
     reportEmailPost('/admin/report-email/send-test', {}, document.getElementById('btn-report-email-test'));
   }
   function reportEmailSendNow(again) {
-    if (!again && !confirm('Send the weekly report' + (reportEmailWeek ? ' for ' + reportEmailWeek : '') + ' now, to everyone on the list of the current mode? It can be sent only once for a week.')) return;
+    if (!again && !confirm('Send the weekly report' + (reportEmailWeek ? ' for ' + reportEmailWeek : '') + ' now to ' + (reportEmailList || 'everyone on the list') + '? It can be sent only once for each week.')) return;
     reportEmailPost('/admin/report-email/send-now', { again: !!again }, document.getElementById('btn-report-email-now'), function(d) {
       if (d.needsConfirm && confirm(d.message)) reportEmailSendNow(true);
     });

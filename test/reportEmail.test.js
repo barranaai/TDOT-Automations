@@ -728,7 +728,7 @@ test('Monday 08:00, switched on: one fresh read, the claim, ONE email to the lis
       }
       assert.equal(w.sent.length, 1); assert.equal(w.leadReads, 1); assert.equal(w.writes.length, 2);
       const st = await RE.status();
-      assert.equal(st.line, 'Weekly report email: switched on · REPORT_EMAIL_TO: 3 firm addresses · the edition for 30 Nov – 6 Dec 2026 was sent 7 Dec 2026, 8:00 am (Toronto) to 3 addresses.');
+      assert.equal(st.line, 'Weekly report email: switched on · send list: 3 tdotimm.com addresses (setting REPORT_EMAIL_TO) · the edition for 30 Nov – 6 Dec 2026 was sent 7 Dec 2026, 8:00 am (Toronto) to 3 addresses.');
     });
   } finally { w.done(); }
 });
@@ -743,12 +743,12 @@ test('outside Monday 08:00–16:59 the hourly check reads NOTHING; after the win
       }
       assert.deepEqual(w.touched, [], 'not the file, not the board, not the mail sender');
       w.now = Date.parse('2026-12-07T12:00:00Z');
-      assert.match((await RE.status()).line, /the edition for 30 Nov – 6 Dec 2026 goes out today from 08:00 Toronto\.$/);
+      assert.match((await RE.status()).line, /the edition for 30 Nov – 6 Dec 2026 goes out today from 8:00 am \(Toronto\)\.$/);
       w.now = Date.parse('2026-12-07T15:00:00Z');
       assert.match((await RE.status()).line, /is not sent yet — the next hourly check sends it\.$/);
       for (const z of ['2026-12-07T22:00:00Z', '2026-12-09T15:00:00Z']) {
         w.now = Date.parse(z);
-        assert.match((await RE.status()).line, /the edition for 30 Nov – 6 Dec 2026 was NOT sent: Monday 08:00–17:00 Toronto passed with no send\. A named admin can press Send now; the next edition goes out next Monday\.$/);
+        assert.match((await RE.status()).line, /the edition for 30 Nov – 6 Dec 2026 was NOT sent: it did not go out on Monday between 8:00 am and 5:00 pm \(Toronto\)\. A named admin can press Send now; the next edition goes out next Monday\.$/);
       }
       assert.equal(w.sent.length, 0); assert.equal(w.writes.length, 0);
     });
@@ -766,7 +766,7 @@ test('PREVIEW mode: only the preview list, subject "[Preview] …" — the main 
       assert.equal(w.sent[0].subject, '[Preview] TDOT weekly report — 30 Nov – 6 Dec 2026');
       assert.ok(!JSON.stringify(w.sent).includes('manager@') && !JSON.stringify(w.sent).includes('front.desk@'), 'nobody on the main list');
       assert.equal(w.file().weeks['2026-11-30'].mode, 'preview');
-      assert.match((await RE.status()).line, /^Weekly report email: PREVIEW mode — it goes only to the preview list · REPORT_EMAIL_PREVIEW_TO: 1 firm address · the edition for 30 Nov – 6 Dec 2026 was sent 7 Dec 2026, 8:00 am \(Toronto\) to 1 address \(as a preview\)\.$/);
+      assert.match((await RE.status()).line, /^Weekly report email: PREVIEW mode — it goes only to the preview list · preview list: 1 tdotimm\.com address \(setting REPORT_EMAIL_PREVIEW_TO\) · the edition for 30 Nov – 6 Dec 2026 was sent 7 Dec 2026, 8:00 am \(Toronto\) to 1 address \(as a preview\)\.$/);
     });
     // A mode change applies from the next edition: this week was claimed as a preview, so "on" does not send it again.
     await modeOn(async () => {
@@ -782,7 +782,7 @@ test('PREVIEW mode: only the preview list, subject "[Preview] …" — the main 
     try {
       await modePreview(async () => {
         const r = await RE.tick();
-        assert.equal(r.outcome, 'skipped'); assert.equal(r.reason, 'REPORT_EMAIL_PREVIEW_TO holds no firm address — nothing is sent');
+        assert.equal(r.outcome, 'skipped'); assert.equal(r.reason, 'the preview list holds no tdotimm.com address');
         assert.deepEqual(v.touched, []);
         assert.equal((await RE.sendNow()).outcome, 'skipped');
         assert.equal(v.sent.length, 0); assert.equal(v.writes.length, 0); assert.equal(v.leadReads, 0);
@@ -797,9 +797,9 @@ test('the main list unset = nothing is sent; an outside address is dropped, the 
   try {
     await modeOn(async () => {
       const r = await RE.tick();
-      assert.equal(r.outcome, 'skipped'); assert.equal(r.reason, 'REPORT_EMAIL_TO holds no firm address — nothing is sent');
+      assert.equal(r.outcome, 'skipped'); assert.equal(r.reason, 'the send list holds no tdotimm.com address');
       assert.deepEqual(none.touched, []);
-      assert.match((await RE.status()).line, /REPORT_EMAIL_TO: no firm address — nothing will be sent/);
+      assert.match((await RE.status()).line, /^Weekly report email: switched on · send list: no tdotimm\.com address — nothing will be sent \(setting REPORT_EMAIL_TO\) · the edition for 30 Nov – 6 Dec 2026 cannot go out until an address is on the list · last check here: the send list holds no tdotimm\.com address\.$/);
     }, { REPORT_EMAIL_TO: undefined });
   } finally { none.done(); }
   const w = one();
@@ -811,7 +811,7 @@ test('the main list unset = nothing is sent; an outside address is dropped, the 
       assert.equal(w.sent[0].replyTo, 'manager@tdotimm.com', 'the first address that is KEPT');
       assert.deepEqual(w.warns, ['[ReportEmail] 2 entries on REPORT_EMAIL_TO left out: not a firm address']);
       assertClean(said(w), 'the log');
-      assert.match((await RE.status()).line, /REPORT_EMAIL_TO: 2 firm addresses, 2 other entries left out/);
+      assert.match((await RE.status()).line, /send list: 2 tdotimm\.com addresses \(setting REPORT_EMAIL_TO\), 2 entries left out \(not tdotimm\.com addresses\) · /);
     }, { REPORT_EMAIL_TO: 'zzmarker.friend@example.test, manager@tdotimm.com, Owner@TDOTIMM.com, owner@mail.tdotimm.com' });
   } finally { w.done(); }
 });
@@ -1002,7 +1002,7 @@ test('Microsoft answers 4xx: tried again, 3 tries at most, then closed as "not s
   try {
     await modeOn(async () => {
       const r = await RE.tick();
-      assert.deepEqual(r, { ok: false, outcome: 'refused', reason: 'not sent: the mail service answered 403 (3 tries)' });
+      assert.deepEqual(r, { ok: false, outcome: 'refused', reason: 'the mail service answered 403 (3 tries)' });
       assert.equal(w.attempts, 3); assert.equal(w.sent.length, 0); assert.deepEqual(w.waits, [3000, 3000]);
       const e = w.file().weeks['2026-11-30'];
       assert.equal(e.result, 'refused'); assert.equal(e.status, 403); assert.equal(e.tries, 3); assert.equal(e.sentAt, '');
@@ -1112,7 +1112,7 @@ test('the mail sign-in fails at 08:00 and works at 09:00 → ONE send: a failed 
       }
       assert.equal(down.attempts, 0); assert.equal(down.text, null); assert.equal(down.leadReads, 0);
       down.now = MON_8 + 9 * HOUR;
-      assert.match((await RE.status()).line, /was NOT sent: Monday 08:00–17:00 Toronto passed with no send\. A named admin can press Send now; the next edition goes out next Monday · last check here: the mail sign-in failed\.$/);
+      assert.match((await RE.status()).line, /was NOT sent: it did not go out on Monday between 8:00 am and 5:00 pm \(Toronto\)\. A named admin can press Send now; the next edition goes out next Monday · last check here: the mail sign-in failed\.$/);
     });
   } finally { down.done(); }
 });
@@ -1315,7 +1315,7 @@ test('"Send test to me": needs preview or on; ONE copy to the admin\'s own firm 
       // Not a firm address: nothing is read, nothing is sent.
       for (const email of ['zzmarker.admin@example.test', '', undefined, 'boss@mail.tdotimm.com']) {
         const no = await RE.sendTest({ email });
-        assert.equal(no.ok, false); assert.equal(no.reason, 'Your sign-in address is not a firm address — nothing was sent.');
+        assert.equal(no.ok, false); assert.equal(no.reason, 'your sign-in address is not a tdotimm.com address');
       }
       assert.equal(w.sent.length, 1); assert.equal(w.leadReads, 1);
       // A failed read or a failed send: said, no retry, nothing written.
@@ -1477,14 +1477,23 @@ test('status, "Send test to me" and "Send now" for a named admin: the test goes 
   for (const [body, again] of [[undefined, false], [{}, false], [{ again: 'true' }, false], [{ again: 1 }, false], [{ again: true }, true]]) {
     const s2 = fakeService('on');
     const n = await call(routes.sendNow, { staff: ADMIN, service: s2, body });
-    assert.equal(n.status, 200); assert.deepEqual(n.body, { ok: true, outcome: 'sent', message: 'This week’s edition was sent to 3 address(es).' });
+    assert.equal(n.status, 200); assert.deepEqual(n.body, { ok: true, outcome: 'sent', message: 'This week’s edition was sent to 3 addresses.' });
     assert.deepEqual(s2.asked, [['sendNow', { again }]]);
     assert.deepEqual(n.asked, ['send the weekly report email']);
   }
   const ask = await call(routes.sendNow, { staff: ADMIN, service: fakeService('on', { sendNow: { ok: false, outcome: 'confirm', needsConfirm: true, reason: 'This week’s edition may already have gone out. Send it again?' } }) });
   assert.equal(ask.status, 409); assert.deepEqual(ask.body, { ok: false, outcome: 'confirm', needsConfirm: true, message: 'This week’s edition may already have gone out. Send it again?' });
-  const left = await call(routes.sendNow, { staff: ADMIN, service: fakeService('on', { sendNow: { ok: false, outcome: 'left', reason: 'this week’s edition was already sent' } }) });
-  assert.equal(left.status, 409); assert.deepEqual(left.body, { ok: false, outcome: 'left', message: 'Nothing was sent: this week’s edition was already sent.' });
+  const left = await call(routes.sendNow, { staff: ADMIN, service: fakeService('on', { sendNow: { ok: false, outcome: 'left', reason: 'the edition for 30 Nov – 6 Dec 2026 was already sent' } }) });
+  assert.equal(left.status, 409); assert.deepEqual(left.body, { ok: false, outcome: 'left', message: 'Nothing was sent: the edition for 30 Nov – 6 Dec 2026 was already sent.' });
+  // One address is "1 address"; and "Nothing was sent:" is said once — the service's reasons do not open with "not sent" themselves.
+  const oneTo = await call(routes.sendNow, { staff: ADMIN, service: fakeService('preview', { sendNow: { ok: true, outcome: 'sent', to: 1, week: '30 Nov – 6 Dec 2026', reason: '' } }) });
+  assert.deepEqual(oneTo.body, { ok: true, outcome: 'sent', message: 'The edition for 30 Nov – 6 Dec 2026 was sent to 1 address.' });
+  const refused = await call(routes.sendNow, { staff: ADMIN, service: fakeService('on', { sendNow: { ok: false, outcome: 'refused', reason: 'the mail service answered 403 (3 tries)' } }) });
+  assert.equal(refused.status, 409); assert.deepEqual(refused.body, { ok: false, outcome: 'refused', message: 'Nothing was sent: the mail service answered 403 (3 tries).' });
+  const noList = await call(routes.sendNow, { staff: ADMIN, service: fakeService('preview', { sendNow: { ok: false, outcome: 'skipped', reason: 'the preview list holds no tdotimm.com address' } }) });
+  assert.deepEqual(noList.body, { ok: false, outcome: 'skipped', message: 'Nothing was sent: the preview list holds no tdotimm.com address.' });
+  const notOurs = await call(routes.sendTest, { staff: ADMIN, service: fakeService('on', { sendTest: { ok: false, outcome: 'skipped', reason: 'your sign-in address is not a tdotimm.com address' } }) });
+  assert.equal(notOurs.status, 409); assert.deepEqual(notOurs.body, { ok: false, outcome: 'skipped', message: 'Nothing was sent: your sign-in address is not a tdotimm.com address.' });
   const unk = await call(routes.sendNow, { staff: ADMIN, service: fakeService('on', { sendNow: { ok: false, outcome: 'unknown', reason: 'it may have been sent: no answer from the mail service' } }) });
   assert.deepEqual(unk.body, { ok: false, outcome: 'unknown', message: 'No clear answer — it may have been sent: no answer from the mail service. It is not sent again on its own.' });
   // A handler that throws says a fixed sentence — never the error's own text.
@@ -1552,9 +1561,13 @@ test('Engine Controls: switch off = the page byte for byte as it was (for everyb
   assert.match(RE_SCRIPT, /out\.textContent = \(d && \(d\.message \|\| d\.error\)\) \|\| 'No answer\.';/);
   assert.doesNotMatch(RE_SCRIPT, /innerHTML/, 'server answers are set as text, never as HTML');
   assert.match(RE_SCRIPT, /fetch\(ep, \{ method: 'POST', headers: \{ 'X-Api-Key': key, 'Content-Type': 'application\/json' \}, credentials: 'same-origin', body: JSON\.stringify\(body \|\| \{\}\) \}\)/, 'the sends are POSTs with the sign-in cookie');
-  assert.match(RE_SCRIPT, /if \(!confirm\('Send a test copy[^']*'\)\) return;/); assert.match(RE_SCRIPT, /if \(!again && !confirm\('Send the weekly report' \+ \(reportEmailWeek \? ' for ' \+ reportEmailWeek : ''\) \+ ' now, to everyone on the list of the current mode\? It can be sent only once for a week\.'\)\) return;/);
+  assert.match(RE_SCRIPT, /if \(!confirm\('Send a test copy[^']*'\)\) return;/); assert.match(RE_SCRIPT, /if \(!again && !confirm\('Send the weekly report' \+ \(reportEmailWeek \? ' for ' \+ reportEmailWeek : ''\) \+ ' now to ' \+ \(reportEmailList \|\| 'everyone on the list'\) \+ '\? It can be sent only once for each week\.'\)\) return;/);
   assert.match(RE_SCRIPT, /if \(d\.needsConfirm && confirm\(d\.message\)\) reportEmailSendNow\(true\);/);
   assert.equal((RE_MARKUP.match(/href="\/admin\/report-email\/preview"/g) || []).length, 1);
+  // The on-screen link says what it does ("PREVIEW mode" on the line above it means a real email to a short list).
+  assert.match(RE_MARKUP, /<a href="\/admin\/report-email\/preview" target="_blank" rel="noopener" style="[^"]*">See the email on screen \(sends nothing\)<\/a>/);
+  assert.doesNotMatch(RE_MARKUP, /Open the preview/);
+  assert.match(RE_MARKUP, /<div id="report-email-box" style="display:none;margin:18px 0 28px;/, 'a gap under the box, so the next heading does not sit against it');
 
   // The page's own code, run against a fake page: nothing is shown for a failed answer, the line for a good one.
   const els = {};
@@ -1618,13 +1631,64 @@ test('the status line: plain words, counts and times only', () => {
   const base = { mode: 'on', setting: 'REPORT_EMAIL_TO', to: 5, dropped: 0, weekLabel: '30 Nov – 6 Dec 2026', window: 'in', state: 'none' };
   assert.equal(RE.statusLine(null), 'Weekly report email: switched off (REPORT_EMAIL). Nothing is sent, read or written.');
   assert.equal(RE.statusLine({ mode: 'off' }), 'Weekly report email: switched off (REPORT_EMAIL). Nothing is sent, read or written.');
-  assert.equal(RE.statusLine(base), 'Weekly report email: switched on · REPORT_EMAIL_TO: 5 firm addresses · the edition for 30 Nov – 6 Dec 2026 is not sent yet — the next hourly check sends it.');
-  assert.equal(RE.statusLine({ ...base, to: 1, dropped: 1, state: 'sending' }), 'Weekly report email: switched on · REPORT_EMAIL_TO: 1 firm address, 1 other entry left out · the edition for 30 Nov – 6 Dec 2026 is being sent right now.');
+  assert.equal(RE.statusLine(base), 'Weekly report email: switched on · send list: 5 tdotimm.com addresses (setting REPORT_EMAIL_TO) · the edition for 30 Nov – 6 Dec 2026 is not sent yet — the next hourly check sends it.');
+  assert.equal(RE.statusLine({ ...base, to: 1, dropped: 1, state: 'sending' }), 'Weekly report email: switched on · send list: 1 tdotimm.com address (setting REPORT_EMAIL_TO), 1 entry left out (not a tdotimm.com address) · the edition for 30 Nov – 6 Dec 2026 is being sent right now.');
   assert.match(RE.statusLine({ ...base, state: 'refused', entry: { status: 403, tries: 3 } }), /was NOT sent — the mail service answered 403, 3 tries\./);
   assert.match(RE.statusLine({ ...base, state: 'bad' }), /UNKNOWN — it may have been sent/);
   assert.match(RE.statusLine({ ...base, stopReason: 'the send-once file is version 2, not 1' }), /· STOPPED — the send-once file is version 2, not 1\. Nothing is sent until the file is put right\.$/);
   assert.match(RE.statusLine({ ...base, lastRun: { outcome: 'failed', reason: 'the Lead Board could not be read' } }), /· last check here: the Lead Board could not be read\.$/);
   assert.doesNotMatch(RE.statusLine({ ...base, state: 'sent', entry: { sentAt: iso(MON_8), to: 5 }, lastRun: { outcome: 'sent', reason: '' } }), /last check here/);
+  // The preview list is named the same way; one time style ("8:00 am (Toronto)") in the two lines that say an hour.
+  const pre = { ...base, mode: 'preview', setting: 'REPORT_EMAIL_PREVIEW_TO', to: 1 };
+  assert.equal(RE.statusLine({ ...pre, window: 'before' }), 'Weekly report email: PREVIEW mode — it goes only to the preview list · preview list: 1 tdotimm.com address (setting REPORT_EMAIL_PREVIEW_TO) · the edition for 30 Nov – 6 Dec 2026 goes out today from 8:00 am (Toronto).');
+  assert.equal(RE.statusLine({ ...base, window: 'after' }), 'Weekly report email: switched on · send list: 5 tdotimm.com addresses (setting REPORT_EMAIL_TO) · the edition for 30 Nov – 6 Dec 2026 was NOT sent: it did not go out on Monday between 8:00 am and 5:00 pm (Toronto). A named admin can press Send now; the next edition goes out next Monday.');
+  // Nobody on the list: the line never says "goes out" or "the next hourly check sends it" after "nothing will be sent".
+  for (const window of ['before', 'in']) {
+    const line = RE.statusLine({ ...base, to: 0, window });
+    assert.equal(line, 'Weekly report email: switched on · send list: no tdotimm.com address — nothing will be sent (setting REPORT_EMAIL_TO) · the edition for 30 Nov – 6 Dec 2026 cannot go out until an address is on the list.');
+    assert.doesNotMatch(line, /goes out today|the next hourly check sends it/);
+  }
+  assert.equal(RE.statusLine({ ...pre, to: 0, dropped: 2, window: 'after' }), 'Weekly report email: PREVIEW mode — it goes only to the preview list · preview list: no tdotimm.com address — nothing will be sent (setting REPORT_EMAIL_PREVIEW_TO), 2 entries left out (not tdotimm.com addresses) · the edition for 30 Nov – 6 Dec 2026 was NOT sent: it did not go out on Monday between 8:00 am and 5:00 pm (Toronto). It cannot go out until an address is on the list; then a named admin can press Send now.');
+  // An empty list changes only the "not sent yet" lines: what the file says about the edition is said as before.
+  assert.match(RE.statusLine({ ...base, to: 0, state: 'sent', entry: { sentAt: iso(MON_8), to: 5 } }), /nothing will be sent \(setting REPORT_EMAIL_TO\) · the edition for 30 Nov – 6 Dec 2026 was sent 7 Dec 2026, 8:00 am \(Toronto\) to 5 addresses\.$/);
+  for (const st of [base, pre, { ...base, to: 0 }, { ...base, window: 'after' }, { ...pre, dropped: 1 }]) assert.doesNotMatch(RE.statusLine(st), /firm address|08:00|17:00|other entr/);
+});
+
+test('Engine Controls: the box is coloured by what the status answer already says — green sent, amber not sent yet, red (and dark red words) for not sent, stopped, unknown or an empty list', async () => {
+  const { RE_SCRIPT } = require('../src/routes/adminEngines')._reportEmailParts;
+  const els = {};
+  const el = (id) => (els[id] = els[id] || { style: {}, textContent: '', disabled: false });
+  let answer = {};
+  const ctx = vm.createContext({ getKey: () => 'the-team-key', JSON, document: { getElementById: el }, confirm: () => false, fetch: async () => ({ ok: true, json: async () => answer }) });
+  new vm.Script(RE_SCRIPT).runInContext(ctx);
+  const base = { mode: 'on', setting: 'REPORT_EMAIL_TO', to: 3, dropped: 0, week: '2026-11-30', weekLabel: '30 Nov – 6 Dec 2026', window: 'in', state: 'none', entry: null, stopReason: '', unread: false, lastRun: null };
+  const cases = [
+    [{ state: 'sent' }, 'green'], [{ mode: 'preview', to: 1, state: 'sent' }, 'green'],
+    [{ window: 'before' }, 'amber'], [{ window: 'in' }, 'amber'], [{ state: 'sending' }, 'amber'], [{ unread: true, window: 'after' }, 'amber'],
+    [{ window: 'after' }, 'red'], [{ state: 'refused' }, 'red'], [{ state: 'unknown' }, 'red'], [{ state: 'bad' }, 'red'],
+    [{ stopReason: 'the send-once file is version 2, not 1' }, 'red'], [{ to: 0 }, 'red'], [{ to: 0, state: 'sent' }, 'red'],
+  ];
+  for (const [more, tone] of cases) {
+    const st = { ...base, ...more };
+    answer = { ...st, line: RE.statusLine(st) };
+    ctx.loadReportEmailLine(); await settle();
+    const what = JSON.stringify(more);
+    assert.equal(ctx.reportEmailTone(st), tone, what);
+    assert.equal(el('report-email-box').style.borderLeft, `4px solid var(--st-${tone}-solid)`, what);
+    assert.equal(el('report-email-line').style.color, tone === 'red' ? 'var(--st-red-fg)' : '', what);
+    assert.equal(el('report-email-line').textContent, answer.line, 'the words are the status line, as text');
+    // The colour says what the words say: red goes with the line's own capital words or the empty list, green with "was sent".
+    assert.equal(/was NOT sent|STOPPED|UNKNOWN|nothing will be sent/.test(answer.line), tone === 'red', `${what}: ${answer.line}`);
+    if (tone === 'green') assert.match(answer.line, /was sent /);
+  }
+  // An answer that says no mode (or an older one) gets no colour, and a colour set before is taken off again.
+  answer = { line: 'Weekly report email: a made-up line.' };
+  ctx.loadReportEmailLine(); await settle();
+  assert.equal(ctx.reportEmailTone(answer), '');
+  assert.equal(el('report-email-box').style.borderLeft, ''); assert.equal(el('report-email-line').style.color, '');
+  // The colours are the shared status colours of every staff page — no new colour is written into the page.
+  assert.doesNotMatch(RE_SCRIPT, /#[0-9a-fA-F]{3,6}\b/);
+  for (const v of ['--st-green-solid', '--st-amber-solid', '--st-red-solid', '--st-red-fg']) assert.ok(require('../src/routes/adminShared').SHARED_CSS_VARS.includes(`${v}:`), v);
 });
 
 // ─── Review fixes (2026-12-07) ───────────────────────────────────────────────
@@ -1793,7 +1857,7 @@ test('"Send now" on a Monday BEFORE 08:00 Toronto is refused — "It goes out at
         assert.equal(w.leadReads, 0); assert.equal(w.reads, 0); assert.equal(w.signIns, 0); assert.equal(w.attempts, 0); assert.equal(w.sent.length, 0);
         // Nothing was kept for the status line either: it reads as if the button had not been pressed.
         const line = (await RE.status()).line;
-        assert.match(line, /the edition for 7 Dec – 13 Dec 2026 goes out today from 08:00 Toronto\.$/);
+        assert.match(line, /the edition for 7 Dec – 13 Dec 2026 goes out today from 8:00 am \(Toronto\)\.$/);
         assert.doesNotMatch(line, /last check here/);
         // 08:00: the hourly check sends the edition — the refusals did not use the week up.
         w.now = Date.parse('2026-12-14T13:00:00Z');
@@ -2100,8 +2164,8 @@ test('the refusal comes before "a send is already running": with a Sunday-night 
 test('the refusal is the same sentence when the 08:00 check cannot send — no firm address, or a stopped send-once file: still nothing read; the status line says the true state, and from 08:00 so does "Send now"', async () => {
   const bad = JSON.stringify({ version: 2, weeks: {} });
   const cases = [
-    [{}, { REPORT_EMAIL_TO: undefined }, /REPORT_EMAIL_TO: no firm address — nothing will be sent/, 'skipped'],
-    [{}, { REPORT_EMAIL_TO: 'zzmarker.friend@example.test' }, /REPORT_EMAIL_TO: no firm address — nothing will be sent, 1 other entry left out/, 'skipped'],
+    [{}, { REPORT_EMAIL_TO: undefined }, /send list: no tdotimm\.com address — nothing will be sent \(setting REPORT_EMAIL_TO\) · the edition for 7 Dec – 13 Dec 2026 cannot go out until an address is on the list\.$/, 'skipped'],
+    [{}, { REPORT_EMAIL_TO: 'zzmarker.friend@example.test' }, /send list: no tdotimm\.com address — nothing will be sent \(setting REPORT_EMAIL_TO\), 1 entry left out \(not a tdotimm\.com address\) · the edition for 7 Dec – 13 Dec 2026 cannot go out until an address is on the list\.$/, 'skipped'],
     [{ text: bad, ver: 3 }, {}, /STOPPED — .+\. Nothing is sent until the file is put right/, 'stopped'],
   ];
   for (const [start, envs, line, at8] of cases) {
@@ -2140,22 +2204,32 @@ test('"Send now" names the week: in its answer, and in the question the page ask
   } finally { w.done(); }
   // The address's answer says the week; with no week handed back, the older words.
   const named = await call(routes.sendNow, { staff: ADMIN, service: fakeService('on', { sendNow: { ok: true, outcome: 'sent', to: 3, week: '7 Dec – 13 Dec 2026', reason: '' } }) });
-  assert.deepEqual(named.body, { ok: true, outcome: 'sent', message: 'The edition for 7 Dec – 13 Dec 2026 was sent to 3 address(es).' });
+  assert.deepEqual(named.body, { ok: true, outcome: 'sent', message: 'The edition for 7 Dec – 13 Dec 2026 was sent to 3 addresses.' });
   // The page: the question before "Send now" carries the dates from the status answer.
   const { RE_SCRIPT } = require('../src/routes/adminEngines')._reportEmailParts;
   const els = {}, asked = [];
+  let statusAnswer = { line: 'Weekly report email: a made-up line.', weekLabel: '7 Dec – 13 Dec 2026' };
   const ctx = vm.createContext({
     getKey: () => 'the-team-key', JSON, document: { getElementById: (id) => (els[id] = els[id] || { style: {}, textContent: '', disabled: false }) },
     confirm: (q) => { asked.push(q); return false; },
-    fetch: async () => ({ ok: true, json: async () => ({ line: 'Weekly report email: a made-up line.', weekLabel: '7 Dec – 13 Dec 2026' }) }),
+    fetch: async () => ({ ok: true, json: async () => statusAnswer }),
   });
   new vm.Script(RE_SCRIPT).runInContext(ctx);
   ctx.reportEmailSendNow(false);
   ctx.loadReportEmailLine(); await settle();
   ctx.reportEmailSendNow(false);
+  // …and who it would go to: the count and the list of the mode, both from the status answer (never an address).
+  for (const more of [{ mode: 'preview', to: 1 }, { mode: 'on', to: 3 }, { mode: 'on', to: 0 }]) {
+    statusAnswer = { line: 'Weekly report email: a made-up line.', weekLabel: '7 Dec – 13 Dec 2026', ...more };
+    ctx.loadReportEmailLine(); await settle();
+    ctx.reportEmailSendNow(false);
+  }
   assert.deepEqual(asked, [
-    'Send the weekly report now, to everyone on the list of the current mode? It can be sent only once for a week.',
-    'Send the weekly report for 7 Dec – 13 Dec 2026 now, to everyone on the list of the current mode? It can be sent only once for a week.',
+    'Send the weekly report now to everyone on the list? It can be sent only once for each week.',
+    'Send the weekly report for 7 Dec – 13 Dec 2026 now to everyone on the list? It can be sent only once for each week.',
+    'Send the weekly report for 7 Dec – 13 Dec 2026 now to the 1 address on the preview list? It can be sent only once for each week.',
+    'Send the weekly report for 7 Dec – 13 Dec 2026 now to the 3 addresses on the send list? It can be sent only once for each week.',
+    'Send the weekly report for 7 Dec – 13 Dec 2026 now to the send list? It can be sent only once for each week.',
   ]);
 });
 
@@ -2166,12 +2240,12 @@ test('"last check here" is shown only beside the week it is about: a failure at 
       assert.equal((await RE.tick()).reason, 'the Lead Board could not be read');
       w.now = Date.parse('2026-12-07T22:00:00Z');   // 17:00: the hours are over
       assert.deepEqual(await RE.tick(), { ok: true, outcome: 'outside' });
-      assert.match((await RE.status()).line, /the edition for 30 Nov – 6 Dec 2026 was NOT sent: Monday 08:00–17:00 Toronto passed with no send\. A named admin can press Send now; the next edition goes out next Monday · last check here: the Lead Board could not be read\.$/);
+      assert.match((await RE.status()).line, /the edition for 30 Nov – 6 Dec 2026 was NOT sent: it did not go out on Monday between 8:00 am and 5:00 pm \(Toronto\)\. A named admin can press Send now; the next edition goes out next Monday · last check here: the Lead Board could not be read\.$/);
       w.now = Date.parse('2026-12-13T20:00:00Z');   // Sunday: still the same week's line
       assert.match((await RE.status()).line, /last check here: the Lead Board could not be read\.$/);
       w.now = Date.parse('2026-12-14T05:30:00Z');   // the next Monday, 00:30 in Toronto: another edition
       const line = (await RE.status()).line;
-      assert.match(line, /the edition for 7 Dec – 13 Dec 2026 goes out today from 08:00 Toronto\.$/);
+      assert.match(line, /the edition for 7 Dec – 13 Dec 2026 goes out today from 8:00 am \(Toronto\)\.$/);
       assert.doesNotMatch(line, /last check here/);
     });
   } finally { w.done(); }
