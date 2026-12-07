@@ -1445,25 +1445,31 @@ function kpiCard(label,num,sub){ return '<div class="rp-card"><div class="rp-lab
 function kpiByList(obj){ var ks=Object.keys(obj||{}); if(!ks.length) return '<div class="rp-muted" style="margin:0">None</div>'; return ks.sort(function(a,b){return obj[b]-obj[a];}).map(function(k){ return '<div class="rp-row"><span>'+escHtml(k)+'</span><b>'+obj[k]+'</b></div>'; }).join(''); }
 function renderKpis(d){
   var c=d.consultations||{}, r=d.retainers||{}, f=d.funnel||{}, rt=(f.rates||{});
+  /* One rule for every percentage of the row, its card and the line under it — the rule of the newer parts (owner, 2026-12-07):
+     a percentage is shown only when the count it is out of is 5 or more, and never above 100. Decided from that count, not
+     from the rate alone: 1 of 4 is not "25%", and more bookings than leads is not "180%". Anything unreadable shows no number. */
+  var kpiRate=function(rate,base){ return (typeof rate==='number' && rate>=0 && rate<=100 && typeof base==='number' && base>=5) ? rate : null; };
+  var paidRate=kpiRate(rt.paidOfSigners, f.retained);   // the card and the Retained → Paid arrow: the same number, shown or not together
+  var fromBookedRate=kpiRate(rt.retainedFromBooked, f.booked);
   var cards = kpiCard('Consultations booked', c.booked||0, (c.virtual||0)+' virtual · '+(c.inPerson||0)+' in-person'+((c.phone||0)?' · '+c.phone+' phone':'')+' · not counted: '+(c.abandonedHolds||0)+((c.abandonedHolds||0)===1?' abandoned hold':' abandoned holds')+((c.holdsInProgress||0)?', '+c.holdsInProgress+' reserved and not yet paid':''))
     + kpiCard('Consultations held', c.held||0, 'Upcoming: '+(c.upcoming||0))
     + kpiCard('Consultation revenue', kpiMoney(c.revenue||0), 'paid consultations, fees before HST'+((c.paidByStaff||0)?' · '+c.paidByStaff+' recorded by staff':'')+((c.waived||0)?' · '+c.waived+' waived':''))
     + kpiCard('Retainers signed', r.signed||0, (r.sent||0)+' sent')
-    + kpiCard('${periodsOn ? 'Paid in this period' : 'Paid this month'}', f.paid||0, 'Of this ${periodsOn ? 'period' : 'month'}&#39;s signers: '+(f.signersPaid||0)+' of '+(f.retained||0)+' paid'+(rt.paidOfSigners!=null?' ('+rt.paidOfSigners+'%)':''))
+    + kpiCard('${periodsOn ? 'Paid in this period' : 'Paid this month'}', f.paid||0, 'Of this ${periodsOn ? 'period' : 'month'}&#39;s signers: '+(f.signersPaid||0)+' of '+(f.retained||0)+' paid'+(paidRate!=null?' ('+paidRate+'%)':''))
     + kpiCard('Retainer value', kpiMoney(r.feeValue||0), 'signed in this period')
     + kpiCard('New / existing', (c.newClients||0)+' / '+(c.existingClients||0), 'clients booked'${breakdownsOn ? '+RPB.cardNote(d)' : ''});
   var arrow=function(rate){ return '<span class="rp-arrow">→'+(rate!=null?'<b>'+rate+'%</b>':'')+'</span>'; };
   var step=function(n,l){ return '<div class="rp-step"><div class="rp-n">'+n+'</div><div class="rp-l">'+l+'</div></div>'; };
   var funnel = '<div class="rp-funnel">'
-    + step(f.leads||0,'Leads') + arrow(rt.bookedFromLeads)
+    + step(f.leads||0,'Leads') + arrow(kpiRate(rt.bookedFromLeads, f.leads))
     + step(f.booked||0,'Booked') + '<span class="rp-arrow">→</span>'
     + step(f.consulted||0,'Consulted') + '<span class="rp-arrow">→</span>'
-    + step(f.retained||0,'Retained') + arrow(rt.paidOfSigners)
+    + step(f.retained||0,'Retained') + arrow(paidRate)
     + step(f.signersPaid||0,'Paid')
     + '</div>';
   var rf=f.retainedFrom||{};
   var split = '<div class="rp-muted" style="margin:6px 0 0">Retained: '+(rf.booked||0)+' from a booked consultation · '+(rf.converted||0)+' from a lead turned into a direct retainer · '+(rf.walkIn||0)+' walk-in (direct)'
-    + (rt.retainedFromBooked!=null?' · '+rt.retainedFromBooked+'% of booked consultations became a retainer':'')+'</div>'
+    + (fromBookedRate!=null?' · '+fromBookedRate+'% of booked consultations became a retainer':'')+'</div>'
     + '<div class="rp-muted" style="margin:4px 0 0">Counting changed on 9 Nov 2026: abandoned holds and future consultations no longer count, and retained now includes walk-ins. Earlier months are shown the new way.</div>'
     /* why this row's Booked and Consulted can be under the cards: a direct consultation marked Follow-up or Existing client is not in the row */
     + '<div class="rp-muted" style="margin:4px 0 0">This row leaves out follow-up and existing-client consultations added by hand, so its Booked and Consulted can be lower than the cards above.</div>';

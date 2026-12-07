@@ -182,7 +182,11 @@ test('Reporting step 6: the page scripts parse; renderKpis draws Bookings by own
   assert.ok(out.includes('<h4>Consultations booked, by consultant</h4>') && !out.includes('By consultant (booked)'));
   assert.ok(out.includes('Retainers signed by consultant') && out.includes('Shafoli'));
   assert.ok(out.includes('1 from a booked consultation') && out.includes('1 walk-in (direct)'));
-  assert.ok(out.includes('Paid this month') && out.includes('2 of 3 paid (66.7%)'));
+  // a percentage only on 5 or more (owner, 2026-12-07; the edges are in reportRateRule.test.js): 2 of 3 signers is said as counts
+  // alone — the answer still carries 66.7 and the page does not print it; on 6 signers the bracket is there
+  assert.ok(out.includes('Paid this month') && out.includes('signers: 2 of 3 paid</div>') && !out.includes('66.7') && !out.includes('%'));
+  ctx.renderKpis({ retainers: { signed: 6 }, funnel: { leads: 5, booked: 3, consulted: 1, retained: 6, signersPaid: 4, paid: 4, retainedFrom: { booked: 1, converted: 1, walkIn: 4 }, rates: { paidOfSigners: 66.7 } } });
+  assert.ok(body.innerHTML.includes('signers: 4 of 6 paid (66.7%)</div>') && body.innerHTML.includes('<span class="rp-arrow">→<b>66.7%</b></span>'));
   // the holds are said as what they are — outside the booked number
   assert.ok(out.includes('0 in-person · not counted: 1 abandoned hold<') && !out.includes('Abandoned holds:') && out.includes('Upcoming: 2'));
   assert.ok(draw({ booked: 3, abandonedHolds: 0 }).includes(' · not counted: 0 abandoned holds<'), 'none is still said: it shows the holds are outside the number');

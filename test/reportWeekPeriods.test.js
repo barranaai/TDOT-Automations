@@ -622,7 +622,8 @@ test('page, switch OFF (unset or any unknown word): none of the week code or tex
     assert.equal(html, first, `REPORTS=${JSON.stringify(setting)}: the same page, to the letter`);
     for (const word of ON_ONLY) assert.ok(!html.includes(word), `off: no "${word}"`);
     // today's texts, exactly
-    assert.ok(html.includes("+ kpiCard('Paid this month', f.paid||0, 'Of this month&#39;s signers: '+(f.signersPaid||0)+' of '+(f.retained||0)+' paid'+(rt.paidOfSigners!=null?' ('+rt.paidOfSigners+'%)':''))"));
+    // (2026-12-07: the bracket follows the "5 or more, never above 100" rule — paidRate, see reportRateRule.test.js; the words and the counts are today's)
+    assert.ok(html.includes("+ kpiCard('Paid this month', f.paid||0, 'Of this month&#39;s signers: '+(f.signersPaid||0)+' of '+(f.retained||0)+' paid'+(paidRate!=null?' ('+paidRate+'%)':''))"));
     assert.ok(html.includes("+ kpiCard('Retainer value', kpiMoney(r.feeValue||0), 'signed in this period')"));
     assert.equal(html.split('in this period').length, 2, 'the only "in this period" on the switched-off page is the one under Retainer value');
     assert.ok(html.includes("document.getElementById('kpi-body').innerHTML = '<div class=\"rp-grid\">'+cards+'</div>' + funnel + split + mini;"));
