@@ -146,10 +146,13 @@
  * without the outcome bar), nothing changes: the same numbers and the same keys as before. True = the OUTCOME BAR's
  * base has at least one row and EVERY row of it carries the same one Assigned Consultant. The base is the bar's own
  * (counted in the same place of the loop, so the two can never disagree). It goes by what is typed on the record —
- * not by the table's row labels, where two different names can both be "Others" — compared without regard to
- * capitals or spacing. A row with no consultant is with nobody: one name and a blank is NOT one consultant, and
- * all blank is not either. The names stay inside the loop; only the yes/no comes out. Why: a "signed" share on
- * such a base would be one person's own rate (Faran 2026-12-07).
+ * not by the table's row labels, where two different names can both be "Others" — compared by its letters and
+ * digits alone (consultantNameKey below): capitals, spacing, a full stop, a hyphen, an accent or a character that
+ * cannot be seen do not make a second name. A shorter or longer name (a first name alone, an initial) IS another
+ * name: who is meant is never guessed. A row with no consultant is with nobody — an empty cell, a dash, or the
+ * page's own word "Unassigned" typed by hand: one name and a blank is NOT one consultant, and all blank is not
+ * either. The names stay inside the loop; only the yes/no comes out. Why: a "signed" share on such a base would be
+ * one person's own rate (Faran 2026-12-07).
  */
 
 'use strict';
@@ -271,6 +274,17 @@ function outcomeGroup(l) {
 const CONSULTANT_RATE_MIN = 10;   // a consultant's rate is shown only on this many or more consultations whose time has passed
 const CONSULTANT_BLANK = 'Unassigned';   // no Assigned Consultant on the record
 const CONSULTANT_OTHERS = 'Others';      // every name that is not one of the routing list's consultants, together — the name is never sent
+/**
+ * An Assigned Consultant cell made comparable, for the "one consultant only" yes/no and nothing else. The cell is
+ * typed text, so the same name must not count as two people because of how it was typed: only its letters and
+ * digits are kept — capitals, spacing, punctuation, Latin accents (typed as one character or as two) and characters
+ * that cannot be seen (a zero-width space, a soft hyphen) are dropped. '' = nobody: an empty cell, punctuation
+ * alone ("-", "?"), or the page's own word for a blank typed by hand. Never part of any answer.
+ */
+function consultantNameKey(v) {
+  const key = String(v == null ? '' : v).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, '');
+  return key === CONSULTANT_BLANK.toLowerCase() ? '' : key;
+}
 // The breakdowns (round 3 step 5).
 const BREAKDOWN_TOP = 8;      // case types shown by name; the rest are "Other"
 const DEADLINE_DAYS = 30;     // the lead-deadline look-ahead: today and the next 30 days, both ends in
@@ -517,8 +531,8 @@ function computeKpis(leads = [], month = '', opts = {}) {
         if (g === 'signed' && monthKey(l.retainerPaid)) OB.signedPaid++;
         if (!monthKey(l.consultationHeld)) OB.noHeldDate++;             // the "Consultations held" card needs a held date
         if (ONE) {
-          // The name as typed on the record, capitals and spacing aside. Blank = with nobody.
-          const typed = String(l.assignedConsultant == null ? '' : l.assignedConsultant).trim().replace(/\s+/g, ' ').toLowerCase();
+          // The name as typed on the record, by its letters and digits alone. Blank = with nobody.
+          const typed = consultantNameKey(l.assignedConsultant);
           if (typed) ONE.names.add(typed); else ONE.blank++;
         }
       }

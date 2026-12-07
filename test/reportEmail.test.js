@@ -1810,6 +1810,72 @@ test('one consultant only: it goes by the outcome bar\'s own base — a test rec
   assert.equal(signedLineOf([...solo, consult('2026-12-04', { assignedConsultant: PAIR })]), '- Signed so far: 3 of 7 (42.9%)');
 });
 
+// Review 2026-12-07 (second round): two kinds of row the bar leaves out, each with ANOTHER name (or none) on it.
+test('one consultant only: a consultation about an existing client\'s current file, or a booking of the week whose time has not come, is not in the base — its name (or its blank) decides nothing', () => {
+  const solo = weekOf(many(6, () => SOLO), 3);
+  // "Existing client" direct consultations: left out of the bar (said beside it), so left out of the yes/no too.
+  for (const who of [PAIR, RCIC, '', null]) {
+    const rows = [...solo, consult('2026-12-02', { assignedConsultant: who, directConsult: 'Existing client' })];
+    const K = askOne(rows);
+    assert.equal(K.outcomes.base, 6, JSON.stringify(who)); assert.equal(K.outcomes.existingClient, 1);
+    assert.equal(K.oneConsultant, true, `an existing client's consultation with ${JSON.stringify(who)} decides nothing`);
+    assert.equal(signedLineOf(rows), `- Signed so far: 3 of 6 ${ONE_REASON}`);
+  }
+  // The same row as an ordinary consultation IS in the base: the percentage is back (so the rows above are a real test).
+  assert.equal(askOne([...solo, consult('2026-12-02', { assignedConsultant: PAIR, directConsult: 'New' })]).oneConsultant, false);
+  // Asked on the Saturday of that week: Sunday's booking is in the table's "booked" but its time has not come — not in the base.
+  const SAT = Date.parse('2026-12-05T17:00:00Z');
+  for (const who of [PAIR, '']) {
+    const K = askOne([...solo, consult('2026-12-06', { assignedConsultant: who })], { now: SAT, consultants: true });
+    assert.equal(K.consultants.totals.booked, 7); assert.equal(K.outcomes.base, 6);
+    assert.equal(K.oneConsultant, true, `a booking still ahead with ${JSON.stringify(who)} decides nothing`);
+  }
+  // Once its time has passed (the Monday after) it counts.
+  assert.equal(askOne([...solo, consult('2026-12-06', { assignedConsultant: PAIR })]).oneConsultant, false);
+});
+
+// Review 2026-12-07 (second round): Assigned Consultant is a typed text cell. A name that reads the same must count as the same.
+test('one consultant only: the same name typed with a full stop, a comma, a hyphen, an accent or a character that cannot be seen is ONE name — a shorter or longer name is still another name', () => {
+  const sameAs = (other) => weekOf([SOLO, SOLO, SOLO, SOLO, SOLO, other], 3);
+  const typed = {
+    'a full stop at the end': 'Qqsolo Advisor.', 'a comma': 'Qqsolo, Advisor', 'a hyphen for the space': 'Qqsolo-Advisor', 'brackets': '(Qqsolo Advisor)',
+    'a zero-width space at the end': 'Qqsolo Advisor​', 'a zero-width space inside': 'Qqs​olo Advisor', 'a byte-order mark in front': '﻿Qqsolo Advisor',
+    'a soft hyphen inside': 'Qqso­lo Advisor', 'a non-breaking space': 'Qqsolo Advisor', 'an accent': 'Qqsólo Advisor', 'an accent typed as two characters': 'Qqsólo Advisor',
+    'full-width letters': 'Ｑｑｓｏｌｏ Advisor',
+  };
+  for (const [what, other] of Object.entries(typed)) {
+    assert.equal(askOne(sameAs(other)).oneConsultant, true, what);
+    assert.equal(signedLineOf(sameAs(other)), `- Signed so far: 3 of 6 ${ONE_REASON}`, what);
+  }
+  const accented = weekOf(['Zoë Bb', 'Zoe Bb', 'ZOË BB', 'Zoë Bb', 'zoe bb.', 'Zoë  Bb'], 2);
+  assert.equal(signedLineOf(accented), `- Signed so far: 2 of 6 ${ONE_REASON}`);
+  // Who is meant is never guessed: a first name alone, an initial, or one more word is another name — the percentage stays.
+  for (const other of ['Qqsolo', 'Q. Advisor', 'Qqsolo Advisor Jr', 'Qqsolo Advisor 2', 'Qqsola Advisor']) {
+    assert.equal(askOne(sameAs(other)).oneConsultant, false, other);
+    assert.equal(signedLineOf(sameAs(other)), '- Signed so far: 3 of 6 (50%)', other);
+  }
+  // Still a yes/no and nothing else: no name, and no made-comparable form of one, in the figures or the email.
+  const F = RE.figures(sameAs('Qqsolo Advisor.'), MON_8, DEPS), m = RE.buildEmail(F, { asOf: MON_8 });
+  for (const part of [JSON.stringify(F), JSON.stringify(RE.totalsOf(F)), m.subject, m.text, m.html]) {
+    for (const re of [...SOLO_RE, /qqsoloadvisor/i]) assert.doesNotMatch(part, re);
+  }
+  assert.equal(askOne(sameAs('Qqsolo Advisor.')).oneConsultant, true, 'a plain yes');
+  assert.doesNotMatch(JSON.stringify(askOne(sameAs('Qqsolo Advisor.'))), /qqsoloadvisor/i, 'the made-comparable form is in no answer');
+  assert.ok(!('consultantNameKey' in kpi), 'and nothing outside kpiService can ask for it');
+});
+
+test('one consultant only: a cell that names nobody — the page\'s own word "Unassigned" typed by hand, a dash, a question mark — is a blank, not a consultant', () => {
+  for (const nobody of [kpi.CONSULTANT_BLANK, ' unassigned ', 'UNASSIGNED', 'Unassigned.', '(unassigned)', '-', '—', '?', '...', '​']) {
+    const rows = weekOf(many(6, () => nobody), 3);
+    assert.equal(askOne(rows).oneConsultant, false, JSON.stringify(nobody));
+    assert.equal(signedLineOf(rows), '- Signed so far: 3 of 6 (50%)', `${JSON.stringify(nobody)}: nobody's rate — the percentage stays, and the "one consultant" reason is not said`);
+    // Beside one real name it is a blank beside a name, as an empty cell is.
+    assert.equal(askOne(weekOf([SOLO, SOLO, SOLO, SOLO, SOLO, nobody], 3)).oneConsultant, false, JSON.stringify(nobody));
+  }
+  // A real name that only contains the word is a name.
+  assert.equal(askOne(weekOf(many(6, () => 'Unassigned Qqsolo'), 3)).oneConsultant, true);
+});
+
 test('one consultant only: computeKpis says a plain yes/no, only when asked with the outcome bar — otherwise the same keys and numbers as before; no page and no /api answer asks', () => {
   const solo = weekOf(many(6, () => SOLO), 3);
   for (const rows of [solo, BOARD]) {
