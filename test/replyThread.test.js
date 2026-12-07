@@ -162,6 +162,7 @@ const STAFF_ONLY = {
   'src/services/documensoService.js': 1,             // "retainer signed" staff notice
   'src/services/stageGateService.js': 3,             // stage-gate team emails (its local sendEmail helper)
   'src/services/expiryRiskEngine.js': 1,             // expiry alerts to assigned users
+  'src/services/reportEmailService.js': 2,           // the weekly report email to staff (the edition, and "Send test to me")
 };
 
 test('every CLIENT send site passes replyTo: CLIENT_REPLY_TO (info@); the staff-only senders are an explicit list and are left as they were', () => {

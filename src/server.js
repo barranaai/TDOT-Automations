@@ -1997,6 +1997,20 @@ app.get('/admin/lead-history/status', async (req, res, next) => {
   catch (_) { res.status(500).json({ error: 'The lead history status could not be read.' }); }
 });
 
+// The weekly report email (Round 3 step 8, 2026-12-07; switch REPORT_EMAIL off | preview | on). Four addresses,
+// OUTSIDE /api, NAMED admins only (the shared team key alone is refused), never cached. The preview answers in
+// every mode — it is what "off" offers: the email on screen, built from the Lead Board copy the app already
+// holds; it sends nothing, writes nothing and starts no read. With the switch off the other three pass the
+// request on untouched: the same "not found" answer as before, no header set, nothing read. See routes/reportEmailRoutes.js.
+{
+  const reportEmail = () => require('./routes/reportEmailRoutes');
+  const reDeps = { namedAdmin: (req, res, what) => resolveNamedAdminViewerOrReject(req, res, what) };
+  app.get('/admin/report-email/preview', (req, res, next) => reportEmail().preview(req, res, next, reDeps));
+  app.get('/admin/report-email/status', (req, res, next) => reportEmail().status(req, res, next, reDeps));
+  app.post('/admin/report-email/send-test', express.json(), (req, res, next) => reportEmail().sendTest(req, res, next, reDeps));
+  app.post('/admin/report-email/send-now', express.json(), (req, res, next) => reportEmail().sendNow(req, res, next, reDeps));
+}
+
 // Prove on production that OneDrive honours the two write conditions the Client ID
 // counter relies on (create-only; only over this version) — on a scratch file beside
 // the counter, never the counter itself, which is only read. Named admins only (it writes a file).

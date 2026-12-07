@@ -300,6 +300,19 @@ function startScheduler() {
       .catch((err) => console.error('[Scheduler] Document reminders failed:', err.message));
   });
   console.log('[Scheduler] Job registered — document reminders daily at DOC_REMINDERS_HOUR Toronto (switch DOC_REMINDERS_AUTO)');
+
+  // ── Weekly report email (Round 3 step 8, 2026-12-07): one email about the week just ended, on Monday from
+  // 08:00 Toronto. The same hourly tick as the two jobs above; the service's own Toronto weekday-and-hour test
+  // decides (Monday 08:00–16:59 — never node-cron's timezone option), and outside those hours it reads nothing.
+  // At most one send a week (its send-once file in OneDrive). REPORT_EMAIL=preview|on switches it on; unset /
+  // off (the default): the tick returns at once — nothing is read, nothing is written, nothing is sent.
+  cron.schedule('0 * * * *', () => {
+    const re = require('./reportEmailService');
+    if (re.mode() === 'off') return;
+    re.tick().catch(() => console.error('[Scheduler] Weekly report email check failed'));
+  });
+  // Said at boot only while the switch is on: with it off the boot log is what it was.
+  if (require('./reportEmailService').mode() !== 'off') console.log('[Scheduler] Job registered — weekly report email, Monday from 08:00 Toronto (hourly check)');
 }
 
 module.exports = { startScheduler };

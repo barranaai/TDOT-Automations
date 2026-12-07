@@ -35,8 +35,70 @@ const LH_SCRIPT = `
       .catch(function() {});
   }`;
 
+// ── The weekly report email's status line and its three controls (Round 3 step 8, 2026-12-07) ──
+// Three pieces, put into the page ONLY while REPORT_EMAIL is preview or on (read when the page is built). With
+// the switch off none of them is sent and the page is byte for byte what it was (the on-screen preview then has
+// its own address, /admin/report-email/preview, which only a named admin can open). The box stays hidden until
+// the sign-in is a named admin's (guardNamedAdmin); the server refuses everyone else whatever the page does.
+// These sit inside the page's template literal: plain quotes only — no backticks, no backslashes.
+const RE_MARKUP = `
+
+  <!-- Weekly report email: status line + controls, named admins only (filled by loadReportEmailLine) -->
+  <div id="report-email-box" style="display:none;margin:18px 0 0;padding:10px 14px;border:1px solid var(--border,#e2e8f0);border-radius:10px;background:#fff;font-size:13px;line-height:1.5;color:var(--muted,#64748b)">
+    <div id="report-email-line" role="status"></div>
+    <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+      <a href="/admin/report-email/preview" target="_blank" rel="noopener" style="padding:6px 11px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;color:#1e3a5f;font-size:12.5px;font-weight:600;text-decoration:none">Open the preview</a>
+      <button type="button" id="btn-report-email-test" onclick="reportEmailTest()" style="padding:6px 11px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;color:#1e3a5f;font-size:12.5px;font-weight:600;cursor:pointer">Send test to me</button>
+      <button type="button" id="btn-report-email-now" onclick="reportEmailSendNow(false)" style="padding:6px 11px;border:1px solid #fdba74;border-radius:8px;background:#fff7ed;color:#7c2d12;font-size:12.5px;font-weight:600;cursor:pointer">Send now</button>
+      <span id="report-email-result" role="status"></span>
+    </div>
+  </div>`;
+const RE_CALL = `
+        if (v && v.canUndo) loadReportEmailLine();   // the weekly report email line and controls: named admins only`;
+const RE_SCRIPT = `
+
+  /* ── Weekly report email: the status line, "Send test to me" and "Send now" (named admins) ── */
+  function loadReportEmailLine() {
+    var key = getKey(); if (!key) return;
+    fetch('/admin/report-email/status', { headers: { 'X-Api-Key': key }, credentials: 'same-origin' })
+      .then(function(r) { return r.ok ? r.json() : null; })
+      .then(function(d) {
+        var box = document.getElementById('report-email-box'), el = document.getElementById('report-email-line');
+        if (!box || !el || !d || !d.line) return;
+        el.textContent = d.line;
+        box.style.display = '';
+      })
+      .catch(function() {});
+  }
+  function reportEmailPost(ep, body, btn, done) {
+    var key = getKey(); if (!key) return;
+    var out = document.getElementById('report-email-result');
+    if (btn) btn.disabled = true;
+    if (out) out.textContent = 'Working…';
+    fetch(ep, { method: 'POST', headers: { 'X-Api-Key': key, 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body || {}) })
+      .then(function(r) { return r.json().catch(function() { return {}; }); })
+      .then(function(d) {
+        if (btn) btn.disabled = false;
+        if (out) out.textContent = (d && (d.message || d.error)) || 'No answer.';
+        if (done) done(d || {});
+        loadReportEmailLine();
+      })
+      .catch(function() { if (btn) btn.disabled = false; if (out) out.textContent = 'The request did not get through.'; });
+  }
+  function reportEmailTest() {
+    if (!confirm('Send a test copy of the weekly report to your own sign-in address? Nobody else gets it.')) return;
+    reportEmailPost('/admin/report-email/send-test', {}, document.getElementById('btn-report-email-test'));
+  }
+  function reportEmailSendNow(again) {
+    if (!again && !confirm('Send the weekly report now, to everyone on the list of the current mode? It can be sent only once for a week.')) return;
+    reportEmailPost('/admin/report-email/send-now', { again: !!again }, document.getElementById('btn-report-email-now'), function(d) {
+      if (d.needsConfirm && confirm(d.message)) reportEmailSendNow(true);
+    });
+  }`;
+
 function buildEnginesHTML() {
   const lhOn = require('../services/leadHistoryService').mode() === 'record';
+  const reOn = require('../services/reportEmailService').mode() !== 'off';
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -818,7 +880,7 @@ ${buildNavHeader('engines')}
       </div>
     </div>
 
-  </div><!-- /board-utils-grid -->${lhOn ? LH_MARKUP : ''}
+  </div><!-- /board-utils-grid -->${lhOn ? LH_MARKUP : ''}${reOn ? RE_MARKUP : ''}
 
   <!-- Activity Log -->
   <div class="sec-hd">
@@ -868,7 +930,7 @@ ${buildNavHeader('engines')}
     fetch('/admin/payments/viewer', { headers: { 'X-Api-Key': key }, credentials: 'same-origin' })
       .then(function(r) { return r.ok ? r.json() : null; })
       .then(function(v) {
-        if (v && v.canUndo) { var cb = document.getElementById('cid-backfill-card'); if (cb) cb.style.display = ''; }   // the Client ID backfill link: named admins only${lhOn ? LH_CALL : ''}
+        if (v && v.canUndo) { var cb = document.getElementById('cid-backfill-card'); if (cb) cb.style.display = ''; }   // the Client ID backfill link: named admins only${lhOn ? LH_CALL : ''}${reOn ? RE_CALL : ''}
         if (!v || v.canUndo) return;
         var bar = document.createElement('div');
         bar.setAttribute('role', 'status');
@@ -886,7 +948,7 @@ ${buildNavHeader('engines')}
         for (var i = 0; i < btns.length; i++) { btns[i].disabled = true; btns[i].title = 'Needs a named admin signed in with Monday'; }
       })
       .catch(function() {});
-  }${lhOn ? LH_SCRIPT : ''}
+  }${lhOn ? LH_SCRIPT : ''}${reOn ? RE_SCRIPT : ''}
 
   function updateMondayStatBadge() {
     var key = getKey(); if (!key) return;
@@ -1251,3 +1313,4 @@ router.get('/', (_req, res) => {
 module.exports = router;
 module.exports.buildEnginesHTML = buildEnginesHTML;   // tests parse the emitted <script> (the inline-script trap)
 module.exports._leadHistoryParts = { LH_MARKUP, LH_CALL, LH_SCRIPT };   // tests: the page without these is the page as it was
+module.exports._reportEmailParts = { RE_MARKUP, RE_CALL, RE_SCRIPT };   // tests: the same for the weekly report email's pieces

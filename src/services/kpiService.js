@@ -134,6 +134,12 @@
  *                      config/consultantRouting CONSULTANTS) and only on CONSULTANT_RATE_MIN or more; else null.
  *                      "Others" and "Unassigned" never get one.
  * No money in it. totals = the sums of the four columns.
+ *
+ * THE FEE NOTE (round 3 step 8 — the weekly email only; no page asks for it): computeKpis(leads, month,
+ * { feeNotes: true }) adds K.feeNotes = { flatEstimate }. Left out, nothing changes: the same numbers and the same
+ * keys as before. flatEstimate = how many of the booking-link payments counted in consultations.revenue had no fee
+ * on the record, so the flat fee stood in for it (the "legacy lead" branch below) — counted in the same place of
+ * the loop as the revenue itself, so the two can never disagree.
  */
 
 'use strict';
@@ -372,6 +378,8 @@ function computeKpis(leads = [], month = '', opts = {}) {
   const CK = opts.checks === true
     ? { waiting: 0, pkg: { base: 0, notFinished: 0, notSent: 0, ready: 0, notAsked: 0, atMeeting: 0, asNow: 0 } }
     : null;
+  // The fee note — only when asked for (opts.feeNotes === true); otherwise the answer has no such key.
+  const FN = opts.feeNotes === true ? { flatEstimate: 0 } : null;
   const facts = CK && opts.checkFacts && typeof opts.checkFacts === 'object' ? opts.checkFacts : {};
   // The recorder's meeting-time stamps, when some were handed in: Map<'<lead id>|<slot>', consultReady word>.
   const stamps = CK && facts.meeting && facts.meeting.stamps instanceof Map ? facts.meeting.stamps : null;
@@ -433,12 +441,13 @@ function computeKpis(leads = [], month = '', opts = {}) {
       if (ps.paid === 'app') {
         // Per-lead fee (the booking-page duration choice) when recorded; the
         // flat env fee covers legacy leads booked before per-duration pricing.
-        let f = fee;
+        let f = fee, flat = true;
         try {
           const o = JSON.parse(l.consultOption || '');
-          if (o && Number.isFinite(o.feeCents)) f = o.feeCents / 100;
+          if (o && Number.isFinite(o.feeCents)) { f = o.feeCents / 100; flat = false; }
         } catch (_) { /* legacy lead */ }
         K.consultations.revenue += f;
+        if (FN && flat) FN.flatEstimate++;   // no fee on the record: the flat fee stood in for it
       }
     }
     // A fee recorded by staff (cash / e-transfer / invoice / other, the fee before
@@ -599,6 +608,7 @@ function computeKpis(leads = [], month = '', opts = {}) {
       package: { days: PACKAGE_DAYS, from: pkgFrom, to: today, ...CK.pkg, history: !!stamps },
     };
   }
+  if (FN) K.feeNotes = FN;
   if (period) K.period = { from: period.from, to: period.to, unreadable };
   return K;
 }
