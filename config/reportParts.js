@@ -17,10 +17,16 @@
  *             cards, the "Consultation outcomes" bar with "signed so far" (round 3 step 2);
  *             /api/kpis then carries an "outcomes" block. Works with "periods" on or off.
  *             Off = the page and the answers are today's, to the letter.
+ *   breakdowns — Summary → Reporting: small lists under the cards (round 3 step 5) — booked consultations
+ *             by case type and by how they were booked, the "Retainer sent" line and the website-form
+ *             lead deadlines; /api/kpis then carries a "breakdowns" block. ONLY with this part on, the
+ *             "New / existing" card also counts a "Previous client…" as existing, with a dated note on
+ *             the card. Works with any mix of the other parts. Off = the page and the answers are
+ *             today's, to the letter (the card too).
  * A later step adds its own word to BUILT when its code exists — not before.
  */
 
-const BUILT = ['periods', 'outcomes'];
+const BUILT = ['periods', 'outcomes', 'breakdowns'];
 
 /** The parts that are on right now: the known words of REPORTS, each once. */
 function parts(env = process.env) {

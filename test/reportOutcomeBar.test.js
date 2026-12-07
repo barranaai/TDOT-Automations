@@ -63,14 +63,14 @@ test('REPORTS part "outcomes": unset, empty or an unknown word = off; in the lis
     const env = v === undefined ? {} : { REPORTS: v };
     assert.equal(reportParts.on('outcomes', env), false, `REPORTS=${JSON.stringify(v)} is off`);
   }
-  for (const v of ['outcomes', 'OUTCOMES', ' Outcomes ', 'outcomes,outcomes', 'nonsense,outcomes', 'breakdowns, outcomes ,checks']) {
+  for (const v of ['outcomes', 'OUTCOMES', ' Outcomes ', 'outcomes,outcomes', 'nonsense,outcomes', 'followups, outcomes ,checks']) {
     assert.equal(reportParts.on('outcomes', { REPORTS: v }), true, `REPORTS=${JSON.stringify(v)} is on`);
     assert.equal(reportParts.on('periods', { REPORTS: v }), false, 'and it does not turn the weeks on');
     assert.deepEqual(reportParts.parts({ REPORTS: v }), ['outcomes']);
   }
   for (const v of ['periods,outcomes', 'outcomes, periods']) assert.deepEqual(reportParts.parts({ REPORTS: v }), ['periods', 'outcomes'], 'both, each once');
   assert.deepEqual(reportParts.parts({ REPORTS: 'periods' }), ['periods'], '"periods" alone does not turn the bar on');
-  assert.deepEqual(reportParts.BUILT, ['periods', 'outcomes']);
+  assert.deepEqual(reportParts.BUILT.slice(0, 2), ['periods', 'outcomes']);   // later steps add their own words after these (their own tests pin them)
 });
 
 test('REPORTS is read at call time from the real setting', async () => {
@@ -455,7 +455,7 @@ async function ask(query, service) {
 const WEEK = { from: '2026-11-30', to: '2026-12-06' };
 
 test('route, "outcomes" OFF: the service is called exactly as before, whatever "periods" says', async () => {
-  for (const setting of [undefined, '', 'off', 'on', 'outcome', 'breakdowns']) {
+  for (const setting of [undefined, '', 'off', 'on', 'outcome', 'followups']) {
     await withReports(setting, async () => {
       for (const [query, args] of [[{}, ['']], [{ month: '2026-11' }, ['2026-11']], [{ month: 'nonsense' }, ['']], [{ ...WEEK }, ['']], [{ outcomes: '1' }, ['']]]) {
         const svc = fakeService();
@@ -631,7 +631,7 @@ const HELPER = '\n/* The outcome bar (REPORTS part "outcomes"): the sub-heading 
 
 test('page, "outcomes" OFF (unset, an unknown word, or only "periods"): none of the bar\'s code or words', async () => {
   const base = await withReports(undefined, () => renderRoute('/summary'));
-  for (const setting of ['', 'off', 'on', 'outcome', 'breakdowns', 'bar']) {
+  for (const setting of ['', 'off', 'on', 'outcome', 'followups', 'bar']) {
     const html = await withReports(setting, () => renderRoute('/summary'));
     assert.equal(html, base, `REPORTS=${JSON.stringify(setting)}: the same page, to the letter`);
   }

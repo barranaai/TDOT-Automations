@@ -68,19 +68,20 @@ function lastDayOf(mk) { const [y, m] = mk.split('-').map(Number); return `${mk}
 /* ── the switch ── */
 
 test('REPORTS: unset, empty or an unknown word = off; "periods" in the list = on; read on every call', () => {
-  for (const v of [undefined, '', ' ', 'off', 'on', 'true', '1', 'yes', 'all', 'period', 'periodsx', 'weeks', 'checks,breakdowns', 'periods outcomes', ';periods']) {
+  for (const v of [undefined, '', ' ', 'off', 'on', 'true', '1', 'yes', 'all', 'period', 'periodsx', 'weeks', 'checks,followups', 'periods outcomes', ';periods']) {
     const env = v === undefined ? {} : { REPORTS: v };
     assert.equal(reportParts.on('periods', env), false, `REPORTS=${JSON.stringify(v)} is off`);
     assert.deepEqual(reportParts.parts(env), []);
   }
-  for (const v of ['periods', 'PERIODS', ' Periods ', 'periods,breakdowns', 'breakdowns, periods ,checks', 'periods,periods', 'nonsense,periods']) {
+  for (const v of ['periods', 'PERIODS', ' Periods ', 'periods,followups', 'followups, periods ,checks', 'periods,periods', 'nonsense,periods']) {
     assert.equal(reportParts.on('periods', { REPORTS: v }), true, `REPORTS=${JSON.stringify(v)} is on`);
     assert.deepEqual(reportParts.parts({ REPORTS: v }), ['periods'], 'each part once; a word that is not built is ignored');
   }
   // a part that is not built is never on, whatever the setting says
-  // ("outcomes" was in these lists until round 3 step 2 built it — its own tests are in test/reportOutcomeBar.test.js)
-  for (const p of ['breakdowns', 'checks', 'followups', '', undefined, 'constructor', 'toString']) assert.equal(reportParts.on(p, { REPORTS: 'periods,outcomes,breakdowns,checks,followups,constructor' }), false, String(p));
-  assert.deepEqual(reportParts.BUILT, ['periods', 'outcomes']);
+  // ("outcomes" was in these lists until round 3 step 2 built it — its own tests are in test/reportOutcomeBar.test.js;
+  //  "breakdowns" until step 5 — test/reportBreakdowns.test.js)
+  for (const p of ['checks', 'followups', '', undefined, 'constructor', 'toString']) assert.equal(reportParts.on(p, { REPORTS: 'periods,outcomes,breakdowns,checks,followups,constructor' }), false, String(p));
+  assert.deepEqual(reportParts.BUILT.slice(0, 2), ['periods', 'outcomes']);   // later steps add their own words after these
 });
 
 test('REPORTS is read at call time from the real setting', async () => {
@@ -339,7 +340,7 @@ async function ask(query, service) {
 }
 
 test('route, switch OFF: from/to are not read — every request gets the answer it got before', async () => {
-  for (const setting of [undefined, '', 'off', 'on', 'breakdowns', 'period']) {
+  for (const setting of [undefined, '', 'off', 'on', 'followups', 'period']) {
     await withReports(setting, async () => {
       const cases = [
         [{}, ['']],
@@ -585,7 +586,7 @@ const ON_ONLY = ['RPP', 'reportPeriodsUi', 'this-week', 'last-week', 'This week'
 
 test('page, switch OFF (unset or any unknown word): none of the week code or texts; the cards read as today', async () => {
   let first = null;
-  for (const setting of [undefined, '', 'off', 'on', 'breakdowns', 'period', 'weeks']) {
+  for (const setting of [undefined, '', 'off', 'on', 'followups', 'period', 'weeks']) {
     const html = await withReports(setting, () => renderRoute('/summary'));
     if (first == null) first = html;
     assert.equal(html, first, `REPORTS=${JSON.stringify(setting)}: the same page, to the letter`);

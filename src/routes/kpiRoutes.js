@@ -15,6 +15,9 @@
  * block in the same answer — for a month, a from–to period or all time alike. With it off the service is
  * called exactly as before, so the answer is the one it always was.
  *
+ * The part "breakdowns" (round 3 step 5: the small lists under the cards) asks the same way for its own block,
+ * alone or together with "outcomes". Off, nothing about it is handed to the service.
+ *
  * With "periods" off, from and to are not read at all: they are ignored like any unknown query, so every
  * request gets exactly the answer it got before this file existed. (The page protects itself: it only
  * draws a week from an answer that carries that same week.)
@@ -28,8 +31,12 @@ async function kpis(req, res, deps) {
   try {
     const service = (deps && deps.service) || require('../services/kpiService');
     const q = req.query || {};
-    // Outcomes on: one more thing handed to the service. Off: nothing more, the calls below are the old ones.
-    const more = reportParts.on('outcomes') ? [{ outcomes: true }] : [];
+    // A part on: one more thing handed to the service (only the parts that are on are named in it). All off: nothing more,
+    // the calls below are the old ones.
+    const want = {};
+    if (reportParts.on('outcomes')) want.outcomes = true;
+    if (reportParts.on('breakdowns')) want.breakdowns = true;
+    const more = Object.keys(want).length ? [want] : [];
     if ((given(q.from) || given(q.to)) && reportParts.on('periods')) {
       if (given(q.month) && String(q.month) !== '') return res.status(400).json({ error: 'Ask for a month, or for from and to — not both.' });
       const period = service.readPeriod(q.from, q.to);

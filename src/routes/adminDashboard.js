@@ -31,6 +31,9 @@ const { reportPeriodsUi } = require('./reportPeriodsUi');
 // The outcome bar in Reporting (round 3 step 2): the same kind of switch part ("outcomes") and the same kind of small page
 // helper — on the page only when the part is on (buildDashboardHTML opts.outcomes).
 const { reportOutcomesUi } = require('./reportOutcomesUi');
+// The breakdowns in Reporting (round 3 step 5): the switch part "breakdowns" and its small page helper — on the page
+// only when the part is on (buildDashboardHTML opts.breakdowns).
+const { reportBreakdownsUi } = require('./reportBreakdownsUi');
 
 // ─── View bodies ──────────────────────────────────────────────────────────
 // The dashboard renders ONE of these (user directive 2026-08-05): /admin/dashboard
@@ -663,6 +666,8 @@ function buildDashboardHTML(view = 'cases', opts) {
   const periodsOn = isSummary && !!(opts && opts.periods === true);
   // The outcome bar: the same rule (opts.outcomes), and it does not need the week periods to be on.
   const outcomesOn = isSummary && !!(opts && opts.outcomes === true);
+  // The breakdowns: the same rule again (opts.breakdowns), with any mix of the other two.
+  const breakdownsOn = isSummary && !!(opts && opts.breakdowns === true);
   const views = cmPageViews(todoOn);
   return `<!DOCTYPE html>
 <html lang="en">
@@ -1302,7 +1307,7 @@ var CM_PRE_ONBOARDING = ${clientMasterViews.PRE_ONBOARDING_INDEX};   // Case Sta
 var CM_TABCOLS = ${JSON.stringify(cmTabCols(views))};
 ${isSummary ? '' : 'var CMW = (' + clientMasterWindows.toString() + ')(); var CMU = (' + clientMasterUi.toString() + ')(CMW);'}${todoOn ? '\nvar TDU = (' + todoUi.toString() + ')(CMW, CMU);' : ''}
 // The columns a person chose for each tab (the Columns button; remembered on this browser): CMCOLS.ids(tab) is what is drawn.
-${isSummary ? '' : cmColumnsBoot(views)}${todoOn ? '\n' + todoPage.TODO_PAGE_JS : ''}${periodsOn ? '\n/* Week periods (REPORTS part "periods"): the week choices of the Period box. */\nvar RPP = (' + reportPeriodsUi.toString() + ')();' : ''}${outcomesOn ? '\n/* The outcome bar (REPORTS part "outcomes"): the sub-heading above the cards and the bar under them. */\nvar RPO = (' + reportOutcomesUi.toString() + ')();' : ''}
+${isSummary ? '' : cmColumnsBoot(views)}${todoOn ? '\n' + todoPage.TODO_PAGE_JS : ''}${periodsOn ? '\n/* Week periods (REPORTS part "periods"): the week choices of the Period box. */\nvar RPP = (' + reportPeriodsUi.toString() + ')();' : ''}${outcomesOn ? '\n/* The outcome bar (REPORTS part "outcomes"): the sub-heading above the cards and the bar under them. */\nvar RPO = (' + reportOutcomesUi.toString() + ')();' : ''}${breakdownsOn ? '\n/* The breakdowns (REPORTS part "breakdowns"): the small lists under the cards and the note on the "New / existing" card. */\nvar RPB = (' + reportBreakdownsUi.toString() + ')();' : ''}
 
 /* ── Count-up animation ──────────────────────────────────────────── */
 function countUp(id, target) {
@@ -1418,7 +1423,7 @@ function renderKpis(d){
     + kpiCard('Retainers signed', r.signed||0, (r.sent||0)+' sent')
     + kpiCard('${periodsOn ? 'Paid in this period' : 'Paid this month'}', f.paid||0, 'Of this ${periodsOn ? 'period' : 'month'}&#39;s signers: '+(f.signersPaid||0)+' of '+(f.retained||0)+' paid'+(rt.paidOfSigners!=null?' ('+rt.paidOfSigners+'%)':''))
     + kpiCard('Retainer value', kpiMoney(r.feeValue||0), 'signed this period')
-    + kpiCard('New / existing', (c.newClients||0)+' / '+(c.existingClients||0), 'clients booked');
+    + kpiCard('New / existing', (c.newClients||0)+' / '+(c.existingClients||0), 'clients booked'${breakdownsOn ? '+RPB.cardNote(d)' : ''});
   var arrow=function(rate){ return '<span class="rp-arrow">→'+(rate!=null?'<b>'+rate+'%</b>':'')+'</span>'; };
   var step=function(n,l){ return '<div class="rp-step"><div class="rp-n">'+n+'</div><div class="rp-l">'+l+'</div></div>'; };
   var funnel = '<div class="rp-funnel">'
@@ -1443,7 +1448,7 @@ function renderKpis(d){
     + '<div class="rp-mini"><h4>Bookings by owner</h4>'+kpiByList(c.byLeadOwner)+'</div>'
     + '<div class="rp-mini"><h4>Retainers signed by consultant</h4>'+kpiByList(r.byConsultant)+'</div>'
     + '</div>';
-  document.getElementById('kpi-body').innerHTML = ${outcomesOn ? 'RPO.heading() + ' : ''}'<div class="rp-grid">'+cards+'</div>' + ${outcomesOn ? 'RPO.bar(d) + ' : ''}funnel + split + ${periodsOn ? 'RPP.note(d) + ' : ''}mini;
+  document.getElementById('kpi-body').innerHTML = ${outcomesOn ? 'RPO.heading() + ' : ''}'<div class="rp-grid">'+cards+'</div>' + ${outcomesOn ? 'RPO.bar(d) + ' : ''}${breakdownsOn ? 'RPB.lists(d) + ' : ''}funnel + split + ${periodsOn ? 'RPP.note(d) + ' : ''}mini;
 }
 function fillMonths(months, sel){
   var el=document.getElementById('kpi-month'); if(el.getAttribute('data-filled')) return; el.setAttribute('data-filled','1');
@@ -3395,7 +3400,7 @@ router.get('/', (req, res) => {
 // Week periods in Reporting: the switch REPORTS (part "periods") is read here on every request; off = the page as it was.
 // The outcome bar (part "outcomes") the same way; each part is on or off on its own.
 router.get('/summary', (_req, res) => {
-  res.type('html').send(buildDashboardHTML('summary', { periods: reportParts.on('periods'), outcomes: reportParts.on('outcomes') }));
+  res.type('html').send(buildDashboardHTML('summary', { periods: reportParts.on('periods'), outcomes: reportParts.on('outcomes'), breakdowns: reportParts.on('breakdowns') }));
 });
 
 // /admin/client-master (and with a slash) opens the page (block 3), keeping the query (?view=…).

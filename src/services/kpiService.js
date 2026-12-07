@@ -71,6 +71,29 @@
  *   - signedPaid = of the signed ones, how many have a Retainer Paid date. signedRate = the
  *     signed share of N in percent, only on a base of OUTCOME_RATE_MIN or more (else null).
  * Time passed is not attendance, and the outcome is the record's outcome as it is now.
+ *
+ * THE BREAKDOWNS (round 3 step 5 — small lists under the cards; switch REPORTS part "breakdowns", decided
+ * by the route, never here): computeKpis(leads, month, { breakdowns: true }) adds K.breakdowns. Left out,
+ * nothing changes: the same numbers and the same keys as before. The office's own test records (by name)
+ * are left out of every number in the block.
+ *   - booked = the real bookings with a booked time in the period (the "Consultations booked" card's rule)
+ *     minus the test records (testNamed says how many). The two lists below each add up to it.
+ *   - caseTypes: each booked row under the first filled of Confirmed Case Type, Case Type Interest, Service
+ *     Required. The BREAKDOWN_TOP most frequent types by name, the rest together as "other" (otherTypes =
+ *     how many different types that is), and the rows with none of the three as notRecorded.
+ *   - how (how it was booked), the first that fits wins: direct (the Direct consultation marker) · link (an
+ *     online payment id from the booking link) · staff (a fee recorded by staff: cash, e-transfer, paid in Square, invoice,
+ *     other, waived) · other (the rest: set in Monday, and a free booking — its payment id is the word
+ *     "free-config", not a payment).
+ *   - sent: rows with a Retainer Sent date in the period; signedSoFar = of those, how many have a Retainer
+ *     Signed date (whenever); signedNoSent = rows SIGNED in the period with no readable Sent date. The Sent
+ *     date is the latest send: an agreement sent again counts in the later period.
+ *   - deadlines: leads whose website-form deadline (Deadline Date — the client's own answer) is from today
+ *     to DEADLINE_DAYS days ahead, not signed, not Not Wanted. Counted from NOW, whatever the period — it is
+ *     a look ahead, not a figure of the period. Not a full deadline list.
+ *   - The "New / existing" card, ONLY with this option: a "Previous client…" relationship counts as existing
+ *     (the older rule misses that label). existingRule.previousClients says how many rows that moved. Without
+ *     the option the card is counted exactly as it always was.
  */
 
 'use strict';
@@ -134,6 +157,14 @@ function isExistingClient(lead) {
   // (changing it now would move the months already reported). Direct rows are checked first.
   return /exist|return|prior|current/i.test(lead.relationshipWithTdot || '') || !!String(lead.existingFileType || '').trim();
 }
+/**
+ * The missed label, for the breakdowns only (round 3 step 5): a row the rule above calls new whose relationship
+ * says "Previous client…". With REPORTS part "breakdowns" on such a row counts as existing; with it off this
+ * is never asked, so the card stays as it was.
+ */
+function isPreviousClient(lead) {
+  return !isExistingClient(lead) && /previous/i.test(lead.relationshipWithTdot || '');
+}
 /** 'YYYY-MM-DD HH:MM' in Toronto for an instant (ms or Date). */
 function nowWall(now) { return torontoWallClock(new Date(now).toISOString()); }
 
@@ -180,6 +211,26 @@ function outcomeGroup(l) {
   if (o === outcomes.OUTCOME_NOT_WANTED) return 'notWanted';
   return 'none';
 }
+// The breakdowns (round 3 step 5).
+const BREAKDOWN_TOP = 8;      // case types shown by name; the rest are "Other"
+const DEADLINE_DAYS = 30;     // the lead-deadline look-ahead: today and the next 30 days, both ends in
+const FREE_BOOKING_ID = 'free-config';   // what a free booking leaves in the payment-id cell (bookingService.confirmSlot) — not a payment
+/** How a booked consultation was booked — the first that fits wins. PURE. @returns {'direct'|'link'|'staff'|'other'} */
+function bookedHow(l) {
+  if (directConsult.isDirectConsult(l)) return 'direct';
+  const txn = String((l && l.squareConsultTxnId) || '').trim();
+  if (txn && txn !== FREE_BOOKING_ID) return 'link';
+  let rec = null;
+  try { rec = consultPayment.parseConsultPayment(l); } catch (_) { /* unreadable: no staff record */ }
+  return rec ? 'staff' : 'other';
+}
+/** The case type a booked row is listed under: the first filled of the three cells, '' when none is. */
+function caseTypeOf(l) {
+  for (const k of ['confirmedCaseType', 'caseTypeInterest', 'serviceRequired']) { const v = String((l && l[k]) || '').trim(); if (v) return v; }
+  return '';
+}
+/** 'YYYY-MM-DD' + n days, as plain calendar arithmetic. */
+function addDays(day, n) { return new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10); }
 const SOURCE_BLANK = 'Not recorded';   // a lead with no Source / Reference
 
 /** Distinct 'YYYY-MM' present across the KPI dates, newest first — drives the month picker. */
@@ -237,6 +288,13 @@ function computeKpis(leads = [], month = '', opts = {}) {
   const OB = opts.outcomes === true
     ? { base: 0, groups: { signed: 0, retain: 0, followUp: 0, newsletter: 0, notWanted: 0, none: 0 }, signed: 0, signedPaid: 0, signedRate: null, existingClient: 0, noHeldDate: 0, testNamed: 0 }
     : null;
+  // The breakdowns — only when asked for (opts.breakdowns === true); otherwise the answer has no such key and the
+  // "New / existing" card is counted by the older rule alone.
+  const BD = opts.breakdowns === true
+    ? { booked: 0, testNamed: 0, types: new Map(), how: { direct: 0, link: 0, staff: 0, other: 0 }, previousClients: 0,
+      sent: { sent: 0, signedSoFar: 0, signedNoSent: 0 }, deadlines: 0 }
+    : null;
+  const today = nowW.slice(0, 10), deadlineTo = BD ? addDays(today, DEADLINE_DAYS) : '';
   // Walk-in/referral clients enter at the retainer stage with no booking or
   // consultation — count their retentions separately so booked→retained
   // conversion isn't inflated by retentions that never entered the funnel.
@@ -273,7 +331,19 @@ function computeKpis(leads = [], month = '', opts = {}) {
       if (/person/i.test(l.meetingType || '')) K.consultations.inPerson++;
       else if (/phone/i.test(l.meetingType || '')) K.consultations.phone++;
       else if (String(l.meetingType || '').trim()) K.consultations.virtual++;
-      if (dcKind === directConsult.EXISTING || isExistingClient(l)) K.consultations.existingClients++; else K.consultations.newClients++;
+      // With the breakdowns on, a "Previous client…" counts as existing too (and is counted, so the card can say so).
+      const previous = !!BD && dcKind !== directConsult.EXISTING && isPreviousClient(l);
+      if (previous) BD.previousClients++;
+      if (dcKind === directConsult.EXISTING || isExistingClient(l) || previous) K.consultations.existingClients++; else K.consultations.newClients++;
+      if (BD) {
+        if (isTestNamed(l)) BD.testNamed++;   // the office's own test records: left out of the new lists
+        else {
+          BD.booked++;
+          const t = caseTypeOf(l);
+          BD.types.set(t, (BD.types.get(t) || 0) + 1);
+          BD.how[bookedHow(l)]++;
+        }
+      }
       if (ps.paid === 'app') {
         // Per-lead fee (the booking-page duration choice) when recorded; the
         // flat env fee covers legacy leads booked before per-duration pricing.
@@ -322,6 +392,13 @@ function computeKpis(leads = [], month = '', opts = {}) {
         if (!monthKey(l.consultationHeld)) OB.noHeldDate++;             // the "Consultations held" card needs a held date
       }
     }
+    if (BD && !isTestNamed(l)) {
+      if (inM(l.retainerSent)) { BD.sent.sent++; if (monthKey(l.retainerSigned)) BD.sent.signedSoFar++; }
+      if (inM(l.retainerSigned) && !monthKey(l.retainerSent)) BD.sent.signedNoSent++;
+      // The website-form deadline, from today to DEADLINE_DAYS days ahead — by the clock, not by the period.
+      const dl = dayKey(l.deadlineDate);
+      if (dl && dl >= today && dl <= deadlineTo && !monthKey(l.retainerSigned) && !require('../../config/outcomes').isNotWanted(l.outcome)) BD.deadlines++;
+    }
     if (inM(l.retainerSent)) K.retainers.sent++;
     if (inM(l.retainerSigned)) {
       K.retainers.signed++;
@@ -351,6 +428,25 @@ function computeKpis(leads = [], month = '', opts = {}) {
     OB.signed = OB.groups.signed;
     OB.signedRate = OB.base >= OUTCOME_RATE_MIN ? pct(OB.signed, OB.base) : null;   // no rate on a handful
     K.outcomes = OB;
+  }
+  if (BD) {
+    // Case types: the most frequent first (the same count: by name, so the order never jumps about), the rest together.
+    const named = [...BD.types.entries()].filter(([label]) => label).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    const rest = named.slice(BREAKDOWN_TOP);
+    K.breakdowns = {
+      booked: BD.booked,
+      testNamed: BD.testNamed,
+      caseTypes: {
+        top: named.slice(0, BREAKDOWN_TOP).map(([label, count]) => ({ label, count })),
+        other: rest.reduce((n, [, c]) => n + c, 0),
+        otherTypes: rest.length,
+        notRecorded: BD.types.get('') || 0,
+      },
+      how: BD.how,
+      existingRule: { previousClients: BD.previousClients },
+      sent: BD.sent,
+      deadlines: { count: BD.deadlines, from: today, to: deadlineTo, days: DEADLINE_DAYS },
+    };
   }
   if (period) K.period = { from: period.from, to: period.to, unreadable };
   return K;
@@ -427,13 +523,15 @@ async function loadLeads() { return require('./leadSnapshot').leads(); }
  * `period` ({ from, to } — only the /api/kpis route passes one, and only with REPORTS part "periods" on) answers
  * for those days instead of a month; left out, everything is as before. The same shared copy either way: no extra read.
  * `more` ({ outcomes: true } — only the route passes it, and only with REPORTS part "outcomes" on) adds the outcome bar's
- * block, counted from the same copy; left out, the answer is as before.
+ * block, counted from the same copy; left out, the answer is as before. { breakdowns: true } (REPORTS part "breakdowns")
+ * adds the breakdowns block the same way, and the two can be asked together.
  */
 async function getKpis(month = '', period = null, more = null) {
   const leads = await loadLeads();
   const now = Date.now();
   const opts = period ? { now, from: period.from, to: period.to } : { now };
   if (more && more.outcomes === true) opts.outcomes = true;   // the outcome bar: only the route asks, with REPORTS part "outcomes" on
+  if (more && more.breakdowns === true) opts.breakdowns = true;   // the breakdowns: the same, with REPORTS part "breakdowns" on
   return { ...computeKpis(leads, period ? '' : month, opts), months: distinctMonths(leads, now) };
 }
 
@@ -443,4 +541,4 @@ async function getTrend(month = '', months = 12) {
   return computeTrend(leads, { month, months, now: Date.now() });
 }
 
-module.exports = { getKpis, getTrend, computeKpis, computeTrend, trendPoint, lastMonths, distinctMonths, monthKey, dayKey, readPeriod, MAX_PERIOD_DAYS, trPrOf, bookingKind, SOURCE_BLANK, outcomeGroup, OUTCOME_RATE_MIN, TEST_NAME_RE };
+module.exports = { getKpis, getTrend, computeKpis, computeTrend, trendPoint, lastMonths, distinctMonths, monthKey, dayKey, readPeriod, MAX_PERIOD_DAYS, trPrOf, bookingKind, SOURCE_BLANK, outcomeGroup, OUTCOME_RATE_MIN, TEST_NAME_RE, bookedHow, caseTypeOf, isPreviousClient, BREAKDOWN_TOP, DEADLINE_DAYS, FREE_BOOKING_ID };
