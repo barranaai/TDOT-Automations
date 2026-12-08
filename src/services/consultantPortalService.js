@@ -280,6 +280,8 @@ async function getConsultationDetail(leadId, { actor } = {}) {
     caseDeleted:    String(lead.clientMasterItemId || '').trim() ? '' : String(lead.caseDeleted || '').trim(),   // its case was deleted, this record kept (point 8)
     // A direct-retainer client with a blank outcome: "Mark retainer signed" works without Retain (2026-12-08).
     directSignNoRetain: isDirectClient(lead) && directSignBlankOutcome(lead),
+    // …and what that click will do for THIS client (paid → onboarding; not paid → the $X request), for the confirm.
+    directSignPreview: (isDirectClient(lead) && directSignBlankOutcome(lead)) ? (() => { try { return directSignPreview(lead); } catch (_) { return ''; } })() : '',
     onListTab:      retainerTab(lead),   // …and on Retainers & follow-ups, the outcome tab the client is under (point 7)
 
     // KPI attribution (staff-entered on the detail page)
@@ -2105,10 +2107,17 @@ const DIRECT_SOURCE = require('../utils/directClient').LEGACY_SOURCE;
 function directSignBlankOutcome(lead) {
   return String((lead && lead.outcome) || '').trim() === '' && String((lead && lead.webinar) || '').trim() !== 'Yes';
 }
-/** PURE — why a direct client with an outcome that is set (not Retain) cannot be marked signed. */
+/** PURE — why a direct client with an outcome that is set (not Retain) cannot be marked signed.
+ *  The app has no "clear outcome" control (the outcome action takes the labels only), so it says where. */
 function directSignRefusal(lead) {
-  const shown = String(lead.webinar || '').trim() === 'Yes' ? 'Webinar' : String(lead.outcome || '').trim();
-  return `This client’s outcome is “${shown}”. If they have signed the retainer, clear the outcome (leave it blank) and click again. ` +
+  const webinar = String(lead.webinar || '').trim() === 'Yes';
+  const shown = webinar ? 'Webinar' : String(lead.outcome || '').trim();
+  const where = webinar
+    ? 'clear the Webinar cell on this client’s row in Monday (the app cannot clear it here) and click again. '
+    : 'clear the Outcome cell on this client’s row in Monday (the app cannot clear it here) and click again. ';
+  const notWanted = !webinar && canonicalOutcome(shown) === OUTCOME_NOT_WANTED
+    ? 'They are also on the Not Wanted list — remove them from that list too if they are now a client. ' : '';
+  return `This client’s outcome is “${shown}”. If they have signed the retainer, ${where}${notWanted}` +
     'Do not set it to “Retain” for this — that can email them a new agreement.';
 }
 /** PURE — the refusal text when an app-sent e-sign agreement still waits for the client ('' when none). */
@@ -2119,34 +2128,63 @@ function directPendingEsign(lead) {
     'When they sign it, the app records it by itself — nothing to click. If they signed a paper copy instead, set the outcome to “Retain” ' +
     '(no new agreement goes out, because one was already sent) and click again.';
 }
-/** PURE — what really happens after a direct client is marked signed (lead as read at the click, with the new date). */
-function directSignedMessage(lead) {
+/** PURE — where a direct client stands on payment when marked signed (lead as read, with the signed date). */
+function directSignState(lead) {
   const ms = require('./milestonePaymentService');
   const first = (ms.parsePayments(lead) || {})[0] || {};
   const hasEmail = !!String(lead.email || '').trim();
   if (String(lead.retainerPaid || '').trim() || first.status === 'paid') {
     const gate = require('./caseGateService').signatureGateForLead(lead);
-    if (gate.missing.includes('RCIC countersignature')) {
-      return 'Retainer marked signed. The payment is already recorded; the case starts as soon as the consultant countersigns.';
-    }
-    return 'Retainer marked signed. The payment is already recorded, so onboarding starts: the case moves to Document Collection and the client gets the “Your case is ready” email (checklist + questionnaire) in a minute or two. No payment request is sent.' +
-      (hasEmail ? '' : ' There is no client email on this record — check the case has one, or the “Your case is ready” email cannot go out.');
+    return { kind: gate.missing.includes('RCIC countersignature') ? 'paid-countersign' : 'paid', hasEmail };
   }
   const row = ms.scheduleRows(lead)[0];
-  if (!row || !(row.totalCents > 0)) {
-    return 'Retainer marked signed. No retainer fee is set, so no payment request was sent — enter the “Retainer Fee (CAD)” and the first payment request is emailed to the client automatically. Their case starts once you record that payment.';
-  }
-  if (first.status === 'partial') {
-    return 'Retainer marked signed. Part of the first payment is already recorded, so no payment request is sent — record the balance when it arrives. Their case starts once the first payment is fully recorded.';
-  }
-  if (first.status === 'requested') {
-    return 'Retainer marked signed. The first payment request was already emailed to the client, so no new email goes out. Their case starts once you record that payment.';
-  }
+  if (!row || !(row.totalCents > 0)) return { kind: 'no-fee', hasEmail };
+  if (first.status === 'partial') return { kind: 'partial', hasEmail };
+  if (first.status === 'requested') return { kind: 'requested', hasEmail };
   const dollars = (Math.round(row.totalCents) / 100).toLocaleString('en-CA', { style: 'currency', currency: 'CAD' });
-  if (!hasEmail) {
-    return `Retainer marked signed. There is no client email, so the first payment request (${dollars} by e-transfer) is NOT emailed — the e-transfer details will be in a note on the lead; give them to the client yourself. Their case starts once you record that payment.`;
+  return { kind: hasEmail ? 'request' : 'request-no-email', hasEmail, dollars };
+}
+/** PURE — what really happens after a direct client is marked signed (lead as read at the click, with the new date). */
+function directSignedMessage(lead) {
+  const st = directSignState(lead);
+  switch (st.kind) {
+    case 'paid-countersign':
+      return 'Retainer marked signed. The payment is already recorded; the case starts as soon as the consultant countersigns.';
+    case 'paid':
+      return 'Retainer marked signed. The payment is already recorded, so onboarding starts: the case moves to Document Collection and the client gets the “Your case is ready” email (checklist + questionnaire) in a minute or two. No payment request is sent.' +
+        (st.hasEmail ? '' : ' There is no client email on this record — check the case has one, or the “Your case is ready” email cannot go out.');
+    case 'no-fee':
+      return 'Retainer marked signed. No retainer fee is set, so no payment request was sent — enter the “Retainer Fee (CAD)” and the first payment request is emailed to the client automatically. Their case starts once you record that payment.';
+    case 'partial':
+      return 'Retainer marked signed. Part of the first payment is already recorded, so no payment request is sent — record the balance when it arrives. Their case starts once the first payment is fully recorded.';
+    case 'requested':
+      return 'Retainer marked signed. The first payment request was already emailed to the client, so no new email goes out. Their case starts once you record that payment.';
+    case 'request-no-email':
+      return `Retainer marked signed. There is no client email, so the first payment request (${st.dollars} by e-transfer) is NOT emailed — the e-transfer details will be in a note on the lead; give them to the client yourself. Their case starts once you record that payment.`;
+    default:
+      return `Retainer marked signed. The first payment request (${st.dollars} by e-transfer) is being emailed to the client. Their case starts once you record that payment.`;
   }
-  return `Retainer marked signed. The first payment request (${dollars} by e-transfer) is being emailed to the client. Their case starts once you record that payment.`;
+}
+/** PURE — the same, said BEFORE the click (the record page's confirm): which of the two happens for THIS client. */
+function directSignPreview(lead) {
+  const st = directSignState({ ...lead, retainerSigned: lead.retainerSigned || 'today' });
+  const desk = ' If they already paid (for example at the desk), press Cancel and record the payment first.';
+  switch (st.kind) {
+    case 'paid-countersign':
+      return 'The payment is already recorded; the case starts as soon as the consultant countersigns. No payment request is sent.';
+    case 'paid':
+      return 'The payment is already recorded, so onboarding starts: the case moves to Document Collection and the client gets the “Your case is ready” email. No payment request is sent.';
+    case 'no-fee':
+      return 'No payment is recorded and no retainer fee is set, so no payment request is sent now.' + desk;
+    case 'partial':
+      return 'Part of the first payment is recorded, so no payment request is sent. The case starts once the first payment is fully recorded.';
+    case 'requested':
+      return 'The first payment request was already emailed, so no new email goes out. The case starts once you record that payment.' + desk;
+    case 'request-no-email':
+      return `No payment is recorded. There is no client email, so the first payment request (${st.dollars} by e-transfer) goes in a note on the lead for you to pass on.` + desk;
+    default:
+      return `No payment is recorded, so the first payment request (${st.dollars} by e-transfer) will be emailed to ${String(lead.email).trim()}.` + desk;
+  }
 }
 const { isDirectConsult } = require('../utils/directConsult');   // a hand-added consultation (step 2) — never on the Leads list
 
@@ -3597,5 +3635,5 @@ module.exports = {
   conflictBody, normalizeLeadLocation,
   followUpDateRequired, FOLLOW_UP_DATE_NEEDED, FOLLOW_UP_DATE_PAST, FOLLOW_UP_DATE_KEPT,   // "Follow-Up needs a date" (2026-11-23)
 
-  directSignBlankOutcome, directSignRefusal, directPendingEsign, directSignedMessage,   // direct client "Mark retainer signed" (2026-12-08)
+  directSignBlankOutcome, directSignRefusal, directPendingEsign, directSignedMessage, directSignPreview,   // direct client "Mark retainer signed" (2026-12-08)
 };

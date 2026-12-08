@@ -101,12 +101,15 @@ test('direct client with any outcome set (not Retain) is refused — clear it, n
   for (const outcome of ['Not Wanted', 'Follow-Up', 'Newsletter', 'Don’t Retain — Not Wanted', 'something odd']) {
     const msg = await refused(directLead({ outcome }));
     assert.match(msg, new RegExp(`outcome is “${outcome}”`));
-    assert.match(msg, /clear the outcome \(leave it blank\)/);
+    assert.match(msg, /clear the Outcome cell on this client’s row in Monday \(the app cannot clear it here\)/);
     assert.match(msg, /Do not set it to “Retain”/);
+    if (/Not Wanted/.test(outcome)) assert.match(msg, /also on the Not Wanted list — remove them from that list too/);
+    else assert.doesNotMatch(msg, /Not Wanted list/);
   }
   // "Webinar" reads as a blank outcome (parseItem) — still refused, and named.
   const msg = await refused(directLead({ outcome: '', webinar: 'Yes' }));
   assert.match(msg, /outcome is “Webinar”/);
+  assert.match(msg, /clear the Webinar cell on this client’s row in Monday/);
 });
 
 test('direct client, blank outcome, with an app-sent e-sign agreement still waiting: refused, nothing written', async () => {
@@ -146,4 +149,38 @@ test('record page payload: directSignNoRetain only for a direct client with a bl
   assert.equal(portal.directSignBlankOutcome({ outcome: '  ' }), true);
   assert.equal(portal.directSignBlankOutcome({ outcome: '', webinar: 'Yes' }), false);
   assert.equal(portal.directSignBlankOutcome({ outcome: 'Follow-Up' }), false);
+});
+
+test('record page confirm: directSignPreview says BEFORE the click which happens for this client (review 2026-12-08)', () => {
+  const restore = stub(ms, 'scheduleRows', () => [{ label: 'Milestone 1', totalCents: 113000 }]);
+  try {
+    // Not paid, fee set: names the amount and the email, and says to record a desk payment first.
+    let p = portal.directSignPreview(directLead());
+    assert.match(p, /No payment is recorded, so the first payment request \(\$1,130\.00 by e-transfer\) will be emailed to c@example\.com/);
+    assert.match(p, /If they already paid .*press Cancel and record the payment first/);
+    assert.doesNotMatch(p, /marked signed/);
+    // Paid: onboarding, no request.
+    p = portal.directSignPreview(directLead({ retainerPaid: '2026-12-01' }));
+    assert.match(p, /payment is already recorded, so onboarding starts/);
+    assert.match(p, /No payment request is sent/);
+    assert.doesNotMatch(p, /Cancel/);
+    // Paid, countersign wait.
+    p = portal.directSignPreview(directLead({ retainerPaid: '2026-12-01', retainerCountersign: JSON.stringify({ envelopeId: 'E1' }) }));
+    assert.match(p, /as soon as the consultant countersigns/);
+    // No email: the details go in a note.
+    p = portal.directSignPreview(directLead({ email: '' }));
+    assert.match(p, /no client email, so the first payment request \(\$1,130\.00 by e-transfer\) goes in a note/);
+    // Already requested / part-paid: no new email.
+    p = portal.directSignPreview(directLead({ milestonePayments: JSON.stringify({ 0: { status: 'requested' } }) }));
+    assert.match(p, /already emailed, so no new email goes out/);
+    p = portal.directSignPreview(directLead({ milestonePayments: JSON.stringify({ 0: { status: 'partial' } }) }));
+    assert.match(p, /Part of the first payment is recorded/);
+  } finally { restore(); }
+  const r2 = stub(ms, 'scheduleRows', () => []);
+  try { assert.match(portal.directSignPreview(directLead()), /no retainer fee is set, so no payment request is sent/); } finally { r2(); }
+});
+
+test('record page: the "Mark retainer signed" confirm shows the server preview for a direct client', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../src/routes/adminConsultation.js'), 'utf8');
+  assert.match(src, /LAST_DETAIL\.directSignPreview\|\|/);
 });

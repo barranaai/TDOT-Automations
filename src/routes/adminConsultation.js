@@ -2755,7 +2755,7 @@ function initActions(){
   document.getElementById('btn-signed').onclick=function(){
     var dsn=!!(LAST_DETAIL && LAST_DETAIL.directSignNoRetain);
     doAction('retainerSigned','', dsn
-      ? 'Mark the retainer SIGNED? Their case is already open and the outcome stays blank. If the payment is recorded, the case starts and the client gets the “Your case is ready” email; if not, the first payment request is emailed.'
+      ? 'Mark the retainer SIGNED? Their case is already open and the outcome stays blank. '+(LAST_DETAIL.directSignPreview||'If the payment is recorded, the case starts and the client gets the “Your case is ready” email; if not, the first payment request is emailed.')
       : 'Mark the retainer SIGNED? This creates the client case and emails the payment link to the client.');
   };
   document.getElementById('btn-invite').onclick=function(){
