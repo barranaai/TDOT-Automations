@@ -1,7 +1,7 @@
 'use strict';
 
 // The Leads page "at a glance" strip (2026-12-08, switch LEADS_GLANCE; Faran's answers 1–10), the page part:
-//   the list engine's api.show (one ready-made list, the focus stays put), the box filters (No outcome yet, Expired in
+//   listShow (one ready-made list, the focus stays put — an add-on outside the shared engine), the box filters (No outcome yet, Expired in
 //   the last 7 days, Test records hidden), the five boxes, the pressed box, urgent leads first under the normal order,
 //   Export = the screen order, and the Consultations link (?list=booked&when=week).
 // The real engine and the real server rows run here: a box's click list is counted, never assumed.
@@ -10,7 +10,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('vm');
 
-const { listCore, listTableUi } = require('../src/routes/listFilters');
+const { listCore, listTableUi, listShow } = require('../src/routes/listFilters');
 const LF = require('../src/routes/leadsTableFilters');
 const UI = require('../src/routes/leadsGlanceUi');
 const S = require('../src/routes/listSpecs');
@@ -72,16 +72,17 @@ function leadsPage({ store = {}, now = NOW } = {}) {
   const win = { document: { getElementById: get, createElement: () => el(''), body: el('body'), addEventListener() {}, activeElement: null, documentElement: el('html'), dispatchEvent() {} },
     sessionStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } }, addEventListener() {}, location: { search: '' },
     renderRows(rows, why, st, h) { rows = win.LeadsGlance.order(rows, h); win.LeadsGlance.render(st); drawn.push({ rows, st, h }); } };
-  const LT = listCore(LF.leadsTableSpec({ glance: true, now: () => now }));
+  const LT = listCore(LF.leadsGlanceFlags(LF.leadsTableSpec(), { now: () => now }));
   const o = Object.assign({}, LF.leadsTableOpts(), { serverSearch: null });
-  UI.leadsGlanceUi(C, win);
+  UI.leadsGlanceUi(C, win, listShow);
   const api = listTableUi(LT, o, win);
+  api.show = (v) => win.LeadsGlance.show(v);   // a box's click goes through the strip's own show (listShow on window.LeadsTable)
   return { api, win, els, get, drawn, store, last: () => drawn[drawn.length - 1] };
 }
 
-// ── The list engine: api.show ───────────────────────────────────────────────────────────────────────────────
+// ── listShow (the box clicks) ───────────────────────────────────────────────────────────────────────────────
 
-test('api.show (Leads): every filter and the search off, then the tab, flags, dates and sort on — the focus stays where it is', () => {
+test('listShow (Leads): every filter and the search off, then the tab, flags, dates and sort on — the focus stays where it is', () => {
   const p = leadsPage();
   p.api.setRows([{ id: '1', name: 'Asha', phase: 'new', urgent: true, createdDay: '2026-12-05', status: { key: 'new' } }]);
   const s0 = p.api.state(); s0.q = 'zz'; s0.sel.service = ['Study Permit']; p.get('q-search').value = 'zz'; p.api.apply('filter');
@@ -104,7 +105,7 @@ test('api.show (Leads): every filter and the search off, then the tab, flags, da
   assert.deepEqual(s2.sel.phase, ['expired']); assert.deepEqual(s2.sort, { key: 'received', dir: 'desc' });
 });
 
-test('api.show is on every list (shared engine): Consultations keeps each tab\'s own dates; Retainers sets its tab', () => {
+test('listShow works on any list (it uses only the list\'s api): Consultations keeps each tab\'s own dates; Retainers sets its tab', () => {
   const store = {};
   const els = {}, get = (id) => (els[id] = els[id] || el(id));
   const mk = (render) => ({ document: { getElementById: get, createElement: () => el(''), body: el('body'), addEventListener() {}, activeElement: null, documentElement: el('html'), dispatchEvent() {} },
@@ -112,8 +113,8 @@ test('api.show is on every list (shared engine): Consultations keeps each tab\'s
   const cw = mk('renderConsultList');
   const ca = listTableUi(listCore(S.consultListSpec({ today: () => '2026-12-07' })), Object.assign({}, S.consultListOpts({}), { serverSearch: null }), cw);
   ca.setRows([]);
-  ca.show({ tab: 'done', from: '2026-11-01', to: '2026-11-30' });
-  let st = ca.show({ tab: 'booked', from: '2026-12-07', to: '2026-12-13' });
+  listShow(ca, { tab: 'done', from: '2026-11-01', to: '2026-11-30' }, null);
+  let st = listShow(ca, { tab: 'booked', from: '2026-12-07', to: '2026-12-13' }, null);
   assert.deepEqual(st.sel, { tab: ['booked'] });
   assert.deepEqual(st.dates.booked, { from: '2026-12-07', to: '2026-12-13' });
   assert.deepEqual(st.dates.done, { from: '2026-11-01', to: '2026-11-30' }, 'another tab keeps its own range');
@@ -122,7 +123,7 @@ test('api.show is on every list (shared engine): Consultations keeps each tab\'s
   const ra = listTableUi(listCore(S.retainerListSpec({ outcomes: ['Retain', 'Follow-Up'], today: () => '2026-12-07' })),
     Object.assign({}, S.retainerListOpts({ outcomes: ['Retain', 'Follow-Up'] }), { serverSearch: null }), rw);
   ra.setRows([]);
-  st = ra.show({ tab: 'Follow-Up' });
+  st = listShow(ra, { tab: 'Follow-Up' }, null);
   assert.deepEqual(st.sel.outcome, ['Follow-Up']);
 });
 
@@ -147,6 +148,28 @@ test('the box filters exist only with the switch\'s ctx; each filters and shows 
   // 11:30 pm Monday in Toronto is Tuesday in UTC: still Monday's window
   const late = LF.leadsTableCore({ glance: true, now: () => Date.parse('2026-12-08T04:30:00Z') });
   assert.deepEqual(late.filterRows(rows, Object.assign(late.emptyState(), { expiredRecent: true })).map((r) => r.id), ['1', '3']);
+
+  // the page's own spec (source text, as the browser gets it): the same four filters, on the browser's clock
+  const pageSpec = vm.runInNewContext(LF.LEADS_GLANCE_SPEC_SRC)({});
+  assert.deepEqual(Object.keys(pageSpec.flags), ['urgent', 'noOutcome', 'expiredRecent', 'noTest']);
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Toronto' });
+  assert.equal(pageSpec.flags.expiredRecent.test({ expiredDay: today }), true);
+  assert.equal(pageSpec.flags.expiredRecent.test({ expiredDay: '2000-01-01' }), false);
+  assert.ok(LF.leadsTableScript({ glance: true }).includes(LF.LEADS_GLANCE_SPEC_SRC));
+});
+
+test('the emitted strip script runs on its own: window.LeadsGlance.show goes through listShow to the Leads list', () => {
+  const calls = [];
+  const lt = { core: { FACETS: {}, FLAGS: {}, clearAll: () => ({ sel: {}, sort: null }), setDates() {}, normalizeState: (x) => x }, state: () => ({ sel: {} }),
+    close: () => calls.push('close'), apply: (w) => calls.push('apply:' + w) };
+  const search = { value: 'asha' };
+  const win = { document: { getElementById: (id) => (id === 'q-search' ? search : null), activeElement: null }, LeadsTable: lt };
+  win.window = win;
+  vm.runInNewContext(UI.leadsGlanceScript(), win);
+  assert.equal(typeof win.LeadsGlance.show, 'function');
+  win.LeadsGlance.show({ tab: '' });
+  assert.equal(search.value, '', 'the search box is emptied');
+  assert.deepEqual(calls, ['close', 'apply:filter']);
 });
 
 // ── Click = count, on the real server rows and the real engine ──────────────────────────────────────────────
@@ -322,8 +345,9 @@ test('the page (switch on): renderRows puts urgent leads first under the normal 
   assert.ok(on.includes('— urgent leads first, then newest first, in tabs by how far the booking invite has gone.'));
   assert.ok(off.includes('— newest first, in tabs by how far the booking invite has gone.'));
   assert.ok(on.includes('id="lg-strip"') && on.includes('LeadsGlance.setData(d.glance)') && on.includes('LeadsGlance.order(rows||[],h)'));
-  for (const x of ['lg-strip', 'LeadsGlance', 'urgent leads first', '.lg-grid', '{ glance: true }']) assert.ok(!off.includes(x), 'off: ' + x);
-  assert.ok(on.includes('{ glance: true }'), 'on: the box filters are in the list (off: the spec leaves them out — see the filters test)');
+  for (const x of ['lg-strip', 'LeadsGlance', 'urgent leads first', '.lg-grid', 'leadsTableGlanceSpec', 'leadsGlanceFlags', 'noOutcome', 'expiredRecent', 'noTest']) assert.ok(!off.includes(x), 'off: ' + x);
+  assert.ok(on.includes('function leadsTableGlanceSpec(ctx)') && on.includes('function leadsGlanceFlags(spec, ctx)'), 'on: the box filters are in the list');
+  assert.ok(off.includes(LF.leadsTableScript()) && LF.leadsTableScript() === LF.leadsTableScript({ glance: false }), 'off: the list script is the one it always was');
 });
 
 test('the strip CSS: auto-fit grid, 44px tap height, the shared status colours; the boxes are real buttons with full aria-labels', () => {
@@ -344,9 +368,16 @@ test('the strip CSS: auto-fit grid, 44px tap height, the shared status colours; 
 // ── The Consultations link ──────────────────────────────────────────────────────────────────────────────────
 
 test('Consultations ?list=booked&when=week: Booked tab, Monday–Sunday this week, other filters and the search off; the link leaves the address bar', () => {
-  const html = require('../src/routes/adminConsultation').buildQueueHTML();
-  assert.ok(html.includes("initial: consultInitial"), 'wired into the list');
-  assert.equal(S.consultListOpts({ initial: 'x' }).initial, 'x');
+  const html = withSwitch('on', () => require('../src/routes/adminConsultation').buildQueueHTML());
+  assert.ok(html.includes("initial: consultInitial") && html.includes('function consultListOptsWithInitial(ctx)'), 'wired into the list (switch on)');
+  const off = withSwitch('off', () => require('../src/routes/adminConsultation').buildQueueHTML());
+  for (const x of ['consultInitial', 'consultListOptsWithInitial']) assert.ok(!off.includes(x), 'switch off: no ' + x);
+  assert.ok(off.includes("{ onChange: consultOnChange }"));
+  // the composed options hand the page's initial to the list engine, and are the list's own options otherwise
+  const optsSrc = html.match(/\(function consultListOptsWithInitial\(ctx\) \{[\s\S]*?return o; \}\)/)[0];
+  const composed = vm.runInNewContext(optsSrc)({ initial: 'x', onChange: 'y' });
+  assert.equal(composed.initial, 'x');
+  assert.deepEqual(Object.keys(composed).filter((k) => k !== 'initial'), Object.keys(S.consultListOpts({ onChange: 'y' })));
   const js = html.match(/<script>([\s\S]*?)<\/script>/g).map((x) => x.slice(8, -9)).find((x) => x.includes('function consultInitial('));
   assert.ok(js);
   const get = (name) => { const i = js.indexOf(`function ${name}(`); let depth = 0, j = js.indexOf('{', i); for (; j < js.length; j++) { if (js[j] === '{') depth++; else if (js[j] === '}' && --depth === 0) break; } return js.slice(i, j + 1); };

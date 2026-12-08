@@ -94,7 +94,7 @@ function urgentReasons(l, now, opts) {
 function isUrgentLead(l, now, opts) {
   l = l || {};
   if (!(opts && opts.tight)) return l.removalOrder === 'Yes' || l.enforcementLetter === 'Yes' || Boolean((l.deadlineDate || '').trim());
-  return l.removalOrder === 'Yes' || l.enforcementLetter === 'Yes' || deadlineIsNear(l.deadlineDate, now);
+  return urgentReasons(l, now, { tight: true }).length > 0;   // the lead page's chips and banner ask urgentReasons: one rule
 }
 
 module.exports = { isUrgentLead, urgentReasons, deadlineIsNear, URGENT_DEADLINE_AHEAD_DAYS, URGENT_DEADLINE_PAST_DAYS };

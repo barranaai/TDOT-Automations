@@ -404,18 +404,6 @@ function consultOnChange(st){
   }
   if(again&&window.ConsultTable) ConsultTable.apply('data');   /* 'data': redraw and keep, without coming back here */
 }
-/* A link from the Leads page box "Consultations this week" (2026-12-08): ?list=booked&when=week opens the Booked tab on
-   Monday to Sunday of this week (Toronto days), with the other filters, the search and any column sort off, so the list
-   is the box's list. The link is then taken out of the address bar: a reload, or the way back from a consultation, keeps
-   what the person chose after it. Anything else in ?list= is ignored (the page opens as always). */
-function consultInitial(st){
-  var p=null; try { p=new URLSearchParams(window.location.search); } catch(e){ return false; }
-  if(p.get('list')!=='booked') return false;
-  st.sel={ tab:['booked'] }; st.q=''; st.sort=null;
-  if(p.get('when')==='week'){ var t=todayStr(), mon=dAdd(t,-((dDow(t)+6)%7)); if(!st.dates) st.dates={}; st.dates.booked={ from:mon, to:dAdd(mon,6) }; }
-  try { window.history.replaceState(null,'',window.location.pathname); } catch(e){}
-  return true;
-}
 /* The latest consultation first; the ones with no time last. */
 function latestFirst(list){ return list.slice().sort(function(a,b){ var x=String(a.bookedSlot||''), y=String(b.bookedSlot||''); return (x&&y)?y.localeCompare(x):x?-1:y?1:0; }); }
 /* Why the table is empty, truthfully for the tab on view: nothing in this tab (or month) at all / nothing on the chosen
@@ -473,6 +461,26 @@ function renderConsultList(keep,why,st,h){
 `;
 
 // The Retainers page's own browser code: the outcome buttons' link + address, the list, the pop-up.
+/* Only while the switch LEADS_GLANCE is on (2026-12-08): with it off the Consultations page is byte for byte what it was.
+   Inside a template literal: no backticks, no ${, no backslashes. */
+const CONSULT_INITIAL_JS = `
+/* A link from the Leads page box "Consultations this week" (2026-12-08): ?list=booked&when=week opens the Booked tab on
+   Monday to Sunday of this week (Toronto days), with the other filters, the search and any column sort off, so the list
+   is the box's list. The link is then taken out of the address bar: a reload, or the way back from a consultation, keeps
+   what the person chose after it. Anything else in ?list= is ignored (the page opens as always). */
+function consultInitial(st){
+  var p=null; try { p=new URLSearchParams(window.location.search); } catch(e){ return false; }
+  if(p.get('list')!=='booked') return false;
+  st.sel={ tab:['booked'] }; st.q=''; st.sort=null;
+  if(p.get('when')==='week'){ var t=todayStr(), mon=dAdd(t,-((dDow(t)+6)%7)); if(!st.dates) st.dates={}; st.dates.booked={ from:mon, to:dAdd(mon,6) }; }
+  try { window.history.replaceState(null,'',window.location.pathname); } catch(e){}
+  return true;
+}
+`;
+/* The Consultations list's options with the link's choice read first (initial: consultInitial) — put together here, so
+   listSpecs.consultListOpts and the page with the switch off stay exactly as they were. */
+const CONSULT_OPTS_WITH_INITIAL_SRC = '(function consultListOptsWithInitial(ctx) { var o = (' + consultListOpts.toString() + ')(ctx); o.initial = ctx && ctx.initial; return o; })';
+
 const RETAINERS_PAGE_JS = `
 function dParts(d){ var m=String(d||'').match(/^(\\d{4})-(\\d{2})-(\\d{2})/); return m?[Number(m[1]),Number(m[2]),Number(m[3])]:null; }
 /* The Retainers outcome tabs (above the table, like the Leads page — team meeting 2026-11-05) are the shared engine's
@@ -872,6 +880,7 @@ function listPageHead(title) {
 
 // ─── Consultations page ────────────────────────────────────────────────────────
 function buildQueueHTML() {
+  const lgOn = require('../../config/features').leadsGlanceOn();   // the Leads page box "Consultations this week" links here (LEADS_GLANCE)
   return `${listPageHead('Consultations')}
   ${CONSULT_PAGE_CSS}
   ${DELETE_UI_CSS}
@@ -913,7 +922,7 @@ ${buildNavHeader('consultations')}
 ${SHARED_AUTH_JS}
 var ALLROWS=[];
 ${LIST_PAGE_JS}
-${CONSULT_PAGE_JS}
+${CONSULT_PAGE_JS}${lgOn ? CONSULT_INITIAL_JS : ''}
 function load(force){
   var key=getKey(); if(!key) return;
   fetch('/api/consultations-board?completed=1'+(force?'&fresh=1':''),{headers:{'X-Api-Key':key}})
@@ -946,7 +955,7 @@ ${OTTER_MATCH_JS}
 /* Otter recordings waiting for a person (shown only when there are some and the feature is on). */
 tdotOtterMatchMount({ rows: function(){ return ALLROWS; }, signIn: '/q/auth/monday?returnTo=%2Fadmin%2Fconsultations' });
 </script>
-<script>${listTableScript(consultListSpec, consultListOpts, '{ onChange: consultOnChange, initial: consultInitial }')}</script>
+<script>${lgOn ? listTableScript(consultListSpec, CONSULT_OPTS_WITH_INITIAL_SRC, '{ onChange: consultOnChange, initial: consultInitial }') : listTableScript(consultListSpec, consultListOpts, '{ onChange: consultOnChange }')}</script>
 <script>load(); window.addEventListener('pageshow',function(e){ if(e.persisted) load(); });   /* Back to this page from memory: read the list again */</script></body></html>`;
 }
 

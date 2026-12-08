@@ -22,10 +22,8 @@
 const { listCore, listTableScript, LIST_TABLE_CSS } = require('./listFilters');   // the shared list engine (2026-11-05)
 
 /* eslint-disable no-var */
-/** The Leads list: what each lead's values are, how it sorts, what the search and the dates read.
-    ctx.glance (the switch LEADS_GLANCE on, 2026-12-08): three more filters the "at a glance" boxes above the list turn on —
-    they have no column; each shows as its chip above the table (× or "Clear filters" takes it off). ctx.now() = the clock (tests). */
-function leadsTableSpec(ctx) {
+/** The Leads list: what each lead's values are, how it sorts, what the search and the dates read. */
+function leadsTableSpec() {
   var CST_ORDER = ['new', 'invite-sending', 'invite-failed', 'invite', 'reminder1', 'reminder2', 'remark', 'abandoned', 'holding', 'paid', 'booked', 'expired', 'outcome'];
   var STATUS_TEXT = { 'new': 'New', 'invite-sending': 'Invite sending', 'invite-failed': 'Invite failed', 'invite': 'Invite sent', 'reminder1': '1st reminder sent',
     'reminder2': '2nd reminder sent', 'remark': 'A remark', 'abandoned': 'Booking not finished', 'holding': 'Booking in progress', 'paid': 'Paid / fee recorded',
@@ -34,21 +32,6 @@ function leadsTableSpec(ctx) {
   function cstKey(r) { var st = r.status || {}; if (!st.key) return ''; return st.key === 'outcome' ? 'outcome:' + s(st.label) : st.key; }
   function cstText(key) { return key.indexOf('outcome:') === 0 ? key.slice(8) : (STATUS_TEXT[key] || key); }
   var PRI = { Critical: 0, High: 1, Medium: 2, Low: 3 };
-  var FLAGS = { urgent: { chip: 'Urgent only', test: function (r) { return !!r.urgent; } } };
-  if (ctx && ctx.glance) {
-    /* The last 7 days in Toronto days (today and the 6 days before) — the boxes' own window. */
-    var torontoDay = function (ms) { return new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/Toronto' }); };
-    var addDays = function (day, n) { var p = day.split('-'); return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2] + n)).toISOString().slice(0, 10); };
-    FLAGS.noOutcome = { chip: 'No outcome yet', test: function (r) { return !(r.status && r.status.key === 'outcome'); } };
-    var win = { at: -1, from: '', to: '' };   // worked out again at most once a minute (the test runs for every row, many times a draw)
-    FLAGS.expiredRecent = { chip: 'Expired in the last 7 days', test: function (r) {
-      var d = s(r.expiredDay); if (!d) return false;
-      var now = ctx.now ? ctx.now() : Date.now();
-      if (win.at < 0 || Math.abs(now - win.at) > 60000) { var t = torontoDay(now); win = { at: now, from: addDays(t, -6), to: t }; }
-      return d >= win.from && d <= win.to;
-    } };
-    FLAGS.noTest = { chip: 'Test records hidden', test: function (r) { return !r.test; } };
-  }
   return {
     // The tick-box filters: what each lead's value is ('' = the "none" choice).
     facets: {
@@ -76,16 +59,42 @@ function leadsTableSpec(ctx) {
     },
     defaultSort: { key: 'received', dir: 'desc' },
     search: { chip: 'Search', text: function (r) { return r.name; }, id: function (r) { return r.id; } },
-    flags: FLAGS,
+    flags: { urgent: { chip: 'Urgent only', test: function (r) { return !!r.urgent; } } },
     // The Received filter compares the server-made Toronto day.
     date: { key: 'received', chip: 'Received', get: function (r) { return s(r.createdDay); } },
     CST_ORDER: CST_ORDER, cstKey: cstKey,
   };
 }
 
-/** The pure part for the Leads list (unit-tested in Node): the shared engine with the Leads spec. ctx: as leadsTableSpec. */
+/** The "at a glance" filters (switch LEADS_GLANCE on, 2026-12-08): three more filters the boxes above the list turn on.
+    They have no column; each shows as its chip above the table (× or "Clear filters" takes it off). An add-on to the spec,
+    so with the switch off the page carries leadsTableSpec exactly as it was. ctx.now() = the clock (tests).
+    Plain browser JavaScript (injected with toString). Returns the spec, its flags added to. */
+function leadsGlanceFlags(spec, ctx) {
+  function s(v) { return String(v == null ? '' : v).trim(); }
+  /* The last 7 days in Toronto days (today and the 6 days before) — the boxes' own window. */
+  function torontoDay(ms) { return new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/Toronto' }); }
+  function addDays(day, n) { var p = day.split('-'); return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2] + n)).toISOString().slice(0, 10); }
+  var win = { at: -1, from: '', to: '' };   // worked out again at most once a minute (the test runs for every row, many times a draw)
+  var flags = spec.flags = Object.assign({}, spec.flags);
+  flags.noOutcome = { chip: 'No outcome yet', test: function (r) { return !(r.status && r.status.key === 'outcome'); } };
+  flags.expiredRecent = { chip: 'Expired in the last 7 days', test: function (r) {
+    var d = s(r.expiredDay); if (!d) return false;
+    var now = ctx && ctx.now ? ctx.now() : Date.now();
+    if (win.at < 0 || Math.abs(now - win.at) > 60000) { var t = torontoDay(now); win = { at: now, from: addDays(t, -6), to: t }; }
+    return d >= win.from && d <= win.to;
+  } };
+  flags.noTest = { chip: 'Test records hidden', test: function (r) { return !r.test; } };
+  return spec;
+}
+
+/** The Leads spec with the "at a glance" filters, as page source text (for listTableScript). */
+const LEADS_GLANCE_SPEC_SRC = '(function leadsTableGlanceSpec(ctx) { return (' + leadsGlanceFlags.toString() + ')((' + leadsTableSpec.toString() + ')(ctx), ctx); })';
+
+/** The pure part for the Leads list (unit-tested in Node): the shared engine with the Leads spec.
+    ctx.glance: with the "at a glance" filters (the switch LEADS_GLANCE on); ctx.now: the clock for them (tests). */
 function leadsTableCore(ctx) {
-  var spec = leadsTableSpec(ctx), LT = listCore(spec);
+  var spec = ctx && ctx.glance ? leadsGlanceFlags(leadsTableSpec(), ctx) : leadsTableSpec(), LT = listCore(spec);
   LT.CST_ORDER = spec.CST_ORDER; LT.cstKey = spec.cstKey;
   return LT;
 }
@@ -127,9 +136,10 @@ const LEADS_TABLE_CSS = LIST_TABLE_CSS + `
   td.ref-by { max-width:200px; overflow-wrap:anywhere; }
 `;
 
-/** The browser script: the core, then the UI wired to the page. opts.glance: the "at a glance" filters too (LEADS_GLANCE on). */
+/** The browser script: the core, then the UI wired to the page. opts.glance: with the "at a glance" filters (LEADS_GLANCE
+    on); without it the script is exactly what it was. */
 function leadsTableScript(opts) {
-  return opts && opts.glance ? listTableScript(leadsTableSpec, leadsTableOpts, '{ glance: true }') : listTableScript(leadsTableSpec, leadsTableOpts);
+  return opts && opts.glance ? listTableScript(LEADS_GLANCE_SPEC_SRC, leadsTableOpts) : listTableScript(leadsTableSpec, leadsTableOpts);
 }
 
-module.exports = { leadsTableCore, leadsTableSpec, leadsTableOpts, leadsTableScript, LEADS_TABLE_CSS };
+module.exports = { leadsTableCore, leadsTableSpec, leadsGlanceFlags, LEADS_GLANCE_SPEC_SRC, leadsTableOpts, leadsTableScript, LEADS_TABLE_CSS };

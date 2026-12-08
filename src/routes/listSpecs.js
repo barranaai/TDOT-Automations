@@ -135,7 +135,6 @@ function consultListOpts(ctx) {
     render: 'renderConsultList', api: 'ConsultTable',
     sortReset: 'earliest consultation first',   // a column sort shows as a chip; its × goes back to the normal order
     onChange: ctx && ctx.onChange,   // the page keeps "Now" and "Ready" (filter and sort) to the tabs that show the column
-    initial: ctx && ctx.initial,     // a link's choice: ?list=booked&when=week (the Leads page box "Consultations this week", 2026-12-08)
     panelCountable: 'consultPanelRow',   // the numbers inside a filter panel count the month on view (Completed / All), like the table
     // A new browser tab opens the Booked tab on today's consultations (Faran 2026-11-11); the chip's × shows every date.
     // The other tabs open on every date; each keeps its own range (2026-11-12).

@@ -73,6 +73,11 @@ test('adminLeads queue with LEADS_GLANCE on: emitted scripts parse, no mangled r
     assertScriptsParse(html, 'leads queue (glance on)', { min: 3 });
     assertNoMangledRegexes(html, 'leads queue (glance on)');
     assert.ok(html.includes('win.LeadsGlance = api'), 'the strip script is emitted');
+    // the Consultations page reads the box's link (?list=booked&when=week) only while the switch is on
+    const cq = require('../src/routes/adminConsultation').buildQueueHTML();
+    assertScriptsParse(cq, 'consultation queue (glance on)');
+    assertNoMangledRegexes(cq, 'consultation queue (glance on)');
+    assert.ok(cq.includes('function consultInitial(st)') && cq.includes('initial: consultInitial'), 'the link reading is emitted');
   } finally { if (had) process.env.LEADS_GLANCE = old; else delete process.env.LEADS_GLANCE; }
 });
 

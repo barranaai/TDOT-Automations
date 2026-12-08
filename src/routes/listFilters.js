@@ -281,7 +281,7 @@ function listCore(spec) {
 
 /**
  * o: { key: sessionStorage key, ids: { head, chips, count, search, pop }, cols: [...], render: window function name,
- *      api: window name for { setRows, state, apply, clearFilters, show }, initial(state) (e.g. a link's choice), onChange(state) (a person changed something),
+ *      api: window name for { setRows, state, apply }, initial(state) (e.g. a link's choice), onChange(state) (a person changed something),
  *      quick: { facet, box, label, all, values: [...], hints: {} } (buttons above the table), countText(shown, total);
  *        quick.tabs: drawn as tabs (one at a time, arrow keys move); quick.allLast: "All" is the last tab;
  *        quick.storeKey + quick.default: a new browser tab opens on the default; the choice (All too) is kept for this tab
@@ -700,27 +700,6 @@ function listTableUi(LT, o, win) {
     label: function (facet, v) { return LT.labelOf(facet, v); },
     /** "Clear filters" from elsewhere on the page (the Client Master "Filtered" line): the same as the chips' button (focus goes to the search box, as there) — the tab and the sort stay. */
     clearFilters: function () { state = LT.clearAll(state); setSearch(''); close(false); apply('filter'); var s = doc.getElementById(ids.search); if (s) s.focus(); },
-    /** Show one ready-made list (the Leads page "at a glance" boxes, 2026-12-08): every filter and the search off — the focus
-        stays where it is (no phone keyboard) — then v's choices on, and the list drawn.
-        v: { tab: a quick value ('' = All; left out = the tab stays), flags: { key: true }, from, to (the date range of that tab),
-             sort: { key, dir } (null = the list's normal order; left out = the sort stays) }. Unknown flags, tabs and sorts are ignored. */
-    show: function (v) {
-      v = v || {};
-      var next = LT.clearAll(state);
-      /* a date range per tab: only the range of the tab shown is replaced — every other tab keeps its own */
-      if (state.dates && next.dates) Object.keys(state.dates).forEach(function (k) { var d = state.dates[k]; if (d) next.dates[k] = { from: d.from, to: d.to }; });
-      if (o.quick && v.tab !== undefined) {
-        var t = v.tab == null ? '' : String(v.tab);
-        if (!t) delete next.sel[o.quick.facet];
-        else if (o.quick.values.indexOf(t) >= 0) next.sel[o.quick.facet] = [t];
-      }
-      if (LT.DATE) { LT.setDates(next, '', ''); if (v.from || v.to) LT.setDates(next, v.from || '', v.to || ''); }
-      Object.keys(v.flags || {}).forEach(function (k) { if (Object.prototype.hasOwnProperty.call(LT.FLAGS, k)) next[k] = v.flags[k] === true; });
-      if (v.sort === null) next.sort = LT.DEFAULT_SORT ? { key: LT.DEFAULT_SORT.key, dir: LT.DEFAULT_SORT.dir } : null;
-      else if (v.sort && v.sort.key) { var chk = LT.normalizeState({ sort: v.sort }); if (chk.sort && chk.sort.key === v.sort.key) next.sort = chk.sort; }
-      state = next; setSearch(''); close(false); apply('filter');
-      return state;
-    },
   };
   win[o.api] = api;
   return api;
@@ -799,8 +778,42 @@ const LIST_TABLE_CSS = `
 `;
 
 /**
+ * Show one ready-made list (the Leads page "at a glance" boxes, 2026-12-08). An add-on OUTSIDE the engine, so a page that
+ * does not use it is byte for byte what it was; it uses the list's own api only (api.state() is the live state, changed in
+ * place). Every filter and the search off — the focus stays where it is (no phone keyboard) — then v's choices on, and
+ * the list drawn.
+ *   v: { tab: a tab value ('' = All; left out = the tab stays), flags: { key: true }, from, to (the date range of that tab),
+ *        sort: { key, dir } (null = the list's normal order; left out = the sort stays) }. Unknown flags, tabs and sorts are ignored.
+ *   search: the list's search box (emptied), or null.
+ * Plain browser JavaScript (injected with toString). Returns the state now on view.
+ */
+function listShow(api, v, search) {
+  v = v || {};
+  var LT = api.core, live = api.state(), next = LT.clearAll(live), k, quick = null;
+  /* a date range per tab: only the range of the tab shown is replaced — every other tab keeps its own */
+  if (live.dates && next.dates) Object.keys(live.dates).forEach(function (t) { var d = live.dates[t]; if (d) next.dates[t] = { from: d.from, to: d.to }; });
+  for (k in LT.FACETS) { if (LT.FACETS[k].quick) { quick = k; break; } }
+  if (quick && v.tab !== undefined) {
+    var t = v.tab == null ? '' : String(v.tab), vals = LT.FACETS[quick].order || [];
+    if (!t) delete next.sel[quick];
+    else if (vals.indexOf(t) >= 0) next.sel[quick] = [t];
+  }
+  if (LT.DATE) { LT.setDates(next, '', ''); if (v.from || v.to) LT.setDates(next, v.from || '', v.to || ''); }
+  Object.keys(v.flags || {}).forEach(function (f) { if (Object.prototype.hasOwnProperty.call(LT.FLAGS, f)) next[f] = v.flags[f] === true; });
+  if (v.sort === null) next.sort = LT.DEFAULT_SORT ? { key: LT.DEFAULT_SORT.key, dir: LT.DEFAULT_SORT.dir } : null;
+  else if (v.sort && v.sort.key) { var chk = LT.normalizeState({ sort: v.sort }); if (chk.sort && chk.sort.key === v.sort.key) next.sort = chk.sort; }
+  for (k in live) { if (Object.prototype.hasOwnProperty.call(live, k)) delete live[k]; }
+  for (k in next) { if (Object.prototype.hasOwnProperty.call(next, k)) live[k] = next[k]; }
+  if (search) search.value = '';
+  if (LT.setServerHits) LT.setServerHits('', null);
+  api.close(); api.apply('filter');
+  return api.state();
+}
+
+/**
  * The browser script for one list: the core, the page's spec and options, then the UI.
- * specFn / optsFn are functions (injected with toString); ctxExpr is page JS handed to them
+ * specFn / optsFn are functions (injected with toString) — or their source text, for a page that puts a function
+ * together (the Leads page "at a glance" filters); ctxExpr is page JS handed to them
  * (e.g. "{ outcomes: RET_OUTCOMES, today: todayStr }").
  */
 function listTableScript(specFn, optsFn, ctxExpr) {
@@ -812,4 +825,4 @@ function listTableScript(specFn, optsFn, ctxExpr) {
 /** Sign Out forgets every list's saved filters (a search holds a client's name; front-desk PCs are shared). */
 const LIST_STATE_KEYS_PREFIX = 'tdot_list_';
 
-module.exports = { listCore, listTableUi, listTableScript, LIST_TABLE_CSS, LIST_STATE_KEYS_PREFIX };
+module.exports = { listCore, listTableUi, listShow, listTableScript, LIST_TABLE_CSS, LIST_STATE_KEYS_PREFIX };

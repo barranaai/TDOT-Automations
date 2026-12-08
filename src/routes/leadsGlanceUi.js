@@ -11,7 +11,7 @@
  *                                            hidden, oldest first. "Still loading" (no click) while the notes copy is not ready.
  *   D  Consultations this week             — a link: the Consultations page, Booked tab, this week
  *   E  Typical wait for a first invite     — no click (a health figure, not a to-do list)
- * A box click shows exactly the leads the box counts (the list engine's api.show — the focus stays put). The box whose list
+ * A box click shows exactly the leads the box counts (listFilters.listShow, an add-on to the list — the focus stays put). The box whose list
  * is on view shows pressed (worked out from the list's own state at every draw, so a list kept from earlier shows too);
  * pressing it again takes its filters off (the tab stays).
  *
@@ -20,8 +20,10 @@
  *
  * Plain browser JavaScript injected with Function#toString (the inline-script rule: no template-literal escaping).
  *   leadsGlanceCore()        — pure: the boxes' words and numbers, the click choices, the pressed box, the order. Node-tested.
- *   leadsGlanceUi(C, win)    — draws the strip into #lg-strip and wires the clicks; window.LeadsGlance.
+ *   leadsGlanceUi(C, win, show) — draws the strip into #lg-strip and wires the clicks; window.LeadsGlance.
  */
+
+const { listShow } = require('./listFilters');   // one ready-made list on the Leads list (a box's click)
 
 /* eslint-disable no-var */
 function leadsGlanceCore() {
@@ -52,7 +54,7 @@ function leadsGlanceCore() {
     if (!isFinite(t)) return '';
     try { return new Date(t).toLocaleTimeString('en-CA', { timeZone: 'America/Toronto', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }); } catch (e) { return ''; }
   }
-  /** What each box's click shows (the list engine's api.show choices) — exactly the leads the box counts. */
+  /** What each box's click shows (listShow's choices) — exactly the leads the box counts. */
   function clicks(g) {
     var w = (g && g.window) || {};
     return {
@@ -154,8 +156,9 @@ function leadsGlanceCore() {
     order: order, boxes: boxes, meta: meta, LOADING: LOADING, FLAG_KEYS: FLAG_KEYS };
 }
 
-/** The strip on the page: window.LeadsGlance = { setData(glance), render(state), order(rows, h) }. */
-function leadsGlanceUi(C, win) {
+/** The strip on the page: window.LeadsGlance = { setData(glance), render(state), order(rows, h), show(v) }.
+    show = listFilters.listShow (one ready-made list on the Leads list, window.LeadsTable). */
+function leadsGlanceUi(C, win, show) {
   var doc = win.document, G = null, ERR = false, LAST = null;
   function esc(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
   function list() { return win.LeadsTable || null; }
@@ -182,8 +185,8 @@ function leadsGlanceUi(C, win) {
       b.onclick = function () {
         var lt = list(); if (!lt || !G) return;
         var id = b.getAttribute('data-lg'), st = lt.state();
-        if (C.pressed(st, G) === id) lt.show(C.release(st, id, G));
-        else { var c = C.clicks(G)[id]; if (c && C.canClick(id, G)) lt.show(c); }
+        if (C.pressed(st, G) === id) api.show(C.release(st, id, G));
+        else { var c = C.clicks(G)[id]; if (c && C.canClick(id, G)) api.show(c); }
       };
       if (focusId && b.getAttribute('data-lg') === focusId) b.focus();   // the redraw keeps the focus on the box pressed
     });
@@ -194,6 +197,8 @@ function leadsGlanceUi(C, win) {
     /** Every list draw: the pressed box follows the list's own state. */
     render: function (st) { LAST = st || null; draw(); },
     order: function (rows, h) { return C.order(rows, h); },
+    /** One ready-made list on the Leads list (a box's click); the search box is emptied, the focus stays. */
+    show: function (v) { var lt = list(); return lt ? show(lt, v, doc.getElementById('q-search')) : null; },
   };
   win.LeadsGlance = api;
   return api;
@@ -235,9 +240,9 @@ function leadsGlanceHtml() {
   return '<section id="lg-strip" class="lg" aria-labelledby="lg-h" hidden></section>';
 }
 
-/** The browser script: the pure core, then the strip wired to the page (window.LeadsGlance). */
+/** The browser script: the pure core, then the strip wired to the page (window.LeadsGlance), with the list's listShow. */
 function leadsGlanceScript() {
-  return `(function(){ (${leadsGlanceUi.toString()})((${leadsGlanceCore.toString()})(), window); })();`;
+  return `(function(){ (${leadsGlanceUi.toString()})((${leadsGlanceCore.toString()})(), window, (${listShow.toString()})); })();`;
 }
 
 module.exports = { leadsGlanceCore, leadsGlanceUi, leadsGlanceHtml, leadsGlanceScript, LEADS_GLANCE_CSS };

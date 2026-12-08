@@ -121,8 +121,7 @@ ${buildNavHeader('leads')}
       <h1 class="page-h" style="margin-bottom:0">Leads</h1>
       <span style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">${REPORTING_LINK_HTML}<button class="btn primary" id="btn-add-lead" type="button" title="Phone-in / walk-in caller — add them as a lead with the basics; send the booking invite from their page">＋ Add lead</button></span>
     </div>
-    <p class="page-sub">Intake submissions awaiting a consultation booking — ${lgOn ? 'urgent leads first, then newest first' : 'newest first'}, in tabs by how far the booking invite has gone. Once a consultation is booked, the lead moves to Consultations.</p>
-${lgOn ? leadsGlanceHtml() : ''}
+    <p class="page-sub">Intake submissions awaiting a consultation booking — ${lgOn ? 'urgent leads first, then newest first' : 'newest first'}, in tabs by how far the booking invite has gone. Once a consultation is booked, the lead moves to Consultations.</p>${lgOn ? '\n' + leadsGlanceHtml() : ''}
 
     <div id="al-overlay" class="tdlg-ov" hidden>
       <div id="al-modal" class="tdlg" role="dialog" aria-modal="true" aria-labelledby="al-title">
