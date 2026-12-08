@@ -225,7 +225,9 @@ test('the five boxes: words, numbers, tones; D is a link to Booked + this week; 
   assert.deepEqual(b.map((x) => x.id), ['A', 'B', 'C', 'D', 'E']);
   assert.deepEqual([by.A.label, by.A.big, by.A.lines, by.A.sources], ['New leads · last 7 days', '12', ['8 still on the Leads list'], ['Website 5', 'Client Referral 3', 'Facebook 2']]);
   assert.deepEqual([by.B.tone, by.B.big, by.B.lines], ['red', '3', ['Oldest waiting: 3 days', '+ 4 older ones (over 30 days)', '1 has no email — phone them']]);
-  assert.deepEqual([by.C.tone, by.C.big, by.C.lines, by.C.kind], ['red', '5', ['Expired in the last 7 days', '21 with no outcome yet on the Expired tab'], 'button']);
+  assert.deepEqual([by.C.tone, by.C.big, by.C.lines, by.C.kind], ['red', '5', ['Expired in the last 7 days (7 days after the invite)', '21 with no outcome yet on the Expired tab'], 'button']);
+  assert.equal(by.C.label, 'No booking after invite', 'C: a label short enough for one line at 1200px and wider');
+  assert.equal(by.E.label, 'Typical wait for first invite', 'E: short enough for one line at 1200px and wider');
   assert.deepEqual([by.D.kind, by.D.href, by.D.big, by.D.lines], ['link', '/admin/consultations?list=booked&when=week', '6', ['Still to come, today to Sunday', '2 today']]);
   assert.deepEqual([by.E.kind, by.E.big, by.E.lines], ['plain', '1.5 days', ['From 42 leads received 7 to 37 days ago', '3 never invited', '1 invited, time not known']]);
   assert.equal(C.meta(G0), 'numbers as of 10:42 · test records left out');
@@ -241,6 +243,23 @@ test('the five boxes: words, numbers, tones; D is a link to Booked + this week; 
   // ages: hours under a day
   assert.equal(C.age(5 * 60 * MIN + 1), '5 hours'); assert.equal(C.age(20 * MIN), 'under 1 hour'); assert.equal(C.age(DAY), '1 day');
   assert.equal(C.wait(30 * DAY), '30 days'); assert.equal(C.wait(DAY), '1 day'); assert.equal(C.wait(2 * 60 * MIN), '2 hours');
+});
+
+test('the typical wait: minutes under an hour, hours with one decimal under a day, days with one decimal after', () => {
+  const H = 60 * MIN;
+  const cases = [
+    [0, '1 min'], [20 * 1000, '1 min'], [MIN, '1 min'], [45 * MIN, '45 min'], [59 * MIN, '59 min'],
+    [59.4 * MIN, '59 min'], [59.6 * MIN, '1 hour'], [H, '1 hour'], [64 * MIN, '1.1 hours'], [89 * MIN, '1.5 hours'],
+    [90 * MIN, '1.5 hours'], [2 * H, '2 hours'], [2 * H + 2 * MIN, '2 hours'], [23.5 * H, '23.5 hours'], [23.94 * H, '23.9 hours'],
+    [23.96 * H, '1 day'], [DAY, '1 day'], [1.5 * DAY, '1.5 days'], [2 * DAY, '2 days'], [2.04 * DAY, '2 days'], [9.96 * DAY, '10 days'],
+    [12.34 * DAY, '12.3 days'], [30 * DAY, '30 days'],
+  ];
+  for (const [ms, want] of cases) assert.equal(C.wait(ms), want, ms + ' ms');
+  for (const bad of [null, undefined, NaN, Infinity, -1, '5']) assert.equal(C.wait(bad), '', String(bad));
+  // box E shows it: an 89-minute median is "1.5 hours", never "1 hour"
+  assert.equal(C.boxes(Object.assign({}, G0, { firstInviteMedianMs: 89 * MIN }))[4].big, '1.5 hours');
+  // box B's "Oldest waiting" keeps its own rule (whole hours / whole days)
+  assert.equal(C.age(89 * MIN), '1 hour'); assert.equal(C.age(1.5 * DAY), '1 day');
 });
 
 test('notes copy not ready: C and E say "Still loading — check again in a few minutes" (no click, never a 0); B says a few may have an invite', () => {
@@ -362,11 +381,20 @@ test('the strip CSS: auto-fit grid, 44px tap height, the shared status colours; 
   assert.ok(css.includes('min-height:44px'));
   for (const v of ['--st-blue-solid', '--st-red-solid', '--st-green-solid', '--st-grey-solid', '--st-focus']) assert.ok(css.includes(v), v);
   assert.ok(/\.lg-src \+ \.lg-src \{ display:none; \}/.test(css), 'a phone shows the top source only');
+  // the look (2026-12-08 check): fits a phone, numbers of a row line up, a source never splits
+  assert.ok(css.includes('max-width:calc(100vw - 28px)'), 'the strip is never wider than the screen');
+  assert.ok(/@media \(max-width: 600px\) \{\s*\.lg-grid \{ grid-template-columns:repeat\(2, minmax\(0, 1fr\)\); \}/.test(css), 'a phone: two columns');
+  assert.ok(css.includes('.lg-box[data-lg="E"] { grid-column:1 / -1; }'), 'a phone: E takes the whole width');
+  assert.ok(/@supports \(grid-template-rows: subgrid\)[\s\S]*grid-row:span 3; grid-template-rows:subgrid;/.test(css), 'label, number, lines share the row\'s tracks');
+  assert.ok(/\.lg-src \{[^}]*white-space:nowrap;/.test(css), 'one source never splits');
   const src = UI.leadsGlanceScript();
   assert.ok(!src.includes('</script'), 'nothing closes the script early');
   new vm.Script(src);
   const html = (() => { const p = leadsPage(); p.win.LeadsGlance.setData(G0); p.api.setRows([]); return p.get('lg-strip').innerHTML; })();
   assert.equal((html.match(/<button type="button" class="lg-box/g) || []).length, 3, 'A, B, C are buttons');
+  assert.ok(html.includes('<span class="lg-s lg-srcs">Most from: <span class="lg-src">Website 5</span> <span class="lg-src">Client Referral 3</span> <span class="lg-src">Facebook 2</span></span>'),
+    'the sources: one item each, a space between items (they wrap between items, never inside one)');
+  assert.equal((html.match(/<span class="lg-n">[^<]*<\/span><span class="lg-b">/g) || []).length, 5, 'every box: label, number, then one block of lines');
   // the spoken name starts with the visible label (voice control) and says every line the box shows
   assert.ok(html.includes('aria-label="New leads · last 7 days: 12. 8 still on the Leads list. Most from: Website 5, Client Referral 3, Facebook 2. Shows the 8 still on the Leads list."'));
   assert.ok(html.includes('aria-label="Urgent — no invite yet: 3. Oldest waiting: 3 days. + 4 older ones (over 30 days). 1 has no email — phone them. Shows them, oldest first."'));
@@ -375,7 +403,8 @@ test('the strip CSS: auto-fit grid, 44px tap height, the shared status colours; 
   const cap = C.boxes(Object.assign({}, G0, { notes: { ok: true, why: '', capped: true } }));
   assert.ok(cap[2].aria.includes('Older invites may be missing'), 'C says the capped note');
   const wait = C.boxes(Object.assign({}, G0, { expiredRecent: null, expiredAll: null, notes: { ok: false, why: 'x', capped: false } }));
-  assert.equal(wait[2].aria, 'Invite sent, no booking after 7 days. Still loading — check again in a few minutes.');
+  assert.equal(wait[2].aria, 'No booking after invite. Still loading — check again in a few minutes.');
+  assert.ok(html.includes('aria-label="No booking after invite: 5. Expired in the last 7 days (7 days after the invite). 21 with no outcome yet on the Expired tab. Shows them, oldest first."'));
   assert.ok(wait[1].aria.includes('Notes still loading — a few may already have an invite'), 'B says the notes warning');
   assert.ok(!/Person|\b5\d\d\b@|@/.test(html), 'no names or emails in the strip');
 });

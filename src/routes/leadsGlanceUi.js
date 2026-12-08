@@ -7,11 +7,11 @@
  * (services/leadsGlanceService — no extra call of any kind):
  *   A  New leads · last 7 days            — click: All tab, Received = the 7 days, test records hidden (newest first)
  *   B  Urgent — no invite yet              — click: New tab, Urgent only, No outcome yet, test records hidden, oldest first
- *   C  Invite sent, no booking after 7 days — click: Expired tab, No outcome yet, Expired in the last 7 days, test records
+ *   C  No booking after invite             — click: Expired tab, No outcome yet, Expired in the last 7 days, test records
  *                                            hidden, oldest first. "Still loading" (no click) while the notes copy is not ready.
  *   D  Consultations this week             — a link: the Consultations page, Booked tab, this week, test records hidden
  *                                            (the box counts those same rows: still to come, today to Sunday)
- *   E  Typical wait for a first invite     — no click (a health figure, not a to-do list)
+ *   E  Typical wait for first invite       — no click (a health figure, not a to-do list)
  * A box click shows exactly the leads the box counts (listFilters.listShow, an add-on to the list — the focus stays put). The box whose list
  * is on view shows pressed (worked out from the list's own state at every draw, so a list kept from earlier shows too);
  * pressing it again takes its filters off (the tab stays).
@@ -28,7 +28,7 @@ const { listShow } = require('./listFilters');   // one ready-made list on the L
 
 /* eslint-disable no-var */
 function leadsGlanceCore() {
-  var DAY = 24 * 60 * 60 * 1000, HOUR = 60 * 60 * 1000;
+  var DAY = 24 * 60 * 60 * 1000, HOUR = 60 * 60 * 1000, MIN = 60 * 1000;
   var FLAG_KEYS = ['urgent', 'noOutcome', 'expiredRecent', 'noTest'];
   var OLDEST_FIRST = { key: 'received', dir: 'asc' };
   function n(v) { return typeof v === 'number' && isFinite(v) ? v : null; }
@@ -40,14 +40,16 @@ function leadsGlanceCore() {
     if (ms < DAY) return plural(Math.floor(ms / HOUR), 'hour', 'hours');
     return plural(Math.floor(ms / DAY), 'day', 'days');
   }
-  /** A typical wait: hours under a day, else days with one decimal under 10 ("1.5 days"), whole days after. */
+  /** A typical wait: minutes under an hour ("45 min"), hours with one decimal under a day ("1.5 hours", "2 hours",
+      "1 hour"), days with one decimal after ("1.5 days", "30 days"). Rounded first, so 59.7 min is "1 hour", 23.97 h "1 day". */
   function wait(ms) {
-    if (n(ms) == null) return '';
-    if (ms < HOUR) return 'under 1 hour';
-    if (ms < DAY) return plural(Math.round(ms / HOUR), 'hour', 'hours');
-    var d = ms / DAY;
-    if (d < 10) { var r = Math.round(d * 10) / 10; return (r === 1 ? '1 day' : r + ' days'); }
-    return Math.round(d) + ' days';
+    if (n(ms) == null || ms < 0) return '';
+    var m = Math.round(ms / MIN);
+    if (m < 60) return Math.max(1, m) + ' min';
+    var h = Math.round(ms / HOUR * 10) / 10;
+    if (h < 24) return h === 1 ? '1 hour' : h + ' hours';
+    var d = Math.round(ms / DAY * 10) / 10;
+    return d === 1 ? '1 day' : d + ' days';
   }
   /** "10:42" — the Toronto time the numbers were worked out; with the day in front ("Mon, Dec 7 10:42") when that is not
       today in Toronto (a page left open overnight: the numbers are from the last load, and say so). */
@@ -132,15 +134,15 @@ function leadsGlanceCore() {
     } else lb.push('No urgent lead is waiting for an invite');
     out.push({ id: 'B', tone: u > 0 ? 'red' : 'green', kind: 'button', label: 'Urgent — no invite yet', big: u > 0 ? String(u) : 'None', lines: lb,
       act: u > 0 ? 'Shows them, oldest first' : '' });
-    // C — invite sent, no booking after 7 days
+    // C — no booking after invite (the invite expired: 7 days with no booking)
     if (canClick('C', g)) {
-      var er = g.expiredRecent, lc = ['Expired in the last 7 days'];
+      var er = g.expiredRecent, lc = ['Expired in the last 7 days (7 days after the invite)'];
       if (n(g.expiredAll) != null) lc.push(g.expiredAll + ' with no outcome yet on the Expired tab');
       if (g.notes.capped) lc.push('Older invites may be missing');
-      out.push({ id: 'C', tone: er > 0 ? 'red' : 'green', kind: 'button', label: 'Invite sent, no booking after 7 days', big: String(er), lines: lc,
+      out.push({ id: 'C', tone: er > 0 ? 'red' : 'green', kind: 'button', label: 'No booking after invite', big: String(er), lines: lc,
         act: 'Shows them, oldest first' });
     } else {
-      out.push({ id: 'C', tone: 'grey', kind: 'plain', loading: true, label: 'Invite sent, no booking after 7 days', big: '…', lines: [LOADING] });
+      out.push({ id: 'C', tone: 'grey', kind: 'plain', loading: true, label: 'No booking after invite', big: '…', lines: [LOADING] });
     }
     // D — consultations this week
     var cw = n(g.consultsWeek) || 0, ct = n(g.consultsToday) || 0;
@@ -155,10 +157,10 @@ function leadsGlanceCore() {
       if (n(g.firstInviteUnknown)) le.push(g.firstInviteUnknown + ' invited, time not known');
       if (g.notes.capped) le.push('Older invites may be missing');
       k = fn > 0 ? wait(g.firstInviteMedianMs) : '—';
-      out.push({ id: 'E', tone: 'grey', kind: 'plain', label: 'Typical wait for a first invite', big: k, lines: le,
-        aria: fn > 0 ? '' : 'Typical wait for a first invite: not known yet. ' + le.join('. ') + '.' });
+      out.push({ id: 'E', tone: 'grey', kind: 'plain', label: 'Typical wait for first invite', big: k, lines: le,
+        aria: fn > 0 ? '' : 'Typical wait for first invite: not known yet. ' + le.join('. ') + '.' });
     } else {
-      out.push({ id: 'E', tone: 'grey', kind: 'plain', loading: true, label: 'Typical wait for a first invite', big: '…', lines: [LOADING] });
+      out.push({ id: 'E', tone: 'grey', kind: 'plain', loading: true, label: 'Typical wait for first invite', big: '…', lines: [LOADING] });
     }
     for (var i = 0; i < out.length; i++) { if (!out[i].aria) out[i].aria = ariaOf(out[i]); }
     return out;
@@ -176,9 +178,12 @@ function leadsGlanceUi(C, win, show) {
   function esc(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
   function list() { return win.LeadsTable || null; }
   function boxHtml(b, on) {
-    var inner = '<span class="lg-l">' + esc(b.label) + '</span><span class="lg-n">' + esc(b.big) + '</span>'
+    // label · number · the lines (one block, so the numbers of a row line up even when a label wraps — see the CSS);
+    // each source is one unbreakable item, with a space between items so they wrap between each other only
+    var inner = '<span class="lg-l">' + esc(b.label) + '</span><span class="lg-n">' + esc(b.big) + '</span><span class="lg-b">'
       + b.lines.map(function (t) { return '<span class="lg-s">' + esc(t) + '</span>'; }).join('')
-      + (b.sources && b.sources.length ? '<span class="lg-s lg-srcs">Most from: ' + b.sources.map(function (t) { return '<span class="lg-src">' + esc(t) + '</span>'; }).join('') + '</span>' : '');
+      + (b.sources && b.sources.length ? '<span class="lg-s lg-srcs">Most from: ' + b.sources.map(function (t) { return '<span class="lg-src">' + esc(t) + '</span>'; }).join(' ') + '</span>' : '')
+      + '</span>';
     var cls = 'lg-box lg-' + b.tone + (b.loading ? ' lg-wait' : '') + (on ? ' on' : '');
     if (b.kind === 'button') return '<button type="button" class="' + cls + '" data-lg="' + b.id + '" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="' + esc(b.aria) + '">' + inner + '</button>';
     if (b.kind === 'link') return '<a class="' + cls + '" data-lg="' + b.id + '" href="' + esc(b.href) + '" aria-label="' + esc(b.aria) + '">' + inner + '</a>';
@@ -221,14 +226,14 @@ function leadsGlanceUi(C, win, show) {
 }
 
 const LEADS_GLANCE_CSS = `
-  .lg { margin:0 0 16px; }
+  .lg { margin:0 0 16px; min-width:0; max-width:calc(100vw - 28px); box-sizing:border-box; }   /* never wider than the screen (the page's side padding is 14px) */
   .lg[hidden] { display:none; }
   .lg-head { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; margin:0 0 8px; }
   .lg-h { font-size:13px; font-weight:800; color:var(--navy); margin:0; text-transform:uppercase; letter-spacing:.06em; }
   .lg-meta { font-size:12px; color:#64748b; }
   .lg-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px; }
-  .lg-box { display:flex; flex-direction:column; align-items:flex-start; gap:2px; min-height:44px; box-sizing:border-box; text-align:left; font:inherit; color:var(--navy); text-decoration:none;
-    background:#fff; border:1px solid #e2e8f0; border-left:4px solid var(--lg-solid, var(--st-grey-solid)); border-radius:10px; padding:10px 12px; }
+  .lg-box { display:flex; flex-direction:column; align-items:flex-start; gap:2px; min-height:44px; min-width:0; box-sizing:border-box; text-align:left; font:inherit; color:var(--navy); text-decoration:none;
+    overflow-wrap:anywhere; background:#fff; border:1px solid #e2e8f0; border-left:4px solid var(--lg-solid, var(--st-grey-solid)); border-radius:10px; padding:10px 12px; }
   button.lg-box, a.lg-box { cursor:pointer; }
   button.lg-box:hover, a.lg-box:hover { border-color:var(--lg-solid, var(--navy)); background:#f8fafc; }
   .lg-box:focus-visible { outline:2px solid var(--st-focus); outline-offset:2px; }
@@ -240,14 +245,29 @@ const LEADS_GLANCE_CSS = `
   .lg-l { font-size:11px; font-weight:700; color:#475569; text-transform:uppercase; letter-spacing:.04em; }
   .lg-n { font-size:24px; font-weight:800; line-height:1.15; color:var(--lg-fg, var(--navy)); font-variant-numeric:tabular-nums; }
   .lg-wait .lg-n { color:#64748b; }
+  .lg-b { display:flex; flex-direction:column; gap:2px; min-width:0; max-width:100%; }
   .lg-s { font-size:12px; color:#475569; line-height:1.35; }
-  .lg-src + .lg-src::before { content:' · '; }
+  .lg-src { display:inline-block; white-space:nowrap; max-width:100%; overflow:hidden; text-overflow:ellipsis; vertical-align:bottom; }   /* "Client Referral 5" never splits */
+  .lg-src:not(:last-child)::after { content:' ·'; }   /* the dot ends a line, never starts one */
+  /* The numbers of a row line up: each box takes three rows of the strip's grid (label, number, lines) and shares them
+     with the boxes beside it, so when one label wraps the label row grows for the whole row only. */
+  @supports (grid-template-rows: subgrid) {
+    .lg-grid { row-gap:0; margin-bottom:-10px; }   /* the boxes' own bottom margin is the space between rows */
+    .lg-box { display:grid; grid-row:span 3; grid-template-rows:subgrid; row-gap:2px; align-content:start; justify-items:start; margin-bottom:10px; }
+    .lg-l { align-self:start; }
+    .lg-b { align-self:start; }
+  }
   .lg-err { font-size:12.5px; color:#64748b; margin:0; }
   @media (max-width: 760px) {
-    .lg-grid { grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:8px; }
+    .lg-grid { grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); column-gap:8px; }
     .lg-box { padding:9px 10px; }
     .lg-n { font-size:20px; }
     .lg-src + .lg-src { display:none; }   /* a phone shows the top source only */
+    .lg-src:not(:last-child)::after { content:none; }   /* …so no dot after it */
+  }
+  @media (max-width: 600px) {
+    .lg-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); }   /* a phone: two columns, never wider than the screen */
+    .lg-box[data-lg="E"] { grid-column:1 / -1; }
   }
 `;
 
