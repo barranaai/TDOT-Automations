@@ -281,7 +281,7 @@ function listCore(spec) {
 
 /**
  * o: { key: sessionStorage key, ids: { head, chips, count, search, pop }, cols: [...], render: window function name,
- *      api: window name for { setRows, state, apply }, initial(state) (e.g. a link's choice), onChange(state) (a person changed something),
+ *      api: window name for { setRows, state, apply, clearFilters, show }, initial(state) (e.g. a link's choice), onChange(state) (a person changed something),
  *      quick: { facet, box, label, all, values: [...], hints: {} } (buttons above the table), countText(shown, total);
  *        quick.tabs: drawn as tabs (one at a time, arrow keys move); quick.allLast: "All" is the last tab;
  *        quick.storeKey + quick.default: a new browser tab opens on the default; the choice (All too) is kept for this tab
@@ -700,6 +700,27 @@ function listTableUi(LT, o, win) {
     label: function (facet, v) { return LT.labelOf(facet, v); },
     /** "Clear filters" from elsewhere on the page (the Client Master "Filtered" line): the same as the chips' button (focus goes to the search box, as there) — the tab and the sort stay. */
     clearFilters: function () { state = LT.clearAll(state); setSearch(''); close(false); apply('filter'); var s = doc.getElementById(ids.search); if (s) s.focus(); },
+    /** Show one ready-made list (the Leads page "at a glance" boxes, 2026-12-08): every filter and the search off — the focus
+        stays where it is (no phone keyboard) — then v's choices on, and the list drawn.
+        v: { tab: a quick value ('' = All; left out = the tab stays), flags: { key: true }, from, to (the date range of that tab),
+             sort: { key, dir } (null = the list's normal order; left out = the sort stays) }. Unknown flags, tabs and sorts are ignored. */
+    show: function (v) {
+      v = v || {};
+      var next = LT.clearAll(state);
+      /* a date range per tab: only the range of the tab shown is replaced — every other tab keeps its own */
+      if (state.dates && next.dates) Object.keys(state.dates).forEach(function (k) { var d = state.dates[k]; if (d) next.dates[k] = { from: d.from, to: d.to }; });
+      if (o.quick && v.tab !== undefined) {
+        var t = v.tab == null ? '' : String(v.tab);
+        if (!t) delete next.sel[o.quick.facet];
+        else if (o.quick.values.indexOf(t) >= 0) next.sel[o.quick.facet] = [t];
+      }
+      if (LT.DATE) { LT.setDates(next, '', ''); if (v.from || v.to) LT.setDates(next, v.from || '', v.to || ''); }
+      Object.keys(v.flags || {}).forEach(function (k) { if (Object.prototype.hasOwnProperty.call(LT.FLAGS, k)) next[k] = v.flags[k] === true; });
+      if (v.sort === null) next.sort = LT.DEFAULT_SORT ? { key: LT.DEFAULT_SORT.key, dir: LT.DEFAULT_SORT.dir } : null;
+      else if (v.sort && v.sort.key) { var chk = LT.normalizeState({ sort: v.sort }); if (chk.sort && chk.sort.key === v.sort.key) next.sort = chk.sort; }
+      state = next; setSearch(''); close(false); apply('filter');
+      return state;
+    },
   };
   win[o.api] = api;
   return api;

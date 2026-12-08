@@ -13,6 +13,7 @@ const express = require('express');
 const { UPDATES_WIDGET_CSS, updatesWidgetHtml, UPDATES_WIDGET_JS } = require('./updatesWidget');
 const { REMARKS_CSS, remarksHtml, REMARKS_JS } = require('./leadRemarksWidget');
 const { leadsTableScript, LEADS_TABLE_CSS } = require('./leadsTableFilters');
+const { leadsGlanceHtml, leadsGlanceScript, LEADS_GLANCE_CSS } = require('./leadsGlanceUi');   // the "at a glance" strip (2026-12-08, switch LEADS_GLANCE)
 const { REFERRAL_CSS, REFERRAL_UI_JS, referralFieldsHtml, sourceOptionsHtml } = require('./referralPicker');   // Source / Reference second question (2026-11-04)   // header filters + sorting on the Leads list
 const { SEARCH_SELECT_CSS, SEARCH_SELECT_UI_JS } = require('./searchSelectUi');   // search box on the long "Case type interest" list (2026-11-26)
 const { ATTACH_CSS, ATTACH_UI_JS, attachFieldHtml } = require('./attachUi');   // Shafoli's screenshot attachments (2026-11-04)
@@ -45,6 +46,9 @@ const jsLit = (v) => JSON.stringify(v).replace(/</g, '\\u003c');
 
 // ─── Queue page ────────────────────────────────────────────────────────────────
 function buildLeadsQueueHTML() {
+  // The "at a glance" strip and urgent leads first (2026-12-08): only while the switch LEADS_GLANCE is on (read on every
+  // page build). Off = the page is the old page: no strip, newest first, no box filters.
+  const lgOn = require('../../config/features').leadsGlanceOn();
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TDOT — Leads</title><style>
@@ -106,7 +110,7 @@ function buildLeadsQueueHTML() {
   ${REFERRAL_CSS}
   ${SEARCH_SELECT_CSS}
   ${ATTACH_CSS}
-  ${DEADLINE_BOX_CSS}
+  ${DEADLINE_BOX_CSS}${lgOn ? LEADS_GLANCE_CSS : ''}
 </style></head><body>
 ${buildNavHeader('leads')}
 <main class="wrap">
@@ -117,7 +121,8 @@ ${buildNavHeader('leads')}
       <h1 class="page-h" style="margin-bottom:0">Leads</h1>
       <span style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">${REPORTING_LINK_HTML}<button class="btn primary" id="btn-add-lead" type="button" title="Phone-in / walk-in caller — add them as a lead with the basics; send the booking invite from their page">＋ Add lead</button></span>
     </div>
-    <p class="page-sub">Intake submissions awaiting a consultation booking — newest first, in tabs by how far the booking invite has gone. Once a consultation is booked, the lead moves to Consultations.</p>
+    <p class="page-sub">Intake submissions awaiting a consultation booking — ${lgOn ? 'urgent leads first, then newest first' : 'newest first'}, in tabs by how far the booking invite has gone. Once a consultation is booked, the lead moves to Consultations.</p>
+${lgOn ? leadsGlanceHtml() : ''}
 
     <div id="al-overlay" class="tdlg-ov" hidden>
       <div id="al-modal" class="tdlg" role="dialog" aria-modal="true" aria-labelledby="al-title">
@@ -201,7 +206,8 @@ function invitePill(c){
 }
 var SHOWN=[], SHOWN_TAB='';   /* what the table is showing right now — what Export sends */
 function renderRows(rows,why,st,h){
-  var tb=document.getElementById('qbody');
+  var tb=document.getElementById('qbody');${lgOn ? `
+  if(window.LeadsGlance){ rows=LeadsGlance.order(rows||[],h); LeadsGlance.render(st); }   /* urgent leads first under the normal order; the boxes' pressed look */` : ''}
   SHOWN=rows||[];
   var ph=(st && st.sel && st.sel.phase && st.sel.phase.length)?st.sel.phase[0]:'';
   SHOWN_TAB=(ph && window.LeadsTable)?LeadsTable.label('phase',ph):'All';
@@ -246,7 +252,8 @@ function load(){
      return r.json();
    })
    .then(function(d){
-     ALLROWS=(d.leads||[]);
+     ALLROWS=(d.leads||[]);${lgOn ? `
+     if(window.LeadsGlance) LeadsGlance.setData(d.glance);   /* the numbers above the list (missing = none; null = could not be worked out) */` : ''}
      window.LeadsTable.setRows(ALLROWS);   // header filters + sorting (leadsTableFilters.js)
      document.getElementById('loading').style.display='none';
      document.getElementById('content').style.display='block';
@@ -422,7 +429,8 @@ tdotBindDelete(function(){ load(); });
 window.addEventListener('pageshow',function(e){ if(e.persisted) load(); });
 startClock(); checkApiStatus(); load();
 </script>
-<script>${leadsTableScript()}</script></body></html>`;
+<script>${leadsTableScript({ glance: lgOn })}</script>${lgOn ? `
+<script>${leadsGlanceScript()}</script>` : ''}</body></html>`;
 }
 
 // ─── Detail page ────────────────────────────────────────────────────────────────

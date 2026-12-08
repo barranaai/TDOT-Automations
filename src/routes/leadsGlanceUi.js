@@ -1,0 +1,243 @@
+'use strict';
+
+/**
+ * The Leads page "at a glance" strip (2026-12-08, switch LEADS_GLANCE; Faran's answers 1–10 of the plan).
+ *
+ * Five boxes above the Leads list, for the WHOLE office, from the `glance` numbers /api/leads sends beside the rows
+ * (services/leadsGlanceService — no extra call of any kind):
+ *   A  New leads · last 7 days            — click: All tab, Received = the 7 days, test records hidden (newest first)
+ *   B  Urgent — no invite yet              — click: New tab, Urgent only, No outcome yet, test records hidden, oldest first
+ *   C  Invite sent, no booking after 7 days — click: Expired tab, No outcome yet, Expired in the last 7 days, test records
+ *                                            hidden, oldest first. "Still loading" (no click) while the notes copy is not ready.
+ *   D  Consultations this week             — a link: the Consultations page, Booked tab, this week
+ *   E  Typical wait for a first invite     — no click (a health figure, not a to-do list)
+ * A box click shows exactly the leads the box counts (the list engine's api.show — the focus stays put). The box whose list
+ * is on view shows pressed (worked out from the list's own state at every draw, so a list kept from earlier shows too);
+ * pressing it again takes its filters off (the tab stays).
+ *
+ * Also here: urgent leads first when staff have not picked a column sort (Faran's answer 3) — a stable split, so each
+ * part stays newest first; the page applies it before it keeps the rows Export sends, so the file has the screen order.
+ *
+ * Plain browser JavaScript injected with Function#toString (the inline-script rule: no template-literal escaping).
+ *   leadsGlanceCore()        — pure: the boxes' words and numbers, the click choices, the pressed box, the order. Node-tested.
+ *   leadsGlanceUi(C, win)    — draws the strip into #lg-strip and wires the clicks; window.LeadsGlance.
+ */
+
+/* eslint-disable no-var */
+function leadsGlanceCore() {
+  var DAY = 24 * 60 * 60 * 1000, HOUR = 60 * 60 * 1000;
+  var FLAG_KEYS = ['urgent', 'noOutcome', 'expiredRecent', 'noTest'];
+  var OLDEST_FIRST = { key: 'received', dir: 'asc' };
+  function n(v) { return typeof v === 'number' && isFinite(v) ? v : null; }
+  function plural(k, one, many) { return k + ' ' + (k === 1 ? one : many); }
+  /** How long a lead has waited: hours under a day ("5 hours", "under 1 hour"), whole days after ("3 days"). */
+  function age(ms) {
+    if (n(ms) == null) return '';
+    if (ms < HOUR) return 'under 1 hour';
+    if (ms < DAY) return plural(Math.floor(ms / HOUR), 'hour', 'hours');
+    return plural(Math.floor(ms / DAY), 'day', 'days');
+  }
+  /** A typical wait: hours under a day, else days with one decimal under 10 ("1.5 days"), whole days after. */
+  function wait(ms) {
+    if (n(ms) == null) return '';
+    if (ms < HOUR) return 'under 1 hour';
+    if (ms < DAY) return plural(Math.round(ms / HOUR), 'hour', 'hours');
+    var d = ms / DAY;
+    if (d < 10) { var r = Math.round(d * 10) / 10; return (r === 1 ? '1 day' : r + ' days'); }
+    return Math.round(d) + ' days';
+  }
+  /** "10:42" — the Toronto time the numbers were worked out. */
+  function asOf(iso) {
+    var t = Date.parse(String(iso || ''));
+    if (!isFinite(t)) return '';
+    try { return new Date(t).toLocaleTimeString('en-CA', { timeZone: 'America/Toronto', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }); } catch (e) { return ''; }
+  }
+  /** What each box's click shows (the list engine's api.show choices) — exactly the leads the box counts. */
+  function clicks(g) {
+    var w = (g && g.window) || {};
+    return {
+      A: { tab: '', flags: { noTest: true }, from: w.from || '', to: w.to || '', sort: null },
+      B: { tab: 'new', flags: { urgent: true, noOutcome: true, noTest: true }, from: '', to: '', sort: OLDEST_FIRST },
+      C: { tab: 'expired', flags: { noOutcome: true, expiredRecent: true, noTest: true }, from: '', to: '', sort: OLDEST_FIRST },
+    };
+  }
+  function tabOf(st) { var l = st && st.sel && st.sel.phase; return (l && l.length) ? String(l[0]) : ''; }
+  /** Does the list on view show exactly box c's leads? The tab, the four box filters, the dates; no search, no other filter.
+      (The sort is the person's own: changing it does not unpress the box.) */
+  function matches(st, c) {
+    if (!st || !c) return false;
+    if (String(st.q || '').trim()) return false;
+    if (tabOf(st) !== c.tab) return false;
+    for (var i = 0; i < FLAG_KEYS.length; i++) { var k = FLAG_KEYS[i]; if ((st[k] === true) !== (c.flags[k] === true)) return false; }
+    if (String(st.from || '') !== c.from || String(st.to || '') !== c.to) return false;
+    var sel = st.sel || {};
+    for (var f in sel) { if (f !== 'phase' && sel[f] && sel[f].length) return false; }
+    return true;
+  }
+  /** The box whose list is on view ('A' | 'B' | 'C'), or ''. */
+  function pressed(st, g) {
+    if (!g) return '';
+    var c = clicks(g), ids = ['A', 'B', 'C'];
+    for (var i = 0; i < ids.length; i++) { if (canClick(ids[i], g) && matches(st, c[ids[i]])) return ids[i]; }
+    return '';
+  }
+  /** Pressing the pressed box again: its filters off, the tab stays; the order goes back to normal if the box chose it. */
+  function release(st, id, g) {
+    var c = clicks(g)[id], s = st && st.sort, out = { tab: tabOf(st), flags: {}, from: '', to: '' };
+    if (c && c.sort && s && s.key === c.sort.key && s.dir === c.sort.dir) out.sort = null;
+    return out;
+  }
+  function trusted(g) { return !!(g && g.notes && g.notes.ok); }
+  function canClick(id, g) { return id === 'A' || id === 'B' || (id === 'C' && trusted(g) && n(g.expiredRecent) != null); }
+  /** Urgent leads first when no column sort is chosen (h.defaultSort): a stable split, each part keeps its order. */
+  function order(rows, h) {
+    if (!rows || !h || h.defaultSort !== true) return rows;
+    var u = [], o = [];
+    for (var i = 0; i < rows.length; i++) (rows[i] && rows[i].urgent ? u : o).push(rows[i]);
+    return u.length ? u.concat(o) : rows;
+  }
+  var LOADING = 'Still loading — check again in a few minutes';
+  /** The boxes to draw: [{ id, tone, label, big, lines: [text], kind: 'button' | 'link' | 'plain', href, aria, loading }]. */
+  function boxes(g) {
+    if (!g) return [];
+    var out = [], k;
+    // A — new leads
+    var nl = n(g.newLeads) || 0, sw = n(g.stillWaiting) || 0, src = Array.isArray(g.topSources) ? g.topSources : [];
+    out.push({ id: 'A', tone: 'blue', kind: 'button', label: 'New leads · last 7 days', big: String(nl),
+      lines: [sw + ' still waiting to book'], sources: src.map(function (x) { return String(x.label) + ' ' + x.count; }),
+      aria: 'New leads in the last 7 days: ' + nl + '. ' + sw + ' of them still waiting to book. Show the ' + sw + ' still waiting.' });
+    // B — urgent, no invite yet
+    var u = n(g.urgentNoInvite) || 0, lb = [];
+    if (u > 0) {
+      if (n(g.oldestUrgentMs) != null) lb.push('Oldest waiting: ' + age(g.oldestUrgentMs));
+      if (n(g.olderUrgent)) lb.push('+ ' + plural(g.olderUrgent, 'older one', 'older ones') + ' (over ' + (n(g.urgentAgeLimitDays) || 30) + ' days)');
+      if (n(g.noEmailUrgent)) lb.push(g.noEmailUrgent === 1 ? '1 has no email — phone them' : g.noEmailUrgent + ' have no email — phone them');
+    } else lb.push('Every urgent lead has an invite');
+    if (!trusted(g)) lb.push('Notes still loading — a few may already have an invite');
+    out.push({ id: 'B', tone: u > 0 ? 'red' : 'green', kind: 'button', label: 'Urgent — no invite yet', big: u > 0 ? String(u) : 'None', lines: lb,
+      aria: 'Urgent leads with no booking invite yet: ' + u + '.' + (u > 0 ? ' Show them, oldest first.' : ' Every urgent lead has an invite.') });
+    // C — invite sent, no booking after 7 days
+    if (canClick('C', g)) {
+      var er = g.expiredRecent, lc = ['Expired in the last 7 days'];
+      if (n(g.expiredAll) != null) lc.push(g.expiredAll + ' in all on the Expired tab');
+      if (g.notes.capped) lc.push('Older invites may be missing');
+      out.push({ id: 'C', tone: er > 0 ? 'red' : 'green', kind: 'button', label: 'Invite sent, no booking after 7 days', big: String(er), lines: lc,
+        aria: 'Invites sent with no booking after 7 days, expired in the last 7 days: ' + er + '.' + (n(g.expiredAll) != null ? ' ' + g.expiredAll + ' in all on the Expired tab.' : '') + ' Show them, oldest first.' });
+    } else {
+      out.push({ id: 'C', tone: 'grey', kind: 'plain', loading: true, label: 'Invite sent, no booking after 7 days', big: '…', lines: [LOADING],
+        aria: 'Invites sent with no booking after 7 days: ' + LOADING + '.' });
+    }
+    // D — consultations this week
+    var cw = n(g.consultsWeek) || 0, ct = n(g.consultsToday) || 0;
+    out.push({ id: 'D', tone: 'green', kind: 'link', href: '/admin/consultations?list=booked&when=week', label: 'Consultations this week', big: String(cw),
+      lines: [ct + ' today'], aria: 'Consultations this week: ' + cw + ', ' + ct + ' of them today. Opens the Consultations page on Booked, this week.' });
+    // E — typical wait for a first invite
+    if (trusted(g) && n(g.firstInviteN) != null) {
+      var fn = g.firstInviteN, le = [];
+      if (fn > 0) le.push('From ' + plural(fn, 'lead', 'leads') + ' received 7 to 37 days ago');
+      else le.push('No invites to measure yet (leads received 7 to 37 days ago)');
+      if (n(g.neverInvited)) le.push(g.neverInvited + ' never invited');
+      if (n(g.firstInviteUnknown)) le.push(g.firstInviteUnknown + ' invited, time not known');
+      if (g.notes.capped) le.push('Older invites may be missing');
+      k = fn > 0 ? wait(g.firstInviteMedianMs) : '—';
+      out.push({ id: 'E', tone: 'grey', kind: 'plain', label: 'Typical wait for a first invite', big: k, lines: le,
+        aria: 'Typical wait for a first booking invite: ' + (fn > 0 ? k : 'not known yet') + '. ' + le.join('. ') + '.' });
+    } else {
+      out.push({ id: 'E', tone: 'grey', kind: 'plain', loading: true, label: 'Typical wait for a first invite', big: '…', lines: [LOADING],
+        aria: 'Typical wait for a first booking invite: ' + LOADING + '.' });
+    }
+    return out;
+  }
+  /** The line beside the heading. */
+  function meta(g) { var t = asOf(g && g.asOf); return (t ? 'numbers as of ' + t + ' · ' : '') + 'test records left out'; }
+  return { age: age, wait: wait, asOf: asOf, clicks: clicks, matches: matches, pressed: pressed, release: release, canClick: canClick,
+    order: order, boxes: boxes, meta: meta, LOADING: LOADING, FLAG_KEYS: FLAG_KEYS };
+}
+
+/** The strip on the page: window.LeadsGlance = { setData(glance), render(state), order(rows, h) }. */
+function leadsGlanceUi(C, win) {
+  var doc = win.document, G = null, ERR = false, LAST = null;
+  function esc(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function list() { return win.LeadsTable || null; }
+  function boxHtml(b, on) {
+    var inner = '<span class="lg-l">' + esc(b.label) + '</span><span class="lg-n">' + esc(b.big) + '</span>'
+      + b.lines.map(function (t) { return '<span class="lg-s">' + esc(t) + '</span>'; }).join('')
+      + (b.sources && b.sources.length ? '<span class="lg-s lg-srcs">Most from: ' + b.sources.map(function (t) { return '<span class="lg-src">' + esc(t) + '</span>'; }).join('') + '</span>' : '');
+    var cls = 'lg-box lg-' + b.tone + (b.loading ? ' lg-wait' : '') + (on ? ' on' : '');
+    if (b.kind === 'button') return '<button type="button" class="' + cls + '" data-lg="' + b.id + '" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="' + esc(b.aria) + '">' + inner + '</button>';
+    if (b.kind === 'link') return '<a class="' + cls + '" data-lg="' + b.id + '" href="' + esc(b.href) + '" aria-label="' + esc(b.aria) + '">' + inner + '</a>';
+    return '<div class="' + cls + '" data-lg="' + b.id + '" role="group" aria-label="' + esc(b.aria) + '">' + inner + '</div>';
+  }
+  function draw() {
+    var box = doc.getElementById('lg-strip');
+    if (!box) return;
+    if (ERR) { box.hidden = false; box.innerHTML = '<p class="lg-err">The numbers at the top could not be worked out just now. The list below is up to date — reload the page to try again.</p>'; return; }
+    if (!G) { box.hidden = true; box.innerHTML = ''; return; }
+    var focusId = doc.activeElement && box.contains(doc.activeElement) ? doc.activeElement.getAttribute('data-lg') : null;
+    var on = C.pressed(LAST, G);
+    box.hidden = false;
+    box.innerHTML = '<div class="lg-head"><h2 class="lg-h" id="lg-h">Whole office</h2><span class="lg-meta">' + esc(C.meta(G)) + '</span></div>'
+      + '<div class="lg-grid">' + C.boxes(G).map(function (b) { return boxHtml(b, b.id === on); }).join('') + '</div>';
+    Array.prototype.forEach.call(box.querySelectorAll('button[data-lg]'), function (b) {
+      b.onclick = function () {
+        var lt = list(); if (!lt || !G) return;
+        var id = b.getAttribute('data-lg'), st = lt.state();
+        if (C.pressed(st, G) === id) lt.show(C.release(st, id, G));
+        else { var c = C.clicks(G)[id]; if (c && C.canClick(id, G)) lt.show(c); }
+      };
+      if (focusId && b.getAttribute('data-lg') === focusId) b.focus();   // the redraw keeps the focus on the box pressed
+    });
+  }
+  var api = {
+    /** The glance from /api/leads: an object = draw it; null = it could not be worked out (say so); missing = no strip. */
+    setData: function (g) { ERR = g === null; G = (g && typeof g === 'object' && g.v === 1) ? g : null; draw(); },
+    /** Every list draw: the pressed box follows the list's own state. */
+    render: function (st) { LAST = st || null; draw(); },
+    order: function (rows, h) { return C.order(rows, h); },
+  };
+  win.LeadsGlance = api;
+  return api;
+}
+
+const LEADS_GLANCE_CSS = `
+  .lg { margin:0 0 16px; }
+  .lg[hidden] { display:none; }
+  .lg-head { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; margin:0 0 8px; }
+  .lg-h { font-size:13px; font-weight:800; color:var(--navy); margin:0; text-transform:uppercase; letter-spacing:.06em; }
+  .lg-meta { font-size:12px; color:#64748b; }
+  .lg-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px; }
+  .lg-box { display:flex; flex-direction:column; align-items:flex-start; gap:2px; min-height:44px; box-sizing:border-box; text-align:left; font:inherit; color:var(--navy); text-decoration:none;
+    background:#fff; border:1px solid #e2e8f0; border-left:4px solid var(--lg-solid, var(--st-grey-solid)); border-radius:10px; padding:10px 12px; }
+  button.lg-box, a.lg-box { cursor:pointer; }
+  button.lg-box:hover, a.lg-box:hover { border-color:var(--lg-solid, var(--navy)); background:#f8fafc; }
+  .lg-box:focus-visible { outline:2px solid var(--st-focus); outline-offset:2px; }
+  .lg-box.on { background:var(--lg-bg, var(--st-grey-bg)); border-color:var(--lg-solid, var(--navy)); box-shadow:inset 0 0 0 1px var(--lg-solid, var(--navy)); }
+  .lg-blue  { --lg-bg:var(--st-blue-bg);  --lg-fg:var(--st-blue-fg);  --lg-solid:var(--st-blue-solid); }
+  .lg-red   { --lg-bg:var(--st-red-bg);   --lg-fg:var(--st-red-fg);   --lg-solid:var(--st-red-solid); }
+  .lg-green { --lg-bg:var(--st-green-bg); --lg-fg:var(--st-green-fg); --lg-solid:var(--st-green-solid); }
+  .lg-grey  { --lg-bg:var(--st-grey-bg);  --lg-fg:var(--st-grey-fg);  --lg-solid:var(--st-grey-solid); }
+  .lg-l { font-size:11px; font-weight:700; color:#475569; text-transform:uppercase; letter-spacing:.04em; }
+  .lg-n { font-size:24px; font-weight:800; line-height:1.15; color:var(--lg-fg, var(--navy)); font-variant-numeric:tabular-nums; }
+  .lg-wait .lg-n { color:#64748b; }
+  .lg-s { font-size:12px; color:#475569; line-height:1.35; }
+  .lg-src + .lg-src::before { content:' · '; }
+  .lg-err { font-size:12.5px; color:#64748b; margin:0; }
+  @media (max-width: 760px) {
+    .lg-grid { grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:8px; }
+    .lg-box { padding:9px 10px; }
+    .lg-n { font-size:20px; }
+    .lg-src + .lg-src { display:none; }   /* a phone shows the top source only */
+  }
+`;
+
+/** The strip's place on the page (filled by the script once /api/leads answers). */
+function leadsGlanceHtml() {
+  return '<section id="lg-strip" class="lg" aria-labelledby="lg-h" hidden></section>';
+}
+
+/** The browser script: the pure core, then the strip wired to the page (window.LeadsGlance). */
+function leadsGlanceScript() {
+  return `(function(){ (${leadsGlanceUi.toString()})((${leadsGlanceCore.toString()})(), window); })();`;
+}
+
+module.exports = { leadsGlanceCore, leadsGlanceUi, leadsGlanceHtml, leadsGlanceScript, LEADS_GLANCE_CSS };

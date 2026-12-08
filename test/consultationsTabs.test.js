@@ -828,7 +828,7 @@ test('page: leaving Completed takes a Now choice (and a Now sort) off; opening N
   assert.deepEqual([s4.sel.now, s4.sort], [['Retained'], null], 'Completed: Now stays, the Ready sort goes');
   const s5 = { sel: { tab: ['needs'], now: ['Retained'], ready: ['ready'] }, sort: { key: 'now', dir: 'desc' } }, n5 = applied.length; ctx.consultOnChange(s5);
   assert.deepEqual([s5.sel.now, s5.sel.ready, s5.sort, applied.length - n5], [undefined, undefined, null, 1], 'Needs outcome: both go, one redraw');
-  assert.ok(html.includes("listCore((") && html.includes("{ onChange: consultOnChange }"));
+  assert.ok(html.includes("listCore((") && html.includes("{ onChange: consultOnChange, initial: consultInitial }"));   // initial: the Leads page box link (2026-12-08)
   for (const gone of ['KEPT_DATE', ':has([data-chip="date"])', '#cq-headrow th:first-child .th-f { display:none; }']) assert.ok(!html.includes(gone), 'gone: ' + gone);
 });
 
@@ -910,7 +910,7 @@ function consultPage(rows, store, nowIso, realRows) {
     ${realRows ? "var TDOT_DEL_SVG='<svg/>';\n" + pickVar('PAID_LABELS') + '\n' + ['qpill', 'paidPill', 'outcomeCell', 'dAdd', 'dLabel', 'dateCell', 'timeCell', 'directPill', 'nowCell', 'readyPill', 'rowHtml'].map(pick).join('\n') : "function rowHtml(c){ return '['+c.id+']'; }"} function bindRowClicks(){}
     var MONTH_PICK={ done:'', all:'' }, MONTH_KEY={ done:'tdot_list_consult_month', all:'tdot_list_consult_month_all' };
     ${pickVar('TAB_TEXT')}
-    ${['dParts', 'consultTab', 'monthOf', 'monthLabel', 'tabMonths', 'pickMonth', 'setMonth', 'consultPanelRow', 'renderMonthBar', 'consultOnChange', 'latestFirst', 'consultEmptyMsg', 'renderConsultList'].map(pick).join('\n')}`, ctx);
+    ${['dParts', 'consultTab', 'monthOf', 'monthLabel', 'tabMonths', 'pickMonth', 'setMonth', 'consultPanelRow', 'renderMonthBar', 'consultOnChange', 'dAdd', 'dDow', 'consultInitial', 'latestFirst', 'consultEmptyMsg', 'renderConsultList'].map(pick).join('\n')}`, ctx);
   vm.runInContext(engine, ctx);
   const run = (code) => vm.runInContext(code, ctx);
   ctx.__rows = rows;

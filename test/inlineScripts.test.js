@@ -64,6 +64,18 @@ test('adminLeads queue + detail: emitted scripts parse', () => {
   assertScriptsParse(buildLeadDetailHTML('12345'), 'lead detail');
 });
 
+// The Leads "at a glance" strip (2026-12-08): its parts are only on the page while LEADS_GLANCE is on.
+test('adminLeads queue with LEADS_GLANCE on: emitted scripts parse, no mangled regex, the strip script is on the page', () => {
+  const had = Object.prototype.hasOwnProperty.call(process.env, 'LEADS_GLANCE'), old = process.env.LEADS_GLANCE;
+  process.env.LEADS_GLANCE = 'on';
+  try {
+    const html = require('../src/routes/adminLeads').buildLeadsQueueHTML();
+    assertScriptsParse(html, 'leads queue (glance on)', { min: 3 });
+    assertNoMangledRegexes(html, 'leads queue (glance on)');
+    assert.ok(html.includes('win.LeadsGlance = api'), 'the strip script is emitted');
+  } finally { if (had) process.env.LEADS_GLANCE = old; else delete process.env.LEADS_GLANCE; }
+});
+
 test('adminConsultation queue + detail: emitted scripts parse', () => {
   const { buildQueueHTML, buildDetailHTML } = require('../src/routes/adminConsultation');
   assertScriptsParse(buildQueueHTML(), 'consultation queue');

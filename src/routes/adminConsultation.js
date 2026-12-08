@@ -404,6 +404,18 @@ function consultOnChange(st){
   }
   if(again&&window.ConsultTable) ConsultTable.apply('data');   /* 'data': redraw and keep, without coming back here */
 }
+/* A link from the Leads page box "Consultations this week" (2026-12-08): ?list=booked&when=week opens the Booked tab on
+   Monday to Sunday of this week (Toronto days), with the other filters, the search and any column sort off, so the list
+   is the box's list. The link is then taken out of the address bar: a reload, or the way back from a consultation, keeps
+   what the person chose after it. Anything else in ?list= is ignored (the page opens as always). */
+function consultInitial(st){
+  var p=null; try { p=new URLSearchParams(window.location.search); } catch(e){ return false; }
+  if(p.get('list')!=='booked') return false;
+  st.sel={ tab:['booked'] }; st.q=''; st.sort=null;
+  if(p.get('when')==='week'){ var t=todayStr(), mon=dAdd(t,-((dDow(t)+6)%7)); if(!st.dates) st.dates={}; st.dates.booked={ from:mon, to:dAdd(mon,6) }; }
+  try { window.history.replaceState(null,'',window.location.pathname); } catch(e){}
+  return true;
+}
 /* The latest consultation first; the ones with no time last. */
 function latestFirst(list){ return list.slice().sort(function(a,b){ var x=String(a.bookedSlot||''), y=String(b.bookedSlot||''); return (x&&y)?y.localeCompare(x):x?-1:y?1:0; }); }
 /* Why the table is empty, truthfully for the tab on view: nothing in this tab (or month) at all / nothing on the chosen
@@ -934,7 +946,7 @@ ${OTTER_MATCH_JS}
 /* Otter recordings waiting for a person (shown only when there are some and the feature is on). */
 tdotOtterMatchMount({ rows: function(){ return ALLROWS; }, signIn: '/q/auth/monday?returnTo=%2Fadmin%2Fconsultations' });
 </script>
-<script>${listTableScript(consultListSpec, consultListOpts, '{ onChange: consultOnChange }')}</script>
+<script>${listTableScript(consultListSpec, consultListOpts, '{ onChange: consultOnChange, initial: consultInitial }')}</script>
 <script>load(); window.addEventListener('pageshow',function(e){ if(e.persisted) load(); });   /* Back to this page from memory: read the list again */</script></body></html>`;
 }
 
