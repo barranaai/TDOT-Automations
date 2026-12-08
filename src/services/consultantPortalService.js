@@ -540,11 +540,14 @@ function buildIntakeSections(f, lead, now) {
  * (same pattern as kpiService); invite sends bust it so the pill is fresh.
  */
 const LEADS_QUEUE_CACHE_MS = 20 * 1000;
-let _leadsQueueCache = { at: 0, rows: null };
+// glance: the Leads page "at a glance" numbers (switch LEADS_GLANCE on; null when off) — counted in the SAME fill as the
+// rows, from the same board read, so the boxes and the list never disagree. glanceOn: the switch when it was filled
+// (a flip refills at once instead of waiting out the 20 seconds).
+let _leadsQueueCache = { at: 0, rows: null, glance: null, glanceOn: false };
 /** Drop the funnel-leads queue cache — after a staff create/delete/convert so
     the refreshed list never shows a deleted lead alive or hides a new one.
     The shared board snapshot is marked too: every list reads it. */
-function invalidateLeadsQueue() { _leadsQueueCache = { at: 0, rows: null }; require('./leadSnapshot').invalidate(); }
+function invalidateLeadsQueue() { _leadsQueueCache = { at: 0, rows: null, glance: null, glanceOn: false }; require('./leadSnapshot').invalidate(); }
 
 /**
  * Where a Lead Board row belongs (Gauri point 4, 2026-10-15): ONE rule for every
@@ -572,15 +575,31 @@ function lastWebinarEmailDay(leadId) {
   } catch (_) { return ''; }
 }
 
+/** The Leads list rows — a plain array, newest first (the page, Export and the other callers). */
 async function getLeadsQueue() {
-  if (_leadsQueueCache.rows && (Date.now() - _leadsQueueCache.at) < LEADS_QUEUE_CACHE_MS) {
-    return _leadsQueueCache.rows;
+  return (await loadLeadsQueue()).rows;
+}
+/** The rows AND the "at a glance" numbers from ONE cache entry (GET /api/leads while LEADS_GLANCE is on). */
+async function getLeadsQueueAndGlance() {
+  const e = await loadLeadsQueue();
+  return { rows: e.rows, glance: e.glance };
+}
+/** The "at a glance" numbers alone (null while LEADS_GLANCE is off, or when they could not be counted). */
+async function getLeadsGlance() {
+  return (await loadLeadsQueue()).glance;
+}
+
+async function loadLeadsQueue() {
+  const glanceOn = require('../../config/features').leadsGlanceOn();
+  if (_leadsQueueCache.rows && (Date.now() - _leadsQueueCache.at) < LEADS_QUEUE_CACHE_MS && _leadsQueueCache.glanceOn === glanceOn) {
+    return _leadsQueueCache;
   }
   const leads = await require('./leadSnapshot').leads();
   // The URGENT pill and the "Urgent only" filter: ONE rule (services/leadUrgency). Switch LEADS_GLANCE off = today's
   // rule exactly; on = removal order, CBSA / IRCC letter, or a deadline from 14 days ago to 30 days ahead (2026-12-08).
-  const urgentNow = Date.now(), urgentTight = require('../../config/features').leadsGlanceOn();
+  const urgentNow = Date.now(), urgentTight = glanceOn;
   const { isUrgentLead } = require('./leadUrgency');
+  const LS = require('./leadStatusService');
   // One row, one tab: booked leads are on Consultations, direct-retainer clients
   // and leads with a retainer under way on Retainers, retained clients on Cases.
   // A direct consultation (step 2) is created already Booked, so classifyLead puts it on
@@ -615,10 +634,28 @@ async function getLeadsQueue() {
     status:        require('./leadStatusService').leadStatus(l, require('./leadStatusService').activityFor(l.id), Date.now()),
     // The Leads list tabs (Faran 2026-11-05): New · Invite sent · 1st reminder · 2nd reminder · Expired — from the same invite facts.
     phase:         require('./leadStatusService').leadPhase(l, require('./leadStatusService').activityFor(l.id), Date.now()),
+    // Leads "at a glance" (LEADS_GLANCE on only — off, the rows are exactly as before): the Toronto day the lead
+    // expired ('' = not on the Expired tab, or not known), and the office's own test records (the boxes leave them out).
+    // (Its own leadPhase check runs on the fill's clock; a lead crossing its 7 days in the same millisecond can at
+    // worst miss "expired lately" once — it is still counted on the Expired tab, and the next fill puts it right.)
+    ...(glanceOn ? {
+      expiredDay: LS.expiredDayOf(l, LS.activityFor(l.id), urgentNow),
+      test:       require('./leadsGlanceService').isTestLead(l),
+    } : {}),
   }));
   rows.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || Number(b.id) - Number(a.id));
-  _leadsQueueCache = { at: Date.now(), rows };
-  return rows;
+  // The boxes are counted from the WHOLE board read (booked and signed leads too), before the list drops them.
+  // A failure here never costs the list: the boxes are left out (null) and the rows go back as always.
+  let glance = null;
+  if (glanceOn) {
+    try {
+      glance = require('./leadsGlanceService').computeGlance(leads, rows, urgentNow, {
+        notesState: () => LS.copyState(), activityFor: (id) => LS.activityFor(id), classify: classifyLead,
+      });
+    } catch (err) { console.warn(`[Leads] the at-a-glance numbers could not be counted: ${err.message}`); glance = null; }
+  }
+  _leadsQueueCache = { at: Date.now(), rows, glance, glanceOn };
+  return _leadsQueueCache;
 }
 
 /**
@@ -3640,7 +3677,7 @@ async function getDirectClientOptions() {
 module.exports = {
   REMARK_PRESETS, postRemarkNote, notifyOutcomeChange, LEAD_OUTCOME_LABELS,
   getConsultationQueue, getConsultationDetail, validateAction, applyAction, OUTCOME_LABELS,
-  getLeadsQueue, getLeadDetail, buildIntakeSections,
+  getLeadsQueue, getLeadsQueueAndGlance, getLeadsGlance, getLeadDetail, buildIntakeSections,
   parseSelections, getRetainerPlan, previewRetainerPdf, previewConsultAgreement, getSignedConsultAgreementPdf, getSignedRetainerAgreementPdf,
   resolveFamilyMembers, FAMILY_MEMBER_TYPES, MILESTONE_TRIGGER_STAGES,
   createDirectClient, getDirectClientOptions, getDirectRetainerQueue, invalidateDirectRetainerQueue, findClientMatches, DIRECT_SOURCE,

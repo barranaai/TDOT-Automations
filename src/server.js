@@ -2264,8 +2264,15 @@ app.post('/api/leads/search', express.json({ limit: '2kb' }), require('./service
 // of the Leads list can be exported.
 app.post('/api/leads/export', require('./services/leadExport').httpHandler({ actorOf: (req) => staffActor(req).name }));
 
+// Leads "at a glance" (switch LEADS_GLANCE, 2026-12-08): while it is on the answer carries `glance` beside the rows —
+// numbers, Toronto days and source labels only (never a name, an id or an email), counted in the same 20-second cache
+// fill as the rows. Off (the default): exactly { leads } as before.
 app.get('/api/leads', async (_req, res) => {
   try {
+    if (require('../config/features').leadsGlanceOn()) {
+      const { rows, glance } = await consultantPortalService.getLeadsQueueAndGlance();
+      return res.json({ leads: rows, glance: glance || null });
+    }
     const leads = await consultantPortalService.getLeadsQueue();
     res.json({ leads });
   } catch (err) {

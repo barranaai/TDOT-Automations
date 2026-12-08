@@ -115,9 +115,19 @@ const RE_SCRIPT = `
     });
   }`;
 
+// ── Leads "at a glance" (2026-12-08): one fixed line, put into the page ONLY while LEADS_GLANCE is on (read when the
+// page is built). Off: not a byte of it is sent and the page is byte for byte what it was. It reads nothing and says
+// nothing about any lead — so it needs no sign-in check of its own. Inside the page's template literal: plain quotes
+// only — no backticks, no backslashes.
+const LG_MARKUP = `
+
+  <!-- Leads at a glance: the switch is on (fixed words, nothing read) -->
+  <div id="leads-glance-line" role="status" style="margin:18px 0 0;padding:10px 14px;border:1px solid var(--border,#e2e8f0);border-radius:10px;background:#fff;font-size:13px;line-height:1.5;color:var(--muted,#64748b)">Leads at a glance: switched on (LEADS_GLANCE). The Leads page shows the numbers at the top for the whole office, and a lead is urgent only for a removal order, a CBSA or IRCC letter, or a deadline from 14 days ago to 30 days ahead.</div>`;
+
 function buildEnginesHTML() {
   const lhOn = require('../services/leadHistoryService').mode() === 'record';
   const reOn = require('../services/reportEmailService').mode() !== 'off';
+  const lgOn = require('../../config/features').leadsGlanceOn();
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -899,7 +909,7 @@ ${buildNavHeader('engines')}
       </div>
     </div>
 
-  </div><!-- /board-utils-grid -->${lhOn ? LH_MARKUP : ''}${reOn ? RE_MARKUP : ''}
+  </div><!-- /board-utils-grid -->${lhOn ? LH_MARKUP : ''}${reOn ? RE_MARKUP : ''}${lgOn ? LG_MARKUP : ''}
 
   <!-- Activity Log -->
   <div class="sec-hd">
@@ -1333,3 +1343,4 @@ module.exports = router;
 module.exports.buildEnginesHTML = buildEnginesHTML;   // tests parse the emitted <script> (the inline-script trap)
 module.exports._leadHistoryParts = { LH_MARKUP, LH_CALL, LH_SCRIPT };   // tests: the page without these is the page as it was
 module.exports._reportEmailParts = { RE_MARKUP, RE_CALL, RE_SCRIPT };   // tests: the same for the weekly report email's pieces
+module.exports._leadsGlanceParts = { LG_MARKUP };   // tests: the same for the Leads "at a glance" line

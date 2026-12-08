@@ -252,6 +252,18 @@ function bookingKind(l, now = Date.now()) {
 
 function inc(o, k) { o[k] = (o[k] || 0) + 1; }
 
+/**
+ * Does this row count as a LEAD in the funnel ("New leads")? The rule computeKpis counts funnel.leads by (its loop
+ * keeps the same test inline — test/leadsGlance.test.js checks the two agree): not a walk-in direct client (one
+ * converted from a lead still counts), not a follow-up or existing-client direct consultation. PURE.
+ */
+function countsAsLead(l) {
+  const dcKind = directConsult.isDirectConsult(l) ? directConsult.kindOf(l) : '';
+  if (dcKind === 'Follow-up' || dcKind === directConsult.EXISTING) return false;
+  const { isDirectClient } = require('../utils/directClient');
+  return !(isDirectClient(l) && !String(l.originalChannel || '').trim());
+}
+
 // The outcome bar (round 3 step 2).
 const OUTCOME_RATE_MIN = 5;   // a rate is shown only on a base of this many or more
 // The office's own test records, by name — the same words as the attention list's rule
@@ -434,7 +446,7 @@ function computeKpis(leads = [], month = '', opts = {}) {
     // Direct clients never enter the booking funnel — they'd deflate the
     // booked-from-leads rate. totalLeads still counts them.
     // A lead CONVERTED to a direct retainer was a lead first (Faran 2026-10-15): it still counts.
-    if (inM(l.createdAt) && inFunnel && !(isDirect(l) && !String(l.originalChannel || '').trim())) {
+    if (inM(l.createdAt) && inFunnel && !(isDirect(l) && !String(l.originalChannel || '').trim())) {   // = countsAsLead(l) — keep the two the same
       K.funnel.leads++;
       // The old "Direct Retainer" marker in Source / Reference is not a source: a lead converted before
       // 2026-11-04 keeps its real one in Original Channel (review 2026-11-10).
@@ -762,4 +774,4 @@ async function getTrend(month = '', months = 12) {
   return computeTrend(leads, { month, months, now: Date.now() });
 }
 
-module.exports = { getKpis, getTrend, computeKpis, computeTrend, trendPoint, lastMonths, distinctMonths, monthKey, dayKey, readPeriod, MAX_PERIOD_DAYS, trPrOf, bookingKind, SOURCE_BLANK, outcomeGroup, OUTCOME_RATE_MIN, TEST_NAME_RE, bookedHow, caseTypeOf, isPreviousClient, BREAKDOWN_TOP, DEADLINE_DAYS, FREE_BOOKING_ID, checkFacts, addWorkingDays, atConsultationStage, WAITING_WORKING_DAYS, PACKAGE_DAYS, CONSULTANT_RATE_MIN, CONSULTANT_BLANK, CONSULTANT_OTHERS };
+module.exports = { getKpis, getTrend, computeKpis, countsAsLead, computeTrend, trendPoint, lastMonths, distinctMonths, monthKey, dayKey, readPeriod, MAX_PERIOD_DAYS, trPrOf, bookingKind, SOURCE_BLANK, outcomeGroup, OUTCOME_RATE_MIN, TEST_NAME_RE, bookedHow, caseTypeOf, isPreviousClient, BREAKDOWN_TOP, DEADLINE_DAYS, FREE_BOOKING_ID, checkFacts, addWorkingDays, atConsultationStage, WAITING_WORKING_DAYS, PACKAGE_DAYS, CONSULTANT_RATE_MIN, CONSULTANT_BLANK, CONSULTANT_OTHERS };

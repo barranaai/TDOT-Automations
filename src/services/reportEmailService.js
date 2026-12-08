@@ -216,6 +216,38 @@ function recipients(m = mode(), env = process.env) {
 // ─── The numbers (PURE: the list, the time and three things from memory in → numbers out) ────────────
 
 /**
+ * Leads by source, ranked (shared with the Leads page "at a glance" strip, 2026-12-08). PURE.
+ * Only today's source labels are named, the most leads first (a tie: the list's own order). "Other", a blank, an
+ * old label or typed text is never ranked. n: how many to give back (left out = all of them).
+ * @param {Object<string, number>} bySource  label → count (kpiService funnel.leadsBySource)
+ * @returns {{ label: string, count: number }[]}
+ */
+function rankSources(bySource, n) {
+  const { LEAD_SOURCES } = require('../../config/leadSources');
+  const by = isObj(bySource) ? bySource : {};
+  const own = (label) => (Object.prototype.hasOwnProperty.call(by, label) ? num(by[label]) : 0);
+  const order = LEAD_SOURCES.filter((label) => label !== 'Other');
+  const ranked = order.map((label) => ({ label, count: own(label) })).filter((r) => r.count > 0)
+    .sort((a, b) => b.count - a.count || order.indexOf(a.label) - order.indexOf(b.label));
+  return n == null ? ranked : ranked.slice(0, Math.max(0, Math.floor(Number(n)) || 0));
+}
+
+/**
+ * Can the notes copy be trusted for a count right now? (shared with the Leads page "at a glance" strip.) PURE.
+ * Read at least once, the last read under 22 minutes old, and no full re-read waiting. capped = the last full
+ * read stopped at its page cap (older invite notes may be missing): still counted, with that said beside it.
+ * @param {{ at: number, needsFull: boolean, capped: boolean }|null} notes  leadStatusService.copyState()
+ * @returns {{ ok: boolean, why: string, capped: boolean }}
+ */
+function notesTrust(notes, now) {
+  const no = (why) => ({ ok: false, why, capped: false });
+  if (!notes || !(notes.at > 0)) return no('the notes copy was not ready');
+  if (now - notes.at > NOTES_MAX_AGE_MS) return no('the notes copy was more than 22 minutes old');
+  if (notes.needsFull) return no('the notes copy was waiting for a full re-read');
+  return { ok: true, why: '', capped: notes.capped === true };
+}
+
+/**
  * Every number of one edition. `leads` is never changed. `deps`: checkFacts (kpiService.checkFacts' answer),
  * notesState, activityFor, isLeadRow. Nothing but numbers, days and fixed words comes out — no lead, no id.
  */
@@ -234,14 +266,10 @@ function figures(leads, now, deps = {}) {
   // is never ranked — it is said last, together with every other label (an old one, typed text) and the leads
   // with no source. That last count is "the leads minus the named ones", so the counts always add up to
   // New leads, whatever a label is called.
-  const { LEAD_SOURCES } = require('../../config/leadSources');
-  const bySource = K.funnel.leadsBySource || {};
-  const own = (label) => (Object.prototype.hasOwnProperty.call(bySource, label) ? num(bySource[label]) : 0);
-  const order = LEAD_SOURCES.filter((label) => label !== 'Other');
-  const ranked = order.map((label) => [label, own(label)]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1] || order.indexOf(a[0]) - order.indexOf(b[0]));
-  const top = ranked.slice(0, TOP_SOURCES).map(([label, count]) => ({ label, count }));
-  const rest = ranked.slice(TOP_SOURCES).reduce((n, [, c]) => n + c, 0);
-  const other = Math.max(0, num(K.funnel.leads) - ranked.reduce((n, [, c]) => n + c, 0));
+  const ranked = rankSources(K.funnel.leadsBySource);
+  const top = ranked.slice(0, TOP_SOURCES);
+  const rest = ranked.slice(TOP_SOURCES).reduce((n, r) => n + r.count, 0);
+  const other = Math.max(0, num(K.funnel.leads) - ranked.reduce((n, r) => n + r.count, 0));
 
   // Booked / time passed / outcome recorded: the outcome bar's own base (the per-consultant table's TOTALS —
   // only the totals are read, never a row), so the three numbers sit inside one another.
@@ -284,10 +312,8 @@ function expiredInvites(list, now, deps) {
   const skip = (why) => ({ expired: null, expiredWhy: why, expiredCutShort: false });
   try {
     if (typeof deps.notesState !== 'function' || typeof deps.activityFor !== 'function' || typeof deps.isLeadRow !== 'function') return skip('the notes copy was not ready');
-    const notes = deps.notesState();
-    if (!notes || !(notes.at > 0)) return skip('the notes copy was not ready');
-    if (now - notes.at > NOTES_MAX_AGE_MS) return skip('the notes copy was more than 22 minutes old');
-    if (notes.needsFull) return skip('the notes copy was waiting for a full re-read');
+    const trust = notesTrust(deps.notesState(), now);
+    if (!trust.ok) return skip(trust.why);
     const LS = require('./leadStatusService');
     let n = 0;
     for (const l of list) {
@@ -300,7 +326,7 @@ function expiredInvites(list, now, deps) {
     // capped = the last full notes read stopped at its page cap: older invite notes are missing from the copy, so a
     // lead can sit in another tab than its notes would put it. The count is the Leads list's own all the same —
     // it is printed, with that said beside it.
-    return { expired: n, expiredWhy: '', expiredCutShort: notes.capped === true };
+    return { expired: n, expiredWhy: '', expiredCutShort: trust.capped };
   } catch (_) { return skip('it could not be counted'); }
 }
 
@@ -874,7 +900,7 @@ async function status() {
 
 module.exports = {
   mode, tick, runEdition, sendNow, sendTest, preview, status, statusLine,
-  figures, buildEmail, totalsOf, weeks, torontoWeekdayHour, inSendWindow, beforeSendHour, firmAddress, recipients,
+  figures, buildEmail, totalsOf, rankSources, notesTrust, weeks, torontoWeekdayHour, inSendWindow, beforeSendHour, firmAddress, recipients,
   shapeProblem, freshFile, editionState, classifySendError,
   FILE_PATH, FIRM_DOMAIN, EARLY_WORDS, SEND_FROM_HOUR, SEND_BEFORE_HOUR, CLAIM_FRESH_MS, MAX_TRIES, WRITE_TRIES, TOP_SOURCES, NOTES_MAX_AGE_MS, READ_MAX_AGE_MS,
   io,

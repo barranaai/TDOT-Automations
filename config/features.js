@@ -77,7 +77,10 @@
  *     on  — the tighter urgent rule (services/leadUrgency): a removal order, a
  *           CBSA / IRCC letter, or a deadline from 14 days ago up to 30 days
  *           ahead (Toronto days) — for the pill, the "Urgent only" filter and
- *           the lead page's URGENT chip and banner.
+ *           the lead page's URGENT chip and banner; and the "at a glance"
+ *           numbers above the Leads list (services/leadsGlanceService): GET
+ *           /api/leads answers { leads, glance } instead of { leads }.
+ *           Engine Controls shows one line saying the switch is on.
  *   Read on every call, like CLIENT_IDS.
  */
 
@@ -143,7 +146,7 @@ module.exports = {
   // The checklist line on the consultation record, and the name "AI briefing" (2026-12-06). Default OFF.
   consultChecklistMode,
   consultChecklistOn: () => consultChecklistMode() === 'on',
-  // The Leads page "at a glance" work, starting with the tighter urgent rule (2026-12-08). Default OFF.
+  // The Leads page "at a glance" work: the tighter urgent rule and the numbers above the list (2026-12-08). Default OFF.
   leadsGlanceMode,
   leadsGlanceOn: () => leadsGlanceMode() === 'on',
 };

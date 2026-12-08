@@ -272,8 +272,22 @@ function leadPhase(l, act, now) {
   return steps.reduce((a, b) => (b.at >= a.at ? b : a)).phase;
 }
 
+/**
+ * The Toronto day ('YYYY-MM-DD') a lead on the Expired tab expired: no booking 7 days after the first invite of its
+ * current pair (Leads "at a glance", 2026-12-08). '' when the lead is NOT on the Expired tab (leadPhase decides, so
+ * the tab and the day never disagree), and '' when the expiry time is not known (an undated "Sent" with no created
+ * date). Pure.
+ */
+function expiredDayOf(l, act, now) {
+  if (leadPhase(l, act, now) !== 'expired') return '';
+  const f = inviteFacts(l, act, now);
+  const at = f.expired ? f.expired.at : 0;
+  if (!(at > 0)) return '';
+  return require('../utils/torontoTime').torontoDay(new Date(at).toISOString());
+}
+
 module.exports = {
-  refresh, record, activityFor, ready, copyState, leadStatus, leadPhase, inviteFacts, PHASES, bookedByHand, classify,
+  refresh, record, activityFor, ready, copyState, leadStatus, leadPhase, inviteFacts, expiredDayOf, PHASES, bookedByHand, classify,
   EXPIRE_AFTER_MS, HORIZON_DAYS,
   io,
   _reset: () => { _byItem = new Map(); _seen = new Set(); _at = 0; _fullAt = 0; _inFlight = null; _fullCapped = false; },
