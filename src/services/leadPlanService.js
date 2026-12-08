@@ -209,6 +209,21 @@ function planBlock(lead, parsed, opts) {
     };
   }
   const plan = parsed.plan;
+  const known = knownLinks(lead);
+  // "Who does it" follows the choices in the box before Save: the suggestion for every urgency | readiness | next step
+  // the page can show, worked out here with the same rule (shown only; nothing is saved by it). Listed once each,
+  // by number; a choice with no suggestion is left out.
+  const suggestions = [], suggestedByChoice = {};
+  for (const u of URG_KEYS) for (const r of RDY_KEYS) for (const n of ['', ...Object.keys(rules.NEXT)]) {
+    const p = { ...plan, ...(u ? { u: { val: u } } : {}), ...(r ? { r: { val: r } } : {}), ...(n ? { n: { val: n } } : {}) };
+    if (!u) delete p.u; if (!r) delete p.r; if (!n) delete p.n;
+    const sg = rules.suggestPerson(lead, p, routed, { roster, known });
+    if (!sg || sg.kind === 'none') continue;
+    const key = JSON.stringify(sg);
+    let i = suggestions.findIndex((x) => JSON.stringify(x) === key);
+    if (i < 0) { suggestions.push(sg); i = suggestions.length - 1; }
+    suggestedByChoice[`${u}|${r}|${n}`] = i;
+  }
   const eff = rules.effectiveUrgency(lead, plan);
   const pu = rules.prefillUrgency(lead, plan);
   const rdy = (plan.r && plan.r.val) || '';
@@ -234,7 +249,9 @@ function planBlock(lead, parsed, opts) {
     },
     lane: duty.lane,
     duty,
-    suggested: rules.suggestPerson(lead, plan, routed, { roster, known: knownLinks(lead) }),
+    suggested: rules.suggestPerson(lead, plan, routed, { roster, known }),
+    suggestions,
+    suggestedByChoice,
     lastSaved: last ? { by: last.by, at: torontoWallClock(last.at) } : null,
   };
 }

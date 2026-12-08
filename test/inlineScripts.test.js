@@ -83,6 +83,27 @@ test('adminLeads queue with LEADS_GLANCE on: emitted scripts parse, no mangled r
   } finally { if (had) process.env.LEADS_GLANCE = old; else delete process.env.LEADS_GLANCE; }
 });
 
+// The Lead plan box (Round 2 Part A, 2026-12-08): only on the lead page while LEAD_QUALIFY is panel / on and the column is made.
+test('adminLeads detail with the Lead plan on: emitted scripts parse, no mangled regex, the Lead plan script is on the page', () => {
+  const board = require('../src/data/newLeadsBoard.json');
+  const keepCol = board.columns.leadPlan, had = Object.prototype.hasOwnProperty.call(process.env, 'LEAD_QUALIFY'), old = process.env.LEAD_QUALIFY;
+  board.columns.leadPlan = 'long_text_inline_test';
+  try {
+    for (const mode of ['panel', 'on']) {
+      process.env.LEAD_QUALIFY = mode;
+      const html = require('../src/routes/adminLeads').buildLeadDetailHTML('12345');
+      assertScriptsParse(html, `lead detail (lead plan ${mode})`);
+      assertNoMangledRegexes(html, `lead detail (lead plan ${mode})`);
+      const { LEAD_PLAN_JS } = require('../src/routes/leadPlanUi');
+      assert.ok(html.includes(LEAD_PLAN_JS) && html.includes('function tdotLeadPlan(o)'), 'the Lead plan script is emitted');
+      assert.ok(!LEAD_PLAN_JS.includes('`') && !LEAD_PLAN_JS.includes('${') && !LEAD_PLAN_JS.includes('\\'), 'inside the inline-JS rules');
+    }
+  } finally {
+    board.columns.leadPlan = keepCol;
+    if (had) process.env.LEAD_QUALIFY = old; else delete process.env.LEAD_QUALIFY;
+  }
+});
+
 test('adminConsultation queue + detail: emitted scripts parse', () => {
   const { buildQueueHTML, buildDetailHTML } = require('../src/routes/adminConsultation');
   assertScriptsParse(buildQueueHTML(), 'consultation queue');

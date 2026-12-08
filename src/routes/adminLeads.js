@@ -43,6 +43,9 @@ const I = {
 };
 // JSON.stringify does NOT escape </script>; neutralise `<` for safe inlining.
 const jsLit = (v) => JSON.stringify(v).replace(/</g, '\\u003c');
+// The AI card's "Priority reasons" line while the Lead plan is off — exactly the old line (with it on, the reasons
+// are in the "Why this priority" box; the line is never shown twice).
+const LQ_OFF_PRIORITY_LINE = `if(d.priorityReasons) ai+='<div class="subhead">Priority reasons</div><div class="longtext" style="margin-bottom:10px">'+escHtml(d.priorityReasons)+'</div>';`;
 
 // ─── Queue page ────────────────────────────────────────────────────────────────
 function buildLeadsQueueHTML() {
@@ -441,6 +444,13 @@ function buildLeadDetailHTML(leadId) {
   const cklOn = require('../../config/features').consultChecklistMode() === 'on';
   const aiName = cklOn ? 'AI briefing' : 'AI triage notes';
   const cklLine = cklOn ? require('./consultChecklistLine') : null;
+  // The Lead plan box (Round 2 Part A, 2026-12-08): only while LEAD_QUALIFY is panel / on AND the Lead plan column is made
+  // (read on every page build). Off = the page is exactly the old page.
+  const lqOn = require('../services/leadPlanGate').partA();
+  const LQ = lqOn ? require('./leadPlanUi') : null;
+  const ownerHtml = lqOn ? LQ.LEAD_OWNER_RO_HTML : `          <label class="al-l" for="lead-owner">Lead owner <span style="text-transform:none;letter-spacing:0;font-weight:400">(follows up on this lead)</span></label>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="lead-owner" style="border:1px solid #e2e8f0;border-radius:8px;padding:7px 10px;font:inherit;min-width:200px">${STAFF_OPTS}</select><button class="btn" id="btn-lead-owner">Save owner</button></div>
+          <div id="lead-owner-msg" class="act-msg"></div>`;
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TDOT — Lead</title><style>
@@ -544,7 +554,7 @@ ${REMARKS_CSS}
   #invite-msg:focus, #webinar-msg:focus { outline:none; border-color:var(--navy); }
   .btn-row { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
   .btn-row .btn { flex:1 1 auto; }
-  ${SEARCH_SELECT_CSS}
+  ${SEARCH_SELECT_CSS}${lqOn ? LQ.LEAD_PLAN_CSS : ''}
 </style></head><body>
 ${buildNavHeader('leads')}
 <main class="wrap">
@@ -561,12 +571,12 @@ ${buildNavHeader('leads')}
         </div>
         <div class="ctx-acts" id="c-acts"></div>
       </div>
-      <div class="ctx-meta" id="c-pills"></div>
+      <div class="ctx-meta" id="c-pills"></div>${lqOn ? '\n      ' + LQ.LEAD_PLAN_SUMMARY_HTML : ''}
     </div>
 
     <div id="c-alert"></div>
     <div id="bl-banner"></div>
-    <div id="email-warn"></div>
+    <div id="email-warn"></div>${lqOn ? '\n    ' + LQ.leadPlanCardHtml({ staffOpts: STAFF_OPTS, icon: I.flag, whyIcon: I.cpu }) : ''}
 
     <div class="cols">
       <div class="col">
@@ -608,9 +618,7 @@ ${buildNavHeader('leads')}
         <!-- Add-lead group (2026-10-15): the lead owner (who follows it up — anyone can hand it on) and where the client
              is now (it sets the HST on the consultation fee: none outside Canada). -->
         <div class="card"><div class="card-t">${I.user} Owner &amp; where the client is</div>
-          <label class="al-l" for="lead-owner">Lead owner <span style="text-transform:none;letter-spacing:0;font-weight:400">(follows up on this lead)</span></label>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="lead-owner" style="border:1px solid #e2e8f0;border-radius:8px;padding:7px 10px;font:inherit;min-width:200px">${STAFF_OPTS}</select><button class="btn" id="btn-lead-owner">Save owner</button></div>
-          <div id="lead-owner-msg" class="act-msg"></div>
+${ownerHtml}
           <div class="al-l" id="lead-incanada-l" style="margin-top:14px">In Canada now? <span style="text-transform:none;letter-spacing:0;font-weight:400">(sets the HST on the consultation fee)</span></div>
           <div class="al-yn" role="radiogroup" aria-labelledby="lead-incanada-l"><label><input type="radio" name="lead-incanada" value="Yes"> Yes</label><label><input type="radio" name="lead-incanada" value="No"> No</label></div>
           <div id="lead-country-row" style="display:none;margin-top:6px"><select id="lead-country" style="border:1px solid #e2e8f0;border-radius:8px;padding:7px 10px;font:inherit;min-width:200px">${COUNTRY_OPTS}</select></div>
@@ -635,7 +643,7 @@ ${buildNavHeader('leads')}
         <div class="card" id="invite-card">
           <div class="card-t">${I.send} <span id="inv-title">Booking invite email</span> <span class="when" id="inv-when"></span></div>
           <!-- The Outcome is "Webinar" (Faran 2026-11-12): the Webinar email takes the booking invite's place — no consultant, no booking link, no fee. -->
-          <div id="inv-webinar" style="display:none">
+          <div id="inv-webinar" style="display:none">${lqOn ? '\n            ' + LQ.WEB_CONSENT_HTML : ''}
             <div class="muted" style="margin-bottom:8px;line-height:1.5">This lead's outcome is <b>Webinar</b>, so the webinar invitation is sent from here instead of the consultation booking invite. This is the email's body — the standard webinar text. Edit only if needed, then send. The email adds the greeting and how to reach us around it. It has no joining link or date yet: those are sent once the client has paid.</div>
             <textarea id="webinar-msg" rows="9" aria-label="Webinar email text"></textarea>
             <div class="btn-row">
@@ -699,7 +707,7 @@ var OUTCOME_FOLLOW_UP=${jsLit(OUTCOME_FOLLOW_UP)};
 var LEAD_DETAIL=null;   /* the lead as last loaded: the Follow-Up button reads from it whether the follow-up date is required, and the saved date */
 var REMARKS=${jsLit(REMARK_PRESETS)};
 ${BLACKLIST_UI_JS}
-${REMARKS_JS}
+${REMARKS_JS}${lqOn ? '\n' + LQ.LEAD_PLAN_JS : ''}
 ${UPDATES_WIDGET_JS}
 tdotUpdatesMount({ prefix: 'updw', threadUrl: '/api/updates/' + encodeURIComponent(LEAD_ID), itemId: LEAD_ID });
 tdotRemarksMount({ prefix:'rmk', leadId: LEAD_ID, presets: REMARKS, updatesPrefix:'updw' });
@@ -759,7 +767,7 @@ ${cklOn ? cklLine.CONSULT_LEAD_AI_NOTE_JS + '\n' : ''}function render(d){
   WANTS_TO=d.wantsTo||'';
   var la=document.getElementById('lead-address');
   if(la && !ADDR_DIRTY && document.activeElement!==la) la.value=d.address||'';   // never overwrite what the staffer is typing
-  hydrateOwnerLocation(d);
+  hydrateOwnerLocation(d);${lqOn ? '\n  hydrateLeadPlan(d);' : ''}
   hydrateBasic(d);
   hydrateDeadline(d);
   INQ_TEXT=d.situationDescription||'';
@@ -855,7 +863,7 @@ ${cklOn ? cklLine.CONSULT_LEAD_AI_NOTE_JS + '\n' : ''}function render(d){
 
   var ai='';
   if(d.aiTalkingPoints) ai+='<div class="subhead">Talking points</div><div class="longtext" style="margin-bottom:10px">'+escHtml(d.aiTalkingPoints)+'</div>';
-  if(d.priorityReasons) ai+='<div class="subhead">Priority reasons</div><div class="longtext" style="margin-bottom:10px">'+escHtml(d.priorityReasons)+'</div>';
+  ${lqOn ? '/* the priority reasons are in the "Why this priority" box */' : LQ_OFF_PRIORITY_LINE}
   if(d.aiComplianceFlags) ai+='<div class="subhead">Compliance flags</div><div class="longtext">'+escHtml(d.aiComplianceFlags)+'</div>';${cklOn ? "\n  /* the grey line: only above AI-written text; a slip here leaves the card as it is */\n  try{ if(ai) ai=consultLeadAiNote(d)+ai; }catch(e){}" : ''}
   document.getElementById('c-ai').innerHTML=ai||'<div class="notyet">No ${aiName} yet.</div>';
 
@@ -870,7 +878,7 @@ ${cklOn ? cklLine.CONSULT_LEAD_AI_NOTE_JS + '\n' : ''}function render(d){
   document.getElementById('inv-booking').style.display=WEBINAR?'none':'block';
   document.getElementById('inv-title').textContent=WEBINAR?'Webinar Email':'Booking invite email';
   if(WEBINAR){ var wm=document.getElementById('webinar-msg'); wm.maxLength=WEBINAR.max||2000; if(!WEB_DIRTY) wm.value=WEBINAR.standardText||''; }
-  else WEB_DIRTY=false;
+  else WEB_DIRTY=false;${lqOn ? '\n  ' + LQ.WEB_CONSENT_RENDER_JS : ''}
   document.getElementById('inv-when').textContent=WEBINAR
     ? (WEBINAR.sentDay?('sent '+WEBINAR.sentDay+' — sending again re-emails the client'):WEBINAR.sentDay===null?'could not check whether it was sent — see Updates below':'')
     : d.inviteSent ? ('sent'+(d.inviteSentAt?(' '+String(d.inviteSentAt).slice(0,10)):'')+' — sending again re-emails the client') : '';
@@ -975,7 +983,7 @@ document.getElementById('btn-webinar-send').onclick=function(){
   var sent=WEBINAR.sentDay, unknown=(sent===null);
   var ask=sent?('The Webinar email was already sent to this client on '+sent+'. Send it AGAIN?')
     :unknown?'It could not be checked whether the Webinar email already went to this client (see the Updates below). Send it anyway?'
-    :'Email this client the webinar invitation with this message?';
+    :'Email this client the webinar invitation with this message?';${lqOn ? '\n  ' + LQ.WEB_CONSENT_ASK_JS : ''}
   /* again: the person was asked about a second send (or could not be told) — otherwise the server refuses one */
   var p=doAction(this,'webinarEmail',ask,JSON.stringify({ text:document.getElementById('webinar-msg').value, again:!!(sent||unknown) }),'web-msg');
   if(!p) return;

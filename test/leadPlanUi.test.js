@@ -1,0 +1,492 @@
+'use strict';
+
+// The Lead plan box on the lead page (Round 2 Part A step 3, 2026-12-08) — the browser half.
+// The page is built as it is served (switch LEAD_QUALIFY=panel, a made-up column id), parsed into the small fake DOM,
+// and the very same Lead plan script the page carries runs on it. The box's data comes from the real server
+// function (leadPlanService.planBlock) on made-up leads. No network, no Monday: doAction, the viewer, the pop-up and
+// load / render are fakes that record what the page asked for.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+
+const { El, parseHtml } = require('./helpers/fakeDom');
+const UI = require('../src/routes/leadPlanUi');
+const LP = require('../src/services/leadPlanService');
+const R = require('../src/services/leadPlanRules');
+const board = require('../src/data/newLeadsBoard.json');
+const adminLeads = require('../src/routes/adminLeads');
+
+const COL = 'long_text_lptest';
+const NOW = Date.parse('2026-12-08T15:00:00Z');   // 10:00 in Toronto, 8 Dec 2026
+const TODAY = '2026-12-08';
+const PREVIOUS = 'Previous client with completed or inactive application';
+
+// The fake DOM learns innerHTML (the box draws its parts as HTML).
+if (!Object.getOwnPropertyDescriptor(El.prototype, 'innerHTML')) {
+  Object.defineProperty(El.prototype, 'innerHTML', {
+    configurable: true,
+    set(v) {
+      for (const n of this._nodes) n.parentElement = null;
+      this._nodes = [];
+      const w = parseHtml('<div id="__wrap">' + String(v) + '</div>').html.querySelector('#__wrap');
+      for (const n of w.childNodes) this.appendChild(n);
+    },
+  });
+}
+
+function withEnv({ mode, col, glance, checklist }, fn) {
+  const keepCol = board.columns.leadPlan; board.columns.leadPlan = col;
+  const vars = { LEAD_QUALIFY: mode, LEADS_GLANCE: glance, CONSULT_CHECKLIST: checklist, LEAD_CLOSE: null };
+  const keep = {};
+  for (const k of Object.keys(vars)) { keep[k] = process.env[k]; if (vars[k] == null) delete process.env[k]; else process.env[k] = vars[k]; }
+  try { return fn(); } finally {
+    for (const k of Object.keys(keep)) { if (keep[k] === undefined) delete process.env[k]; else process.env[k] = keep[k]; }
+    board.columns.leadPlan = keepCol;
+  }
+}
+const panel = (fn) => withEnv({ mode: 'panel', col: COL }, fn);
+
+/** The box's data as the server makes it (planBlock), for a made-up lead. */
+function blockFor(lead, cell, opts) {
+  const keep = LP.io.copy; LP.io.copy = () => (opts && opts.copy) || null;
+  try { return panel(() => LP.planBlock(lead, R.parse(cell == null ? '' : cell), { routedName: (opts && opts.routed) || '', now: NOW })); }
+  finally { LP.io.copy = keep; }
+}
+const BASE = {
+  id: '501', fullName: 'Test Person', email: 'test.person@example.com', phone: '4165550101', bookingStatus: 'Not Yet',
+  serviceRequired: 'Study Permit', sourceChannel: 'Website', currentStatus: 'Visitor', statusExpiry: '2027-03-01',
+};
+function detail(lead, cell, extra) {
+  return { leadId: '501', name: lead.fullName, leadOwner: lead.leadOwner || '', priority: lead.priority || '',
+    priorityReasons: '', aiTierOpinion: '', aiDisagrees: false, ...extra, leadPlan: blockFor(lead, cell, extra && extra._opts) };
+}
+
+/** The served page on the fake DOM, with the Lead plan script running against recording fakes. */
+function page({ viewer = { signedIn: true, name: 'Melanie' } } = {}) {
+  const html = panel(() => adminLeads.buildLeadDetailHTML('501'));
+  assert.ok(html.includes(UI.LEAD_PLAN_JS), 'the page carries the Lead plan script as it is');
+  const dom = parseHtml(html);
+  const doc = dom.document;
+  const rec = { actions: [], pending: [], loads: 0, renders: 0, updates: 0, msgs: {}, dialogs: [], scrolled: 0 };
+  const sb = {
+    LEAD_ID: '501', document: doc, console,
+    window: { tdotUpdatesReload_updw: () => { rec.updates++; } },
+    TDOT_BL: { viewer: { signedIn: true } },
+    LEAD_DETAIL: null,
+    doAction(btn, action, confirmText, value, msgId) {
+      rec.actions.push({ action, value: JSON.parse(value), msgId });
+      return new Promise((resolve) => rec.pending.push(resolve));
+    },
+    actMsg(id, cls, t) { rec.msgs[id] = { cls, t }; },
+    tdotBlViewer(cb) { cb(viewer); },
+    tdotDialogNew() {
+      const ov = new El('div'); doc.body.appendChild(ov);
+      const box = new El('div'); ov.appendChild(box);
+      const d = { box, openId: 1, busy: false, dirty: false, closed: false,
+        setBusy(on) { d.busy = !!on; }, still(id) { return !d.closed && id === d.openId; },
+        close() { d.closed = true; ov.remove(); return true; }, tryClose() { return d.busy ? false : d.close(); } };
+      rec.dialogs.push(d); return d;
+    },
+    tdotTorontoDay: () => TODAY,
+    load() { rec.loads++; },
+    render(d) { rec.renders++; sb.hydrateLeadPlan(d); },
+  };
+  vm.createContext(sb);
+  vm.runInContext(UI.LEAD_PLAN_JS, sb);
+  const card = doc.getElementById('lq-card');
+  card.scrollIntoView = () => { rec.scrolled++; };
+  const $ = (id) => doc.getElementById(id);
+  const btns = (id) => $(id).querySelectorAll('[data-lq-v]');
+  const btn = (id, v) => btns(id).find((b) => b.getAttribute('data-lq-v') === v);
+  const click = (el) => { for (let n = el; n; n = n.parentElement) n.dispatchEvent({ type: 'click', target: el }); };
+  const show = (d) => { sb.LEAD_DETAIL = d; sb.render(d); };
+  const answer = async (res) => { rec.pending.shift()({ ok: res.ok, j: res.j }); for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
+  return { sb, doc, rec, $, btns, btn, click, show, answer, html };
+}
+const plain = (v) => JSON.parse(JSON.stringify(v));   // a value made inside the page's sandbox, as a plain value here
+const pressed = (b) => b.getAttribute('aria-pressed') === 'true';
+const off = (b) => b.hasAttribute('disabled');
+/** The words a person reads: every text piece, with a space between pieces (the fake DOM drops spaces between tags). */
+function text(el) {
+  const out = [];
+  (function walk(n) { if (n.nodeType === 3) out.push(n.textContent); else (n.childNodes || []).forEach(walk); })(el);
+  return out.join(' ').replace(/\s+/g, ' ').replace(/ ([.,:;)])/g, '$1').trim();
+}
+
+// ── The page as served ───────────────────────────────────────────────────────
+
+test('the Lead plan script and its pieces stay inside the inline-script rules (no backtick, no ${, no backslash) and parse', () => {
+  for (const f of UI.LEAD_PLAN_FUNCTIONS.concat([UI.leadPlanBoot])) {
+    const src = f.toString();
+    assert.ok(!src.includes('`') && !src.includes('${') && !src.includes('\\'), `${f.name}: inside the inline-script rules`);
+  }
+  for (const s of [UI.LEAD_PLAN_JS, UI.WEB_CONSENT_RENDER_JS, UI.WEB_CONSENT_ASK_JS]) {
+    assert.ok(!s.includes('`') && !s.includes('${') && !s.includes('\\'));
+  }
+  const html = panel(() => adminLeads.buildLeadDetailHTML('501'));
+  let n = 0;
+  for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) { n++; new vm.Script(m[1]); }
+  assert.ok(n >= 1);
+  // the page never spells the switch (the guide and Engine Controls name it; the page does not)
+  for (const w of ['LEAD_QUALIFY', 'LEAD_CLOSE', 'switched on', 'switched off']) assert.ok(!html.includes(w), w);
+});
+
+test('switched off — or the column not made — the lead page and the Leads page are exactly the old pages', () => {
+  for (const glance of [null, 'on']) for (const checklist of [null, 'on']) {
+    const base = withEnv({ mode: null, col: '', glance, checklist }, () => [adminLeads.buildLeadDetailHTML('501'), adminLeads.buildLeadsQueueHTML()]);
+    for (const [mode, col] of [['off', COL], [null, COL], ['nonsense', COL], ['panel', ''], ['on', '']]) {
+      const now = withEnv({ mode, col, glance, checklist }, () => [adminLeads.buildLeadDetailHTML('501'), adminLeads.buildLeadsQueueHTML()]);
+      assert.equal(now[0], base[0], `lead page: ${mode} / column ${col ? 'made' : 'not made'} / glance ${glance} / checklist ${checklist}`);
+      assert.equal(now[1], base[1], `Leads page: ${mode} / ${col}`);
+    }
+    // Part A leaves the Leads list alone, on as well
+    const q = withEnv({ mode: 'panel', col: COL, glance, checklist }, () => adminLeads.buildLeadsQueueHTML());
+    assert.equal(q, base[1], 'panel: the Leads page is unchanged');
+    const off = base[0];
+    for (const id of ['lq-card', 'lq-summary', 'lq-why-card', 'web-consent', 'lead-owner-ro', 'hydrateLeadPlan', 'tdotLeadPlan']) assert.ok(!off.includes(id), id);
+    assert.ok(off.includes('<div class="subhead">Priority reasons</div>'), 'off: the AI card keeps its Priority reasons line');
+    assert.ok(off.includes('id="lead-owner"') && off.includes('id="btn-lead-owner"'), 'off: the owner select and Save owner stay');
+  }
+});
+
+test('panel: the box sits after the email warning and before the two columns, the summary line under the header chips', () => {
+  const html = panel(() => adminLeads.buildLeadDetailHTML('501'));
+  const at = (s) => { const i = html.indexOf(s); assert.ok(i >= 0, s); return i; };
+  assert.ok(at('id="email-warn"') < at('id="lq-row"') && at('id="lq-row"') < at('<div class="cols">'));
+  assert.ok(at('id="c-pills"') < at('id="lq-summary"') && at('id="lq-summary"') < at('id="c-alert"'));
+  // "Why this priority" is its own card, next to the box; the AI card keeps its name and loses only the reasons line
+  assert.ok(at('id="lq-card"') < at('id="lq-why-card"') && at('id="lq-why-card"') < at('<div class="cols">'));
+  assert.ok(html.includes('Why this priority'));
+  assert.ok(html.includes('AI triage notes</div><div id="c-ai">'));
+  assert.ok(!html.includes('<div class="subhead">Priority reasons</div>'));
+  const ckl = withEnv({ mode: 'panel', col: COL, checklist: 'on' }, () => adminLeads.buildLeadDetailHTML('501'));
+  assert.ok(ckl.includes('AI briefing</div><div id="c-ai">') && !ckl.includes('<div class="subhead">Priority reasons</div>'));
+  // one owner editor: the old select is read-only text
+  assert.ok(!html.includes('id="lead-owner"') && !html.includes('id="btn-lead-owner"') && html.includes('id="lead-owner-ro"'));
+  // render() draws the box next to the owner, and the script is after the remarks code
+  assert.ok(html.includes('hydrateOwnerLocation(d);\n  hydrateLeadPlan(d);'));
+  assert.ok(at('function tdotRemarksMount') < at('function tdotLeadPlan'));
+  // phone: buttons at least 44px and wrapping, 16px inputs
+  assert.ok(UI.LEAD_PLAN_CSS.includes('.lq-b { min-height:44px') && UI.LEAD_PLAN_CSS.includes('flex-wrap:wrap'));
+  assert.ok(/max-width:900px\)\{ #lq-person, #lq-due \{ font-size:16px; \}/.test(UI.LEAD_PLAN_CSS));
+  // three button groups, each a radiogroup
+  for (const id of ['lq-urg', 'lq-rdy', 'lq-next']) assert.ok(html.includes(`id="${id}" role="radiogroup"`), id);
+});
+
+// ── The box ──────────────────────────────────────────────────────────────────
+
+test('nothing saved yet: the suggestions show a grey "suggested" tag; the next step follows the chosen lane; Save needs a date', async () => {
+  const P = page();
+  const lead = { ...BASE, priority: 'High' };
+  P.show(detail(lead, ''));
+  const urgent = P.btn('lq-urg', 'urgent');
+  assert.ok(pressed(urgent) && text(urgent).includes('suggested'), 'High → Urgent, suggested');
+  assert.equal(P.btns('lq-rdy').filter(pressed).length, 0, 'readiness is never guessed');
+  assert.equal(text(P.$('lq-summary')), 'Not classified yet: fill in the Lead plan below');
+  P.click(P.$('lq-summary').querySelector('[data-lq-go]'));
+  assert.equal(P.rec.scrolled, 1, 'the summary line scrolls to the box');
+  // Ready now → Consultation, suggested
+  P.click(P.btn('lq-rdy', 'ready'));
+  const consult = P.btn('lq-next', 'consultation');
+  assert.ok(pressed(consult) && text(consult).includes('suggested'));
+  assert.deepEqual(P.btns('lq-next').map((b) => b.getAttribute('data-lq-v')), ['consultation', 'direct', 'nurture', 'assess'], 'Close is not offered while closing is off');
+  // the person suggestion: Melanie books the consultation; Use only fills the select
+  assert.match(text(P.$('lq-sugg')), /Suggested: Melanie — Books the consultation/);
+  P.click(P.$('lq-sugg').querySelector('[data-lq-use]'));
+  assert.equal(P.$('lq-person').value, 'Melanie');
+  assert.equal(P.rec.actions.length, 0, 'Use saves nothing');
+  // Save without a date
+  P.click(P.$('lq-save'));
+  assert.deepEqual(P.rec.msgs['lq-msg'], { cls: 'err', t: 'Choose by when.' });
+  assert.equal(P.rec.actions.length, 0);
+  // with a date: one save with what the box shows
+  P.$('lq-due').value = '2026-12-09';
+  P.click(P.$('lq-save'));
+  assert.equal(P.rec.actions.length, 1);
+  assert.deepEqual(P.rec.actions[0], { action: 'leadPlanSave', msgId: 'lq-msg',
+    value: { rev: 0, urgency: 'urgent', readiness: 'ready', next: 'consultation', due: '2026-12-09', person: 'Melanie' } });
+  // the answer: the page redraws from it — no load(), no Updates reload (a plain save posts no note)
+  const saved = R.serialize({ v: 1, rev: 1, f: { by: 'Melanie', at: '2026-12-08T15:00:00Z' },
+    u: { val: 'urgent', by: 'Melanie', at: '2026-12-08T15:00:00Z' }, r: { val: 'ready', by: 'Melanie', at: '2026-12-08T15:00:00Z' },
+    n: { val: 'consultation', due: '2026-12-09', by: 'Melanie', at: '2026-12-08T15:00:00Z' } });
+  const lead2 = { ...lead, leadOwner: 'Melanie', leadPlan: saved };
+  const rendersBefore = P.rec.renders;
+  await P.answer({ ok: true, j: { ok: true, message: 'Lead plan saved.', leadPlan: blockFor(lead2, saved), leadOwner: 'Melanie', noted: false } });
+  assert.equal(P.rec.loads, 0, 'no load() after a save');
+  assert.equal(P.rec.updates, 0, 'no Updates reload after a plain save');
+  assert.equal(P.rec.renders, rendersBefore + 1, 'the page redraws from the answer');
+  assert.equal(P.sb.LEAD_DETAIL.leadOwner, 'Melanie');
+  assert.equal(text(P.$('lead-owner-ro')), 'Melanie', 'the read-only owner follows the answer');
+  assert.ok(!text(P.btn('lq-urg', 'urgent')).includes('suggested'), 'saved values carry no tag');
+  assert.equal(text(P.$('lq-summary')), 'Urgent + ready Next: Consultation — Melanie, due 2026-12-09');
+  assert.match(text(P.$('lq-foot')), /^Last saved by Melanie · 2026-12-08 10:00$/);
+});
+
+test('the forced review: the red box names each reason with its date; Urgent and Standard wait; "I have reviewed it" saves once', async () => {
+  const P = page();
+  const lead = { ...BASE, priority: 'Medium', deadlineDate: '2026-05-01', leadOwner: 'Arpit' };
+  P.show(detail(lead, ''));
+  const box = text(P.$('lq-rev'));
+  assert.match(box, /^Needs a person’s review: Deadline date 2026-05-01 \(passed\)\. A person must review this lead before choosing Urgent or Standard\./);
+  assert.ok(off(P.btn('lq-urg', 'urgent')) && off(P.btn('lq-urg', 'standard')) && !off(P.btn('lq-urg', 'review')));
+  assert.ok(pressed(P.btn('lq-urg', 'review')), 'shown as needing a review');
+  assert.match(text(P.$('lq-summary')), /Review needed/);
+  // a press on a disabled button does nothing
+  P.click(P.btn('lq-urg', 'urgent'));
+  assert.ok(pressed(P.btn('lq-urg', 'review')));
+  // a plain save while the review is open never stores the forced review
+  P.click(P.btn('lq-rdy', 'future'));
+  assert.equal(P.sb.LQ.payload().urgency, undefined);
+  // the review
+  P.click(P.$('lq-rev').querySelector('[data-lq-review]'));
+  assert.equal(P.rec.dialogs.length, 1);
+  const d = P.rec.dialogs[0];
+  assert.match(text(d.box), /Deadline date 2026-05-01 \(passed\)/);
+  d.box.querySelector('[data-go]').onclick();
+  assert.deepEqual(P.rec.msgs['lq-dlg-msg'], { cls: 'err', t: 'Choose Urgent or Standard.' });
+  P.click(d.box.querySelector('[data-lq-v="standard"]'));
+  assert.ok(d.dirty, 'a choice made: an outside click keeps the pop-up');
+  d.box.querySelector('[data-go]').onclick();
+  assert.deepEqual(P.rec.actions.pop(), { action: 'leadPlanClearReview', value: { rev: 0, to: 'standard' }, msgId: 'lq-dlg-msg' });
+  assert.ok(d.busy, 'no closing while saving');
+  const cell = R.serialize(R.mergeClearReview({ v: 1, rev: 0 }, lead, 'standard', 'Melanie', '2026-12-08T15:00:00Z'));
+  await P.answer({ ok: true, j: { ok: true, message: 'Review done. Urgency set to Standard.', leadPlan: blockFor({ ...lead, leadPlan: cell }, cell), leadOwner: 'Arpit', noted: true } });
+  assert.ok(d.closed);
+  assert.equal(P.rec.loads, 0, 'no load()');
+  assert.equal(P.rec.updates, 1, 'the note shows: the Updates reload once');
+  assert.equal(text(P.$('lq-rev')), 'Reviewed by Melanie · 2026-12-08');
+  assert.ok(pressed(P.btn('lq-urg', 'standard')) && !off(P.btn('lq-urg', 'urgent')));
+  assert.equal(P.rec.msgs['lq-msg'].t, 'Review done. Urgency set to Standard.');
+});
+
+test('not signed in with Monday: every control is disabled with the sign-in link; a 401 on Save keeps the choices and shows it', async () => {
+  const P = page({ viewer: { signedIn: false, name: '' } });
+  P.show(detail({ ...BASE, priority: 'High' }, ''));
+  for (const id of ['lq-urg', 'lq-rdy', 'lq-next']) for (const b of P.btns(id)) assert.ok(off(b), `${id} ${b.getAttribute('data-lq-v')}`);
+  assert.ok(P.$('lq-person').disabled && P.$('lq-due').disabled && P.$('lq-save').disabled);
+  const a = P.$('lq-state').querySelector('a');
+  assert.equal(text(a), 'Sign in with Monday to fill this in');
+  assert.equal(a.getAttribute('href'), '/q/auth/monday?returnTo=%2Fadmin%2Flead%2F501');
+  assert.equal(P.$('lq-sugg').querySelectorAll('[data-lq-use]').length, 0, 'no Use button');
+  P.click(P.$('lq-save'));
+  assert.equal(P.rec.actions.length, 0);
+
+  // signed in at first, then the sign-in ran out
+  const Q = page();
+  Q.show(detail({ ...BASE, priority: 'High' }, ''));
+  Q.click(Q.btn('lq-rdy', 'ready'));
+  Q.$('lq-due').value = '2026-12-10';
+  Q.click(Q.$('lq-save'));
+  await Q.answer({ ok: false, j: { error: 'Sign in with Monday to save the lead plan.', loginUrl: '/q/auth/monday' } });
+  assert.equal(Q.sb.TDOT_BL.viewer, null, 'the shared viewer is asked again next time');
+  assert.equal(text(Q.$('lq-state').querySelector('a')), 'Sign in with Monday to fill this in');
+  assert.ok(pressed(Q.btn('lq-rdy', 'ready')), 'the choices are kept');
+  assert.equal(Q.$('lq-due').value, '2026-12-10');
+  assert.equal(Q.rec.loads, 0);
+});
+
+test('a lead that moved on (booked, retainer, case, Not Wanted): the box is read-only with the plain line, no Save', () => {
+  for (const lead of [{ ...BASE, bookingStatus: 'Booked' }, { ...BASE, outcome: 'Not Wanted' }, { ...BASE, retainerSigned: '2026-12-01' }]) {
+    const P = page();
+    const cell = R.serialize({ v: 1, rev: 2, u: { val: 'standard', by: 'Arpit', at: '2026-12-01T15:00:00Z' } });
+    P.show(detail(lead, cell));
+    assert.equal(text(P.$('lq-state')), 'This lead has moved on (booked, retainer, case, or Not Wanted) — the plan is kept as it was.');
+    assert.equal(P.$('lq-save').style.display, 'none');
+    for (const b of P.btns('lq-urg')) assert.ok(off(b));
+    assert.ok(pressed(P.btn('lq-urg', 'standard')), 'the plan as it was');
+    assert.equal(text(P.$('lq-sugg')), '');
+    assert.ok(!/Not classified|Review needed|Missing/.test(text(P.$('lq-summary'))));
+  }
+});
+
+test('a plan that could not be read: read-only, the plain line, never shown as "not classified"', () => {
+  const P = page();
+  P.show(detail({ ...BASE }, '{"v":9,"rev":1}'));
+  assert.equal(text(P.$('lq-state')), 'This lead’s plan could not be read. Nothing was changed.');
+  assert.equal(P.$('lq-save').style.display, 'none');
+  assert.equal(text(P.$('lq-summary')), 'The lead plan could not be read');
+});
+
+test('someone else changed the plan: the page says so and loads the lead again (the one reload)', async () => {
+  const P = page();
+  const cell = R.serialize({ v: 1, rev: 3, u: { val: 'standard', by: 'Arpit', at: '2026-12-01T15:00:00Z' }, r: { val: 'future', by: 'Arpit', at: '2026-12-01T15:00:00Z' },
+    n: { val: 'nurture', due: '2026-12-20', by: 'Arpit', at: '2026-12-01T15:00:00Z' } });
+  P.show(detail({ ...BASE, leadOwner: 'Arpit' }, cell));
+  P.click(P.btn('lq-rdy', 'ready'));
+  P.click(P.$('lq-save'));
+  assert.equal(P.rec.actions[0].value.rev, 3);
+  await P.answer({ ok: false, j: { error: 'Changed by Prajawal at 3:02 pm — reload to see it. Nothing was saved.', code: 'stale', clash: { by: 'Prajawal', at: '2026-12-08 15:02' } } });
+  assert.deepEqual(P.rec.msgs['lq-msg'], { cls: 'err', t: 'Someone else changed this lead’s plan just now — the page has been refreshed.' });
+  assert.equal(P.rec.loads, 1);
+  assert.equal(P.sb.LQ.state().dirty, false, 'the next load draws the saved plan');
+});
+
+test('half-made choices survive a redraw (an Outcome save elsewhere on the page) and keep the rev they were made on', () => {
+  const P = page();
+  const c1 = R.serialize({ v: 1, rev: 1, u: { val: 'standard', by: 'Arpit', at: '2026-12-01T15:00:00Z' } });
+  P.show(detail({ ...BASE }, c1));
+  P.click(P.btn('lq-rdy', 'info'));
+  const c2 = R.serialize({ v: 1, rev: 2, u: { val: 'urgent', by: 'Anna', at: '2026-12-08T14:00:00Z' } });
+  P.show(detail({ ...BASE }, c2));
+  assert.ok(pressed(P.btn('lq-urg', 'standard')) && pressed(P.btn('lq-rdy', 'info')));
+  assert.equal(P.sb.LQ.payload().rev, 1, 'a save is refused as stale, never overwrites Anna');
+  // Standard + Information needed: only "Get the missing information" (Close only with closing on)
+  assert.deepEqual(P.btns('lq-next').map((b) => b.getAttribute('data-lq-v')), ['getinfo']);
+  assert.ok(pressed(P.btn('lq-next', 'getinfo')) && text(P.btn('lq-next', 'getinfo')).includes('suggested'));
+});
+
+test('an overdue lead changes its urgency without moving its date; a saved step that no longer fits must be chosen again', () => {
+  const P = page();
+  const cell = R.serialize({ v: 1, rev: 4, u: { val: 'standard', by: 'Arpit', at: '2026-11-01T15:00:00Z' }, r: { val: 'ready', by: 'Arpit', at: '2026-11-01T15:00:00Z' },
+    n: { val: 'consultation', due: '2026-12-01', by: 'Arpit', at: '2026-11-01T15:00:00Z' } });
+  P.show(detail({ ...BASE, leadOwner: 'Melanie' }, cell));
+  assert.match(text(P.$('lq-summary')), /^Standard \+ ready Next: Consultation — Melanie, due 2026-12-01 Overdue/);
+  P.click(P.btn('lq-urg', 'urgent'));
+  const p = plain(P.sb.LQ.payload());
+  assert.deepEqual(p, { rev: 4, urgency: 'urgent', readiness: 'ready', next: 'consultation' }, 'no due, no person: unchanged');
+  assert.equal(P.sb.LQ.check(p), null);
+  // Standard + Information needed: Consultation no longer fits
+  P.click(P.btn('lq-urg', 'standard'));
+  P.click(P.btn('lq-rdy', 'info'));
+  assert.ok(pressed(P.btn('lq-next', 'getinfo')), 'the fitting step is suggested instead');
+  P.$('lq-due').value = '2026-12-02';
+  assert.deepEqual(plain(P.sb.LQ.check(P.sb.LQ.payload())), { msg: 'Choose today or a later day.', focus: 'lq-due' });
+});
+
+test('"Why this priority": the reasons, then the AI\'s view only when it disagrees', () => {
+  const P = page();
+  P.show(detail({ ...BASE, priority: 'High' }, '', { priorityReasons: 'High: refusal in the last year', aiTierOpinion: 'Medium', aiDisagrees: true }));
+  assert.equal(text(P.$('lq-why')), 'High: refusal in the last year The AI’s view: Medium');
+  P.show(detail({ ...BASE, priority: 'High' }, '', { priorityReasons: 'High: refusal', aiTierOpinion: 'High', aiDisagrees: false }));
+  assert.equal(text(P.$('lq-why')), 'High: refusal');
+  P.show(detail({ ...BASE }, '', {}));
+  assert.equal(text(P.$('lq-why')), 'No priority reasons recorded.');
+  assert.equal(UI.lqWhyHtml({ priorityReasons: '<b>x</b>' }), '<div class="longtext">&lt;b&gt;x&lt;/b&gt;</div>');
+});
+
+test('the summary line: review needed, missing basics, the lane words', () => {
+  const lead = { ...BASE, phone: '', statusExpiry: '', deadlineDate: '2027-01-10', leadOwner: '' };
+  const b = blockFor(lead, '');
+  assert.equal(UI.lqSummaryHtml(b, UI.LQ_WORDS).replace(/<[^>]+>/g, ''), 'Not classified yet: fill in the Lead plan below Review needed Missing: phone, expiry');
+  const cell = R.serialize({ v: 1, rev: 1, u: { val: 'standard', by: 'A', at: '2026-12-01T15:00:00Z' }, r: { val: 'future', by: 'A', at: '2026-12-01T15:00:00Z' } });
+  const b2 = blockFor({ ...BASE }, cell);
+  assert.equal(UI.lqSummaryHtml(b2, UI.LQ_WORDS), '<span class="chip blue">Future potential</span> <span class="lq-next">Next: not chosen yet</span>');
+  assert.equal(UI.lqLaneClass('orange'), 'amber');
+  assert.equal(UI.lqLaneClass('info'), 'grey');
+});
+
+test('the suggested person (NQ1 = A): previous clients look up their old file — a known link, a possible match, or the words alone', () => {
+  const prev = { ...BASE, relationshipWithTdot: PREVIOUS };
+  assert.equal(R.clientKind(prev), 'previous', 'the made-up lead is a previous client by Reporting\'s rule');
+  // the old case named on the lead
+  const P = page();
+  P.show(detail({ ...prev, previousCaseRef: '2025-SP-010' }, ''));
+  const s1 = P.$('lq-sugg');
+  assert.match(text(s1), /^Suggested: A previous client — look up their old file on Client Master Open their old file$/);
+  assert.equal(s1.querySelector('a').getAttribute('href'), '/admin/case/2025-SP-010');
+  assert.equal(s1.querySelectorAll('[data-lq-use]').length, 0, 'nobody to "Use"');
+  // only a same-email row that became a client, in the shared copy as it is
+  const { CONTACT } = require('../src/services/leadSnapshot');
+  const copy = { leads: [{ id: '77', clientMasterItemId: '5', createdAt: '2024-01-01', [CONTACT]: { email: 'test.person@example.com', phone: '' } }] };
+  P.show(detail(prev, '', { _opts: { copy } }));
+  assert.match(text(P.$('lq-sugg')), /Possible match$/);
+  assert.equal(P.$('lq-sugg').querySelector('a').getAttribute('href'), '/admin/lead/77');
+  // nothing known
+  P.show(detail(prev, ''));
+  assert.equal(text(P.$('lq-sugg')), 'Suggested: A previous client — look up their old file on Client Master');
+  // an existing client with an open case keeps the case officer
+  P.show(detail({ ...BASE, priority: 'Existing Client' }, ''));
+  assert.equal(text(P.$('lq-sugg')), 'Suggested: Their case officer — open the case');
+  // the client account id is never on the page
+  assert.ok(!P.html.includes('clientAccountId') && !P.html.includes('Client Account Id'));
+});
+
+test('two suggested people get one Use button each; a name not on the roster is never offered', () => {
+  const html = UI.lqSuggHtml({ kind: 'person', names: ['Prajawal', 'Arpit'], text: 'Keeps in touch with future clients' }, true);
+  assert.ok(html.includes('Suggested: Prajawal or Arpit — Keeps in touch with future clients'));
+  assert.ok(html.includes('data-lq-use="Prajawal">Use Prajawal</button>') && html.includes('data-lq-use="Arpit">Use Arpit</button>'));
+  const P = page();
+  P.show(detail({ ...BASE }, ''));
+  const fake = new El('button', { attrs: { 'data-lq-use': 'Not A Person' } });
+  P.$('lq-sugg').appendChild(fake);
+  P.click(fake);
+  assert.equal(P.$('lq-person').value, '', 'only names in the list');
+});
+
+// ── The Webinar email's consent warning (A-Q12) ──────────────────────────────
+
+test('the Webinar card warns that no marketing consent is recorded — only with the Lead plan on; the send is not blocked', () => {
+  const on = panel(() => adminLeads.buildLeadDetailHTML('501'));
+  const offHtml = withEnv({ mode: null, col: '' }, () => adminLeads.buildLeadDetailHTML('501'));
+  assert.ok(on.includes('<div id="inv-webinar" style="display:none">\n            ' + UI.WEB_CONSENT_HTML));
+  assert.ok(on.includes('No marketing consent is recorded for this client — the website form does not ask for it yet. You can still send the webinar email.'));
+  assert.ok(on.includes("else WEB_DIRTY=false;\n  " + UI.WEB_CONSENT_RENDER_JS));
+  assert.ok(on.includes(":'Email this client the webinar invitation with this message?';\n  " + UI.WEB_CONSENT_ASK_JS));
+  assert.ok(!offHtml.includes('web-consent') && !offHtml.includes('marketing consent'));
+  // the two lines, run: consent null → the box shows and the question says so
+  const box = { style: { display: 'none' } };
+  const sb = { document: { getElementById: () => box }, WEBINAR: { consent: null }, ask: 'Send?' };
+  vm.runInNewContext(UI.WEB_CONSENT_RENDER_JS + UI.WEB_CONSENT_ASK_JS, sb);
+  assert.equal(box.style.display, '');
+  assert.equal(sb.ask, 'Send? (no marketing consent recorded)');
+  const sb2 = { document: { getElementById: () => box }, WEBINAR: { consent: true }, ask: 'Send?' };
+  vm.runInNewContext(UI.WEB_CONSENT_RENDER_JS + UI.WEB_CONSENT_ASK_JS, sb2);
+  assert.equal(box.style.display, 'none');
+  assert.equal(sb2.ask, 'Send?');
+});
+
+test('the lead detail sends consent: null on the Webinar email only with the Lead plan on', async () => {
+  const portal = require('../src/services/consultantPortalService');
+  const leadService = require('../src/services/leadService');
+  const mondayApi = require('../src/services/mondayApi');
+  const web = require('../src/services/webinarEmailService');
+  const keep = [[leadService, 'getLead'], [mondayApi, 'query'], [web, 'lastSent'], [require('../src/services/consultPriceService'), 'ensureFresh'],
+    [require('../src/services/blacklistService'), 'check'], [LP.io, 'copy']].map(([o, k]) => [o, k, o[k]]);
+  leadService.getLead = async () => ({ ...BASE, webinar: 'Yes', inviteMessage: 'x' });
+  mondayApi.query = async () => ({});
+  web.lastSent = async () => '';
+  require('../src/services/consultPriceService').ensureFresh = async () => {};
+  require('../src/services/blacklistService').check = async () => ({ checked: false, hit: false, matchedOn: [], entries: [] });
+  LP.io.copy = () => null;
+  try {
+    const run = (mode, col) => {
+      const kc = board.columns.leadPlan, km = process.env.LEAD_QUALIFY;
+      board.columns.leadPlan = col; if (mode == null) delete process.env.LEAD_QUALIFY; else process.env.LEAD_QUALIFY = mode;
+      return portal.getLeadDetail('501').finally(() => { board.columns.leadPlan = kc; if (km === undefined) delete process.env.LEAD_QUALIFY; else process.env.LEAD_QUALIFY = km; });
+    };
+    const offD = await run(null, '');
+    assert.ok(offD.webinarEmail && !('consent' in offD.webinarEmail));
+    const onD = await run('panel', COL);
+    assert.equal(onD.webinarEmail.consent, null);
+  } finally { for (const [o, k, v] of keep) o[k] = v; }
+});
+
+// ── "Who does it" follows the choices in the box (the server works each choice out; nothing is saved by it) ──
+
+test('the suggestion follows the urgency / readiness / next step being chosen, before Save', () => {
+  const b = blockFor({ ...BASE }, '', { routed: 'Shafoli Kapur' });
+  const at = (k) => (b.suggestedByChoice[k] == null ? null : b.suggestions[b.suggestedByChoice[k]]);
+  assert.equal(at('||'), null, 'nothing chosen: nobody');
+  assert.deepEqual(at('urgent|ready|'), { kind: 'person', names: ['Melanie'], text: 'Books the consultation' });
+  assert.deepEqual(at('standard|future|'), { kind: 'person', names: ['Prajawal', 'Arpit'], text: 'Keeps in touch with future clients' });
+  assert.deepEqual(at('urgent|info|'), { kind: 'routed', names: ['Shafoli Kapur'], text: 'Needs a consultant to look first' });
+  assert.equal(new Set(b.suggestions.map((x) => JSON.stringify(x))).size, b.suggestions.length, 'each listed once');
+  // a forced review: the box shows "Human review required" — the consultant looks first
+  const r = blockFor({ ...BASE, deadlineDate: '2027-01-10' }, '', { routed: 'Shafoli Kapur' });
+  assert.equal(r.suggestions[r.suggestedByChoice['review||']].kind, 'routed');
+  // an existing client: the case officer, whatever is chosen
+  const e = blockFor({ ...BASE, priority: 'Existing Client' }, '');
+  assert.equal(e.suggestions.length, 1);
+  assert.equal(e.suggestions[0].kind, 'officer');
+  // on the page
+  const P = page();
+  P.show(detail({ ...BASE }, ''));
+  assert.equal(text(P.$('lq-sugg')), '');
+  P.click(P.btn('lq-urg', 'standard'));
+  P.click(P.btn('lq-rdy', 'future'));
+  assert.match(text(P.$('lq-sugg')), /^Suggested: Prajawal or Arpit — Keeps in touch with future clients Use Prajawal Use Arpit$/);
+  P.click(P.$('lq-sugg').querySelector('[data-lq-use="Arpit"]'));
+  assert.equal(P.$('lq-person').value, 'Arpit');
+  assert.equal(P.rec.actions.length, 0);
+});

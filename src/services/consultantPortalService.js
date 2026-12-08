@@ -850,6 +850,9 @@ async function getLeadDetail(leadId) {
     // "Why this priority": the AI's own view, shown when it disagrees with the rules (priorityReasons is above).
     detail.aiTierOpinion = String(lead.aiTierOpinion || '').trim();
     detail.aiDisagrees = String(lead.aiDisagrees || '').trim() === 'Yes';
+    // The Webinar email's consent warning (A-Q12): nothing collects marketing consent yet, so it is always null and the
+    // page warns on every send. The send itself is not blocked.
+    if (detail.webinarEmail) detail.webinarEmail.consent = null;
   }
   return detail;
 }
