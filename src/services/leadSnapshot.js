@@ -56,6 +56,9 @@ const SNAPSHOT_KEYS = [
   // The Direct Consultation marker (step 2): the "direct" pill; the Leads list hides these rows. Only once its
   // column is made — while the id is empty the consultOption marker (above) is what the lists read.
   ...(COLS.directConsult ? ['directConsult'] : []),
+  // The Lead plan (Round 2): only once its column is made — while the id is empty the copy is exactly as before.
+  // currentStatus and statusExpiry are two of the 7 basics the plan lists as missing. NOT crsScore.
+  ...(COLS.leadPlan ? ['leadPlan', 'currentStatus', 'statusExpiry'] : []),
 ];
 const SNAPSHOT_IDS = SNAPSHOT_KEYS.map((k) => COLS[k]).filter(Boolean);
 /**
@@ -138,6 +141,9 @@ const io = {
         // The lists are lists, not records: the copy keeps whether the client HAS an email
         // (the "No email" markers, 2026-11-04) — never the address.
         lead.hasEmail = !!String(lead.email || '').trim();
+        // The Lead plan's "Phone" basic (Round 2): yes/no only, never the number — and only once the plan's column
+        // exists, so the rows every other reader gets stay exactly as they were until then.
+        if (COLS.leadPlan) lead.hasPhone = !!String(lead.phone || '').trim();
         // The phone and email stay on the SERVER for the Leads search (step 3, 2026-11-09): a
         // non-enumerable symbol, so JSON, Object.keys and {...lead} never carry them to a page.
         const cidCell = cidCol ? (it.column_values || []).find((c) => c && c.id === cidCol) : null;

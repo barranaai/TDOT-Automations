@@ -82,6 +82,21 @@
  *           /api/leads answers { leads, glance } instead of { leads }.
  *           Engine Controls shows one line saying the switch is on.
  *   Read on every call, like CLIENT_IDS.
+ *
+ * And the two switches for the Lead plan (Round 2, 2026-12-08):
+ *
+ *   LEAD_QUALIFY = off | panel | on   (anything else, or unset, is off)
+ *     off   — the lead page and the Leads list are exactly as before.
+ *     panel — Part A: the lead page shows the Lead plan box (urgency,
+ *             readiness, next step, who does it, by when). The Leads list is
+ *             not changed.
+ *     on    — Part A, and Part B on the Leads list.
+ *   LEAD_CLOSE = on | anything else (off) — closing a lead in the Lead plan.
+ *     Counts only while LEAD_QUALIFY is on.
+ *   Both do nothing at all while the Lead Board has no "Lead plan" column id
+ *   in src/data/newLeadsBoard.json (services/leadPlanGate). Engine Controls
+ *   shows one line while LEAD_QUALIFY is not off.
+ *   Read on every call, like CLIENT_IDS.
  */
 
 const on = (v) => /^(1|true|yes|on)$/i.test(String(v || '').trim());
@@ -114,6 +129,17 @@ function consultChecklistMode() {
 function leadsGlanceMode() {
   const v = String(process.env.LEADS_GLANCE == null ? '' : process.env.LEADS_GLANCE).trim().toLowerCase();
   return v === 'on' ? 'on' : 'off';
+}
+
+/** 'off' | 'panel' | 'on' — the LEAD_QUALIFY switch; anything else is off. */
+function leadQualifyMode() {
+  const v = String(process.env.LEAD_QUALIFY == null ? '' : process.env.LEAD_QUALIFY).trim().toLowerCase();
+  return v === 'on' ? 'on' : v === 'panel' ? 'panel' : 'off';
+}
+
+/** The LEAD_CLOSE switch: true only with LEAD_QUALIFY=on and LEAD_CLOSE 1 / true / on / yes. */
+function leadCloseEnabled() {
+  return leadQualifyMode() === 'on' && on(process.env.LEAD_CLOSE);
 }
 
 module.exports = {
@@ -149,4 +175,7 @@ module.exports = {
   // The Leads page "at a glance" work: the tighter urgent rule and the numbers above the list (2026-12-08). Default OFF.
   leadsGlanceMode,
   leadsGlanceOn: () => leadsGlanceMode() === 'on',
+  // The Lead plan (Round 2, 2026-12-08). Default OFF. Inert without the column id: ask services/leadPlanGate.
+  leadQualifyMode,
+  leadCloseEnabled,
 };

@@ -1,0 +1,571 @@
+'use strict';
+
+// The Lead plan rules (Round 2 Part A step 1, 2026-12-08): the switches, the column gate, the pure rules in
+// services/leadPlanRules, the column script's dry-run logic and the Engine Controls line. All made-up data;
+// nothing reaches Monday.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+
+const R = require('../src/services/leadPlanRules');
+const gate = require('../src/services/leadPlanGate');
+const features = require('../config/features');
+const kpi = require('../src/services/kpiService');
+const { isUrgentLead } = require('../src/services/leadUrgency');
+const board = require('../src/data/newLeadsBoard.json');
+
+// Mon 7 Dec 2026, 10:30 am Toronto (EST, UTC−5).
+const NOW = Date.parse('2026-12-07T15:30:00Z');
+const TODAY = '2026-12-07';
+const ROSTER = ['Gauri', 'Kamal', 'Asmita', 'Prajawal', 'Melanie', 'Deeksha', 'Arpit', 'Monica', 'Anna', 'Shafoli Kapur', 'Shermin'];
+const PREVIOUS = 'Previous client with completed or inactive application';
+
+function addDays(day, n) { const p = day.split('-'); return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2] + n)).toISOString().slice(0, 10); }
+function withEnv(vars, fn) {
+  const keep = {};
+  for (const k of Object.keys(vars)) { keep[k] = Object.prototype.hasOwnProperty.call(process.env, k) ? process.env[k] : undefined; if (vars[k] == null) delete process.env[k]; else process.env[k] = vars[k]; }
+  try { return fn(); } finally { for (const k of Object.keys(keep)) { if (keep[k] === undefined) delete process.env[k]; else process.env[k] = keep[k]; } }
+}
+function withColumn(id, fn) {
+  const keep = board.columns.leadPlan;
+  board.columns.leadPlan = id;
+  try { return fn(); } finally { board.columns.leadPlan = keep; }
+}
+function stub(obj, key, fn) { const keep = obj[key]; obj[key] = fn; return () => { obj[key] = keep; }; }
+const lead = (o) => ({ id: '1', fullName: 'Test Person', bookingStatus: 'Not Yet', ...o });
+const plan = (o) => ({ v: 1, rev: 1, ...o });
+
+// ─── switches and the column gate ─────────────────────────────────────────────
+
+test('LEAD_QUALIFY is off | panel | on (anything else off); LEAD_CLOSE counts only with LEAD_QUALIFY=on', () => {
+  for (const [v, want] of [[null, 'off'], ['', 'off'], ['off', 'off'], ['PANEL', 'panel'], [' panel ', 'panel'], ['on', 'on'], ['ON', 'on'], ['yes', 'off'], ['true', 'off'], ['1', 'off']]) {
+    withEnv({ LEAD_QUALIFY: v }, () => assert.equal(features.leadQualifyMode(), want, `LEAD_QUALIFY=${JSON.stringify(v)}`));
+  }
+  for (const [q, c, want] of [['on', 'on', true], ['on', 'yes', true], ['on', '1', true], ['on', 'true', true], ['on', 'off', false], ['on', null, false], ['panel', 'on', false], [null, 'on', false]]) {
+    withEnv({ LEAD_QUALIFY: q, LEAD_CLOSE: c }, () => assert.equal(features.leadCloseEnabled(), want, `${q}/${c}`));
+  }
+});
+
+test('the board config ships with an empty Lead plan id, and with it empty everything is inert even when switched on', () => {
+  assert.ok(Object.prototype.hasOwnProperty.call(board.columns, 'leadPlan'));
+  assert.equal(board.columns.leadPlan, '', 'the id is pasted in its own commit after the script is run');
+  for (const q of ['off', 'panel', 'on']) {
+    withEnv({ LEAD_QUALIFY: q, LEAD_CLOSE: 'on' }, () => {
+      assert.equal(gate.leadPlanLive(), false);
+      assert.equal(gate.partA(), false);
+      assert.equal(gate.partB(), false);
+      assert.equal(gate.closeOn(), false);
+    });
+  }
+});
+
+test('with the column id: panel = Part A only; on = Part A and B; closing only with on + LEAD_CLOSE', () => {
+  withColumn('long_text_test1', () => {
+    withEnv({ LEAD_QUALIFY: 'off', LEAD_CLOSE: 'on' }, () => assert.deepEqual([gate.partA(), gate.partB(), gate.closeOn()], [false, false, false]));
+    withEnv({ LEAD_QUALIFY: 'panel', LEAD_CLOSE: 'on' }, () => assert.deepEqual([gate.partA(), gate.partB(), gate.closeOn()], [true, false, false]));
+    withEnv({ LEAD_QUALIFY: 'on', LEAD_CLOSE: null }, () => assert.deepEqual([gate.partA(), gate.partB(), gate.closeOn()], [true, true, false]));
+    withEnv({ LEAD_QUALIFY: 'on', LEAD_CLOSE: 'on' }, () => assert.deepEqual([gate.partA(), gate.partB(), gate.closeOn()], [true, true, true]));
+  });
+});
+
+test('the Lead plan column: long text in COL_TYPE; the list copy reads it (and the two basics) only once its id is set', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/services/leadService.js'), 'utf8');
+  assert.match(src, /leadPlan: 'long_text'/);
+  const snap = require('../src/services/leadSnapshot');
+  for (const k of ['leadPlan', 'currentStatus', 'statusExpiry', 'hasPhone', 'crsScore']) assert.ok(!snap.SNAPSHOT_KEYS.includes(k), `no ${k} without the column`);
+  // Load a second copy of the snapshot module with the id set (this test file runs in its own process).
+  const file = require.resolve('../src/services/leadSnapshot');
+  withColumn('long_text_test1', () => {
+    delete require.cache[file];
+    try {
+      const on = require('../src/services/leadSnapshot');
+      const tail = on.SNAPSHOT_KEYS.slice(-3);
+      assert.deepEqual(tail, ['leadPlan', 'currentStatus', 'statusExpiry']);
+      assert.ok(!on.SNAPSHOT_KEYS.includes('crsScore'), 'not the CRS score');
+      assert.ok(on.SNAPSHOT_IDS.includes('long_text_test1'));
+    } finally { delete require.cache[file]; require('../src/services/leadSnapshot'); }
+  });
+});
+
+test('the list copy keeps hasPhone (yes / no, never the number) only once the Lead plan column exists', async () => {
+  const snap = require('../src/services/leadSnapshot');
+  const mondayApi = require('../src/services/mondayApi');
+  const leadService = require('../src/services/leadService');
+  const back = [
+    stub(mondayApi, 'query', async () => ({ boards: [{ items_page: { cursor: null, items: [{ id: '11', name: 'Ann', created_at: '2026-11-01T00:00:00Z', column_values: [] }, { id: '12', name: 'Bo', created_at: '2026-11-01T00:00:00Z', column_values: [] }] } }] })),
+    stub(leadService, 'parseItem', (it) => ({ id: it.id, fullName: it.name, phone: it.id === '11' ? '4165550100' : '' })),
+  ];
+  try {
+    const off = await snap.io.fetchLeads();
+    assert.ok(off.every((l) => !('hasPhone' in l)), 'without the column the rows are as they were');
+    const keep = board.columns.leadPlan;
+    board.columns.leadPlan = 'long_text_test1';
+    try {
+      const on = await snap.io.fetchLeads();
+      assert.deepEqual(on.map((l) => l.hasPhone), [true, false]);
+      assert.ok(!JSON.stringify(on).includes('4165550100'), 'the number never stays on the row');
+    } finally { board.columns.leadPlan = keep; }
+  } finally { back.reverse().forEach((r) => r()); }
+});
+
+// ─── purity ───────────────────────────────────────────────────────────────────
+
+test('leadPlanRules is pure: only pure helpers are required, and the review rule never asks leadUrgency', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/services/leadPlanRules.js'), 'utf8');
+  const reqs = [...src.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]).sort();
+  assert.deepEqual(reqs, ['../../config/outcomes', '../utils/classifyLead', '../utils/directConsult', '../utils/torontoTime', './kpiService'].sort());
+  assert.doesNotMatch(src.replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, ''), /leadUrgency|urgentReasons|isUrgentLead/, 'the review rule (FQ2) is wider than the URGENT pill on purpose');
+  assert.match(src, /wider than the URGENT pill on purpose — do not merge them/);
+  assert.doesNotMatch(src, /process\.env|Date\.now\(|new Date\(\)/, 'no switch and no clock is read here');
+});
+
+test('classifyLead moved to utils unchanged: the portal service hands out the same function', () => {
+  const portal = require('../src/services/consultantPortalService');
+  const { classifyLead } = require('../src/utils/classifyLead');
+  assert.equal(portal.classifyLead, classifyLead);
+  assert.equal(classifyLead({ conversionStatus: 'Retained' }), 'gone');
+  assert.equal(classifyLead({ directClient: 'Yes' }), 'retainer');
+  assert.equal(classifyLead({ sourceChannel: 'Direct Retainer' }), 'retainer');
+  assert.equal(classifyLead({ retainerSent: '2026-12-01' }), 'retainer');
+  assert.equal(classifyLead({ outcome: 'Retain' }), 'retainer');
+  assert.equal(classifyLead({ bookingStatus: 'Booked' }), 'consultation');
+  assert.equal(classifyLead({ bookingStatus: 'Slot Held' }), 'lead');
+  assert.equal(classifyLead({}), 'lead');
+});
+
+// ─── the cell ─────────────────────────────────────────────────────────────────
+
+test('parse: empty = not classified (rev 0); bad JSON, unknown v, odd parts and oversize = could not read', () => {
+  for (const e of ['', '   ', null, undefined]) assert.deepEqual(R.parse(e), { ok: true, plan: { v: 1, rev: 0 } });
+  for (const bad of ['{', 'hello', '[]', '"x"', '{"v":2,"rev":1}', '{"rev":1}', '{"v":1}', '{"v":1,"rev":-1}', '{"v":1,"rev":1.5}', '{"v":1,"rev":"3"}',
+    '{"v":1,"rev":1,"u":"urgent"}', '{"v":1,"rev":1,"u":{"val":"panic"}}', '{"v":1,"rev":1,"r":{"val":"soon"}}', '{"v":1,"rev":1,"n":{"val":"phone"}}',
+    '{"v":1,"rev":1,"n":{"val":"nurture","due":"2026-02-30"}}', '{"v":1,"rev":1,"h":{"sig":"ro","to":"review"}}', '{"v":1,"rev":1,"c":{"reason":"lost"}}',
+    '{"v":1,"rev":1,"u":{"val":5}}']) {
+    const p = R.parse(bad);
+    assert.equal(p.ok, false, bad);
+    assert.ok(p.why);
+  }
+  const big = JSON.stringify({ v: 1, rev: 1, c: { reason: 'other', text: 'x'.repeat(R.MAX_CELL_CHARS) } });
+  assert.deepEqual(R.parse(big), { ok: false, why: 'too long' });
+});
+
+test('serialize: a fixed key order, empty parts and fields dropped; round-trips through parse', () => {
+  const p = {
+    ro: { at: '2026-12-05T10:00:00Z', by: 'Anna' }, rev: 7, v: 1,
+    n: { at: 'A', by: 'Melanie', due: '2026-12-09', val: 'consultation' },
+    u: { by: 'Melanie', val: 'urgent', at: '2026-12-04T15:02:11Z' },
+    f: { at: '2026-12-04T15:02:11Z', by: 'Melanie' },
+    r: {}, h: { sig: 'dl:2027-01-10', to: 'urgent', by: 'Gauri', at: 'B', extra: 'gone' },
+    c: { reason: 'other', text: '', by: 'X', at: 'C' },
+  };
+  const t = R.serialize(p);
+  assert.equal(t, '{"v":1,"rev":7,"f":{"by":"Melanie","at":"2026-12-04T15:02:11Z"},"u":{"val":"urgent","by":"Melanie","at":"2026-12-04T15:02:11Z"},'
+    + '"n":{"val":"consultation","due":"2026-12-09","by":"Melanie","at":"A"},"h":{"sig":"dl:2027-01-10","to":"urgent","by":"Gauri","at":"B"},'
+    + '"c":{"reason":"other","by":"X","at":"C"},"ro":{"by":"Anna","at":"2026-12-05T10:00:00Z"}}');
+  const back = R.parse(t);
+  assert.equal(back.ok, true);
+  assert.equal(R.serialize(back.plan), t, 'round trip');
+  assert.equal(R.serialize({}), '{"v":1,"rev":0}');
+});
+
+test('f (first classified) is set on the first save only — never changed by a later save or a review clear', () => {
+  const first = R.mergeChange({ v: 1, rev: 0 }, { urgency: 'standard' }, 'Melanie', '2026-12-04T15:02:11Z');
+  assert.deepEqual(first.f, { by: 'Melanie', at: '2026-12-04T15:02:11Z' });
+  assert.equal(first.rev, 1);
+  const second = R.mergeChange(first, { readiness: 'ready' }, 'Anna', '2026-12-05T09:00:00Z');
+  assert.deepEqual(second.f, first.f);
+  assert.equal(second.rev, 2);
+  const cleared = R.mergeClearReview(second, lead({ removalOrder: 'Yes' }), 'urgent', 'Gauri', '2026-12-06T09:00:00Z');
+  assert.deepEqual(cleared.f, first.f);
+  const firstByClear = R.mergeClearReview({ v: 1, rev: 0 }, lead({ removalOrder: 'Yes' }), 'standard', 'Gauri', 'T');
+  assert.deepEqual(firstByClear.f, { by: 'Gauri', at: 'T' }, 'a clear can be the first save');
+  assert.equal(R.parse(R.serialize(second)).plan.f.by, 'Melanie');
+});
+
+// ─── risk and review (FQ2 = A) ────────────────────────────────────────────────
+
+test('riskSig: sorted codes; a past deadline counts; a changed date reopens a cleared review', () => {
+  assert.equal(R.riskSig(lead({})), '');
+  assert.equal(R.riskSig(lead({ removalOrder: 'Yes', enforcementLetter: 'Yes', deadlineDate: '2025-03-02', priority: 'Critical' })), 'crit|dl:2025-03-02|el|ro');
+  assert.equal(R.riskSig(lead({ removalOrder: 'No', enforcementLetter: 'No', priority: 'High' })), '');
+  assert.equal(R.riskSig(lead({ deadlineDate: '2020-01-01' })), 'dl:2020-01-01', 'long passed still counts');
+  const l1 = lead({ deadlineDate: '2027-01-10' });
+  const cleared = R.mergeClearReview({ v: 1, rev: 0 }, l1, 'standard', 'Gauri', 'T');
+  assert.equal(cleared.h.sig, 'dl:2027-01-10');
+  assert.equal(R.reviewOpen(l1, cleared), false);
+  assert.equal(R.reviewOpen(lead({ deadlineDate: '2027-01-11' }), cleared), true, 'a new date reopens');
+  assert.equal(R.reviewOpen(lead({ deadlineDate: '2027-01-10', removalOrder: 'Yes' }), cleared), true, 'a new signal reopens');
+  assert.equal(R.reviewOpen(lead({}), cleared), false, 'no signal, no review');
+  assert.equal(R.riskSig(lead({ deadlineDate: '2026-12-08 14:00' })), 'dl:2026-12-08', 'a date with a time is its day');
+  assert.equal(R.riskSig(lead({ deadlineDate: 'soon' })), 'dl:unknown');
+});
+
+test('a past deadline outside the tight 30-day window opens the review while the URGENT pill (tight) is off', () => {
+  const l = lead({ deadlineDate: addDays(TODAY, -60) });
+  assert.equal(isUrgentLead(l, NOW, { tight: true }), false);
+  assert.equal(R.reviewOpen(l, { v: 1, rev: 0 }), true);
+  const far = lead({ deadlineDate: addDays(TODAY, 85) });
+  assert.equal(isUrgentLead(far, NOW, { tight: true }), false);
+  assert.equal(R.reviewOpen(far, { v: 1, rev: 0 }), true);
+});
+
+test('tight ⊂ review: every lead the tight URGENT rule flags from the columns has a risk fingerprint', () => {
+  let flagged = 0;
+  for (let d = -80; d <= 80; d += 1) {
+    for (const ro of ['', 'Yes', 'No']) {
+      for (const el of ['', 'Yes', 'No']) {
+        for (const dl of [addDays(TODAY, d), '']) {
+          const l = lead({ removalOrder: ro, enforcementLetter: el, deadlineDate: dl });
+          if (isUrgentLead(l, NOW, { tight: true })) { flagged++; assert.notEqual(R.riskSig(l), '', JSON.stringify(l)); }
+        }
+      }
+    }
+  }
+  assert.ok(flagged > 100);
+});
+
+test('why[] words name each signal with the date and how far (Toronto day), in the pill\'s wording', () => {
+  const l = lead({ removalOrder: 'Yes', enforcementLetter: 'Yes', deadlineDate: '2026-05-01', priority: 'Critical' });
+  assert.deepEqual(R.riskSignals(l, TODAY).why, ['Removal / enforcement order', 'CBSA / IRCC letter received', 'Deadline date 2026-05-01 (passed)', 'Priority Critical']);
+  assert.deepEqual(R.riskSignals(lead({ deadlineDate: '2027-03-02' }), TODAY).why, ['Deadline date 2027-03-02 (in 85 days)']);
+  assert.deepEqual(R.riskSignals(lead({ deadlineDate: TODAY }), TODAY).why, ['Deadline date 2026-12-07 (today)']);
+  assert.deepEqual(R.riskSignals(lead({ deadlineDate: '2026-12-08' }), TODAY).why, ['Deadline date 2026-12-08 (in 1 day)']);
+  assert.deepEqual(R.riskSignals(lead({ deadlineDate: '2026-12-06' }), TODAY).why, ['Deadline date 2026-12-06 (passed)']);
+  assert.deepEqual(R.riskSignals(lead({ deadlineDate: '2026-12-08' })).why, ['Deadline date 2026-12-08'], 'no today, no distance');
+  // The evening: 7:30 pm Toronto on 7 Dec is already 8 Dec in UTC — the day is still the 7th.
+  const evening = Date.parse('2026-12-08T00:30:00Z');
+  assert.equal(R.torontoToday(evening), '2026-12-07');
+  assert.deepEqual(R.riskSignals(lead({ deadlineDate: '2026-12-08' }), R.torontoToday(evening)).why, ['Deadline date 2026-12-08 (in 1 day)']);
+  assert.deepEqual(R.riskSignals(lead({ deadlineDate: '2026-12-07' }), R.torontoToday(evening)).why, ['Deadline date 2026-12-07 (today)']);
+  assert.equal(R.torontoToday('not a time'), '');
+});
+
+test('effectiveUrgency: forced review, a review chosen by hand, a saved urgency, nothing', () => {
+  assert.equal(R.effectiveUrgency(lead({}), plan({})), null);
+  assert.equal(R.effectiveUrgency(lead({}), plan({ u: { val: 'urgent' } })), 'urgent');
+  assert.equal(R.effectiveUrgency(lead({}), plan({ u: { val: 'review' } })), 'review', 'chosen by hand');
+  assert.equal(R.effectiveUrgency(lead({ priority: 'Critical' }), plan({ u: { val: 'standard' } })), 'review', 'forced, never stored');
+  const l = lead({ enforcementLetter: 'Yes' });
+  const cleared = R.mergeClearReview(plan({}), l, 'standard', 'Gauri', 'T');
+  assert.equal(R.effectiveUrgency(l, cleared), 'standard', 'the clear sets the urgency in the same write');
+});
+
+// ─── pre-fill and next steps ──────────────────────────────────────────────────
+
+test('prefillUrgency (FQ3 = A): review, High → urgent, Medium / Low → standard, blank / Existing Client → nothing', () => {
+  assert.equal(R.prefillUrgency(lead({ priority: 'High' })), 'urgent');
+  assert.equal(R.prefillUrgency(lead({ priority: 'Medium' })), 'standard');
+  assert.equal(R.prefillUrgency(lead({ priority: 'Low' })), 'standard');
+  assert.equal(R.prefillUrgency(lead({ priority: '' })), null);
+  assert.equal(R.prefillUrgency(lead({})), null);
+  assert.equal(R.prefillUrgency(lead({ priority: 'Existing Client' })), null);
+  assert.equal(R.prefillUrgency(lead({ priority: 'Critical' })), 'review');
+  assert.equal(R.prefillUrgency(lead({ priority: 'Low', deadlineDate: '2026-01-01' })), 'review');
+  const l = lead({ priority: 'Critical' });
+  assert.equal(R.prefillUrgency(l, R.mergeClearReview(plan({}), l, 'urgent', 'G', 'T')), null, 'after the clear nothing is suggested for Critical');
+});
+
+test('prefillNext only where a lane names a step; allowedNext gives "get the information" only for Standard + Information needed', () => {
+  assert.equal(R.prefillNext('urgent', 'ready'), 'consultation');
+  assert.equal(R.prefillNext('standard', 'ready'), 'consultation');
+  assert.equal(R.prefillNext('standard', 'future'), 'nurture');
+  assert.equal(R.prefillNext('standard', 'info'), 'getinfo');
+  for (const [u, r] of [['urgent', 'info'], ['urgent', 'future'], ['review', 'ready'], ['review', null], [null, 'ready'], ['urgent', null], [null, null]]) {
+    assert.equal(R.prefillNext(u, r), null, `${u}+${r}`);
+  }
+  assert.deepEqual(R.allowedNext('standard', 'info'), ['getinfo', 'close']);
+  for (const [u, r] of [['urgent', 'ready'], ['urgent', 'info'], ['urgent', 'future'], ['standard', 'ready'], ['standard', 'future'], ['review', 'info'], [null, null]]) {
+    assert.deepEqual(R.allowedNext(u, r), ['consultation', 'direct', 'nurture', 'assess', 'close'], `${u}+${r}`);
+    assert.ok(!R.allowedNext(u, r).includes('getinfo'));
+  }
+  const a = R.allowedNext('standard', 'info'); a.push('x');
+  assert.deepEqual(R.allowedNext('standard', 'info'), ['getinfo', 'close'], 'a copy each time');
+});
+
+test('the chart wording', () => {
+  assert.deepEqual(Object.values(R.URGENCY), ['Urgent', 'Standard', 'Human review required']);
+  assert.deepEqual(Object.values(R.READINESS), ['Ready now', 'Future opportunity', 'Information needed']);
+  assert.deepEqual(R.NEXT_STEPS.map((k) => R.NEXT[k]), ['Consultation', 'Direct retainer', 'Nurture', 'Further assessment', 'Close']);
+  assert.equal(R.NEXT.getinfo, 'Get the missing information');
+  assert.deepEqual(Object.values(R.REASONS), ['Not eligible or not viable at this time', 'Other']);
+});
+
+test('lane: the full table (FQ6 = A)', () => {
+  const L = (u, r, extra) => R.lane(lead(extra || {}), plan({ ...(u ? { u: { val: u } } : {}), ...(r ? { r: { val: r } } : {}) }), false);
+  assert.equal(L('urgent', 'ready'), 'red');
+  assert.equal(L('urgent', 'info'), 'orange');
+  assert.equal(L('urgent', 'future'), 'orange');
+  assert.equal(L('standard', 'ready'), 'green');
+  assert.equal(L('standard', 'future'), 'blue');
+  assert.equal(L('standard', 'info'), 'info');
+  assert.equal(L('review', null), 'orange');
+  assert.equal(L('review', 'ready'), 'orange');
+  assert.equal(L('standard', 'ready', { removalOrder: 'Yes' }), 'orange', 'a forced review');
+  assert.equal(L(null, null, { deadlineDate: '2026-01-01' }), 'orange', 'a forced review with nothing saved');
+  assert.equal(L('urgent', null), '');
+  assert.equal(L('standard', null), '');
+  assert.equal(L(null, 'ready'), '');
+  assert.equal(L(null, null), '');
+  assert.equal(R.lane(lead({}), plan({ u: { val: 'urgent' }, r: { val: 'ready' } }), true), 'grey');
+  assert.deepEqual(R.LANE_ORDER, ['red', 'orange', 'green', 'info', 'blue', '', 'grey']);
+});
+
+// ─── existing clients (FQ7 = A, NQ1 = A) ──────────────────────────────────────
+
+test('existing client: the SAME rule as Reporting (kpiService, shared not copied), Previous clients too (NQ1 = A)', () => {
+  const cases = [
+    { relationshipWithTdot: 'Existing client with active application' },
+    { relationshipWithTdot: PREVIOUS },
+    { relationshipWithTdot: 'New inquiry' },
+    { relationshipWithTdot: '' },
+    { existingFileType: 'Study permit' },
+    { relationshipWithTdot: 'Returning client' },
+    { relationshipWithTdot: 'New inquiry', priority: 'Existing Client' },
+    { relationshipWithTdot: 'New inquiry', clientMasterItemId: '123' },
+    { relationshipWithTdot: PREVIOUS, clientMasterItemId: '123' },
+    {},
+  ];
+  for (const c of cases) {
+    const l = lead(c);
+    const byKpi = kpi.isExistingClient(l) || kpi.isPreviousClient(l) || c.priority === 'Existing Client' || !!c.clientMasterItemId;
+    assert.equal(R.isExistingClient(l), byKpi, JSON.stringify(c));
+  }
+  assert.equal(R.clientKind(lead({ relationshipWithTdot: 'Existing client with active application' })), 'existing');
+  assert.equal(R.clientKind(lead({ relationshipWithTdot: PREVIOUS })), 'previous');
+  assert.equal(R.clientKind(lead({ relationshipWithTdot: PREVIOUS, clientMasterItemId: '123' })), 'previous', 'a closed case: the link is their old file');
+  assert.equal(R.clientKind(lead({ clientMasterItemId: '123' })), 'existing');
+  assert.equal(R.clientKind(lead({ priority: 'Existing Client' })), 'existing');
+  assert.equal(R.clientKind(lead({ relationshipWithTdot: 'New inquiry' })), '');
+  // Shared, not copied: the rules ask kpiService at call time.
+  const back = [stub(kpi, 'isExistingClient', () => true)];
+  try { assert.equal(R.clientKind(lead({})), 'existing'); } finally { back.forEach((r) => r()); }
+  const back2 = [stub(kpi, 'isPreviousClient', () => true)];
+  try { assert.equal(R.clientKind(lead({})), 'previous'); } finally { back2.forEach((r) => r()); }
+  assert.ok(typeof kpi.isExistingClient === 'function', 'kpiService hands out its rule');
+});
+
+// ─── basics, closed, open ─────────────────────────────────────────────────────
+
+test('missingBasics: Name, Phone, Email, Service, Source, Status, Expiry in that order; list rows use hasPhone / hasEmail', () => {
+  assert.deepEqual(R.missingBasics({}), ['Name', 'Phone', 'Email', 'Service', 'Source', 'Status', 'Expiry']);
+  const full = { fullName: 'A', phone: '416', email: 'a@b.c', caseTypeInterest: 'Study', sourceChannel: 'Website', currentStatus: 'Visitor', statusExpiry: '2027-01-01' };
+  assert.deepEqual(R.missingBasics(full), []);
+  assert.deepEqual(R.missingBasics({ ...full, phone: '', email: ' ' }), ['Phone', 'Email']);
+  const row = { fullName: 'A', hasPhone: false, hasEmail: true, serviceRequired: 'X', sourceChannel: 'Y', currentStatus: '', statusExpiry: '' };
+  assert.deepEqual(R.missingBasics(row), ['Phone', 'Status', 'Expiry']);
+  assert.deepEqual(R.missingBasics({ ...row, confirmedCaseType: '', serviceRequired: '', caseTypeInterest: '' }), ['Phone', 'Service', 'Status', 'Expiry']);
+});
+
+test('isClosed: only with closing switched on; an unread cell is not closed. isOpen: the Leads list rule (FQ8 = A)', () => {
+  const closed = plan({ c: { reason: 'other', text: 'test' } });
+  assert.equal(R.isClosed(closed, true), true);
+  assert.equal(R.isClosed(closed, false), false, 'closing switched off: open');
+  assert.equal(R.isClosed(null, true), false, 'could not read: open');
+  assert.equal(R.isClosed(plan({}), true), false);
+  assert.equal(R.isOpen(lead({}), plan({}), true), true);
+  assert.equal(R.isOpen(lead({}), closed, true), false);
+  assert.equal(R.isOpen(lead({}), closed, false), true);
+  assert.equal(R.isOpen(lead({}), null, true), true);
+  assert.equal(R.isOpen(lead({ outcome: 'Not Wanted' }), plan({}), false), false);
+  assert.equal(R.isOpen(lead({ outcome: 'Don’t Retain — Not Wanted' }), plan({}), false), false, 'the old label too');
+  assert.equal(R.isOpen(lead({ bookingStatus: 'Booked' }), plan({}), false), false, 'booked');
+  assert.equal(R.isOpen(lead({ retainerSent: '2026-12-01' }), plan({}), false), false, 'retainer');
+  assert.equal(R.isOpen(lead({ directClient: 'Yes' }), plan({}), false), false, 'direct client');
+  assert.equal(R.isOpen(lead({ conversionStatus: 'Retained' }), plan({}), false), false, 'a case');
+  assert.equal(R.isOpen(lead({ directConsult: 'New' }), plan({}), false), false, 'a direct consultation');
+  assert.equal(R.isOpen(lead({ outcome: 'Follow-Up' }), plan({}), false), true);
+});
+
+// ─── duty ─────────────────────────────────────────────────────────────────────
+
+test('duty: Today for a review, getting information (whatever its date), due today and overdue; Needs triage for any gap', () => {
+  const full = (n) => plan({ u: { val: 'standard' }, r: { val: 'ready' }, n });
+  const owned = lead({ leadOwner: 'Melanie' });
+
+  const none = R.duty(lead({}), plan({}), TODAY, false);
+  assert.deepEqual(none.missing, ['urgency', 'readiness', 'next step', 'person', 'due date']);
+  assert.equal(none.triage, true);
+  assert.equal(none.today, false);
+  assert.equal(none.lane, '');
+  assert.equal(none.open, true);
+  assert.equal(none.unread, false);
+
+  const done = R.duty(owned, full({ val: 'consultation', due: addDays(TODAY, 3) }), TODAY, false);
+  assert.deepEqual(done.missing, []);
+  assert.deepEqual([done.triage, done.today, done.overdue, done.lane, done.next, done.due], [false, false, false, 'green', 'consultation', addDays(TODAY, 3)]);
+
+  const dueToday = R.duty(owned, full({ val: 'consultation', due: TODAY }), TODAY, false);
+  assert.deepEqual([dueToday.today, dueToday.overdue], [true, false]);
+  const late = R.duty(owned, full({ val: 'consultation', due: addDays(TODAY, -2) }), TODAY, false);
+  assert.deepEqual([late.today, late.overdue], [true, true]);
+
+  const getinfo = R.duty(owned, plan({ u: { val: 'standard' }, r: { val: 'info' }, n: { val: 'getinfo', due: addDays(TODAY, 9) } }), TODAY, false);
+  assert.deepEqual([getinfo.today, getinfo.lane], [true, 'info'], 'getinfo stays on Today until done (A-Q3)');
+  const getinfoLate = R.duty(owned, plan({ u: { val: 'standard' }, r: { val: 'info' }, n: { val: 'getinfo', due: addDays(TODAY, -9) } }), TODAY, false);
+  assert.deepEqual([getinfoLate.today, getinfoLate.overdue], [true, true]);
+
+  const review = R.duty(lead({ leadOwner: 'Melanie', deadlineDate: '2025-01-01' }), full({ val: 'consultation', due: addDays(TODAY, 3) }), TODAY, false);
+  assert.deepEqual([review.today, review.review, review.urgency, review.lane], [true, true, 'review', 'orange']);
+  assert.deepEqual(review.missing, ['urgency'], 'the open review is a gap');
+  assert.equal(review.triage, true);
+
+  const closing = R.duty(owned, plan({ u: { val: 'standard' }, r: { val: 'ready' }, n: { val: 'close' }, c: { reason: 'other', text: 'x' } }), TODAY, true);
+  assert.deepEqual([closing.closed, closing.open, closing.today, closing.triage, closing.lane], [true, false, false, false, 'grey']);
+  assert.ok(!closing.missing.includes('due date'), 'Close needs no date');
+
+  const booked = R.duty(lead({ bookingStatus: 'Booked', deadlineDate: '2025-01-01' }), plan({}), TODAY, false);
+  assert.deepEqual([booked.open, booked.today, booked.triage], [false, false, false], 'a lead that moved on is owed nothing here');
+
+  const unread = R.duty(owned, null, TODAY, true);
+  assert.deepEqual([unread.unread, unread.closed, unread.open, unread.lane], [true, false, true, '']);
+
+  assert.equal(R.duty(lead({ relationshipWithTdot: PREVIOUS }), plan({}), TODAY, false).existing, true);
+  assert.deepEqual(R.duty(lead({}), plan({}), TODAY, false).basics, ['Phone', 'Email', 'Service', 'Source', 'Status', 'Expiry']);
+});
+
+// ─── suggested person (FQ8 / A-Q8, NQ1 = A) ───────────────────────────────────
+
+test('suggestPerson: every branch', () => {
+  const S = (l, p, routed, o) => R.suggestPerson(lead(l), plan(p || {}), routed || '', o);
+  assert.deepEqual(S({ relationshipWithTdot: 'Existing client with active application' }), { kind: 'officer', names: [], text: 'Their case officer — open the case' });
+  assert.deepEqual(S({ priority: 'Existing Client' }), { kind: 'officer', names: [], text: 'Their case officer — open the case' });
+  assert.deepEqual(S({ relationshipWithTdot: PREVIOUS }), { kind: 'previous', names: [], text: 'A previous client — look up their old file on Client Master' });
+  assert.deepEqual(S({ relationshipWithTdot: PREVIOUS }, {}, '', { known: { oldFileHref: '/admin/cm/9' } }).link, { href: '/admin/cm/9', label: 'Open their old file' });
+  assert.deepEqual(S({ relationshipWithTdot: PREVIOUS }, {}, '', { known: { matchHref: '/admin/lead/5' } }).link, { href: '/admin/lead/5', label: 'Possible match' });
+  assert.deepEqual(S({ relationshipWithTdot: PREVIOUS }, {}, '', { known: { oldFileHref: '/a', matchHref: '/b' } }).link.label, 'Open their old file', 'a known link wins over a possible match');
+  // orange → the routed consultant
+  assert.deepEqual(S({ removalOrder: 'Yes' }, {}, 'Shafoli Kapur'), { kind: 'routed', names: ['Shafoli Kapur'], text: 'Needs a consultant to look first' });
+  assert.deepEqual(S({}, { u: { val: 'urgent' }, r: { val: 'future' } }, 'Shermin'), { kind: 'routed', names: ['Shermin'], text: 'Needs a consultant to look first' });
+  assert.deepEqual(S({ removalOrder: 'Yes' }, {}, ''), { kind: 'none', names: [], text: '' });
+  // consultation or red / green → Melanie
+  assert.deepEqual(S({}, { u: { val: 'urgent' }, r: { val: 'ready' } }).names, ['Melanie']);
+  assert.deepEqual(S({}, { u: { val: 'standard' }, r: { val: 'ready' } }).names, ['Melanie']);
+  assert.deepEqual(S({}, { n: { val: 'consultation', due: TODAY } }).names, ['Melanie']);
+  // blue, nurture, Newsletter / Webinar → Prajawal, Arpit
+  assert.deepEqual(S({}, { u: { val: 'standard' }, r: { val: 'future' } }).names, ['Prajawal', 'Arpit']);
+  assert.deepEqual(S({}, { n: { val: 'nurture', due: TODAY } }).names, ['Prajawal', 'Arpit']);
+  assert.deepEqual(S({ outcome: 'Newsletter' }).names, ['Prajawal', 'Arpit']);
+  assert.deepEqual(S({ webinar: 'Yes' }).names, ['Prajawal', 'Arpit']);
+  // otherwise none
+  assert.deepEqual(S({}), { kind: 'none', names: [], text: '' });
+  assert.deepEqual(S({}, { u: { val: 'standard' }, r: { val: 'info' }, n: { val: 'getinfo', due: TODAY } }), { kind: 'none', names: [], text: '' });
+  // the roster: a name not on it is left out
+  assert.deepEqual(S({}, { n: { val: 'nurture', due: TODAY } }, '', { roster: ['Arpit'] }).names, ['Arpit']);
+  assert.equal(S({}, { u: { val: 'standard' }, r: { val: 'ready' } }, '', { roster: ['Arpit'] }).kind, 'none');
+  assert.deepEqual(S({}, { u: { val: 'urgent' }, r: { val: 'ready' } }, '', { roster: ROSTER }).names, ['Melanie']);
+});
+
+// ─── validateChange and the merge ─────────────────────────────────────────────
+
+test('validateChange: values from the lists, due only when changed, "Choose by when.", allowed next steps, the review, Close, the roster', () => {
+  const V = (prev, change, l) => R.validateChange(plan(prev || {}), change, lead(l || {}), ROSTER, TODAY);
+  assert.deepEqual(V({}, { urgency: 'standard' }), { ok: true }, 'a partial save with no next step yet');
+  assert.deepEqual(V({}, {}), { ok: true });
+  assert.equal(V({}, { urgency: 'panic' }).field, 'urgency');
+  assert.equal(V({}, { readiness: 'later' }).field, 'readiness');
+  assert.equal(V({}, { next: 'phone' }).field, 'next');
+  assert.equal(V({}, { urgency: 5 }).ok, false);
+  // FQ5
+  assert.deepEqual(V({}, { urgency: 'standard', readiness: 'ready', next: 'consultation' }), { ok: false, field: 'due', error: 'Choose by when.' });
+  assert.deepEqual(V({}, { urgency: 'standard', readiness: 'ready', next: 'consultation', due: TODAY }), { ok: true });
+  assert.deepEqual(V({ n: { val: 'consultation', due: addDays(TODAY, 2) } }, { due: '' }), { ok: false, field: 'due', error: 'Choose by when.' }, 'the date cannot be taken away while a step needs it');
+  // due must be a real day ≥ today, checked only when it is in the change
+  assert.equal(V({}, { next: 'nurture', due: addDays(TODAY, -1) }).error, 'Choose today or a later day.');
+  assert.equal(V({}, { next: 'nurture', due: '2026-02-30' }).error, 'The date is not a day.');
+  assert.equal(V({}, { next: 'nurture', due: '7 Dec' }).error, 'The date is not a day.');
+  const overdue = { u: { val: 'standard' }, r: { val: 'ready' }, n: { val: 'consultation', due: addDays(TODAY, -5) } };
+  assert.deepEqual(V(overdue, { urgency: 'urgent' }), { ok: true }, 'an overdue lead can change urgency without moving its date');
+  // allowedNext
+  assert.equal(V({}, { urgency: 'standard', readiness: 'info', next: 'consultation', due: TODAY }).field, 'next');
+  assert.deepEqual(V({}, { urgency: 'standard', readiness: 'info', next: 'getinfo', due: TODAY }), { ok: true });
+  assert.equal(V({}, { urgency: 'urgent', readiness: 'ready', next: 'getinfo', due: TODAY }).field, 'next', 'getinfo only for standard + info');
+  assert.equal(V({ u: { val: 'standard' }, r: { val: 'ready' }, n: { val: 'consultation', due: TODAY } }, { readiness: 'info' }).field, 'next', 'a change that leaves the saved step out of place is refused');
+  // the review
+  const risky = { deadlineDate: '2025-01-01' };
+  assert.equal(V({}, { urgency: 'urgent' }, risky).field, 'urgency');
+  assert.equal(V({}, { urgency: 'standard' }, risky).error, 'A person must review this lead first. Use "I have reviewed it".');
+  assert.deepEqual(V({}, { urgency: 'review' }, risky), { ok: true });
+  assert.deepEqual(V({}, { readiness: 'ready' }, risky), { ok: true }, 'other parts can still be saved');
+  const clearedPrev = R.mergeClearReview(plan({}), lead(risky), 'standard', 'Gauri', 'T');
+  assert.deepEqual(R.validateChange(clearedPrev, { urgency: 'urgent' }, lead(risky), ROSTER, TODAY), { ok: true }, 'after the clear');
+  // Close only through closeLead
+  assert.equal(V({}, { next: 'close' }).error, 'Use Close lead to close a lead.');
+  // the roster
+  assert.deepEqual(V({}, { person: 'Melanie' }), { ok: true });
+  assert.equal(V({}, { person: 'Mallory' }).field, 'person');
+  assert.deepEqual(V({}, { person: '' }), { ok: true });
+});
+
+test('mergeChange: only changed parts get a new stamp; next + due move together; rev + 1; the person is not in the cell', () => {
+  const prev = { v: 1, rev: 4, f: { by: 'A', at: 't0' }, u: { val: 'standard', by: 'A', at: 't1' }, r: { val: 'ready', by: 'A', at: 't1' }, n: { val: 'consultation', due: '2026-12-09', by: 'A', at: 't1' } };
+  const m = R.mergeChange(prev, { urgency: 'standard', readiness: 'future', next: 'nurture', person: 'Melanie' }, 'B', 't2');
+  assert.deepEqual(m.u, prev.u, 'unchanged keeps its stamp');
+  assert.deepEqual(m.r, { val: 'future', by: 'B', at: 't2' });
+  assert.deepEqual(m.n, { val: 'nurture', due: '2026-12-09', by: 'B', at: 't2' });
+  assert.equal(m.rev, 5);
+  assert.ok(!JSON.stringify(m).includes('Melanie'), 'the person is the Lead Owner column');
+  assert.deepEqual(prev.r, { val: 'ready', by: 'A', at: 't1' }, 'prev is not changed');
+  const dueOnly = R.mergeChange(prev, { due: '2026-12-10' }, 'C', 't3');
+  assert.deepEqual(dueOnly.n, { val: 'consultation', due: '2026-12-10', by: 'C', at: 't3' });
+  const noStep = R.mergeChange({ v: 1, rev: 0 }, { due: '2026-12-10' }, 'C', 't3');
+  assert.deepEqual(noStep.n, { due: '2026-12-10', by: 'C', at: 't3' }, 'a date with no step yet is kept');
+  assert.equal(R.parse(R.serialize(noStep)).ok, true);
+  assert.ok(R.serialize(m).length <= R.MAX_CELL_CHARS);
+});
+
+test('mergeClearReview: one write records h (fingerprint, to, by, at) AND u = to', () => {
+  const l = lead({ deadlineDate: '2027-01-10', priority: 'Critical' });
+  const out = R.mergeClearReview({ v: 1, rev: 2, f: { by: 'A', at: 't0' } }, l, 'urgent', 'Gauri', 't9');
+  assert.deepEqual(out.h, { sig: 'crit|dl:2027-01-10', to: 'urgent', by: 'Gauri', at: 't9' });
+  assert.deepEqual(out.u, { val: 'urgent', by: 'Gauri', at: 't9' });
+  assert.equal(out.rev, 3);
+  assert.equal(R.reviewOpen(l, out), false);
+  assert.equal(R.parse(R.serialize(out)).ok, true);
+});
+
+// ─── the column script (dry run by default) ───────────────────────────────────
+
+test('create-lead-plan-column: dry run by default, refuses a second "Lead plan" and prints its id, nothing to do once wired', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../scripts/create-lead-plan-column.js'), 'utf8');
+  assert.match(src, /argv\.includes\('--apply'\)/);
+  assert.match(src, /if \(!apply\) \{ console\.log\('\(Dry run\. Re-run with --apply to create it\.\)'\); return; \}/);
+  assert.match(src, /title: 'Lead plan', type: 'long_text'/);
+  assert.match(src, /if \(require\.main === module\)/, 'requiring it (tests) runs nothing');
+  const { planFor } = require('../scripts/create-lead-plan-column');
+  const cfg = { columns: { leadPlan: '' } };
+  assert.equal(planFor(cfg, [{ id: 'a', title: 'Name' }]).action, 'create');
+  const ex = planFor(cfg, [{ id: 'long_text_x1', title: '  lead   PLAN ', type: 'long_text' }]);
+  assert.equal(ex.action, 'exists');
+  assert.equal(ex.id, 'long_text_x1');
+  assert.match(ex.message, /long_text_x1/);
+  assert.match(ex.message, /Refusing/);
+  assert.equal(planFor({ columns: { leadPlan: 'long_text_y' } }, []).action, 'wired');
+});
+
+// ─── Engine Controls ──────────────────────────────────────────────────────────
+
+test('Engine Controls: the Lead plan line only while LEAD_QUALIFY is not off; off, the page is byte for byte as it was', () => {
+  const page = require('../src/routes/adminEngines');
+  const { LQ_LINE_START, LQ_LINE_END, LQ_WORDS } = page._leadPlanParts;
+  const offPages = [null, 'off', 'yes', ''].map((v) => withEnv({ LEAD_QUALIFY: v, LEAD_CLOSE: 'on' }, () => page.buildEnginesHTML()));
+  for (const html of offPages) {
+    assert.equal(html, offPages[0]);
+    assert.doesNotMatch(html, /lead-plan-line|LEAD_QUALIFY|LEAD_CLOSE/);
+  }
+  const panel = withEnv({ LEAD_QUALIFY: 'panel' }, () => page.buildEnginesHTML());
+  const panelLine = LQ_LINE_START + LQ_WORDS.panel + LQ_WORDS.noColumn + LQ_LINE_END;
+  assert.equal(panel.split(panelLine).length, 2, 'once, saying the column is not made');
+  assert.equal(panel.replace(panelLine, ''), offPages[0]);
+  withColumn('long_text_test1', () => {
+    const onClose = withEnv({ LEAD_QUALIFY: 'on', LEAD_CLOSE: 'on' }, () => page.buildEnginesHTML());
+    const line = LQ_LINE_START + LQ_WORDS.on + LQ_WORDS.closeOn + LQ_LINE_END;
+    assert.equal(onClose.replace(line, ''), offPages[0]);
+    const onOnly = withEnv({ LEAD_QUALIFY: 'on', LEAD_CLOSE: null }, () => page.buildEnginesHTML());
+    assert.equal(onOnly.replace(LQ_LINE_START + LQ_WORDS.on + LQ_WORDS.closeOff + LQ_LINE_END, ''), offPages[0]);
+    const p2 = withEnv({ LEAD_QUALIFY: 'panel', LEAD_CLOSE: 'on' }, () => page.buildEnginesHTML());
+    assert.equal(p2.replace(LQ_LINE_START + LQ_WORDS.panel + LQ_LINE_END, ''), offPages[0], 'panel never speaks of closing');
+  });
+  for (const w of [LQ_LINE_START, LQ_LINE_END, ...Object.values(LQ_WORDS)]) assert.doesNotMatch(w, /[`\\]|\$\{/, 'it sits in a template literal');
+});

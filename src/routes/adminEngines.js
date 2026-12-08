@@ -124,6 +124,32 @@ const LG_MARKUP = `
   <!-- Leads at a glance: the switch is on (fixed words, nothing read) -->
   <div id="leads-glance-line" role="status" style="margin:18px 0 0;padding:10px 14px;border:1px solid var(--border,#e2e8f0);border-radius:10px;background:#fff;font-size:13px;line-height:1.5;color:var(--muted,#64748b)">Leads at a glance: switched on (LEADS_GLANCE). The Leads page shows the numbers at the top for the whole office, and a lead is urgent only for a removal order, a CBSA or IRCC letter, or a deadline from 14 days ago to 30 days ahead.</div>`;
 
+// ── The Lead plan (Round 2, 2026-12-08): one fixed line, put into the page ONLY while LEAD_QUALIFY is not off (read
+// when the page is built). Off: not a byte of it is sent. Fixed words, chosen from the switches and whether the Lead
+// plan column is made yet — nothing about any lead is read. Plain quotes only — no backticks, no backslashes.
+const LQ_LINE_START = `
+
+  <!-- Lead plan: the switch is on (fixed words, nothing read) -->
+  <div id="lead-plan-line" role="status" style="margin:18px 0 0;padding:10px 14px;border:1px solid var(--border,#e2e8f0);border-radius:10px;background:#fff;font-size:13px;line-height:1.5;color:var(--muted,#64748b)">`;
+const LQ_LINE_END = '</div>';
+const LQ_WORDS = {
+  panel: 'Lead plan: switched on (LEAD_QUALIFY=panel). Each lead page shows the Lead plan box. The Leads list is not changed.',
+  on: 'Lead plan: switched on (LEAD_QUALIFY=on). Each lead page shows the Lead plan box.',
+  closeOn: ' Closing leads is on (LEAD_CLOSE).',
+  closeOff: ' Closing leads is off (LEAD_CLOSE).',
+  noColumn: ' The Lead plan column is not made on the Lead Board yet, so nothing shows.',
+};
+/** The line for the switches now; '' while LEAD_QUALIFY is off. */
+function leadPlanLine() {
+  const features = require('../../config/features');
+  const mode = features.leadQualifyMode();
+  if (mode === 'off') return '';
+  const live = require('../services/leadPlanGate').leadPlanLive();
+  return LQ_LINE_START + LQ_WORDS[mode]
+    + (mode === 'on' ? (features.leadCloseEnabled() ? LQ_WORDS.closeOn : LQ_WORDS.closeOff) : '')
+    + (live ? '' : LQ_WORDS.noColumn) + LQ_LINE_END;
+}
+
 function buildEnginesHTML() {
   const lhOn = require('../services/leadHistoryService').mode() === 'record';
   const reOn = require('../services/reportEmailService').mode() !== 'off';
@@ -909,7 +935,7 @@ ${buildNavHeader('engines')}
       </div>
     </div>
 
-  </div><!-- /board-utils-grid -->${lhOn ? LH_MARKUP : ''}${reOn ? RE_MARKUP : ''}${lgOn ? LG_MARKUP : ''}
+  </div><!-- /board-utils-grid -->${lhOn ? LH_MARKUP : ''}${reOn ? RE_MARKUP : ''}${lgOn ? LG_MARKUP : ''}${leadPlanLine()}
 
   <!-- Activity Log -->
   <div class="sec-hd">
@@ -1344,3 +1370,4 @@ module.exports.buildEnginesHTML = buildEnginesHTML;   // tests parse the emitted
 module.exports._leadHistoryParts = { LH_MARKUP, LH_CALL, LH_SCRIPT };   // tests: the page without these is the page as it was
 module.exports._reportEmailParts = { RE_MARKUP, RE_CALL, RE_SCRIPT };   // tests: the same for the weekly report email's pieces
 module.exports._leadsGlanceParts = { LG_MARKUP };   // tests: the same for the Leads "at a glance" line
+module.exports._leadPlanParts = { LQ_LINE_START, LQ_LINE_END, LQ_WORDS, leadPlanLine };   // tests: the same for the Lead plan line

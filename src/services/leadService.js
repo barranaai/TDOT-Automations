@@ -78,6 +78,7 @@ const COL_TYPE = {
   clientAccountId: 'text',     // Clients-board item id — the person this lead belongs to
   previousCaseRef: 'text',     // reuse seam: the prior application this one carries profile data from
   caseDeleted: 'text',         // "date · case number · who" — set when the case was deleted and this consultation record KEPT (2026-11-05, point 8); while set, no new case opens by itself
+  leadPlan: 'long_text',       // the Lead plan (Round 2): JSON {v,rev,f,u,r,n,h,c,ro} — services/leadPlanRules alone reads and writes its shape. Its id stays '' until the column is made (scripts/create-lead-plan-column.js)
 };
 
 const ID_TO_KEY = Object.fromEntries(Object.entries(COLS).map(([k, id]) => [id, k]));
