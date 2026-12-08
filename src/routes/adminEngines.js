@@ -137,7 +137,11 @@ const LQ_WORDS = {
   on: 'Lead plan: switched on (LEAD_QUALIFY=on). Each lead page shows the Lead plan box.',
   closeOn: ' Closing leads is on (LEAD_CLOSE).',
   closeOff: ' Closing leads is off (LEAD_CLOSE).',
-  noColumn: ' The Lead plan column is not made on the Lead Board yet, so nothing shows.',
+  // the column not made yet: ONE line instead of the words above, so it never says the box shows and does not show
+  noColumn: {
+    panel: 'Lead plan: switched on (LEAD_QUALIFY=panel), but the Lead plan column is not made on the Lead Board yet, so no lead page shows it.',
+    on: 'Lead plan: switched on (LEAD_QUALIFY=on), but the Lead plan column is not made on the Lead Board yet, so no lead page shows it.',
+  },
 };
 /** The line for the switches now; '' while LEAD_QUALIFY is off. */
 function leadPlanLine() {
@@ -146,10 +150,11 @@ function leadPlanLine() {
   if (mode === 'off') return '';
   const gate = require('../services/leadPlanGate');
   const live = gate.leadPlanLive();
+  if (!live) return LQ_LINE_START + LQ_WORDS.noColumn[mode] + LQ_LINE_END;
   return LQ_LINE_START + LQ_WORDS[mode]
     // Closing (LEAD_CLOSE) is spoken of only once it is built (B-close): until then the switch does nothing.
     + (mode === 'on' && gate.CLOSE_BUILT ? (features.leadCloseEnabled() ? LQ_WORDS.closeOn : LQ_WORDS.closeOff) : '')
-    + (live ? '' : LQ_WORDS.noColumn) + LQ_LINE_END;
+    + LQ_LINE_END;
 }
 
 function buildEnginesHTML() {

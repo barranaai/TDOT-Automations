@@ -108,6 +108,10 @@ let _gen = 0;              // bumped by every invalidate()
 let _invalidatedAt = 0;    // the generation of the latest invalidation (0 = none outstanding)
 let _staleGen = 0;         // the generation of the latest BACKGROUND change (a soft mark: serve the copy, refresh behind it)
 let _lastViewAt = 0;       // when getLeadSnapshot was last called (warm() skips while nobody looks)
+// Lead plan saves put on the copy (patchLead): { id, fields, at }. A board read that BEGAN before a patch gets it
+// again when it lands (it was read before the write); the first read that began after it drops it.
+let _patches = [];
+const MAX_PATCHES = 500;
 /** A list handed out although the board could NOT be re-read → when that copy was read (ms). See servedStale(). */
 const _servedStale = new WeakMap();
 /** Marks work started by the scheduler: its lead writes only mark the copy stale (decision 7). */
@@ -172,6 +176,7 @@ function _refresh() {
   const promise = io.fetchLeads()
     .then((leads) => {
       _copy = { leads, at: io.now(), gen };
+      _reapplyPatches(leads, started);
       // Only a read that began at (or after) the latest invalidation satisfies it.
       if (_invalidatedAt <= gen) _invalidatedAt = 0;
       console.log(`[LeadSnapshot] ${leads.length} leads in ${io.now() - started} ms`);
@@ -300,12 +305,27 @@ function patchLead(leadId, fields) {
   if (!_copy || !Array.isArray(_copy.leads) || !fields || typeof fields !== 'object') return false;
   const row = _copy.leads.find((l) => l && String(l.id) === String(leadId));
   if (!row) return false;
+  const safe = {};
   const never = new Set(['email', 'phone', 'clientId', ...SERVER_ONLY_KEYS]);
   for (const [k, v] of Object.entries(fields)) {
     if (never.has(k)) continue;
     row[k] = v;
+    safe[k] = v;
   }
+  // A read in flight began before this write: when it lands it would put the old values back — kept to re-apply.
+  _patches.push({ id: String(leadId), fields: safe, at: io.now() });
+  if (_patches.length > MAX_PATCHES) _patches = _patches.slice(-MAX_PATCHES);
   return true;
+}
+
+/** A read just landed (it began at `started`): re-apply the patches made after it began; drop the ones it already has. */
+function _reapplyPatches(leads, started) {
+  if (!_patches.length) return;
+  _patches = _patches.filter((p) => p.at >= started);
+  for (const p of _patches) {
+    const row = Array.isArray(leads) ? leads.find((l) => l && String(l.id) === p.id) : null;
+    if (row) Object.assign(row, p.fields);
+  }
 }
 
 /** Run a scheduler job: lead writes inside it are background changes (see invalidate). */
@@ -343,7 +363,7 @@ async function contactIndex(opts) {
 }
 
 /** For tests only. */
-function _reset() { _copy = null; _inFlight = null; _gen = 0; _invalidatedAt = 0; _staleGen = 0; _lastViewAt = 0; }
+function _reset() { _copy = null; _inFlight = null; _gen = 0; _invalidatedAt = 0; _staleGen = 0; _lastViewAt = 0; _patches = []; }
 function _state() { return { gen: _gen, invalidatedAt: _invalidatedAt, copyGen: _copy ? _copy.gen : null, inFlight: !!_inFlight, staleGen: _staleGen }; }
 
 module.exports = { getLeadSnapshot, leads, servedStale, peek, copyForJobs, contactIndex, invalidate, patchLead, runInBackground, warm, io, CONTACT, GATE, gateFactsOf, SERVER_ONLY_KEYS, FETCH_IDS, SNAPSHOT_KEYS, SNAPSHOT_IDS, TTL_MS, HARD_MAX_MS, JOIN_MS, IDLE_MS, _reset, _state };

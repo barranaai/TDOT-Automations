@@ -98,14 +98,16 @@ test('the shape: no rev, a bad rev, not JSON, a non-string part, a clear with no
   const off = on(); const w = world();
   try {
     for (const [a, v] of [['leadPlanSave', {}], ['leadPlanSave', { rev: -1 }], ['leadPlanSave', { rev: '1' }], ['leadPlanSave', 'not json'],
-      ['leadPlanSave', { rev: 0, urgency: 5 }], ['leadPlanClearReview', { rev: 0 }], ['leadPlanClearReview', { rev: 0, to: 'review' }]]) {
+      ['leadPlanSave', { rev: 0, urgency: 5 }], ['leadPlanClearReview', { rev: 0 }], ['leadPlanClearReview', { rev: 0, to: 'review', sig: '' }],
+      ['leadPlanClearReview', { rev: 0, to: 'urgent' }], ['leadPlanClearReview', { rev: 0, to: 'urgent', sig: 5 }], ['leadPlanSave', { rev: 0, person: 'Arpit', ownerWas: 3 }]]) {
       await rejects(act(a, v), (e) => assert.equal(e.badRequest, true, JSON.stringify(v)));
     }
     assert.equal(w.calls.reads, 0);
     // validateAction answers the same shape, purely.
     assert.deepEqual(portal.validateAction('leadPlanSave', JSON.stringify({ rev: 2, urgency: 'urgent', next: '', due: '2026-12-08', person: ' Melanie ' })),
       { ok: true, normalized: { rev: 2, change: { urgency: 'urgent', due: '2026-12-08', person: 'Melanie' } } });
-    assert.deepEqual(portal.validateAction('leadPlanClearReview', { rev: 0, to: 'standard' }), { ok: true, normalized: { rev: 0, to: 'standard' } });
+    assert.deepEqual(portal.validateAction('leadPlanClearReview', { rev: 0, to: 'standard', sig: 'ro' }), { ok: true, normalized: { rev: 0, to: 'standard', sig: 'ro' } });
+    assert.deepEqual(portal.validateAction('leadPlanSave', { rev: 0, person: 'Arpit', ownerWas: ' Prajawal ' }), { ok: true, normalized: { rev: 0, change: { person: 'Arpit' }, ownerWas: 'Prajawal' } });
   } finally { w.done(); off(); }
 });
 
@@ -306,7 +308,7 @@ test('an open review: Urgent / Standard are refused on a save; "I have reviewed 
     await rejects(act('leadPlanSave', { rev: 0, urgency: 'urgent' }), (e) => { assert.equal(e.field, 'urgency'); assert.match(e.message, /I have reviewed it/); });
     const manual = await act('leadPlanSave', { rev: 0, urgency: 'review' });
     assert.equal(manual.ok, true, 'choosing "Human review required" by hand is allowed');
-    const ans = await act('leadPlanClearReview', { rev: 1, to: 'urgent' });
+    const ans = await act('leadPlanClearReview', { rev: 1, to: 'urgent', sig: 'dl:2026-05-01' });
     assert.equal(ans.message, 'Review done. Urgency set to Urgent.');
     assert.equal(w.calls.writes.length, 2);
     const cell = JSON.parse(w.calls.writes[1].fields.leadPlan);
@@ -331,7 +333,7 @@ test('review clear: the note is posted AFTER the lock is released; a failed note
   let heldAtNote = null;
   LP.io.postNote = async () => { heldAtNote = mutex.holdsLeadLock('77'); return false; };
   try {
-    const ans = await act('leadPlanClearReview', { rev: 0, to: 'standard' });
+    const ans = await act('leadPlanClearReview', { rev: 0, to: 'standard', sig: 'ro' });
     assert.equal(heldAtNote, false, 'the lock was released before the note');
     assert.equal(ans.ok, true); assert.equal(ans.noted, false);
     assert.equal(w.calls.writes.length, 1);
@@ -341,7 +343,53 @@ test('review clear: the note is posted AFTER the lock is released; a failed note
 test('review clear with no open review → 400, nothing written', async () => {
   const off = on(); const w = world();
   try {
-    await rejects(act('leadPlanClearReview', { rev: 0, to: 'urgent' }), (e) => assert.equal(e.badRequest, true));
+    await rejects(act('leadPlanClearReview', { rev: 0, to: 'urgent', sig: '' }), (e) => assert.equal(e.badRequest, true));
+    assert.equal(w.calls.writes.length, 0);
+  } finally { w.done(); off(); }
+});
+
+test('review clear: a reason added after the page loaded (the rev does not move) → conflict "stale", nothing written (review 12-08)', async () => {
+  const off = on();
+  // 10:00 the page shows only the removal order
+  const w = world({ removalOrder: 'Yes' });
+  try {
+    const shown = LP.planBlock({ ...w.state.lead }, R.parse(''), { routedName: '', now: NOW });
+    assert.equal(shown.review.sig, 'ro', 'the page gets the reasons it shows as a fingerprint');
+    // 10:02 a Deadline Date is set on the lead's own column (the plan's rev stays 0)
+    w.state.lead.deadlineDate = '2026-12-10';
+    await rejects(act('leadPlanClearReview', { rev: 0, to: 'standard', sig: shown.review.sig }), (e) => {
+      assert.equal(e.conflict, true); assert.equal(e.code, 'stale');
+      assert.equal(e.message, 'The reasons to review changed just now. Nothing was saved.');
+    });
+    assert.equal(w.calls.writes.length, 0); assert.equal(w.calls.notes.length, 0);
+    // after a reload the person sees both reasons, and the clear goes through
+    const ans = await act('leadPlanClearReview', { rev: 0, to: 'urgent', sig: 'dl:2026-12-10|ro' });
+    assert.equal(ans.ok, true);
+    assert.equal(JSON.parse(w.calls.writes[0].fields.leadPlan).h.sig, 'dl:2026-12-10|ro');
+  } finally { w.done(); off(); }
+});
+
+test('the owner changed by someone else after the box was filled → conflict "stale", the newer owner is never undone (review 12-08)', async () => {
+  const off = on();
+  const w = world({ leadOwner: 'Arpit' });   // the box was filled with Prajawal; Arpit was set since (Monday / consultation page)
+  try {
+    await rejects(act('leadPlanSave', { rev: 0, urgency: 'standard', person: 'Prajawal', ownerWas: 'Melanie' }), (e) => {
+      assert.equal(e.conflict, true); assert.equal(e.code, 'stale');
+      assert.equal(e.message, 'The owner was changed by someone else just now. Nothing was saved.');
+    });
+    assert.equal(w.calls.writes.length, 0);
+    // the box filled from the owner as it is: saved
+    const ans = await act('leadPlanSave', { rev: 0, urgency: 'standard', person: 'Prajawal', ownerWas: 'Arpit' });
+    assert.equal(ans.leadOwner, 'Prajawal');
+    assert.equal(w.calls.writes[0].fields.leadOwner, 'Prajawal');
+  } finally { w.done(); off(); }
+});
+
+test('a cell holding a part this build does not know is never rewritten (could not read)', async () => {
+  const off = on();
+  const w = world({ leadPlan: '{"v":1,"rev":3,"u":{"val":"urgent","by":"A","at":"T"},"lane":"red"}' });
+  try {
+    await rejects(act('leadPlanSave', { rev: 3, readiness: 'ready' }), (e) => { assert.equal(e.conflict, true); assert.equal(e.code, 'unread'); });
     assert.equal(w.calls.writes.length, 0);
   } finally { w.done(); off(); }
 });

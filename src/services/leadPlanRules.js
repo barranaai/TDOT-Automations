@@ -118,10 +118,14 @@ function parse(text) {
   if (!isObj(o)) return { ok: false, why: 'not a plan' };
   if (o.v !== 1) return { ok: false, why: 'unknown version' };
   if (!Number.isInteger(o.rev) || o.rev < 0) return { ok: false, why: 'no revision number' };
+  // A key this build does not know (a later build's part or field): "could not read", so the box goes read-only
+  // and the next save cannot rewrite the cell without it.
+  for (const k of Object.keys(o)) if (k !== 'v' && k !== 'rev' && !PART_KEYS[k]) return { ok: false, why: `unknown part ${k}` };
   const plan = { v: 1, rev: o.rev };
   for (const k of PART_ORDER) {
     if (o[k] == null) continue;
     if (!isObj(o[k])) return { ok: false, why: `part ${k} is not readable` };
+    for (const f of Object.keys(o[k])) if (!PART_KEYS[k].includes(f)) return { ok: false, why: `unknown field ${k}.${f}` };
     const part = {};
     for (const f of PART_KEYS[k]) {
       if (o[k][f] == null || o[k][f] === '') continue;
@@ -266,12 +270,18 @@ function lane(lead, plan, closedNow) {
  * 'previous' — the form says "Previous client with completed or inactive application": Reporting's rule
  *              (kpiService.isPreviousClient; owner answer NQ1 = A, 2026-12-08)
  * ''         — a new lead
- * A previous client with a linked Client Master item stays 'previous': their case is closed, the link is
- * their old file.
+ * Which of the two comes from the RELATIONSHIP answer first: the form asks "Which service or file type, if
+ * known?" of previous clients too, and Reporting's existing rule is true for any file type — so a previous client
+ * who filled that box in is still 'previous' (their case is closed: no case officer to send them to). Asked as
+ * kpiService.isPreviousClient on the relationship alone — the shared rule, never a copy of it.
+ * A previous client with a linked Client Master item stays 'previous': the link is their old file.
+ * Whether the lead counts as a client at all is unchanged: Reporting's two rules, Priority, the Client Master link.
  */
 function clientKind(lead) {
   const l = lead || {};
-  if (kpi.isExistingClient(l) || s(l.priority) === 'Existing Client') return 'existing';
+  if (s(l.priority) === 'Existing Client') return 'existing';
+  if (kpi.isPreviousClient({ ...l, existingFileType: '' })) return 'previous';
+  if (kpi.isExistingClient(l)) return 'existing';
   if (kpi.isPreviousClient(l)) return 'previous';
   if (s(l.clientMasterItemId)) return 'existing';
   return '';

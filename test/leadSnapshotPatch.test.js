@@ -59,3 +59,40 @@ test('updateLead with snapshot "patch": the copy is patched, not invalidated —
     });
   } finally { r(); board.columns.leadPlan = keepCol; }
 });
+
+test('a board read that began BEFORE a plan save does not put the old values back when it lands; a later read drops the patch', async () => {
+  snap._reset();
+  let clock = 1000;
+  const backNow = stub(snap.io, 'now', () => clock);
+  let rows = [{ id: '1', fullName: 'A', leadOwner: 'Prajawal', leadPlan: '' }];
+  let release = null;
+  const backFetch = stub(snap.io, 'fetchLeads', () => {
+    const snapshotOfBoard = rows.map((x) => ({ ...x }));   // what Monday held when the read began
+    return new Promise((resolve) => { release = () => resolve(snapshotOfBoard); });
+  });
+  try {
+    const first = snap.leads(); release(); await first;
+    // a background re-read begins (t = 2000) and reads lead 1 as it is now
+    clock = 2000;
+    const reread = snap.getLeadSnapshot({ fresh: true });
+    // t = 5000: the plan save writes the owner, the copy is patched
+    clock = 5000;
+    rows = [{ id: '1', fullName: 'A', leadOwner: 'Arpit', leadPlan: '{"v":1,"rev":1}' }];
+    assert.equal(snap.patchLead('1', { leadOwner: 'Arpit', leadPlan: '{"v":1,"rev":1}' }), true);
+    // t = 27000: the re-read lands with the owner as it was at t = 2000
+    clock = 27000;
+    release();
+    const c = await reread;
+    const row = c.leads.find((l) => l.id === '1');
+    assert.equal(row.leadOwner, 'Arpit', 'the saved owner stays');
+    assert.equal(row.leadPlan, '{"v":1,"rev":1}');
+    // a read that began after the save has it from Monday: the patch is dropped (a later change is never overwritten)
+    clock = 30000;
+    rows = [{ id: '1', fullName: 'A', leadOwner: 'Melanie', leadPlan: '{"v":1,"rev":1}' }];
+    const later = snap.getLeadSnapshot({ fresh: true }); release();
+    assert.equal((await later).leads.find((l) => l.id === '1').leadOwner, 'Melanie');
+    clock = 40000;
+    const again = snap.getLeadSnapshot({ fresh: true }); release();
+    assert.equal((await again).leads.find((l) => l.id === '1').leadOwner, 'Melanie', 'the patch is gone');
+  } finally { backFetch(); backNow(); snap._reset(); }
+});

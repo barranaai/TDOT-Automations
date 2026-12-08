@@ -144,7 +144,9 @@ test('parse: empty = not classified (rev 0); bad JSON, unknown v, odd parts and 
   for (const bad of ['{', 'hello', '[]', '"x"', '{"v":2,"rev":1}', '{"rev":1}', '{"v":1}', '{"v":1,"rev":-1}', '{"v":1,"rev":1.5}', '{"v":1,"rev":"3"}',
     '{"v":1,"rev":1,"u":"urgent"}', '{"v":1,"rev":1,"u":{"val":"panic"}}', '{"v":1,"rev":1,"r":{"val":"soon"}}', '{"v":1,"rev":1,"n":{"val":"phone"}}',
     '{"v":1,"rev":1,"n":{"val":"nurture","due":"2026-02-30"}}', '{"v":1,"rev":1,"h":{"sig":"ro","to":"review"}}', '{"v":1,"rev":1,"c":{"reason":"lost"}}',
-    '{"v":1,"rev":1,"u":{"val":5}}']) {
+    '{"v":1,"rev":1,"u":{"val":5}}',
+    // a key this build does not know (a later build's part or field): could not read — never dropped by the next save
+    '{"v":1,"rev":1,"lane":"red"}', '{"v":1,"rev":1,"u":{"val":"urgent","why":"x"}}', '{"v":1,"rev":1,"ro":{"by":"A","at":"T","note":"n"}}']) {
     const p = R.parse(bad);
     assert.equal(p.ok, false, bad);
     assert.ok(p.why);
@@ -327,6 +329,7 @@ test('existing client: the SAME rule as Reporting (kpiService, shared not copied
     { relationshipWithTdot: 'New inquiry', priority: 'Existing Client' },
     { relationshipWithTdot: 'New inquiry', clientMasterItemId: '123' },
     { relationshipWithTdot: PREVIOUS, clientMasterItemId: '123' },
+    { relationshipWithTdot: PREVIOUS, existingFileType: 'PGWP' },
     {},
   ];
   for (const c of cases) {
@@ -340,6 +343,13 @@ test('existing client: the SAME rule as Reporting (kpiService, shared not copied
   assert.equal(R.clientKind(lead({ clientMasterItemId: '123' })), 'existing');
   assert.equal(R.clientKind(lead({ priority: 'Existing Client' })), 'existing');
   assert.equal(R.clientKind(lead({ relationshipWithTdot: 'New inquiry' })), '');
+  // The form asks "Which service or file type, if known?" of previous clients too: the relationship decides (review 12-08).
+  const prevWithFile = lead({ relationshipWithTdot: PREVIOUS, existingFileType: 'PGWP', priority: 'Medium' });
+  assert.equal(kpi.isExistingClient(prevWithFile), true, "Reporting's rule alone would call them existing");
+  assert.equal(R.clientKind(prevWithFile), 'previous');
+  assert.equal(R.isExistingClient(prevWithFile), true, 'still counted as a client');
+  assert.equal(R.suggestPerson(prevWithFile, plan({}), '').text, R.PREVIOUS_TEXT, 'the look-up words, never "their case officer"');
+  assert.equal(R.clientKind(lead({ relationshipWithTdot: 'Existing client with active application', existingFileType: 'PGWP' })), 'existing');
   // Shared, not copied: the rules ask kpiService at call time.
   const back = [stub(kpi, 'isExistingClient', () => true)];
   try { assert.equal(R.clientKind(lead({})), 'existing'); } finally { back.forEach((r) => r()); }
@@ -562,9 +572,13 @@ test('Engine Controls: the Lead plan line only while LEAD_QUALIFY is not off; of
     assert.doesNotMatch(html, /lead-plan-line|LEAD_QUALIFY|LEAD_CLOSE/);
   }
   const panel = withEnv({ LEAD_QUALIFY: 'panel' }, () => page.buildEnginesHTML());
-  const panelLine = LQ_LINE_START + LQ_WORDS.panel + LQ_WORDS.noColumn + LQ_LINE_END;
+  const panelLine = LQ_LINE_START + LQ_WORDS.noColumn.panel + LQ_LINE_END;
   assert.equal(panel.split(panelLine).length, 2, 'once, saying the column is not made');
   assert.equal(panel.replace(panelLine, ''), offPages[0]);
+  // one plain line: it never says the box shows while the column is not made (review 12-08)
+  assert.ok(!panel.includes(LQ_WORDS.panel), 'not "Each lead page shows the Lead plan box" as well');
+  const onNoCol = withEnv({ LEAD_QUALIFY: 'on' }, () => page.buildEnginesHTML());
+  assert.equal(onNoCol.replace(LQ_LINE_START + LQ_WORDS.noColumn.on + LQ_LINE_END, ''), offPages[0]);
   withColumn('long_text_test1', () => {
     // Closing is not built yet (B-close): the line never says closing is on or off, whatever LEAD_CLOSE says.
     const line = LQ_LINE_START + LQ_WORDS.on + LQ_LINE_END;
@@ -576,5 +590,5 @@ test('Engine Controls: the Lead plan line only while LEAD_QUALIFY is not off; of
     const p2 = withEnv({ LEAD_QUALIFY: 'panel', LEAD_CLOSE: 'on' }, () => page.buildEnginesHTML());
     assert.equal(p2.replace(LQ_LINE_START + LQ_WORDS.panel + LQ_LINE_END, ''), offPages[0], 'panel never speaks of closing');
   });
-  for (const w of [LQ_LINE_START, LQ_LINE_END, ...Object.values(LQ_WORDS)]) assert.doesNotMatch(w, /[`\\]|\$\{/, 'it sits in a template literal');
+  for (const w of [LQ_LINE_START, LQ_LINE_END, ...Object.values(LQ_WORDS).flatMap((x) => (typeof x === 'string' ? [x] : Object.values(x)))]) assert.doesNotMatch(w, /[`\\]|\$\{/, 'it sits in a template literal');
 });

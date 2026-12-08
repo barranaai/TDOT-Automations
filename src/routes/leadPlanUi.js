@@ -103,7 +103,7 @@ const LEAD_PLAN_SUMMARY_HTML = '<div class="lq-sum" id="lq-summary" aria-live="p
 /** "Owner & where the client is": with the Lead plan on, the owner is changed only in the Lead plan box (one editor). */
 const LEAD_OWNER_RO_HTML = `          <div class="al-l">Lead owner <span style="text-transform:none;letter-spacing:0;font-weight:400">(follows up on this lead)</span></div>
           <div style="font-size:13.5px;font-weight:600;color:var(--navy)" id="lead-owner-ro">—</div>
-          <div class="muted" style="margin-top:2px">Change it in the Lead plan box at the top of the page (Who does it).</div>`;
+          <div class="muted" style="margin-top:2px" id="lead-owner-ro-hint">Change it in the Lead plan box at the top of the page (Who does it).</div>`;
 
 /** The Webinar email card: nothing collects marketing consent yet, so this shows on every send. Nothing is blocked. */
 const WEB_CONSENT_HTML = '<div id="web-consent" class="alert amber" role="status" style="display:none"><div>No marketing consent is recorded for this client — the website form does not ask for it yet. You can still send the webinar email.</div></div>';
@@ -194,6 +194,37 @@ function lqReviewHtml(review, editable) {
   return '';
 }
 
+/** Put the keyboard focus back on the button a person pressed, once its group is redrawn (g / v = its data-lq-g / data-lq-v). */
+function lqFocusBtn(root, g, v) {
+  if (!root || !root.querySelectorAll) return;
+  var bs = root.querySelectorAll('[data-lq-v]'), i;
+  for (i = 0; i < bs.length; i++) {
+    if (bs[i].getAttribute('data-lq-g') === g && bs[i].getAttribute('data-lq-v') === v) { if (bs[i].focus) bs[i].focus(); return; }
+  }
+}
+
+/** The read-only owner text, its hint, and the "Lead owner" line of the Lead status card — all from one value. */
+function lqOwnerLines(doc, owner, hint) {
+  var ro = doc.getElementById('lead-owner-ro'); if (ro) ro.textContent = owner || 'Not set';
+  var hi = doc.getElementById('lead-owner-ro-hint'); if (hi && hint) hi.textContent = hint;
+  var st = doc.getElementById('c-status'), kvs = st && st.querySelectorAll ? st.querySelectorAll('.kv') : [], i;
+  for (i = 0; i < kvs.length; i++) {
+    var k = kvs[i].querySelector('.k'), v = kvs[i].querySelector('.v');
+    if (k && v && k.textContent === 'Lead owner') v.textContent = owner || 'Not set';
+  }
+}
+
+/** No box data (a slip on the server, or the box script did not start): the owner and the priority reasons still show; only the box is hidden. */
+function lqBare(doc, d) {
+  var x = d || {};
+  var row = doc.getElementById('lq-row'), card = doc.getElementById('lq-card'), sum = doc.getElementById('lq-summary'), wy = doc.getElementById('lq-why');
+  if (row) row.style.display = '';
+  if (card) card.style.display = 'none';
+  if (sum) sum.innerHTML = '';
+  if (wy) wy.innerHTML = lqWhyHtml(x);
+  lqOwnerLines(doc, x.leadOwner || '', 'The owner cannot be changed on this page for now.');
+}
+
 /**
  * The box. o: { leadId, doc, words, doAction(btn, action, confirm, value, msgId), actMsg(id, cls, text), viewer(cb),
  *   resetViewer(), dialog(opts), today(), reload(), updatesReload(), onSaved(answer) }
@@ -204,7 +235,10 @@ function tdotLeadPlan(o) {
   var UNREAD = 'This lead' + String.fromCharCode(8217) + 's plan could not be read. Nothing was changed.';
   var MOVED = 'This lead has moved on (booked, retainer, case, or Not Wanted) — the plan is kept as it was.';
   var STALE = 'Someone else changed this lead' + String.fromCharCode(8217) + 's plan just now — the page has been refreshed.';
-  var S = { d: null, block: null, rev: 0, sel: { u: '', r: '', n: '' }, src: { u: '', r: '', n: '' }, dirty: false, viewer: null, asked: false };
+  var OWNER_HINT = 'Change it in the Lead plan box at the top of the page (Who does it).';
+  var OWNER_MOVED = 'This lead has moved on (booked, retainer, case, or Not Wanted), so the owner is not changed on this page.';
+  var OWNER_UNREAD = 'The owner cannot be changed on this page for now.';
+  var S = { d: null, block: null, rev: 0, sel: { u: '', r: '', n: '' }, src: { u: '', r: '', n: '' }, dirty: false, viewer: null, asked: false, revHtml: null, ownerFilled: '' };
   function el(id) { return doc.getElementById(id); }
   function block() { return S.block || {}; }
   function plan() { return block().plan || {}; }
@@ -245,6 +279,7 @@ function tdotLeadPlan(o) {
       if (v && !hasOption(ps, v)) { var op = doc.createElement('option'); op.setAttribute('value', v); op.value = v; op.textContent = v; ps.appendChild(op); }
       ps.value = v;
     }
+    S.ownerFilled = v;   /* the owner the select was filled from: Save sends a person only when the select moved from it */
     if (due) due.value = savedDue();
   }
   function tagOf(g) { return S.src[g] === 'prefill' ? 'suggested' : ''; }
@@ -256,7 +291,9 @@ function tdotLeadPlan(o) {
         : m === 'moved' ? '<div class="lq-line">' + lqEsc(MOVED) + '</div>'
         : m === 'signin' ? '<div class="lq-line"><a href="' + lqEsc(signInHref()) + '">Sign in with Monday to fill this in</a></div>' : '';
     }
-    var rv = el('lq-rev'); if (rv) rv.innerHTML = b.state === 'ok' ? lqReviewHtml(b.review, edit) : '';
+    /* redrawn only when it changes: the review box is an alert, read out again each time it is put on the page */
+    var rv = el('lq-rev'), rh = b.state === 'ok' ? lqReviewHtml(b.review, edit) : '';
+    if (rv && rh !== S.revHtml) { rv.innerHTML = rh; S.revHtml = rh; }
     var keysU = ['urgent', 'standard', 'review'], keysR = ['ready', 'future', 'info'], keysN = allowed();
     var offU = {}, offR = {}, offN = {};
     if (S.sel.n && keysN.indexOf(S.sel.n) < 0) { keysN.push(S.sel.n); offN[S.sel.n] = true; }   /* saved earlier, no longer offered here */
@@ -295,8 +332,8 @@ function tdotLeadPlan(o) {
     var due = el('lq-due'), ps = el('lq-person');
     var dv = due ? String(due.value || '') : savedDue();
     if (dv !== savedDue()) out.due = dv;
-    var pv = ps ? String(ps.value || '') : (block().leadOwner || '');
-    if (pv !== (block().leadOwner || '')) out.person = pv;
+    var pv = ps ? String(ps.value || '') : S.ownerFilled;
+    if (pv !== S.ownerFilled) { out.person = pv; out.ownerWas = S.ownerFilled; }
     return out;
   }
   /* The page's own checks (the server checks the same and more). */
@@ -316,7 +353,12 @@ function tdotLeadPlan(o) {
       if (j.noted && o.updatesReload) o.updatesReload();
       return 'saved';
     }
-    if (j.code === 'stale') { S.dirty = false; o.actMsg(msgId, 'err', STALE); if (o.reload) o.reload(); return 'stale'; }
+    if (j.code === 'stale') {
+      S.dirty = false;
+      o.actMsg(msgId, 'err', (j.clash || !j.error) ? STALE : j.error + ' The page has been refreshed.');
+      if (o.reload) o.reload();
+      return 'stale';
+    }
     if (j.loginUrl) { if (o.resetViewer) o.resetViewer(); S.viewer = { signedIn: false }; draw(); return 'signin'; }
     return 'error';
   }
@@ -346,11 +388,13 @@ function tdotLeadPlan(o) {
       if (!b || d.busy) return;
       to = b.getAttribute('data-lq-v'); d.dirty = true;
       grp.innerHTML = lqGroupHtml('h', keys, W.urgency, to, '', {});
+      lqFocusBtn(grp, 'h', to);   /* the focus stays in the pop-up, on the choice just made */
     });
     go.onclick = function () {
       if (!to) { o.actMsg('lq-dlg-msg', 'err', 'Choose Urgent or Standard.'); return; }
       var id = d.openId;
-      var r = o.doAction(go, 'leadPlanClearReview', null, JSON.stringify({ rev: S.rev, to: to }), 'lq-dlg-msg');
+      /* sig = the reasons shown in this box: a reason added since is refused, never marked reviewed unseen */
+      var r = o.doAction(go, 'leadPlanClearReview', null, JSON.stringify({ rev: S.rev, to: to, sig: String(block().review.sig || '') }), 'lq-dlg-msg');
       if (!r) return;
       d.setBusy(true);
       r.then(function (res) {
@@ -373,13 +417,15 @@ function tdotLeadPlan(o) {
   }
   function hydrate(d) {
     S.d = d;
-    var row = el('lq-row'), sum = el('lq-summary');
-    if (!d || !d.leadPlan) { if (row) row.style.display = 'none'; if (sum) sum.innerHTML = ''; return; }
+    var row = el('lq-row'), sum = el('lq-summary'), card = el('lq-card');
+    if (!d || !d.leadPlan) { lqBare(doc, d); return; }
     if (row) row.style.display = '';
+    if (card) card.style.display = '';
     S.block = d.leadPlan;
     if (!S.dirty) fill();   /* never overwrite half-made choices (their rev stays: a change by someone else is refused, not lost) */
     var wy = el('lq-why'); if (wy) wy.innerHTML = lqWhyHtml(d);
-    var ro = el('lead-owner-ro'); if (ro) ro.textContent = S.block.leadOwner || 'Not set';
+    var bm = mode();
+    lqOwnerLines(doc, S.block.leadOwner || '', bm === 'unread' ? OWNER_UNREAD : bm === 'moved' ? OWNER_MOVED : OWNER_HINT);
     if (sum) sum.innerHTML = lqSummaryHtml(S.block, W);
     if (!S.viewer && !S.asked && o.viewer) { S.asked = true; o.viewer(function (v) { S.viewer = v || { signedIn: false }; draw(); }); }
     draw();
@@ -388,7 +434,9 @@ function tdotLeadPlan(o) {
   function onPick(e) {
     var b = e && e.target && e.target.closest ? e.target.closest('[data-lq-v]') : null;
     if (!b || b.disabled || b.hasAttribute('disabled')) return;
-    pick(b.getAttribute('data-lq-g'), b.getAttribute('data-lq-v'));
+    var g = b.getAttribute('data-lq-g'), v = b.getAttribute('data-lq-v');
+    /* the groups are redrawn: put the keyboard focus back on the same choice */
+    if (pick(g, v)) lqFocusBtn(el(g === 'u' ? 'lq-urg' : g === 'r' ? 'lq-rdy' : 'lq-next'), g, v);
   }
   ['lq-urg', 'lq-rdy', 'lq-next'].forEach(function (id) { var g = el(id); if (g) g.addEventListener('click', onPick); });
   var psel = el('lq-person'), pdue = el('lq-due'), psave = el('lq-save'), psug = el('lq-sugg'), prev = el('lq-rev'), psum = el('lq-summary');
@@ -424,8 +472,10 @@ function leadPlanBoot(words) {
       dialog: tdotDialogNew, today: tdotTorontoDay,
       reload: function () { load(); },
       updatesReload: function () { var r = window.tdotUpdatesReload_updw; if (typeof r === 'function') r(); },
+      /* only the box, the summary line and the owner lines are redrawn — never the whole page: render() would put back
+         older copies of things saved since the page loaded (the invite text, the consultant, "invite sent") */
       onSaved: function (ans) {
-        if (LEAD_DETAIL && ans && ans.leadPlan) { LEAD_DETAIL.leadPlan = ans.leadPlan; LEAD_DETAIL.leadOwner = ans.leadOwner || ''; render(LEAD_DETAIL); }
+        if (LEAD_DETAIL && ans && ans.leadPlan) { LEAD_DETAIL.leadPlan = ans.leadPlan; LEAD_DETAIL.leadOwner = ans.leadOwner || ''; hydrateLeadPlan(LEAD_DETAIL); }
         else load();
       }
     });
@@ -433,7 +483,7 @@ function leadPlanBoot(words) {
 }
 
 const NL = '\n';
-const LEAD_PLAN_FUNCTIONS = [lqEsc, lqLaneClass, lqClassified, lqSummaryHtml, lqWhyHtml, lqGroupHtml, lqSuggHtml, lqReviewHtml, tdotLeadPlan];
+const LEAD_PLAN_FUNCTIONS = [lqEsc, lqLaneClass, lqClassified, lqSummaryHtml, lqWhyHtml, lqGroupHtml, lqSuggHtml, lqReviewHtml, lqFocusBtn, lqOwnerLines, lqBare, tdotLeadPlan];
 const WORDS_JSON = JSON.stringify(LQ_WORDS);
 // The words go into a page script: plain text only (no tag, no backslash) — checked here, once.
 if (/[<\\`]|\$\{/.test(WORDS_JSON)) throw new Error('leadPlanUi: the Lead plan words must be plain text');
@@ -441,11 +491,12 @@ const LEAD_PLAN_JS = '/* ── The Lead plan box (leadPlanUi.js) ── */' + N
   + LEAD_PLAN_FUNCTIONS.map(function (f) { return f.toString(); }).join(NL) + NL
   + 'var LQ = (' + leadPlanBoot.toString() + ')(' + WORDS_JSON + ');' + NL
   /* a slip in the box never stops the rest of the lead page from drawing */
-  + 'function hydrateLeadPlan(d){ if(!LQ) return; try{ LQ.hydrate(d); }catch(e){ if(typeof console!=="undefined"&&console.warn) console.warn("Lead plan box: "+(e&&e.message)); } }' + NL;
+  /* without the box the owner and the priority reasons still show (lqBare) */
+  + 'function hydrateLeadPlan(d){ if(!LQ){ try{ lqBare(document,d); }catch(e){} return; } try{ LQ.hydrate(d); }catch(e){ if(typeof console!=="undefined"&&console.warn) console.warn("Lead plan box: "+(e&&e.message)); try{ lqBare(document,d); }catch(e2){} } }' + NL;
 
 module.exports = {
   LQ_WORDS, LEAD_PLAN_CSS, LEAD_PLAN_JS, LEAD_PLAN_SUMMARY_HTML, LEAD_OWNER_RO_HTML,
   WEB_CONSENT_HTML, WEB_CONSENT_RENDER_JS, WEB_CONSENT_ASK_JS,
   leadPlanCardHtml, LEAD_PLAN_FUNCTIONS, leadPlanBoot,
-  lqEsc, lqLaneClass, lqClassified, lqSummaryHtml, lqWhyHtml, lqGroupHtml, lqSuggHtml, lqReviewHtml, tdotLeadPlan,
+  lqEsc, lqLaneClass, lqClassified, lqSummaryHtml, lqWhyHtml, lqGroupHtml, lqSuggHtml, lqReviewHtml, lqFocusBtn, lqOwnerLines, lqBare, tdotLeadPlan,
 };

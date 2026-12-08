@@ -21,6 +21,13 @@ const COL = 'long_text_lptest';
 const NOW = Date.parse('2026-12-08T15:00:00Z');   // 10:00 in Toronto, 8 Dec 2026
 const TODAY = '2026-12-08';
 const PREVIOUS = 'Previous client with completed or inactive application';
+// The lead page's text on live 95a7645 (copied from it once; the switched-off page must keep it byte for byte).
+const LIVE_PRIORITY_LINE = `  if(d.priorityReasons) ai+='<div class="subhead">Priority reasons</div><div class="longtext" style="margin-bottom:10px">'+escHtml(d.priorityReasons)+'</div>';\n  if(d.aiComplianceFlags)`;
+const LIVE_OWNER_HTML = `          <label class="al-l" for="lead-owner">Lead owner <span style="text-transform:none;letter-spacing:0;font-weight:400">(follows up on this lead)</span></label>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="lead-owner" style="border:1px solid #e2e8f0;border-radius:8px;padding:7px 10px;font:inherit;min-width:200px">`;
+const LIVE_OWNER_TAIL = `</select><button class="btn" id="btn-lead-owner">Save owner</button></div>
+          <div id="lead-owner-msg" class="act-msg"></div>
+          <div class="al-l" id="lead-incanada-l" style="margin-top:14px">In Canada now?`;
 
 // The fake DOM learns innerHTML (the box draws its parts as HTML).
 if (!Object.getOwnPropertyDescriptor(El.prototype, 'innerHTML')) {
@@ -34,6 +41,12 @@ if (!Object.getOwnPropertyDescriptor(El.prototype, 'innerHTML')) {
     },
   });
 }
+
+// ... and focus (the box puts the keyboard focus back after a redraw): the document remembers the focused element.
+if (!El.prototype.focus) {
+  El.prototype.focus = function focus() { let n = this; while (n.parentElement) n = n.parentElement; n._focused = this; FOCUS.el = this; };
+}
+const FOCUS = { el: null };
 
 function withEnv({ mode, col, glance, checklist }, fn) {
   const keepCol = board.columns.leadPlan; board.columns.leadPlan = col;
@@ -147,6 +160,11 @@ test('switched off — or the column not made — the lead page and the Leads pa
     for (const id of ['lq-card', 'lq-summary', 'lq-why-card', 'web-consent', 'lead-owner-ro', 'hydrateLeadPlan', 'tdotLeadPlan']) assert.ok(!off.includes(id), id);
     assert.ok(off.includes('<div class="subhead">Priority reasons</div>'), 'off: the AI card keeps its Priority reasons line');
     assert.ok(off.includes('id="lead-owner"') && off.includes('id="btn-lead-owner"'), 'off: the owner select and Save owner stay');
+    // Pinned to the page as it is LIVE (95a7645), not only to this branch's own off output: the two pieces the switch
+    // swaps out are copied text, so a slip in either would reach every staff member with the switch off.
+    assert.ok(off.includes(LIVE_PRIORITY_LINE), 'off: the Priority reasons line exactly as live');
+    assert.ok(off.includes(LIVE_OWNER_HTML), 'off: the owner select block exactly as live');
+    assert.ok(off.includes(LIVE_OWNER_TAIL), 'off: the end of the owner block exactly as live');
   }
 });
 
@@ -205,17 +223,20 @@ test('nothing saved yet: the suggestions show a grey "suggested" tag; the next s
   P.click(P.$('lq-save'));
   assert.equal(P.rec.actions.length, 1);
   assert.deepEqual(P.rec.actions[0], { action: 'leadPlanSave', msgId: 'lq-msg',
-    value: { rev: 0, urgency: 'urgent', readiness: 'ready', next: 'consultation', due: '2026-12-09', person: 'Melanie' } });
+    value: { rev: 0, urgency: 'urgent', readiness: 'ready', next: 'consultation', due: '2026-12-09', person: 'Melanie', ownerWas: '' } });
   // the answer: the page redraws from it — no load(), no Updates reload (a plain save posts no note)
   const saved = R.serialize({ v: 1, rev: 1, f: { by: 'Melanie', at: '2026-12-08T15:00:00Z' },
     u: { val: 'urgent', by: 'Melanie', at: '2026-12-08T15:00:00Z' }, r: { val: 'ready', by: 'Melanie', at: '2026-12-08T15:00:00Z' },
     n: { val: 'consultation', due: '2026-12-09', by: 'Melanie', at: '2026-12-08T15:00:00Z' } });
   const lead2 = { ...lead, leadOwner: 'Melanie', leadPlan: saved };
   const rendersBefore = P.rec.renders;
+  // the Lead status card's own "Lead owner" line (drawn by render(); here as render() draws it)
+  P.$('c-status').innerHTML = '<div class="kv"><div class="k">Booking status</div><div class="v">Not Yet</div></div><div class="kv"><div class="k">Lead owner</div><div class="v">Not set</div></div>';
   await P.answer({ ok: true, j: { ok: true, message: 'Lead plan saved.', leadPlan: blockFor(lead2, saved), leadOwner: 'Melanie', noted: false } });
   assert.equal(P.rec.loads, 0, 'no load() after a save');
   assert.equal(P.rec.updates, 0, 'no Updates reload after a plain save');
-  assert.equal(P.rec.renders, rendersBefore + 1, 'the page redraws from the answer');
+  assert.equal(P.rec.renders, rendersBefore, 'never the whole page (render() would put back older invite text, consultant, "invite sent")');
+  assert.equal(text(P.$('c-status')), 'Booking status Not Yet Lead owner Melanie', 'the status card follows the new owner');
   assert.equal(P.sb.LEAD_DETAIL.leadOwner, 'Melanie');
   assert.equal(text(P.$('lead-owner-ro')), 'Melanie', 'the read-only owner follows the answer');
   assert.ok(!text(P.btn('lq-urg', 'urgent')).includes('suggested'), 'saved values carry no tag');
@@ -248,7 +269,8 @@ test('the forced review: the red box names each reason with its date; Urgent and
   P.click(d.box.querySelector('[data-lq-v="standard"]'));
   assert.ok(d.dirty, 'a choice made: an outside click keeps the pop-up');
   d.box.querySelector('[data-go]').onclick();
-  assert.deepEqual(P.rec.actions.pop(), { action: 'leadPlanClearReview', value: { rev: 0, to: 'standard' }, msgId: 'lq-dlg-msg' });
+  assert.deepEqual(P.rec.actions.pop(), { action: 'leadPlanClearReview', value: { rev: 0, to: 'standard', sig: 'dl:2026-05-01' }, msgId: 'lq-dlg-msg' },
+    'the reasons shown go with the clear: one added since is refused');
   assert.ok(d.busy, 'no closing while saving');
   const cell = R.serialize(R.mergeClearReview({ v: 1, rev: 0 }, lead, 'standard', 'Melanie', '2026-12-08T15:00:00Z'));
   await P.answer({ ok: true, j: { ok: true, message: 'Review done. Urgency set to Standard.', leadPlan: blockFor({ ...lead, leadPlan: cell }, cell), leadOwner: 'Arpit', noted: true } });
@@ -297,7 +319,12 @@ test('a lead that moved on (booked, retainer, case, Not Wanted): the box is read
     assert.ok(pressed(P.btn('lq-urg', 'standard')), 'the plan as it was');
     assert.equal(text(P.$('lq-sugg')), '');
     assert.ok(!/Not classified|Review needed|Missing/.test(text(P.$('lq-summary'))));
+    // the owner line never sends staff to a box they cannot change
+    assert.equal(text(P.$('lead-owner-ro-hint')), 'This lead has moved on (booked, retainer, case, or Not Wanted), so the owner is not changed on this page.');
   }
+  const Q = page();
+  Q.show(detail({ ...BASE }, ''));
+  assert.equal(text(Q.$('lead-owner-ro-hint')), 'Change it in the Lead plan box at the top of the page (Who does it).', 'an open lead: the box');
 });
 
 test('a plan that could not be read: read-only, the plain line, never shown as "not classified"', () => {
@@ -392,6 +419,9 @@ test('the suggested person (NQ1 = A): previous clients look up their old file �
   P.show(detail(prev, '', { _opts: { copy } }));
   assert.match(text(P.$('lq-sugg')), /Possible match$/);
   assert.equal(P.$('lq-sugg').querySelector('a').getAttribute('href'), '/admin/lead/77');
+  // a previous client who also filled in "Which service or file type" is still a previous client (review 12-08)
+  P.show(detail({ ...prev, existingFileType: 'PGWP', priority: 'Medium' }, '', { _opts: { copy } }));
+  assert.match(text(P.$('lq-sugg')), /^Suggested: A previous client — look up their old file on Client Master Possible match$/);
   // nothing known
   P.show(detail(prev, ''));
   assert.equal(text(P.$('lq-sugg')), 'Suggested: A previous client — look up their old file on Client Master');
@@ -496,6 +526,95 @@ test('a slip inside the box never stops the rest of the lead page from drawing (
   const warned = [];
   p.sb.console = { warn: (m) => warned.push(String(m)) };
   p.sb.LQ.hydrate = () => { throw new Error('boom'); };
-  assert.doesNotThrow(() => p.sb.hydrateLeadPlan({ leadPlan: {} }));
+  assert.doesNotThrow(() => p.sb.hydrateLeadPlan({ leadPlan: {}, leadOwner: 'Arpit', priorityReasons: 'High: refusal' }));
   assert.deepEqual(warned, ['Lead plan box: boom']);
+  // the owner and the priority reasons still show; only the box is hidden (review 12-08)
+  assert.equal(text(p.$('lead-owner-ro')), 'Arpit');
+  assert.equal(text(p.$('lq-why')), 'High: refusal');
+  assert.equal(p.$('lq-card').style.display, 'none');
+  assert.notEqual(p.$('lq-row').style.display, 'none');
+});
+
+test('no box data on the detail (the server left it out after a slip): owner, reasons and the status line still show', () => {
+  const P = page();
+  P.$('c-status').innerHTML = '<div class="kv"><div class="k">Lead owner</div><div class="v">x</div></div>';
+  P.show({ leadId: '501', leadOwner: 'Prajawal', priorityReasons: 'Medium: study permit' });
+  assert.equal(text(P.$('lead-owner-ro')), 'Prajawal', 'never "—" while an owner is set');
+  assert.equal(text(P.$('lead-owner-ro-hint')), 'The owner cannot be changed on this page for now.');
+  assert.equal(text(P.$('lq-why')), 'Medium: study permit');
+  assert.equal(P.$('lq-card').style.display, 'none');
+  assert.equal(text(P.$('lq-summary')), '');
+  // a later load with the data: the box is back
+  P.show(detail({ ...BASE, leadOwner: 'Prajawal' }, ''));
+  assert.equal(P.$('lq-card').style.display, '');
+});
+
+test('the box script did not start (LQ null): hydrateLeadPlan still shows the owner and the reasons', () => {
+  const html = panel(() => adminLeads.buildLeadDetailHTML('501'));
+  const doc = parseHtml(html).document;
+  const sb = { document: doc, console };
+  vm.createContext(sb);
+  // only the page functions and the hook, with LQ = null
+  vm.runInContext(UI.LEAD_PLAN_FUNCTIONS.map((f) => f.toString()).join('\n') + '\nvar LQ = null;\n' + UI.LEAD_PLAN_JS.split('\n').filter((l) => l.startsWith('function hydrateLeadPlan')).join('\n'), sb);
+  sb.hydrateLeadPlan({ leadOwner: 'Arpit', priorityReasons: 'Low' });
+  assert.equal(text(doc.getElementById('lead-owner-ro')), 'Arpit');
+  assert.equal(text(doc.getElementById('lq-why')), 'Low');
+});
+
+test('keyboard: after a choice the focus stays on the pressed button (the group is redrawn); in the review pop-up too', () => {
+  const P = page();
+  P.show(detail({ ...BASE, priority: 'High' }, ''));
+  P.click(P.btn('lq-urg', 'standard'));
+  assert.equal(FOCUS.el, P.btn('lq-urg', 'standard'), 'the new Standard button has the focus');
+  assert.ok(FOCUS.el.parentElement, 'it is on the page, not a removed button');
+  P.click(P.btn('lq-rdy', 'future'));
+  assert.equal(FOCUS.el, P.btn('lq-rdy', 'future'));
+  P.click(P.btn('lq-next', 'assess'));
+  assert.equal(FOCUS.el, P.btn('lq-next', 'assess'));
+  // the review pop-up
+  const R2 = page();
+  R2.show(detail({ ...BASE, removalOrder: 'Yes' }, ''));
+  R2.click(R2.$('lq-rev').querySelector('[data-lq-review]'));
+  const d = R2.rec.dialogs[0];
+  R2.click(d.box.querySelector('[data-lq-v="urgent"]'));
+  const now = d.box.querySelector('[data-lq-v="urgent"]');
+  assert.equal(FOCUS.el, now, 'the focus stays in the pop-up, on the choice');
+  assert.equal(now.getAttribute('aria-pressed'), 'true');
+});
+
+test('the review box (an alert) is put on the page once — a press elsewhere in the box does not read it out again', () => {
+  const P = page();
+  P.show(detail({ ...BASE, removalOrder: 'Yes' }, ''));
+  const first = P.$('lq-rev').firstChild;
+  assert.ok(first && first.getAttribute('role') === 'alert');
+  P.click(P.btn('lq-rdy', 'ready'));
+  P.click(P.btn('lq-next', 'assess'));
+  assert.equal(P.$('lq-rev').firstChild, first, 'the same box, not a new alert');
+});
+
+test('the owner changed elsewhere while the box had unsaved choices: Save never puts the old owner back', () => {
+  const P = page();
+  P.show(detail({ ...BASE, leadOwner: 'Prajawal' }, ''));
+  P.click(P.btn('lq-urg', 'urgent'));   // unsaved
+  // a deadline save elsewhere loads the lead again: the owner is now Arpit (set in Monday)
+  P.show(detail({ ...BASE, leadOwner: 'Arpit' }, ''));
+  assert.equal(text(P.$('lead-owner-ro')), 'Arpit');
+  assert.equal(P.sb.LQ.payload().person, undefined, 'the select was not touched: no person is sent');
+  // a person chosen on purpose goes with the owner the box was filled from: the server refuses it if that moved on
+  P.$('lq-person').value = 'Melanie';
+  const p = plain(P.sb.LQ.payload());
+  assert.equal(p.person, 'Melanie'); assert.equal(p.ownerWas, 'Prajawal');
+});
+
+test('a "stale" refusal with no clash (the reasons to review, or the owner, changed): its own words, then the reload', async () => {
+  const P = page();
+  P.show(detail({ ...BASE, removalOrder: 'Yes' }, ''));
+  P.click(P.$('lq-rev').querySelector('[data-lq-review]'));
+  const d = P.rec.dialogs[0];
+  P.click(d.box.querySelector('[data-lq-v="standard"]'));
+  d.box.querySelector('[data-go]').onclick();
+  await P.answer({ ok: false, j: { error: 'The reasons to review changed just now. Nothing was saved.', code: 'stale' } });
+  assert.deepEqual(P.rec.msgs['lq-msg'], { cls: 'err', t: 'The reasons to review changed just now. Nothing was saved. The page has been refreshed.' });
+  assert.equal(P.rec.loads, 1);
+  assert.ok(d.closed);
 });

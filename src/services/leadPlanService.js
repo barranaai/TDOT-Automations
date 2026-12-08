@@ -38,6 +38,8 @@ const BUSY = 'Someone is saving this lead — try again in a moment.';
 const UNREAD = "This lead's plan could not be read. Nothing was changed.";
 const NOT_OPEN = 'This lead is not open (booked, retainer, case, or Not Wanted). Nothing was changed.';
 const RELOAD = 'Reload the page and try again.';
+const REASONS_CHANGED = 'The reasons to review changed just now. Nothing was saved.';
+const OWNER_CHANGED = 'The owner was changed by someone else just now. Nothing was saved.';
 
 /** The side effects behind one seam (tests replace them). Monday is reached only through these. */
 const io = {
@@ -63,8 +65,9 @@ const badRequest = (message, field) => fail({ badRequest: true, ...(field ? { fi
 
 /**
  * Read what the page sent. PURE — validateAction calls this too.
- *   leadPlanSave:        { rev, urgency?, readiness?, next?, due?, person? }
- *   leadPlanClearReview: { rev, to: 'urgent' | 'standard' }
+ *   leadPlanSave:        { rev, urgency?, readiness?, next?, due?, person?, ownerWas? }
+ *   leadPlanClearReview: { rev, to: 'urgent' | 'standard', sig }   sig = the reasons the person was shown
+ * ownerWas = the owner the box was filled from (sent with person): someone else's owner change is refused, not undone.
  * A JSON string or an object. A part left out (or '') for urgency / readiness / next is "not in this save" —
  * a save never un-chooses them. due '' clears the date; person '' clears the person.
  * @returns {{ok:true, normalized:object}|{ok:false, error:string}}
@@ -79,7 +82,8 @@ function readValue(action, value) {
   if (!Number.isInteger(o.rev) || o.rev < 0) return { ok: false, error: RELOAD };
   if (action === 'leadPlanClearReview') {
     if (o.to !== 'urgent' && o.to !== 'standard') return { ok: false, error: 'Choose Urgent or Standard.' };
-    return { ok: true, normalized: { rev: o.rev, to: o.to } };
+    if (typeof o.sig !== 'string') return { ok: false, error: RELOAD };
+    return { ok: true, normalized: { rev: o.rev, to: o.to, sig: o.sig } };
   }
   if (action !== 'leadPlanSave') return { ok: false, error: 'Unknown action.' };
   const change = {};
@@ -90,7 +94,9 @@ function readValue(action, value) {
     if (v === '' && (k === 'urgency' || k === 'readiness' || k === 'next')) continue;
     change[k] = v;
   }
-  return { ok: true, normalized: { rev: o.rev, change } };
+  if (o.ownerWas !== undefined && o.ownerWas !== null && typeof o.ownerWas !== 'string') return { ok: false, error: RELOAD };
+  const ownerWas = typeof o.ownerWas === 'string' ? { ownerWas: o.ownerWas.trim() } : {};
+  return { ok: true, normalized: { rev: o.rev, change, ...ownerWas } };
 }
 
 // ── What the lead page shows ─────────────────────────────────────────────────
@@ -203,7 +209,7 @@ function planBlock(lead, parsed, opts) {
     // "Could not read" is NEVER "not classified": the box is read-only and every save is refused.
     return {
       ...base, rev: null, state: 'unread', plan: null, effectiveUrgency: null,
-      review: { open: risk.codes.length > 0, why: risk.why, clearedBy: '', clearedAt: '' },
+      review: { open: risk.codes.length > 0, why: risk.why, sig: risk.codes.join('|'), clearedBy: '', clearedAt: '' },
       prefill: { urgency: null, next: null },
       lane: '', duty: rules.duty(lead, null, today, closeOn), suggested: null, lastSaved: null,
     };
@@ -239,6 +245,9 @@ function planBlock(lead, parsed, opts) {
     review: {
       open: rules.reviewOpen(lead, plan),
       why: risk.why,
+      // the reasons shown, as a fingerprint: "I have reviewed it" sends it back, so a reason added after the page
+      // loaded is never marked reviewed unseen (a lead's own columns do not move the plan's rev)
+      sig: rules.riskSig(lead),
       clearedBy: h ? s(h.by) : '',
       clearedAt: h ? torontoWallClock(h.at) : '',
     },
@@ -307,6 +316,7 @@ async function handle({ leadId, action, value, actor } = {}) {
     let merged, ownerAfter = ownerBefore, message, note = '';
 
     if (action === 'leadPlanClearReview') {
+      if (rules.riskSig(lead) !== v.normalized.sig) throw conflict('stale', REASONS_CHANGED);
       if (!rules.reviewOpen(lead, plan)) throw badRequest('There is no review to clear on this lead now. Reload the page.');
       merged = rules.mergeClearReview(plan, lead, v.normalized.to, by, at);   // h AND u, in the one write
       message = `Review done. Urgency set to ${rules.URGENCY[v.normalized.to]}.`;
@@ -315,6 +325,10 @@ async function handle({ leadId, action, value, actor } = {}) {
       const change = { ...v.normalized.change };
       // The person sent unchanged is not a change (and an owner not on the roster may stay as they are).
       if (change.person !== undefined && change.person === ownerBefore) delete change.person;
+      // The owner changed since the box was filled (in Monday, or on the consultation page): refused, never undone.
+      if (change.person !== undefined && v.normalized.ownerWas !== undefined && v.normalized.ownerWas !== ownerBefore) {
+        throw conflict('stale', OWNER_CHANGED);
+      }
       const ok = rules.validateChange(plan, change, lead, staffRoster(), today);
       if (!ok.ok) throw badRequest(ok.error, ok.field);
       const ownerChanged = change.person !== undefined;
@@ -358,5 +372,5 @@ async function handle({ leadId, action, value, actor } = {}) {
 
 module.exports = {
   handle, readValue, planBlock, knownLinks, routedNameFor, whenWords, lastStamp, io,
-  LOCK_WAIT_MS, NOT_ON, SIGN_IN, LOGIN_URL, BUSY, UNREAD, NOT_OPEN,
+  LOCK_WAIT_MS, NOT_ON, SIGN_IN, LOGIN_URL, BUSY, UNREAD, NOT_OPEN, REASONS_CHANGED, OWNER_CHANGED,
 };
