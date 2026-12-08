@@ -410,9 +410,10 @@ function prettifyFieldKey(k) {
  *
  * @param {object} f    archive.fields (may be {})
  * @param {object} lead parsed lead columns (may be {})
+ * @param {number} [now] epoch ms for the urgent-deadline window (switch LEADS_GLANCE on); now when left out
  * @returns {{ sections: Array<{title, rows: Array<{label, value}>}>, flags: string[] }}
  */
-function buildIntakeSections(f, lead) {
+function buildIntakeSections(f, lead, now) {
   f = f || {}; lead = lead || {};
   // Archive answer first (the full submission), lead column as fallback.
   const A = (k, leadKey) => {
@@ -509,6 +510,19 @@ function buildIntakeSections(f, lead) {
   ]);
 
   const flags = [];
+  if (require('../../config/features').leadsGlanceOn()) {
+    // The tighter urgent rule (switch LEADS_GLANCE on, 2026-12-08) — the SAME rule as the Leads list pill
+    // (services/leadUrgency): a deadline counts only from 14 days ago to 30 days ahead. The date judged is the
+    // lead column (as on the list), or the client's own date when they said Yes to "urgent deadline".
+    const why = require('./leadUrgency').urgentReasons({
+      removalOrder: A('removalOrder'), enforcementLetter: A('enforcementLetter'),
+      deadlineDate: gatedDeadline || (A('urgentDeadline') === 'Yes' ? A('deadlineDate') : ''),
+    }, now == null ? Date.now() : now, { tight: true });
+    if (why.includes('removal')) flags.push('Removal / enforcement order');
+    if (why.includes('letter')) flags.push('CBSA / IRCC letter received');
+    if (why.includes('deadline')) flags.push('Urgent deadline');
+    return { sections, flags };
+  }
   if (A('removalOrder') === 'Yes') flags.push('Removal / enforcement order');
   if (A('enforcementLetter') === 'Yes') flags.push('CBSA / IRCC letter received');
   if (A('urgentDeadline') === 'Yes' || gatedDeadline) flags.push('Urgent deadline');
@@ -563,6 +577,10 @@ async function getLeadsQueue() {
     return _leadsQueueCache.rows;
   }
   const leads = await require('./leadSnapshot').leads();
+  // The URGENT pill and the "Urgent only" filter: ONE rule (services/leadUrgency). Switch LEADS_GLANCE off = today's
+  // rule exactly; on = removal order, CBSA / IRCC letter, or a deadline from 14 days ago to 30 days ahead (2026-12-08).
+  const urgentNow = Date.now(), urgentTight = require('../../config/features').leadsGlanceOn();
+  const { isUrgentLead } = require('./leadUrgency');
   // One row, one tab: booked leads are on Consultations, direct-retainer clients
   // and leads with a retainer under way on Retainers, retained clients on Cases.
   // A direct consultation (step 2) is created already Booked, so classifyLead puts it on
@@ -590,7 +608,7 @@ async function getLeadsQueue() {
     // the copy starts empty after a restart and looks back 45 days only; the lead page reads the lead's own notes).
     webinarEmailDay: l.webinar === 'Yes' ? lastWebinarEmailDay(l.id) : '',
     wantsTo:       l.whatDoYouWant || '', // non-booking intents get a queue pill + invite warning
-    urgent:        l.removalOrder === 'Yes' || l.enforcementLetter === 'Yes' || Boolean((l.deadlineDate || '').trim()),
+    urgent:        isUrgentLead(l, urgentNow, { tight: urgentTight }),
     inviteSent:    (l.bookingInvite || '') === 'Sent',
     inviteSentAt:  l.inviteSentAt || '',  // blank for invites sent before the stamp existed
     // Where the lead is WITH US (Faran 2026-10-28) — invite, reminders, a remark, booked, expired, the Outcome.

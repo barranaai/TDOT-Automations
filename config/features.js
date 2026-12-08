@@ -68,6 +68,17 @@
  *           "AI triage notes" is called "AI briefing" on the consultation
  *           record and on the lead page.
  *   Read on every call, like CLIENT_IDS.
+ *
+ * And the switch for the Leads page "at a glance" work (2026-12-08):
+ *
+ *   LEADS_GLANCE = off | on   (anything else, or unset, is off)
+ *     off — the Leads list and the lead page are exactly as before: a lead is
+ *           URGENT on a removal order, a CBSA / IRCC letter or ANY deadline date.
+ *     on  — the tighter urgent rule (services/leadUrgency): a removal order, a
+ *           CBSA / IRCC letter, or a deadline from 14 days ago up to 30 days
+ *           ahead (Toronto days) — for the pill, the "Urgent only" filter and
+ *           the lead page's URGENT chip and banner.
+ *   Read on every call, like CLIENT_IDS.
  */
 
 const on = (v) => /^(1|true|yes|on)$/i.test(String(v || '').trim());
@@ -93,6 +104,12 @@ function dateStampsTorontoMode() {
 /** 'off' | 'on' — the CONSULT_CHECKLIST switch; anything else is off. */
 function consultChecklistMode() {
   const v = String(process.env.CONSULT_CHECKLIST == null ? '' : process.env.CONSULT_CHECKLIST).trim().toLowerCase();
+  return v === 'on' ? 'on' : 'off';
+}
+
+/** 'off' | 'on' — the LEADS_GLANCE switch; anything else is off. */
+function leadsGlanceMode() {
+  const v = String(process.env.LEADS_GLANCE == null ? '' : process.env.LEADS_GLANCE).trim().toLowerCase();
   return v === 'on' ? 'on' : 'off';
 }
 
@@ -126,4 +143,7 @@ module.exports = {
   // The checklist line on the consultation record, and the name "AI briefing" (2026-12-06). Default OFF.
   consultChecklistMode,
   consultChecklistOn: () => consultChecklistMode() === 'on',
+  // The Leads page "at a glance" work, starting with the tighter urgent rule (2026-12-08). Default OFF.
+  leadsGlanceMode,
+  leadsGlanceOn: () => leadsGlanceMode() === 'on',
 };
