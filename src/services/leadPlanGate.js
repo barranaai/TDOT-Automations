@@ -30,7 +30,14 @@ function partA() { return leadPlanLive() && features.leadQualifyMode() !== 'off'
 /** Part B: the Lead plan on the Leads list. */
 function partB() { return leadPlanLive() && features.leadQualifyMode() === 'on'; }
 
-/** Closing a lead (B-close): LEAD_QUALIFY=on, LEAD_CLOSE on, and the column made. */
-function closeOn() { return leadPlanLive() && features.leadCloseEnabled(); }
+/**
+ * Is closing built in this deploy? Close / Reopen (B-close) come with Part B. Until then LEAD_CLOSE does nothing:
+ * the box never offers the Close step (there is no Close lead button to finish it) and Engine Controls never
+ * says closing is on. Part B-close sets this to true.
+ */
+const CLOSE_BUILT = false;
 
-module.exports = { leadPlanLive, partA, partB, closeOn };
+/** Closing a lead (B-close): built, LEAD_QUALIFY=on, LEAD_CLOSE on, and the column made. */
+function closeOn() { return CLOSE_BUILT && leadPlanLive() && features.leadCloseEnabled(); }
+
+module.exports = { leadPlanLive, partA, partB, closeOn, CLOSE_BUILT };

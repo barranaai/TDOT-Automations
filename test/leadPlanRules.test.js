@@ -66,7 +66,9 @@ test('with the column id: panel = Part A only; on = Part A and B; closing only w
     withEnv({ LEAD_QUALIFY: 'off', LEAD_CLOSE: 'on' }, () => assert.deepEqual([gate.partA(), gate.partB(), gate.closeOn()], [false, false, false]));
     withEnv({ LEAD_QUALIFY: 'panel', LEAD_CLOSE: 'on' }, () => assert.deepEqual([gate.partA(), gate.partB(), gate.closeOn()], [true, false, false]));
     withEnv({ LEAD_QUALIFY: 'on', LEAD_CLOSE: null }, () => assert.deepEqual([gate.partA(), gate.partB(), gate.closeOn()], [true, true, false]));
-    withEnv({ LEAD_QUALIFY: 'on', LEAD_CLOSE: 'on' }, () => assert.deepEqual([gate.partA(), gate.partB(), gate.closeOn()], [true, true, true]));
+    // Closing is B-close: not built yet, so LEAD_CLOSE does nothing even with LEAD_QUALIFY=on (self-check 12-08).
+    assert.equal(gate.CLOSE_BUILT, false);
+    withEnv({ LEAD_QUALIFY: 'on', LEAD_CLOSE: 'on' }, () => assert.deepEqual([gate.partA(), gate.partB(), gate.closeOn(), features.leadCloseEnabled()], [true, true, false, true]));
   });
 });
 
@@ -490,6 +492,11 @@ test('validateChange: values from the lists, due only when changed, "Choose by w
   assert.deepEqual(V({}, { readiness: 'ready' }, risky), { ok: true }, 'other parts can still be saved');
   const clearedPrev = R.mergeClearReview(plan({}), lead(risky), 'standard', 'Gauri', 'T');
   assert.deepEqual(R.validateChange(clearedPrev, { urgency: 'urgent' }, lead(risky), ROSTER, TODAY), { ok: true }, 'after the clear');
+  // While a forced review is open the urgency in force is 'review' — the same next steps the box offers then
+  // (self-check 12-08: Standard + Information needed saved before a deadline came in no longer limits the steps).
+  const stdInfo = { u: { val: 'standard' }, r: { val: 'info' }, n: { val: 'getinfo', due: TODAY } };
+  assert.deepEqual(V(stdInfo, { next: 'consultation', due: TODAY }, risky), { ok: true }, 'review + info offers the 5 steps');
+  assert.equal(V(stdInfo, { next: 'consultation', due: TODAY }).field, 'next', 'no review: Standard + Information needed still limits them');
   // Close only through closeLead
   assert.equal(V({}, { next: 'close' }).error, 'Use Close lead to close a lead.');
   // the roster
@@ -559,11 +566,13 @@ test('Engine Controls: the Lead plan line only while LEAD_QUALIFY is not off; of
   assert.equal(panel.split(panelLine).length, 2, 'once, saying the column is not made');
   assert.equal(panel.replace(panelLine, ''), offPages[0]);
   withColumn('long_text_test1', () => {
-    const onClose = withEnv({ LEAD_QUALIFY: 'on', LEAD_CLOSE: 'on' }, () => page.buildEnginesHTML());
-    const line = LQ_LINE_START + LQ_WORDS.on + LQ_WORDS.closeOn + LQ_LINE_END;
-    assert.equal(onClose.replace(line, ''), offPages[0]);
-    const onOnly = withEnv({ LEAD_QUALIFY: 'on', LEAD_CLOSE: null }, () => page.buildEnginesHTML());
-    assert.equal(onOnly.replace(LQ_LINE_START + LQ_WORDS.on + LQ_WORDS.closeOff + LQ_LINE_END, ''), offPages[0]);
+    // Closing is not built yet (B-close): the line never says closing is on or off, whatever LEAD_CLOSE says.
+    const line = LQ_LINE_START + LQ_WORDS.on + LQ_LINE_END;
+    for (const close of ['on', null]) {
+      const onPage = withEnv({ LEAD_QUALIFY: 'on', LEAD_CLOSE: close }, () => page.buildEnginesHTML());
+      assert.equal(onPage.replace(line, ''), offPages[0], `LEAD_CLOSE ${close}`);
+      assert.doesNotMatch(onPage, /LEAD_CLOSE/);
+    }
     const p2 = withEnv({ LEAD_QUALIFY: 'panel', LEAD_CLOSE: 'on' }, () => page.buildEnginesHTML());
     assert.equal(p2.replace(LQ_LINE_START + LQ_WORDS.panel + LQ_LINE_END, ''), offPages[0], 'panel never speaks of closing');
   });

@@ -845,8 +845,10 @@ async function getLeadDetail(leadId) {
   // The Lead plan (Round 2, switch LEAD_QUALIFY panel / on, and only once its column is made): the box's data, from
   // the lead already read above — no extra Monday call. Off, these keys are absent and the answer is as before.
   if (require('./leadPlanGate').partA()) {
-    const LP = require('./leadPlanService');
-    detail.leadPlan = LP.planBlock(lead, require('./leadPlanRules').parse(lead.leadPlan), { routedName: detail.routedConsultant });
+    // A slip here never costs the lead page: the box is left out (the page hides it) and the slip is logged.
+    try {
+      detail.leadPlan = require('./leadPlanService').planBlock(lead, require('./leadPlanRules').parse(lead.leadPlan), { routedName: detail.routedConsultant });
+    } catch (err) { console.warn(`[Leads] the Lead plan box could not be worked out for lead ${lead.id}: ${err.message}`); }
     // "Why this priority": the AI's own view, shown when it disagrees with the rules (priorityReasons is above).
     detail.aiTierOpinion = String(lead.aiTierOpinion || '').trim();
     detail.aiDisagrees = String(lead.aiDisagrees || '').trim() === 'Yes';

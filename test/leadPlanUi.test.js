@@ -490,3 +490,12 @@ test('the suggestion follows the urgency / readiness / next step being chosen, b
   assert.equal(P.$('lq-person').value, 'Arpit');
   assert.equal(P.rec.actions.length, 0);
 });
+
+test('a slip inside the box never stops the rest of the lead page from drawing (hydrateLeadPlan catches it)', () => {
+  const p = page();
+  const warned = [];
+  p.sb.console = { warn: (m) => warned.push(String(m)) };
+  p.sb.LQ.hydrate = () => { throw new Error('boom'); };
+  assert.doesNotThrow(() => p.sb.hydrateLeadPlan({ leadPlan: {} }));
+  assert.deepEqual(warned, ['Lead plan box: boom']);
+});

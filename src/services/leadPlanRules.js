@@ -450,8 +450,9 @@ function validateChange(prev, change, lead, roster, today) {
   if (has('urgency') && (c.urgency === 'urgent' || c.urgency === 'standard') && reviewOpen(lead, p)) {
     return bad('urgency', 'A person must review this lead first. Use "I have reviewed it".');
   }
-  // After the merge:
-  const urg = has('urgency') ? c.urgency : ((p.u && p.u.val) || null);
+  // After the merge. While a forced review is open the urgency in force is 'review' (effectiveUrgency), whatever
+  // was saved before — the same choices the box offers then, so the page and the server agree on the next steps.
+  const urg = has('urgency') ? c.urgency : (reviewOpen(lead, p) ? 'review' : ((p.u && p.u.val) || null));
   const rdy = has('readiness') ? c.readiness : ((p.r && p.r.val) || null);
   const next = has('next') ? c.next : ((p.n && p.n.val) || null);
   const due = has('due') ? c.due : ((p.n && p.n.due) || '');

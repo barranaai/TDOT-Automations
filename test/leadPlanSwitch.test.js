@@ -166,3 +166,41 @@ test('an existing client with an open case keeps "Their case officer — open th
     assert.deepEqual(s, { kind: 'officer', names: [], text: 'Their case officer — open the case' });
   } finally { w.done(); }
 });
+
+test('a slip working out the box never costs the lead page: the box is left out, the rest of the detail is as before', async () => {
+  const w = world({ ...LEAD, leadPlan: '' });
+  const r = stub(LP, 'planBlock', () => { throw new Error('boom'); });
+  const warn = stub(console, 'warn', () => {});
+  try {
+    const d = await withSetup({ mode: 'panel', col: COL }, () => portal.getLeadDetail('501'));
+    assert.ok(!('leadPlan' in d));
+    assert.equal(d.leadId, '501');
+    assert.equal(d.aiTierOpinion, 'Medium');
+  } finally { warn(); r(); w.done(); }
+});
+
+test('privacy: once the column exists the raw cell is in the shared copy — its names and close words never reach Reporting or the weekly email', () => {
+  const kpi = require('../src/services/kpiService');
+  const reportEmail = require('../src/services/reportEmailService');
+  const at = '2026-12-01T15:00:00Z';
+  const cell = R.serialize({ v: 1, rev: 2, f: { by: 'Zelda Marker', at }, u: { val: 'urgent', by: 'Zelda Marker', at },
+    c: { reason: 'other', text: 'SECRET CLOSE TEXT', by: 'Zelda Marker', at } });
+  const now = Date.parse('2026-12-08T17:00:00Z');
+  const leads = [
+    { id: '1', fullName: 'A', createdAt: '2026-12-02T15:00:00Z', leadPlan: cell, sourceChannel: 'Website', deadlineDate: '2026-12-20', bookingStatus: 'Not Yet' },
+    { id: '2', fullName: 'B', createdAt: '2026-11-02T15:00:00Z', leadPlan: cell, bookingStatus: 'Booked', bookedSlot: '2026-12-09 10:00' },
+  ];
+  const kpis = JSON.stringify(kpi.computeKpis(leads, '', { now, outcomes: true, breakdowns: true }));
+  const email = JSON.stringify(reportEmail.buildEmail(reportEmail.figures(leads, now, {}), {}));
+  for (const out of [kpis, email]) { assert.ok(!out.includes('Zelda')); assert.ok(!out.includes('SECRET')); }
+});
+
+test('LEAD_QUALIFY=on with LEAD_CLOSE=on in this build: the box never offers Close (closing is B-close, not built yet)', async () => {
+  const w = world({ ...LEAD, leadPlan: '' });
+  const keep = process.env.LEAD_CLOSE; process.env.LEAD_CLOSE = 'on';
+  try {
+    const p = (await withSetup({ mode: 'on', col: COL }, () => portal.getLeadDetail('501'))).leadPlan;
+    assert.equal(p.closeEnabled, false);
+    for (const steps of Object.values(p.allowedNextByCombo)) assert.ok(!steps.includes('close'));
+  } finally { if (keep === undefined) delete process.env.LEAD_CLOSE; else process.env.LEAD_CLOSE = keep; w.done(); }
+});

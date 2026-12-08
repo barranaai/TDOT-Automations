@@ -440,7 +440,8 @@ if (/[<\\`]|\$\{/.test(WORDS_JSON)) throw new Error('leadPlanUi: the Lead plan w
 const LEAD_PLAN_JS = '/* ── The Lead plan box (leadPlanUi.js) ── */' + NL
   + LEAD_PLAN_FUNCTIONS.map(function (f) { return f.toString(); }).join(NL) + NL
   + 'var LQ = (' + leadPlanBoot.toString() + ')(' + WORDS_JSON + ');' + NL
-  + 'function hydrateLeadPlan(d){ if(LQ) LQ.hydrate(d); }' + NL;
+  /* a slip in the box never stops the rest of the lead page from drawing */
+  + 'function hydrateLeadPlan(d){ if(!LQ) return; try{ LQ.hydrate(d); }catch(e){ if(typeof console!=="undefined"&&console.warn) console.warn("Lead plan box: "+(e&&e.message)); } }' + NL;
 
 module.exports = {
   LQ_WORDS, LEAD_PLAN_CSS, LEAD_PLAN_JS, LEAD_PLAN_SUMMARY_HTML, LEAD_OWNER_RO_HTML,

@@ -144,9 +144,11 @@ function leadPlanLine() {
   const features = require('../../config/features');
   const mode = features.leadQualifyMode();
   if (mode === 'off') return '';
-  const live = require('../services/leadPlanGate').leadPlanLive();
+  const gate = require('../services/leadPlanGate');
+  const live = gate.leadPlanLive();
   return LQ_LINE_START + LQ_WORDS[mode]
-    + (mode === 'on' ? (features.leadCloseEnabled() ? LQ_WORDS.closeOn : LQ_WORDS.closeOff) : '')
+    // Closing (LEAD_CLOSE) is spoken of only once it is built (B-close): until then the switch does nothing.
+    + (mode === 'on' && gate.CLOSE_BUILT ? (features.leadCloseEnabled() ? LQ_WORDS.closeOn : LQ_WORDS.closeOff) : '')
     + (live ? '' : LQ_WORDS.noColumn) + LQ_LINE_END;
 }
 
