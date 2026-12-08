@@ -292,21 +292,61 @@ async function createLead(formData, { groupId, createRetries, skipFolder = false
  * values are whitelist-validated in intakeFormService before reaching here,
  * so the public cannot mint junk labels.
  */
+/*
+ * Two opt-in extras (the Lead plan save, Round 2 — every other caller is unchanged):
+ *  opts.readBack: ['key', …] — the mutation's OWN answer carries those columns as Monday saved them (no extra
+ *    call); each is compared with what was sent (JSON deep-equal when it is JSON, since Monday may re-space it;
+ *    else the trimmed text). A mismatch throws err.unconfirmed = true — logged, never retried.
+ *  opts.snapshot: 'patch' — after a CONFIRMED write the shared list copy gets the sent values on its row
+ *    (leadSnapshot.patchLead) instead of invalidate(), so the next list load does not wait for a whole-board read.
+ *    An unconfirmed write invalidates as always.
+ */
 async function updateLead(leadId, fields, opts = {}) {
   const cols = buildCols(fields, opts.clearKeys || []);
   if (!Object.keys(cols).length) return;
-  await mondayApi.query(
+  const backKeys = Array.isArray(opts.readBack) ? opts.readBack.filter((k) => COLS[k] && cols[COLS[k]] !== undefined) : [];
+  const answer = backKeys.length
+    ? `{ id column_values(ids: [${backKeys.map((k) => JSON.stringify(COLS[k])).join(', ')}]) { id text } }`
+    : '{ id }';
+  const data = await mondayApi.query(
     `mutation($boardId: ID!, $itemId: ID!, $cols: JSON!) {
-       change_multiple_column_values(board_id: $boardId, item_id: $itemId, column_values: $cols, create_labels_if_missing: true) { id }
+       change_multiple_column_values(board_id: $boardId, item_id: $itemId, column_values: $cols, create_labels_if_missing: true) ${answer}
      }`,
     { boardId: String(leadBoardId), itemId: String(leadId), cols: JSON.stringify(cols) }
   );
+  if (backKeys.length) {
+    const got = ((data && data.change_multiple_column_values && data.change_multiple_column_values.column_values) || []);
+    for (const k of backKeys) {
+      const cell = got.find((c) => c && c.id === COLS[k]);
+      if (!readBackMatches(fields[k], cell ? cell.text : undefined)) {
+        console.warn(`[Lead] updateLead(${leadId}): the saved "${k}" could not be confirmed from Monday's answer — not retried`);
+        _snapshotChanged();
+        const e = new Error('Saved, but the saved copy could not be confirmed — reload.');
+        e.unconfirmed = true;
+        throw e;
+      }
+    }
+  }
+  if (opts.snapshot === 'patch') {
+    try { require('./leadSnapshot').patchLead(leadId, fields); } catch (_) { _snapshotChanged(); }
+    return;
+  }
   // The list pages read a shared copy of the board (leadSnapshot): after any lead
   // write their next load waits for data read after it — an outcome just set, a
   // retainer just sent, a consultant just pinned must not read as before.
   _snapshotChanged();
 }
 function _snapshotChanged() { try { require('./leadSnapshot').invalidate(); } catch (_) { /* the copy is a convenience */ } }
+
+/** Does Monday's saved text match what was sent? JSON → deep-equal (Monday may re-space it); else the trimmed text. */
+function readBackMatches(sent, savedText) {
+  if (savedText == null) return false;
+  const a = String(sent == null ? '' : sent).trim(), b = String(savedText).trim();
+  if (a === b) return true;
+  let x, y;
+  try { x = JSON.parse(a); y = JSON.parse(b); } catch (_) { return false; }
+  return require('util').isDeepStrictEqual(x, y);
+}
 
 /** The lead's row name on the Lead Board (the item name — the Full Name column is written by updateLead). */
 async function renameLead(leadId, name) {
@@ -630,5 +670,5 @@ async function generateInviteMessage(lead) {
 }
 
 module.exports = {
-  stripInvisibles, createLead, qualifyLead, generateInviteMessage, getLead, updateLead, renameLead, findByColumnValue, findAllByColumnValue, listAllLeads, parseItem,
+  stripInvisibles, createLead, qualifyLead, generateInviteMessage, getLead, updateLead, readBackMatches, renameLead, findByColumnValue, findAllByColumnValue, listAllLeads, parseItem,
   pageItemsByColumnValue, readBookedLeadItems, PAGED_SIZE };

@@ -548,6 +548,15 @@ let _leadsQueueCache = { at: 0, rows: null, glance: null, glanceOn: false };
     the refreshed list never shows a deleted lead alive or hides a new one.
     The shared board snapshot is marked too: every list reads it. */
 function invalidateLeadsQueue() { _leadsQueueCache = { at: 0, rows: null, glance: null, glanceOn: false }; require('./leadSnapshot').invalidate(); }
+/**
+ * Mark the Leads list stale after a Lead plan save (Round 2): only `at` goes to 0 — the same idiom the other
+ * writes use — so the cache keeps its shape ({at, rows, glance, glanceOn}) and the next load refills from the
+ * shared copy (already patched by the save). NOT invalidateLeadsQueue: that also makes the next load wait for
+ * a whole-board read.
+ */
+function markLeadsQueueStale() { _leadsQueueCache.at = 0; }
+/** For tests only: the cache as it is. */
+function _leadsQueueCacheForTests() { return _leadsQueueCache; }
 
 /**
  * Where a Lead Board row belongs (Gauri point 4, 2026-10-15): ONE rule for every
@@ -750,7 +759,7 @@ async function getLeadDetail(leadId) {
   // The Not Wanted list (point 5): a staff-only warning on the page, never a block; never throws.
   const blacklist = await require('./blacklistService').check({ email: lead.email, phone: lead.phone });
 
-  return {
+  const detail = {
     leadId:   lead.id,
     blacklist,
     name:     lead.fullName || lead.name,
@@ -833,6 +842,16 @@ async function getLeadDetail(leadId) {
     aiComplianceFlags: lead.aiComplianceFlags || '',
     priorityReasons:   lead.priorityReasons || '',
   };
+  // The Lead plan (Round 2, switch LEAD_QUALIFY panel / on, and only once its column is made): the box's data, from
+  // the lead already read above — no extra Monday call. Off, these keys are absent and the answer is as before.
+  if (require('./leadPlanGate').partA()) {
+    const LP = require('./leadPlanService');
+    detail.leadPlan = LP.planBlock(lead, require('./leadPlanRules').parse(lead.leadPlan), { routedName: detail.routedConsultant });
+    // "Why this priority": the AI's own view, shown when it disagrees with the rules (priorityReasons is above).
+    detail.aiTierOpinion = String(lead.aiTierOpinion || '').trim();
+    detail.aiDisagrees = String(lead.aiDisagrees || '').trim() === 'Yes';
+  }
+  return detail;
 }
 
 /** A repeatable field from the pre-consult JSON may be an array or index-keyed object. */
@@ -1125,6 +1144,11 @@ function validateAction(action, value) {
       if (t.length > 5000) return { ok: false, error: 'The inquiry is too long (max 5000 characters).' };
       return { ok: true, normalized: t };
     }
+    // The Lead plan (Round 2): the SHAPE only, here (pure). The switch, the sign-in, the lead and the rules are
+    // checked by leadPlanService.handle, which applyAction calls before anything else.
+    case 'leadPlanSave':
+    case 'leadPlanClearReview':
+      return require('./leadPlanService').readValue(action, value);
     case 'saveLeadOwner': {
       const n = String(value == null ? '' : value).trim();
       if (n && !require('../../config/portalStaff').onRoster(n)) return { ok: false, error: 'Choose an owner from the list.' };
@@ -1247,15 +1271,17 @@ async function notifyOutcomeChange({ leadId, lead = {}, from = '', to = '', staf
   }
 }
 
-/** Post a portal-origin audit note on the lead (best-effort; never blocks the action). */
+/** Post a portal-origin audit note on the lead (best-effort; never blocks the action). → true when it was posted. */
 async function postPortalNote(leadId, text) {
   try {
     await mondayApi.query(
       `mutation($id: ID!, $b: String!) { create_update(item_id: $id, body: $b) { id } }`,
       { id: String(leadId), b: `🧑‍💼 <b>[Consultant portal]</b> ${text}` }
     );
+    return true;
   } catch (err) {
     console.warn(`[Consultant] audit note failed for lead ${leadId}: ${err.message}`);
+    return false;
   }
 }
 
@@ -1289,7 +1315,19 @@ function directRetainGuard(lead, confirm) {
   }
 }
 
+/** The Lead plan's actions (Round 2) — services/leadPlanService answers them all. Close / Reopen are B-close. */
+const LEAD_PLAN_ACTIONS = ['leadPlanSave', 'leadPlanClearReview', 'leadClose', 'leadReopen'];
+/** How long a lead-owner or Lead plan save waits for the lead's lock before "try again" (leadMutex). */
+const LEAD_PLAN_LOCK_WAIT_MS = 20000;
+
 async function applyAction({ leadId, action, value, amend = false, staffName = '', actor = null, confirm = false, now = new Date() }) {
+  // The Lead plan (Round 2, switch LEAD_QUALIFY): its own door, BEFORE any Monday read — switched off it answers 503.
+  if (LEAD_PLAN_ACTIONS.includes(action)) return require('./leadPlanService').handle({ leadId, action, value, actor, now });
+  // While the Lead plan box is on, it is the ONLY place the person is changed (FQ4 = A): refused here, before the
+  // lead is read — a refusal after getLead would still cost a Monday call.
+  if (action === 'saveLeadOwner' && require('./leadPlanGate').partA()) {
+    const e = new Error('Change the person in the Lead plan box.'); e.conflict = true; e.code = 'use-plan'; throw e;
+  }
   const who = String(staffName || '').trim().slice(0, 60);
   const v = validateAction(action, value);
   if (!v.ok) { const e = new Error(v.error); e.badRequest = true; throw e; }
@@ -1627,7 +1665,12 @@ async function applyAction({ leadId, action, value, amend = false, staffName = '
     case 'saveLeadOwner': {
       const before = String(lead.leadOwner || '').trim();
       if (before === v.normalized) return { ok: true, message: 'No change.', leadOwner: before };
-      await leadService.updateLead(leadId, { leadOwner: v.normalized }, { clearKeys: v.normalized ? [] : ['leadOwner'] });
+      // Under the lead's lock (both switch modes), so it never interleaves with a Lead plan save. The other writer
+      // of leadOwner — saveAttribution on the consultation record — is NOT locked and is left so: its lead is
+      // booked, so it is not open and the Lead plan refuses to save there. It is the one remaining owner writer.
+      const locked = await require('./leadMutex').withLeadLockOrSkip(leadId, LEAD_PLAN_LOCK_WAIT_MS,
+        () => leadService.updateLead(leadId, { leadOwner: v.normalized }, { clearKeys: v.normalized ? [] : ['leadOwner'] }));
+      if (locked && locked.busy) { const e = new Error('Someone is saving this lead — try again in a moment.'); e.conflict = true; e.code = 'busy'; throw e; }
       const byName = (actor && actor.verified && String(actor.name || '').trim()) ? String(actor.name).trim().slice(0, 60) : who;
       await postPortalNote(leadId, `Lead owner ${v.normalized ? `set to ${escHtmlNote(v.normalized)}` : 'cleared'}${before ? ` (was ${escHtmlNote(before)})` : ''}${byName ? ` by ${escHtmlNote(byName)}` : ''}.`);
       return { ok: true, message: v.normalized ? `Lead owner: ${v.normalized}.` : 'Lead owner cleared.', leadOwner: v.normalized };
@@ -3690,7 +3733,7 @@ module.exports = {
   resolveFamilyMembers, FAMILY_MEMBER_TYPES, MILESTONE_TRIGGER_STAGES,
   createDirectClient, getDirectClientOptions, getDirectRetainerQueue, invalidateDirectRetainerQueue, findClientMatches, DIRECT_SOURCE,
   createStaffLead, STAFF_LEAD_SOURCES,
-  invalidateLeadsQueue,
+  invalidateLeadsQueue, markLeadsQueueStale, _leadsQueueCacheForTests, LEAD_PLAN_ACTIONS, LEAD_PLAN_LOCK_WAIT_MS,   // the Lead plan (Round 2)
   classifyLead, consultationDone, completedConsultation, upcomingConsultRows, consultChecklist, listFor, convertRefusal, retainerTab, RETAINED_TAB, RETAINER_TABS, getConsultationsBoard, CASE_REFS_WAIT_MS, addCaseRefs,
   _recordPackageView: recordPackageView, _packageResultLine: packageResultLine,   // test seams
   // Direct consultation (step 2): the shared pieces its service reuses.

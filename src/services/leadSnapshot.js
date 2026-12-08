@@ -285,6 +285,29 @@ function invalidate() {
   _invalidatedAt = _gen;
 }
 
+/**
+ * After a CONFIRMED Lead plan save (Round 2): put the saved values on the copy's own row at once, instead of
+ * invalidate() — the next list load does not wait for a whole-board read (~27 s), and does not read as before
+ * either, because the copy now has the change. Raw fields only; nothing else is re-derived (the plan is read
+ * by the Leads list fill). No row, or no copy yet → nothing. Never marks the copy invalid. The 3-minute
+ * refresh catches up with everything else. The phone, the email and the server-only records are never put
+ * on a row (the copy keeps only yes/no for them).
+ * @param {string|number} leadId
+ * @param {object} fields  e.g. { leadPlan, leadOwner }
+ * @returns {boolean} whether a row was patched
+ */
+function patchLead(leadId, fields) {
+  if (!_copy || !Array.isArray(_copy.leads) || !fields || typeof fields !== 'object') return false;
+  const row = _copy.leads.find((l) => l && String(l.id) === String(leadId));
+  if (!row) return false;
+  const never = new Set(['email', 'phone', 'clientId', ...SERVER_ONLY_KEYS]);
+  for (const [k, v] of Object.entries(fields)) {
+    if (never.has(k)) continue;
+    row[k] = v;
+  }
+  return true;
+}
+
 /** Run a scheduler job: lead writes inside it are background changes (see invalidate). */
 function runInBackground(fn) { return _background.run(true, fn); }
 
@@ -323,4 +346,4 @@ async function contactIndex(opts) {
 function _reset() { _copy = null; _inFlight = null; _gen = 0; _invalidatedAt = 0; _staleGen = 0; _lastViewAt = 0; }
 function _state() { return { gen: _gen, invalidatedAt: _invalidatedAt, copyGen: _copy ? _copy.gen : null, inFlight: !!_inFlight, staleGen: _staleGen }; }
 
-module.exports = { getLeadSnapshot, leads, servedStale, peek, copyForJobs, contactIndex, invalidate, runInBackground, warm, io, CONTACT, GATE, gateFactsOf, SERVER_ONLY_KEYS, FETCH_IDS, SNAPSHOT_KEYS, SNAPSHOT_IDS, TTL_MS, HARD_MAX_MS, JOIN_MS, IDLE_MS, _reset, _state };
+module.exports = { getLeadSnapshot, leads, servedStale, peek, copyForJobs, contactIndex, invalidate, patchLead, runInBackground, warm, io, CONTACT, GATE, gateFactsOf, SERVER_ONLY_KEYS, FETCH_IDS, SNAPSHOT_KEYS, SNAPSHOT_IDS, TTL_MS, HARD_MAX_MS, JOIN_MS, IDLE_MS, _reset, _state };

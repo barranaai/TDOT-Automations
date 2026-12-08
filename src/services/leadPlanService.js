@@ -1,0 +1,345 @@
+'use strict';
+
+/**
+ * The Lead plan saves (Round 2, 2026-12-08) — the lead page's Lead plan box.
+ *
+ * Reached ONLY through POST /api/consultation/:leadId/action → applyAction, which calls handle() before it
+ * reads anything. The rules are services/leadPlanRules (pure); this file does the order of things:
+ *
+ *   1. the switch      — LEAD_QUALIFY off, or the column not made yet → 503 "The lead plan is not switched on yet."
+ *   2. who             — signed in with Monday (the shared team key is not enough) → else 401 + the sign-in link
+ *   3. the shape       — readValue (pure; validateAction calls the same) → else 400
+ *   4. the lead's lock — withLeadLockOrSkip (20 s), never the record lock (that one queues behind package sends)
+ *   5. inside the lock — ONE fresh read, then: the cell could not be read → refused (never taken as empty);
+ *                        the lead is not open → refused; the page's rev is old → refused; the rules; the merge;
+ *                        ONE write (the cell, plus the Lead Owner only when it changed), confirmed from the
+ *                        write's own answer; the Leads list marked stale
+ *   6. after the lock  — the review clear posts ONE note (a plain save posts none)
+ *
+ * Monday load: a save is 2 calls (the read + the write) and 1 automation action (+1 when the owner changed).
+ * Opening the lead page costs nothing extra: planBlock works from the lead getLeadDetail already read.
+ *
+ * The lock is in-process (leadMutex): ONE Render instance is assumed (not verified).
+ *
+ * Close / Reopen (B-close, switch LEAD_CLOSE) come with Part B; until then they answer 503 like the switch off.
+ */
+
+const rules = require('./leadPlanRules');
+const gate = require('./leadPlanGate');
+const features = require('../../config/features');
+const { staffRoster, rosterNameFor } = require('../../config/portalStaff');
+const { torontoWallClock, torontoTime, torontoDay } = require('../utils/torontoTime');
+
+const LOCK_WAIT_MS = 20000;
+const NOT_ON = 'The lead plan is not switched on yet.';
+const SIGN_IN = 'Sign in with Monday to save the lead plan.';
+const LOGIN_URL = '/q/auth/monday';
+const BUSY = 'Someone is saving this lead — try again in a moment.';
+const UNREAD = "This lead's plan could not be read. Nothing was changed.";
+const NOT_OPEN = 'This lead is not open (booked, retainer, case, or Not Wanted). Nothing was changed.';
+const RELOAD = 'Reload the page and try again.';
+
+/** The side effects behind one seam (tests replace them). Monday is reached only through these. */
+const io = {
+  getLead: (id) => require('./leadService').getLead(id),
+  updateLead: (id, fields, opts) => require('./leadService').updateLead(id, fields, opts),
+  lock: (id, waitMs, fn) => require('./leadMutex').withLeadLockOrSkip(id, waitMs, fn),
+  postNote: (id, text) => require('./consultantPortalService').postPortalNote(id, text),
+  markStale: () => require('./consultantPortalService').markLeadsQueueStale(),
+  /** The shared Lead Board copy AS IT IS — never a read started, never a wait (the "Possible match" link). */
+  copy: () => require('./leadSnapshot').copyForJobs(),
+  now: () => Date.now(),
+};
+
+const s = (v) => String(v == null ? '' : v).trim();
+const esc = (v) => String(v == null ? '' : v).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]));
+
+function fail(props, message) { const e = new Error(message); Object.assign(e, props); return e; }
+/** The ONLY way to a 409: the route maps err.conflict (with code / clash), never err.status = 409. */
+function conflict(code, message, extra) { return fail({ conflict: true, code, ...(extra || {}) }, message); }
+const badRequest = (message, field) => fail({ badRequest: true, ...(field ? { field } : {}) }, message);
+
+// ── The shape (pure) ─────────────────────────────────────────────────────────
+
+/**
+ * Read what the page sent. PURE — validateAction calls this too.
+ *   leadPlanSave:        { rev, urgency?, readiness?, next?, due?, person? }
+ *   leadPlanClearReview: { rev, to: 'urgent' | 'standard' }
+ * A JSON string or an object. A part left out (or '') for urgency / readiness / next is "not in this save" —
+ * a save never un-chooses them. due '' clears the date; person '' clears the person.
+ * @returns {{ok:true, normalized:object}|{ok:false, error:string}}
+ */
+function readValue(action, value) {
+  let o = value;
+  if (typeof o === 'string') {
+    if (!o.trim().startsWith('{')) return { ok: false, error: RELOAD };
+    try { o = JSON.parse(o); } catch (_) { return { ok: false, error: RELOAD }; }
+  }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return { ok: false, error: RELOAD };
+  if (!Number.isInteger(o.rev) || o.rev < 0) return { ok: false, error: RELOAD };
+  if (action === 'leadPlanClearReview') {
+    if (o.to !== 'urgent' && o.to !== 'standard') return { ok: false, error: 'Choose Urgent or Standard.' };
+    return { ok: true, normalized: { rev: o.rev, to: o.to } };
+  }
+  if (action !== 'leadPlanSave') return { ok: false, error: 'Unknown action.' };
+  const change = {};
+  for (const k of ['urgency', 'readiness', 'next', 'due', 'person']) {
+    if (o[k] === undefined || o[k] === null) continue;
+    if (typeof o[k] !== 'string') return { ok: false, error: RELOAD };
+    const v = o[k].trim();
+    if (v === '' && (k === 'urgency' || k === 'readiness' || k === 'next')) continue;
+    change[k] = v;
+  }
+  return { ok: true, normalized: { rev: o.rev, change } };
+}
+
+// ── What the lead page shows ─────────────────────────────────────────────────
+
+/** The consultant the lead routes to (the same routing getLeadDetail shows as routedConsultant). */
+function routedNameFor(lead) {
+  try {
+    const routing = require('../../config/consultantRouting');
+    const r = routing.routeConsultant(lead);
+    return (routing.CONSULTANTS[r.key] && routing.CONSULTANTS[r.key].name) || '';
+  } catch (_) { return ''; }
+}
+
+/** The newest stamp in the plan: { by, at } (at = the raw instant), or null. */
+function lastStamp(plan) {
+  let best = null;
+  for (const k of ['f', 'u', 'r', 'n', 'h', 'c', 'ro']) {
+    const p = plan && plan[k];
+    if (p && p.at && (!best || String(p.at) > String(best.at))) best = { by: s(p.by), at: s(p.at) };
+  }
+  return best;
+}
+
+/** "at 3:02 pm" today, "on 4 Dec 2026 at 3:02 pm" another day — Toronto. '' when it is not a time. */
+function whenWords(iso, nowMs) {
+  const ms = Date.parse(s(iso));
+  if (Number.isNaN(ms)) return '';
+  const t = torontoTime(ms);   // "4 Dec 2026, 3:02 pm"
+  const i = t.indexOf(', ');
+  if (i < 0) return '';
+  return torontoDay(new Date(ms).toISOString()) === rules.torontoToday(nowMs) ? `at ${t.slice(i + 2)}` : `on ${t.slice(0, i)} at ${t.slice(i + 2)}`;
+}
+
+/**
+ * A previous client's old file, from what the app ALREADY holds — never a Monday call (owner answer NQ1 = A,
+ * "intelligently", 2026-12-08):
+ *   - the lead names the earlier case it carries from (previousCaseRef, staff-confirmed) → "Open their old file"
+ *   - else another Lead Board row in the shared copy with the same email or phone that became a client
+ *     (a case, Retained, or a signed retainer) → "Possible match" — never called certain (spouses share a
+ *     phone or an email)
+ *   - else nothing: the page shows the look-up words alone.
+ * The Client Account id is never used here (never shown on a page).
+ * @returns {{oldFileHref?:string, matchHref?:string}}
+ */
+function knownLinks(lead) {
+  const l = lead || {};
+  if (rules.clientKind(l) !== 'previous') return {};
+  const ref = s(l.previousCaseRef);
+  if (ref) return { oldFileHref: `/admin/case/${encodeURIComponent(ref)}` };
+  const id = possibleMatchId(l);
+  return id ? { matchHref: `/admin/lead/${encodeURIComponent(id)}` } : {};
+}
+
+const phoneKey = (v) => { const d = String(v == null ? '' : v).replace(/\D/g, ''); const k = d.length > 10 ? d.slice(-10) : d; return k.length >= 7 ? k : ''; };
+const emailKey = (v) => { const e = s(v).toLowerCase(); return /^[^@\s]+@[^@\s]+$/.test(e) ? e : ''; };
+
+/** Another row in the shared copy (as it is — no read) with the same email or phone, that became a client. Newest first. */
+function possibleMatchId(lead) {
+  const em = emailKey(lead.email), ph = phoneKey(lead.phone);
+  if (!em && !ph) return '';
+  let snap = null;
+  try { snap = io.copy(); } catch (_) { snap = null; }
+  if (!snap || !Array.isArray(snap.leads)) return '';
+  const { CONTACT } = require('./leadSnapshot');
+  const hits = snap.leads.filter((r) => {
+    if (!r || String(r.id) === String(lead.id)) return false;
+    const wasClient = !!s(r.clientMasterItemId) || /retained/i.test(s(r.conversionStatus)) || !!s(r.retainerSigned);
+    if (!wasClient) return false;
+    const c = r[CONTACT] || {};
+    return (em && emailKey(c.email) === em) || (ph && phoneKey(c.phone) === ph);
+  });
+  hits.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')) || Number(b.id) - Number(a.id));
+  return hits.length ? String(hits[0].id) : '';
+}
+
+const URG_KEYS = ['urgent', 'standard', 'review', ''];
+const RDY_KEYS = ['ready', 'future', 'info', ''];
+
+/**
+ * The Lead plan box's data — the SAME block on the lead page (getLeadDetail) and in every save answer, so the
+ * page redraws from the answer without reloading. Shown dates are Toronto.
+ * @param {object} lead     the lead as read (getLead)
+ * @param {{ok:boolean, plan?:object}} parsed  leadPlanRules.parse(lead.leadPlan)
+ * @param {{routedName?:string, now?:number}} [opts]
+ */
+function planBlock(lead, parsed, opts) {
+  const o = opts || {};
+  const nowMs = o.now != null ? Number(o.now) : io.now();
+  const today = rules.torontoToday(nowMs);
+  const closeOn = gate.closeOn();
+  const roster = staffRoster();
+  const routed = o.routedName !== undefined ? s(o.routedName) : routedNameFor(lead);
+  const risk = rules.riskSignals(lead, today);
+  // Close is offered only while closing is switched on (B-close).
+  const nextFor = (u, r) => rules.allowedNext(u, r).filter((k) => closeOn || k !== 'close');
+  const allowedNextByCombo = {}, prefillNextByCombo = {};
+  for (const u of URG_KEYS) for (const r of RDY_KEYS) {
+    allowedNextByCombo[`${u}|${r}`] = nextFor(u, r);
+    prefillNextByCombo[`${u}|${r}`] = rules.prefillNext(u, r);
+  }
+  const base = {
+    mode: features.leadQualifyMode(),
+    closeEnabled: closeOn,
+    roster,
+    leadOwner: s(lead && lead.leadOwner),
+    allowedNextByCombo,
+    prefillNextByCombo,
+  };
+  if (!parsed || !parsed.ok) {
+    // "Could not read" is NEVER "not classified": the box is read-only and every save is refused.
+    return {
+      ...base, rev: null, state: 'unread', plan: null, effectiveUrgency: null,
+      review: { open: risk.codes.length > 0, why: risk.why, clearedBy: '', clearedAt: '' },
+      prefill: { urgency: null, next: null },
+      lane: '', duty: rules.duty(lead, null, today, closeOn), suggested: null, lastSaved: null,
+    };
+  }
+  const plan = parsed.plan;
+  const eff = rules.effectiveUrgency(lead, plan);
+  const pu = rules.prefillUrgency(lead, plan);
+  const rdy = (plan.r && plan.r.val) || '';
+  const h = plan.h || null;
+  const last = lastStamp(plan);
+  const duty = rules.duty(lead, plan, today, closeOn);
+  return {
+    ...base,
+    rev: plan.rev,
+    state: 'ok',
+    plan,
+    effectiveUrgency: eff,
+    review: {
+      open: rules.reviewOpen(lead, plan),
+      why: risk.why,
+      clearedBy: h ? s(h.by) : '',
+      clearedAt: h ? torontoWallClock(h.at) : '',
+    },
+    // Suggestions (a grey "suggested" tag on the page; nothing is saved until Save) — only where nothing is saved yet.
+    prefill: {
+      urgency: plan.u ? null : pu,
+      next: plan.n ? null : (rdy ? rules.prefillNext(eff || pu || '', rdy) : null),
+    },
+    lane: duty.lane,
+    duty,
+    suggested: rules.suggestPerson(lead, plan, routed, { roster, known: knownLinks(lead) }),
+    lastSaved: last ? { by: last.by, at: torontoWallClock(last.at) } : null,
+  };
+}
+
+// ── The save ─────────────────────────────────────────────────────────────────
+
+/** Did the save change any part of the plan? (the person is checked apart: it is the Lead Owner column) */
+function planChanges(plan, change) {
+  const cur = (k, f) => (plan[k] && plan[k][f]) || '';
+  return (change.urgency !== undefined && change.urgency !== cur('u', 'val'))
+    || (change.readiness !== undefined && change.readiness !== cur('r', 'val'))
+    || (change.next !== undefined && change.next !== cur('n', 'val'))
+    || (change.due !== undefined && change.due !== cur('n', 'due'));
+}
+
+/**
+ * One Lead plan action. Throws with .status 503 / 401, .badRequest, .notFound, .conflict (+ .code, .clash),
+ * or .unconfirmed (from the write) — the action route maps each.
+ * @param {{leadId:string, action:string, value:*, actor:?{name:string,email:string,verified:boolean}, now?:Date}} a
+ * @returns {Promise<{ok:true, message:string, leadPlan:object, leadOwner:string, noted:boolean}>}
+ */
+async function handle({ leadId, action, value, actor } = {}) {
+  // 1. The switch (and the column). Close / Reopen are B-close — not built yet: the same answer.
+  if (!gate.partA() || action === 'leadClose' || action === 'leadReopen') throw fail({ status: 503 }, NOT_ON);
+  // 2. Who: a Monday sign-in. The shared team key alone does not say who did it.
+  if (!actor || !actor.verified) throw fail({ status: 401, loginUrl: LOGIN_URL }, SIGN_IN);
+  // 3. The shape.
+  const v = readValue(action, value);
+  if (!v.ok) throw badRequest(v.error);
+  const id = s(leadId);
+  const by = rosterNameFor(actor.name) || s(actor.name);   // a name not on the roster is stored as Monday gives it
+
+  // 4–5. Under the lead's lock: read, check, write — nothing else.
+  const r = await io.lock(id, LOCK_WAIT_MS, async () => {
+    const lead = await io.getLead(id);
+    if (!lead) throw fail({ notFound: true }, 'Lead not found');
+    const parsed = rules.parse(lead.leadPlan);
+    if (!parsed.ok) throw conflict('unread', UNREAD);
+    const plan = parsed.plan;
+    const closeOn = gate.closeOn();
+    // A lead booked (or signed, or Not Wanted) after the page loaded is refused here.
+    if (!rules.isOpen(lead, plan, closeOn)) throw conflict('not-open', NOT_OPEN);
+    if (v.normalized.rev !== plan.rev) {
+      const last = lastStamp(plan) || { by: '', at: '' };
+      const when = whenWords(last.at, io.now());
+      throw conflict('stale', `Changed${last.by ? ` by ${last.by}` : ''}${when ? ` ${when}` : ''} — reload to see it. Nothing was saved.`,
+        { clash: { by: last.by, at: torontoWallClock(last.at) } });
+    }
+    const nowMs = io.now();
+    const at = new Date(nowMs).toISOString();
+    const today = rules.torontoToday(nowMs);
+    const ownerBefore = s(lead.leadOwner);
+    let merged, ownerAfter = ownerBefore, message, note = '';
+
+    if (action === 'leadPlanClearReview') {
+      if (!rules.reviewOpen(lead, plan)) throw badRequest('There is no review to clear on this lead now. Reload the page.');
+      merged = rules.mergeClearReview(plan, lead, v.normalized.to, by, at);   // h AND u, in the one write
+      message = `Review done. Urgency set to ${rules.URGENCY[v.normalized.to]}.`;
+      note = `Lead plan: review done by ${esc(by)} (${esc(rules.riskSignals(lead, today).why.join('; '))}). Urgency set to ${esc(rules.URGENCY[v.normalized.to])}.`;
+    } else {
+      const change = { ...v.normalized.change };
+      // The person sent unchanged is not a change (and an owner not on the roster may stay as they are).
+      if (change.person !== undefined && change.person === ownerBefore) delete change.person;
+      const ok = rules.validateChange(plan, change, lead, staffRoster(), today);
+      if (!ok.ok) throw badRequest(ok.error, ok.field);
+      const ownerChanged = change.person !== undefined;
+      const planChange = { ...change };
+      delete planChange.person;   // the person is NOT in the cell — it is the Lead Owner column (FQ4 = A)
+      if (!ownerChanged && !planChanges(plan, planChange)) return { lead, plan, wrote: false, message: 'No change.' };
+      merged = rules.mergeChange(plan, planChange, by, at);
+      if (ownerChanged) ownerAfter = change.person;
+      message = 'Lead plan saved.';
+    }
+
+    const text = rules.serialize(merged);
+    if (text.length > rules.MAX_CELL_CHARS) throw badRequest('The lead plan is too long to save. Nothing was saved.');
+    const fields = { leadPlan: text };
+    if (ownerAfter !== ownerBefore) fields.leadOwner = ownerAfter;   // each changed column costs one automation action
+    try {
+      await io.updateLead(id, fields, {
+        readBack: ['leadPlan'], snapshot: 'patch',
+        clearKeys: (ownerAfter !== ownerBefore && !ownerAfter) ? ['leadOwner'] : [],
+      });
+    } catch (err) {
+      if (err && err.unconfirmed) io.markStale();   // it may have saved: the list must not keep the old copy
+      throw err;
+    }
+    io.markStale();
+    return { lead: { ...lead, leadPlan: text, leadOwner: ownerAfter }, plan: merged, wrote: true, message, note };
+  });
+  if (r && r.busy) throw conflict('busy', BUSY);
+
+  // 6. After the lock: the review clear posts ONE note (a failed note is logged; the save stands). Plain saves post none.
+  let noted = false;
+  if (r.wrote && r.note) noted = (await io.postNote(id, r.note)) === true;
+  return {
+    ok: true,
+    message: r.message,
+    leadPlan: planBlock(r.lead, { ok: true, plan: r.plan }),
+    leadOwner: s(r.lead.leadOwner),
+    noted,
+  };
+}
+
+module.exports = {
+  handle, readValue, planBlock, knownLinks, routedNameFor, whenWords, lastStamp, io,
+  LOCK_WAIT_MS, NOT_ON, SIGN_IN, LOGIN_URL, BUSY, UNREAD, NOT_OPEN,
+};
