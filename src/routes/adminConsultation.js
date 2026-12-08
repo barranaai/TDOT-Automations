@@ -465,18 +465,30 @@ function renderConsultList(keep,why,st,h){
    Inside a template literal: no backticks, no ${, no backslashes. */
 const CONSULT_INITIAL_JS = `
 /* A link from the Leads page box "Consultations this week" (2026-12-08): ?list=booked&when=week opens the Booked tab on
-   Monday to Sunday of this week (Toronto days), with the other filters, the search and any column sort off, so the list
-   is the box's list. The link is then taken out of the address bar: a reload, or the way back from a consultation, keeps
+   Monday to Sunday of this week (Toronto days), with the other filters, the search and any column sort off, and the
+   office's test records hidden (a chip, like the Leads page boxes), so the list is the box's list. The link is then taken out of the address bar: a reload, or the way back from a consultation, keeps
    what the person chose after it. Anything else in ?list= is ignored (the page opens as always). */
 function consultInitial(st){
   var p=null; try { p=new URLSearchParams(window.location.search); } catch(e){ return false; }
   if(p.get('list')!=='booked') return false;
-  st.sel={ tab:['booked'] }; st.q=''; st.sort=null;
+  st.sel={ tab:['booked'] }; st.q=''; st.sort=null; st.noTest=true;
   if(p.get('when')==='week'){ var t=todayStr(), mon=dAdd(t,-((dDow(t)+6)%7)); if(!st.dates) st.dates={}; st.dates.booked={ from:mon, to:dAdd(mon,6) }; }
   try { window.history.replaceState(null,'',window.location.pathname); } catch(e){}
   return true;
 }
 `;
+/* The Consultations list with one more filter while the switch is on: "Test records hidden" (no column; its chip shows
+   above the table, × takes it off) — the box "Consultations this week" leaves the office's test records out, and its link
+   turns this on so the list is the box's list. The same test as kpiService.TEST_NAME_RE, on the row's name (the box
+   counts by the row's name too — test/leadsGlance.test.js checks the two are the same). Plain browser JavaScript
+   (injected with toString). */
+function consultGlanceFlags(spec) {
+  var TEST = /\btest client\b|\be2e\b/i;
+  spec.flags = Object.assign({}, spec.flags);
+  spec.flags.noTest = { chip: 'Test records hidden', test: function (r) { return !TEST.test(String(r.name == null ? '' : r.name)); } };
+  return spec;
+}
+const CONSULT_SPEC_WITH_TEST_SRC = '(function consultListSpecWithTest(ctx) { return (' + consultGlanceFlags.toString() + ')((' + consultListSpec.toString() + ')(ctx)); })';
 /* The Consultations list's options with the link's choice read first (initial: consultInitial) — put together here, so
    listSpecs.consultListOpts and the page with the switch off stay exactly as they were. */
 const CONSULT_OPTS_WITH_INITIAL_SRC = '(function consultListOptsWithInitial(ctx) { var o = (' + consultListOpts.toString() + ')(ctx); o.initial = ctx && ctx.initial; return o; })';
@@ -955,7 +967,7 @@ ${OTTER_MATCH_JS}
 /* Otter recordings waiting for a person (shown only when there are some and the feature is on). */
 tdotOtterMatchMount({ rows: function(){ return ALLROWS; }, signIn: '/q/auth/monday?returnTo=%2Fadmin%2Fconsultations' });
 </script>
-<script>${lgOn ? listTableScript(consultListSpec, CONSULT_OPTS_WITH_INITIAL_SRC, '{ onChange: consultOnChange, initial: consultInitial }') : listTableScript(consultListSpec, consultListOpts, '{ onChange: consultOnChange }')}</script>
+<script>${lgOn ? listTableScript(CONSULT_SPEC_WITH_TEST_SRC, CONSULT_OPTS_WITH_INITIAL_SRC, '{ onChange: consultOnChange, initial: consultInitial }') : listTableScript(consultListSpec, consultListOpts, '{ onChange: consultOnChange }')}</script>
 <script>load(); window.addEventListener('pageshow',function(e){ if(e.persisted) load(); });   /* Back to this page from memory: read the list again */</script></body></html>`;
 }
 
@@ -2933,3 +2945,4 @@ module.exports = router;
 module.exports.buildDetailHTML = buildDetailHTML;
 module.exports.buildQueueHTML = buildQueueHTML;
 module.exports.buildRetainersHTML = buildRetainersHTML;
+module.exports.consultGlanceFlags = consultGlanceFlags;   // the "Test records hidden" filter (LEADS_GLANCE on) — tests

@@ -68,7 +68,9 @@ function leadsTableSpec() {
 
 /** The "at a glance" filters (switch LEADS_GLANCE on, 2026-12-08): three more filters the boxes above the list turn on.
     They have no column; each shows as its chip above the table (× or "Clear filters" takes it off). An add-on to the spec,
-    so with the switch off the page carries leadsTableSpec exactly as it was. ctx.now() = the clock (tests).
+    so with the switch off the page carries leadsTableSpec exactly as it was. ctx.now() = the clock (tests);
+    ctx.glanceWindow() = the boxes' own 7 days from the last load ({ from, to }, or null before the first): box C counts
+    with those days, so its click uses them too — on a page left open past midnight the click still equals the box.
     Plain browser JavaScript (injected with toString). Returns the spec, its flags added to. */
 function leadsGlanceFlags(spec, ctx) {
   function s(v) { return String(v == null ? '' : v).trim(); }
@@ -80,6 +82,8 @@ function leadsGlanceFlags(spec, ctx) {
   flags.noOutcome = { chip: 'No outcome yet', test: function (r) { return !(r.status && r.status.key === 'outcome'); } };
   flags.expiredRecent = { chip: 'Expired in the last 7 days', test: function (r) {
     var d = s(r.expiredDay); if (!d) return false;
+    var gw = null; try { gw = ctx && ctx.glanceWindow ? ctx.glanceWindow() : null; } catch (e) { gw = null; }
+    if (gw && gw.from && gw.to) return d >= gw.from && d <= gw.to;
     var now = ctx && ctx.now ? ctx.now() : Date.now();
     if (win.at < 0 || Math.abs(now - win.at) > 60000) { var t = torontoDay(now); win = { at: now, from: addDays(t, -6), to: t }; }
     return d >= win.from && d <= win.to;
@@ -87,6 +91,17 @@ function leadsGlanceFlags(spec, ctx) {
   flags.noTest = { chip: 'Test records hidden', test: function (r) { return !r.test; } };
   return spec;
 }
+
+/** The Leads list's options while the switch is on: the Received column's panel says that urgent leads come first under
+    the normal order ("Newest first" there is the normal order — the split sits on top of it). An add-on, so with the switch
+    off the page carries leadsTableOpts exactly as it was. Plain browser JavaScript (injected with toString). */
+function leadsGlanceOpts(o) {
+  (o.cols || []).forEach(function (c) { if (c.id === 'received') c.note = 'While no other sort is picked, urgent leads are shown first, then newest first. Pick "Oldest first" (or a sort on another column) to see every lead by date only.'; });
+  return o;
+}
+const LEADS_GLANCE_OPTS_SRC = '(function leadsTableGlanceOpts(ctx) { return (' + leadsGlanceOpts.toString() + ')((' + leadsTableOpts.toString() + ')(ctx)); })';
+/* The page's ctx while the switch is on: the boxes' 7 days, read when the filter runs (the strip's script comes after the list's). */
+const LEADS_GLANCE_CTX = '{ glanceWindow: function () { return window.LeadsGlance && window.LeadsGlance.window ? window.LeadsGlance.window() : null; } }';
 
 /** The Leads spec with the "at a glance" filters, as page source text (for listTableScript). */
 const LEADS_GLANCE_SPEC_SRC = '(function leadsTableGlanceSpec(ctx) { return (' + leadsGlanceFlags.toString() + ')((' + leadsTableSpec.toString() + ')(ctx), ctx); })';
@@ -139,7 +154,7 @@ const LEADS_TABLE_CSS = LIST_TABLE_CSS + `
 /** The browser script: the core, then the UI wired to the page. opts.glance: with the "at a glance" filters (LEADS_GLANCE
     on); without it the script is exactly what it was. */
 function leadsTableScript(opts) {
-  return opts && opts.glance ? listTableScript(LEADS_GLANCE_SPEC_SRC, leadsTableOpts) : listTableScript(leadsTableSpec, leadsTableOpts);
+  return opts && opts.glance ? listTableScript(LEADS_GLANCE_SPEC_SRC, LEADS_GLANCE_OPTS_SRC, LEADS_GLANCE_CTX) : listTableScript(leadsTableSpec, leadsTableOpts);
 }
 
-module.exports = { leadsTableCore, leadsTableSpec, leadsGlanceFlags, LEADS_GLANCE_SPEC_SRC, leadsTableOpts, leadsTableScript, LEADS_TABLE_CSS };
+module.exports = { leadsTableCore, leadsTableSpec, leadsGlanceFlags, leadsGlanceOpts, LEADS_GLANCE_SPEC_SRC, LEADS_GLANCE_OPTS_SRC, LEADS_GLANCE_CTX, leadsTableOpts, leadsTableScript, LEADS_TABLE_CSS };

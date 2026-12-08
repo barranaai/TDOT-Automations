@@ -651,6 +651,7 @@ async function loadLeadsQueue() {
     try {
       glance = require('./leadsGlanceService').computeGlance(leads, rows, urgentNow, {
         notesState: () => LS.copyState(), activityFor: (id) => LS.activityFor(id), classify: classifyLead,
+        upcomingConsults: upcomingConsultRows,   // Box D: the Consultations page's own rows, from this same board read
       });
     } catch (err) { console.warn(`[Leads] the at-a-glance numbers could not be counted: ${err.message}`); glance = null; }
   }
@@ -3471,6 +3472,22 @@ async function getConsultationsBoard({ fresh = false, now = new Date(), withReta
 }
 
 /**
+ * The Consultations page's not-completed rows (getConsultationsBoard's `consultations` when asked with completed=1 — the
+ * page always asks so) for these board rows, on this Toronto day. PURE (no read of its own): the Leads page box
+ * "Consultations this week" counts the Booked tab from it, so the box and the list its link opens are the same rows
+ * (2026-12-08). The same three tests as that loop, in the same order — test/leadsGlance.test.js checks the two agree.
+ */
+function upcomingConsultRows(leads, today) {
+  const consultPayment = require('./consultPaymentService');
+  const out = [];
+  for (const l of Array.isArray(leads) ? leads : []) {
+    if (!l || classifyLead(l) !== 'consultation' || consultationDone(l, today) || completedConsultation(l, today)) continue;
+    out.push(consultRow(l, consultPayment));
+  }
+  return out;
+}
+
+/**
  * Did this lead have a consultation that is now COMPLETED — and where is the client now? (Faran 2026-11-11: every
  * consultation stays on the Consultations page; the completed ones in month groups.) PURE. null = not completed
  * (still upcoming / waiting for an outcome) or never a consultation.
@@ -3683,7 +3700,7 @@ module.exports = {
   createDirectClient, getDirectClientOptions, getDirectRetainerQueue, invalidateDirectRetainerQueue, findClientMatches, DIRECT_SOURCE,
   createStaffLead, STAFF_LEAD_SOURCES,
   invalidateLeadsQueue,
-  classifyLead, consultationDone, completedConsultation, consultChecklist, listFor, convertRefusal, retainerTab, RETAINED_TAB, RETAINER_TABS, getConsultationsBoard, CASE_REFS_WAIT_MS, addCaseRefs,
+  classifyLead, consultationDone, completedConsultation, upcomingConsultRows, consultChecklist, listFor, convertRefusal, retainerTab, RETAINED_TAB, RETAINER_TABS, getConsultationsBoard, CASE_REFS_WAIT_MS, addCaseRefs,
   _recordPackageView: recordPackageView, _packageResultLine: packageResultLine,   // test seams
   // Direct consultation (step 2): the shared pieces its service reuses.
   buildConsultPaymentRecord, writeRecordedBooking, slotsOverlap, withRecordLock, postPortalNote, escHtmlNote,

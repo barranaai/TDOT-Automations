@@ -78,6 +78,8 @@ test('adminLeads queue with LEADS_GLANCE on: emitted scripts parse, no mangled r
     assertScriptsParse(cq, 'consultation queue (glance on)');
     assertNoMangledRegexes(cq, 'consultation queue (glance on)');
     assert.ok(cq.includes('function consultInitial(st)') && cq.includes('initial: consultInitial'), 'the link reading is emitted');
+    assert.ok(cq.includes('var TEST = /\\btest client\\b|\\be2e\\b/i;'), 'the "Test records hidden" filter keeps its regex whole');
+    assert.ok(html.includes('glanceWindow: function () {'), 'the Leads list reads the boxes\' own 7 days');
   } finally { if (had) process.env.LEADS_GLANCE = old; else delete process.env.LEADS_GLANCE; }
 });
 

@@ -223,15 +223,21 @@ const G0 = {
 test('the five boxes: words, numbers, tones; D is a link to Booked + this week; E has no click', () => {
   const b = C.boxes(G0), by = {}; b.forEach((x) => { by[x.id] = x; });
   assert.deepEqual(b.map((x) => x.id), ['A', 'B', 'C', 'D', 'E']);
-  assert.deepEqual([by.A.label, by.A.big, by.A.lines, by.A.sources], ['New leads · last 7 days', '12', ['8 still waiting to book'], ['Website 5', 'Client Referral 3', 'Facebook 2']]);
+  assert.deepEqual([by.A.label, by.A.big, by.A.lines, by.A.sources], ['New leads · last 7 days', '12', ['8 still on the Leads list'], ['Website 5', 'Client Referral 3', 'Facebook 2']]);
   assert.deepEqual([by.B.tone, by.B.big, by.B.lines], ['red', '3', ['Oldest waiting: 3 days', '+ 4 older ones (over 30 days)', '1 has no email — phone them']]);
-  assert.deepEqual([by.C.tone, by.C.big, by.C.lines, by.C.kind], ['red', '5', ['Expired in the last 7 days', '21 in all on the Expired tab'], 'button']);
-  assert.deepEqual([by.D.kind, by.D.href, by.D.big, by.D.lines], ['link', '/admin/consultations?list=booked&when=week', '6', ['2 today']]);
+  assert.deepEqual([by.C.tone, by.C.big, by.C.lines, by.C.kind], ['red', '5', ['Expired in the last 7 days', '21 with no outcome yet on the Expired tab'], 'button']);
+  assert.deepEqual([by.D.kind, by.D.href, by.D.big, by.D.lines], ['link', '/admin/consultations?list=booked&when=week', '6', ['Still to come, today to Sunday', '2 today']]);
   assert.deepEqual([by.E.kind, by.E.big, by.E.lines], ['plain', '1.5 days', ['From 42 leads received 7 to 37 days ago', '3 never invited', '1 invited, time not known']]);
   assert.equal(C.meta(G0), 'numbers as of 10:42 · test records left out');
-  // none urgent: green, never a made-up age
-  const none = C.boxes(Object.assign({}, G0, { urgentNoInvite: 0, oldestUrgentMs: null, olderUrgent: 0, noEmailUrgent: 0 }))[1];
-  assert.deepEqual([none.tone, none.big, none.lines], ['green', 'None', ['Every urgent lead has an invite']]);
+  assert.equal(C.meta(G0, Date.parse('2026-12-08T04:59:00Z')), 'numbers as of 10:42 · test records left out', 'the same Toronto day: the time only');
+  // a page left open overnight: the day is said too (the numbers are from the last load)
+  assert.match(C.meta(G0, Date.parse('2026-12-08T14:00:00Z')), /^numbers as of Mon\W+Dec\W+7 10:42 · test records left out$/);
+  // none urgent: green, never a made-up age; and never "every urgent lead has an invite" (an urgent lead with an outcome
+  // has none) — nor a "notes still loading" next to None
+  const none0 = Object.assign({}, G0, { urgentNoInvite: 0, oldestUrgentMs: null, olderUrgent: 0, noEmailUrgent: 0 });
+  const none = C.boxes(none0)[1];
+  assert.deepEqual([none.tone, none.big, none.lines], ['green', 'None', ['No urgent lead is waiting for an invite']]);
+  assert.deepEqual(C.boxes(Object.assign({}, none0, { notes: { ok: false, why: 'x', capped: false } }))[1].lines, ['No urgent lead is waiting for an invite']);
   // ages: hours under a day
   assert.equal(C.age(5 * 60 * MIN + 1), '5 hours'); assert.equal(C.age(20 * MIN), 'under 1 hour'); assert.equal(C.age(DAY), '1 day');
   assert.equal(C.wait(30 * DAY), '30 days'); assert.equal(C.wait(DAY), '1 day'); assert.equal(C.wait(2 * 60 * MIN), '2 hours');
@@ -257,7 +263,7 @@ test('the strip on the page: heading "Whole office", pressed box from the list s
   p.api.setRows([{ id: '1', phase: 'new', urgent: true, createdDay: '2026-12-05', createdAt: '2026-12-05T15:00:00Z', status: { key: 'new' } }]);
   const strip = p.get('lg-strip');
   assert.equal(strip.hidden, false);
-  assert.match(strip.innerHTML, /<h2 class="lg-h" id="lg-h">Whole office<\/h2><span class="lg-meta">numbers as of 10:42 · test records left out<\/span>/);
+  assert.match(strip.innerHTML, /<h2 class="lg-h" id="lg-h">Whole office<\/h2><span class="lg-meta">numbers as of (?:[^<]* )?10:42 · test records left out<\/span>/);
   assert.match(strip.innerHTML, /<a class="lg-box lg-green" data-lg="D" href="\/admin\/consultations\?list=booked&amp;when=week"/);
   assert.match(strip.innerHTML, /<div class="lg-box lg-grey" data-lg="E" role="group"/);
   assert.equal((strip.innerHTML.match(/aria-pressed="true"/g) || []).length, 0, 'nothing pressed on the New tab alone');
@@ -361,7 +367,16 @@ test('the strip CSS: auto-fit grid, 44px tap height, the shared status colours; 
   new vm.Script(src);
   const html = (() => { const p = leadsPage(); p.win.LeadsGlance.setData(G0); p.api.setRows([]); return p.get('lg-strip').innerHTML; })();
   assert.equal((html.match(/<button type="button" class="lg-box/g) || []).length, 3, 'A, B, C are buttons');
-  assert.match(html, /aria-label="New leads in the last 7 days: 12\. 8 of them still waiting to book\. Show the 8 still waiting\."/);
+  // the spoken name starts with the visible label (voice control) and says every line the box shows
+  assert.ok(html.includes('aria-label="New leads · last 7 days: 12. 8 still on the Leads list. Most from: Website 5, Client Referral 3, Facebook 2. Shows the 8 still on the Leads list."'));
+  assert.ok(html.includes('aria-label="Urgent — no invite yet: 3. Oldest waiting: 3 days. + 4 older ones (over 30 days). 1 has no email — phone them. Shows them, oldest first."'));
+  assert.ok(html.includes('aria-label="Consultations this week: 6. Still to come, today to Sunday. 2 today. Opens the Consultations page on Booked, this week."'));
+  for (const b of C.boxes(G0)) assert.ok(b.aria.startsWith(b.label), b.id + ': the name starts with the visible label');
+  const cap = C.boxes(Object.assign({}, G0, { notes: { ok: true, why: '', capped: true } }));
+  assert.ok(cap[2].aria.includes('Older invites may be missing'), 'C says the capped note');
+  const wait = C.boxes(Object.assign({}, G0, { expiredRecent: null, expiredAll: null, notes: { ok: false, why: 'x', capped: false } }));
+  assert.equal(wait[2].aria, 'Invite sent, no booking after 7 days. Still loading — check again in a few minutes.');
+  assert.ok(wait[1].aria.includes('Notes still loading — a few may already have an invite'), 'B says the notes warning');
   assert.ok(!/Person|\b5\d\d\b@|@/.test(html), 'no names or emails in the strip');
 });
 
@@ -402,6 +417,95 @@ test('Consultations ?list=booked&when=week: Booked tab, Monday–Sunday this wee
   o = run('', '2026-12-09');
   assert.equal(o.r, false); assert.deepEqual(o.st.sel.tab, ['done'], 'no link: the page opens as always');
   assert.deepEqual(o.replaced, []);
+});
+
+test('Consultations page (switch on), run for real: the link opens Booked on Monday–Sunday with tests hidden — after the opening-day rule, over a kept list, and the tab is kept', () => {
+  const html = withSwitch('on', () => require('../src/routes/adminConsultation').buildQueueHTML());
+  const scripts = html.match(/<script>([\s\S]*?)<\/script>/g).map((x) => x.slice(8, -9));
+  const js = scripts.find((x) => x.includes('function consultInitial('));
+  const get = (name) => { const i = js.indexOf(`function ${name}(`); assert.ok(i >= 0, name); let depth = 0, j = js.indexOf('{', i); for (; j < js.length; j++) { if (js[j] === '{') depth++; else if (js[j] === '}' && --depth === 0) break; } return js.slice(i, j + 1); };
+  const listJs = scripts.find((x) => x.includes('function consultListSpecWithTest(ctx)'));
+  const specSrc = listJs.match(/\(function consultListSpecWithTest\(ctx\) \{[\s\S]*?\)\(ctx\)\); \}\)/)[0];
+  const optsSrc = listJs.match(/\(function consultListOptsWithInitial\(ctx\) \{[\s\S]*?return o; \}\)/)[0];
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Toronto' });
+  const week = require('../src/services/leadsGlanceService').weekOf(today);
+  // A: a browser tab that was on Completed, with a search, a consultant filter and Booked kept on "today" (the opening-day
+  // mark); B: a new browser tab (no mark — the opening-day rule puts Booked on today first, the link must win over it)
+  for (const [label, withMark] of [['kept list', true], ['new browser tab', false]]) {
+    const LT0 = listCore(vm.runInNewContext(specSrc)({}));
+    const kept = LT0.emptyState(); kept.q = 'asha'; kept.sel = { tab: ['done'], consultant: ['Shafoli'] }; LT0.setDates(kept, today, today, 'booked');
+    const store = withMark ? { tdot_list_consultations: JSON.stringify(kept), tdot_list_consultations_day: today, tdot_list_consult_tab4: 'done' } : {};
+    const replaced = [];
+    const els = {}, get2 = (id) => (els[id] = els[id] || el(id));
+    const drawn = [];
+    const win = { document: { getElementById: get2, createElement: () => el(''), body: el('body'), addEventListener() {}, activeElement: null, documentElement: el('html'), dispatchEvent() {} },
+      sessionStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } }, addEventListener() {},
+      location: { search: '?list=booked&when=week', pathname: '/admin/consultations' }, history: { replaceState: (a, b, u) => replaced.push(u) },
+      renderConsultList: (rows, why, st) => { drawn.push({ rows, st }); } };
+    const ctx = { URLSearchParams, todayStr: () => today, window: win };
+    vm.createContext(ctx);
+    vm.runInContext(['dParts', 'dAdd', 'dDow', 'consultInitial'].map(get).join('\n'), ctx);
+    const CTX = { onChange: null, initial: ctx.consultInitial };
+    const LT = listCore(vm.runInNewContext(specSrc)(CTX));
+    const api = listTableUi(LT, Object.assign(vm.runInNewContext(optsSrc)(CTX), { serverSearch: null }), win);
+    api.setRows([
+      { id: '1', name: 'Asha', bookedSlot: week.to + ' 10:00' }, { id: '2', name: 'Test client Z', bookedSlot: week.to + ' 11:00' },
+      { id: '3', name: 'Bo', bookedSlot: week.from + ' 09:00', done: true, now: 'Closed' },
+    ]);
+    const st = api.state(), plain = (x) => JSON.parse(JSON.stringify(x));   // the page's own objects come from the vm
+    assert.deepEqual(plain(st.sel), { tab: ['booked'] }, label + ': the Booked tab, no other filter');
+    assert.equal(st.q, ''); assert.equal(st.noTest, true);
+    assert.deepEqual(plain(LT.getDates(st, 'booked')), { from: week.from, to: week.to }, label + ': Monday–Sunday — not put back on "today" by the opening-day rule');
+    assert.equal(store.tdot_list_consult_tab4, 'booked', label + ': the tab is kept for the browser tab');
+    assert.deepEqual(replaced, ['/admin/consultations'], 'the link leaves the address bar');
+    assert.deepEqual(drawn[drawn.length - 1].rows.map((r) => r.id), ['1'], label + ': the test record is hidden');
+    assert.ok(LT.chips(st).some((c) => c.text === 'Test records hidden'), 'and says so in a chip');
+  }
+});
+
+test('"Expired in the last 7 days" uses the boxes\' own 7 days when the page has them (a page left open past midnight)', () => {
+  const rows = [{ id: '1', expiredDay: '2026-12-01' }, { id: '2', expiredDay: '2026-12-08' }];
+  const tue = () => Date.parse('2026-12-08T14:00:00Z');   // Tuesday: the browser's own 7 days are 2 – 8 Dec
+  const own = LF.leadsTableCore({ glance: true, now: tue });
+  assert.deepEqual(own.filterRows(rows, Object.assign(own.emptyState(), { expiredRecent: true })).map((r) => r.id), ['2']);
+  const boxes = LF.leadsTableCore({ glance: true, now: tue, glanceWindow: () => ({ from: '2026-12-01', to: '2026-12-07' }) });
+  assert.deepEqual(boxes.filterRows(rows, Object.assign(boxes.emptyState(), { expiredRecent: true })).map((r) => r.id), ['1'], 'the days box C was counted with');
+  const none = LF.leadsTableCore({ glance: true, now: tue, glanceWindow: () => null });
+  assert.deepEqual(none.filterRows(rows, Object.assign(none.emptyState(), { expiredRecent: true })).map((r) => r.id), ['2'], 'no numbers yet: the browser\'s own days');
+  const p = leadsPage();
+  assert.equal(p.win.LeadsGlance.window(), null);
+  p.win.LeadsGlance.setData(G0);
+  assert.deepEqual(p.win.LeadsGlance.window(), { from: '2026-12-01', to: '2026-12-07' });
+  // the page ctx hands the strip's window to the list, read when the filter runs
+  const pageCtx = vm.runInNewContext('(' + LF.LEADS_GLANCE_CTX + ')', { window: { LeadsGlance: { window: () => ({ from: 'a', to: 'b' }) } } });
+  assert.deepEqual(pageCtx.glanceWindow(), { from: 'a', to: 'b' });
+  assert.equal(vm.runInNewContext('(' + LF.LEADS_GLANCE_CTX + ')', { window: {} }).glanceWindow(), null);
+  // the Received column says urgent leads come first (switch on only)
+  const opts = vm.runInNewContext(LF.LEADS_GLANCE_OPTS_SRC)({});
+  assert.match(opts.cols.find((c) => c.id === 'received').note, /urgent leads are shown first/);
+  assert.ok(!LF.leadsTableOpts().cols.find((c) => c.id === 'received').note, 'switch off: no note');
+});
+
+test('the emitted strip script draws the boxes and its button clicks go through listShow (no module-level names)', () => {
+  const calls = [];
+  let live = { sel: { phase: ['new'] }, sort: { key: 'received', dir: 'desc' } };
+  const lt = { core: { FACETS: { phase: { quick: true, order: ['new', 'expired'] } }, FLAGS: { urgent: {}, noOutcome: {}, noTest: {}, expiredRecent: {} },
+    clearAll: () => ({ sel: {}, sort: null }), setDates() {}, normalizeState: (x) => x, DATE: null, DEFAULT_SORT: { key: 'received', dir: 'desc' } },
+  state: () => live, close: () => calls.push('close'), apply: (w) => calls.push('apply:' + w) };
+  const strip = el('lg-strip');
+  const search = { value: 'asha' };
+  const win = { document: { getElementById: (id) => (id === 'q-search' ? search : id === 'lg-strip' ? strip : null), activeElement: null }, LeadsTable: lt };
+  win.window = win;
+  vm.runInNewContext(UI.leadsGlanceScript(), win);
+  win.LeadsGlance.setData(G0);
+  win.LeadsGlance.render(live);
+  assert.equal(strip.hidden, false);
+  assert.equal((strip.innerHTML.match(/class="lg-box /g) || []).length, 5, 'five boxes');
+  assert.match(strip.innerHTML, /Whole office/);
+  strip._btns.find((b) => b.getAttribute('data-lg') === 'B').onclick();
+  assert.deepEqual(calls, ['close', 'apply:filter'], 'box B went through listShow');
+  assert.deepEqual(JSON.parse(JSON.stringify([live.sel.phase, live.urgent, live.noOutcome, live.noTest])), [['new'], true, true, true]);
+  assert.equal(search.value, '');
 });
 
 test('Consultations ?tab= links still redirect (the box uses ?list=, never ?tab=)', async () => {

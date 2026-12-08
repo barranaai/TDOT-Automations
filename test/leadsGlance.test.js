@@ -245,22 +245,50 @@ test('Box C and E: a notes copy that cannot be trusted gives null with the reaso
 
 // ── Box D ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-test('Box D: consultations booked Monday–Sunday this week and today = the Reporting rule (tests left out)', async () => {
+test('Box D: the Consultations page\'s Booked tab on Monday–Sunday this week, test records hidden — the box = the list its link opens', async () => {
+  // Wed 9 Dec 2026, 10:30 am Toronto: Monday and Tuesday are past days of the week.
+  const WED = Date.parse('2026-12-09T15:30:00Z');
   const list = [
-    lead({ bookingStatus: 'Booked', bookedSlot: '2026-12-07 14:00' }),   // today
-    lead({ bookingStatus: 'Booked', bookedSlot: '2026-12-13 09:00' }),   // Sunday
-    lead({ bookingStatus: 'Booked', bookedSlot: '2026-12-14 09:00' }),   // next Monday: out
-    lead({ bookingStatus: 'Booked', bookedSlot: '2026-12-06 09:00' }),   // last Sunday: out
-    lead({ bookingStatus: 'Slot Held', bookedSlot: '2026-12-09 09:00', slotHeldUntil: '2026-12-01T00:00:00Z' }),   // a dead hold: out
-    lead({ bookingStatus: 'Booked', bookedSlot: '2026-12-10 09:00', directConsult: 'Follow-up' }),   // a direct consultation: in
-    lead({ bookingStatus: 'Booked', bookedSlot: '2026-12-08 09:00', fullName: 'Test client C' }),     // a test: out
+    lead({ bookingStatus: 'Booked', bookedSlot: '2026-12-07 10:00' }),                                       // Monday, no outcome: Needs outcome — out
+    lead({ bookingStatus: 'Booked', bookedSlot: '2026-12-08 10:00', outcome: 'Follow-Up', outcomeChangedAt: '2026-12-08T17:00:00Z' }),   // Tuesday, an outcome: Completed — out
+    lead({ bookingStatus: 'Booked', bookedSlot: '2026-12-09 14:00' }),                                       // today, still to come — in (today)
+    lead({ bookingStatus: 'Booked', bookedSlot: '2026-12-09 09:00', outcome: 'Not Wanted', outcomeChangedAt: '2026-12-09T14:45:00Z' }),   // today, done: Completed — out
+    lead({ bookingStatus: 'Booked', bookedSlot: '2026-12-11 09:00' }),                                       // Friday — in
+    lead({ bookingStatus: 'Booked', bookedSlot: '2026-12-13 09:00' }),                                       // Sunday — in
+    lead({ bookingStatus: 'Booked', bookedSlot: '2026-12-14 09:00' }),                                       // next Monday — out
+    lead({ bookingStatus: 'Booked', bookedSlot: '2026-12-10 09:00', directConsult: 'Existing client' }),     // a direct consultation — in
+    lead({ bookingStatus: 'Booked', bookedSlot: '2026-12-10 11:00', fullName: 'Test client C' }),           // a test record — out (hidden on the list too)
+    lead({ bookingStatus: 'Slot Held', bookedSlot: '2026-12-10 13:00', squareConsultTxnId: 'sq1' }),         // paid, still "Slot Held": on no Consultations list — out
+    lead({ bookingStatus: 'Booked', bookedSlot: '2026-12-10 15:00', conversionStatus: 'Retained' }),         // retained — out
+    lead({ bookingStatus: 'Booked', bookedSlot: '2026-12-10 16:00', retainerSent: '2026-12-08' }),           // a retainer under way: Completed — out
   ];
-  const { glance } = await fill(list);
+  const { glance } = await fill(list, { now: WED });
   assert.deepEqual(glance.week, { from: '2026-12-07', to: '2026-12-13' });
-  const nonTest = list.filter((l) => !G.isTestLead(l));
-  assert.equal(glance.consultsWeek, kpi.computeKpis(nonTest, '', { now: NOW, from: '2026-12-07', to: '2026-12-13' }).consultations.booked);
-  assert.equal(glance.consultsWeek, 3);
+  assert.equal(glance.consultsWeek, 4);
   assert.equal(glance.consultsToday, 1);
+  // Click = count: the page's own answer (/api/consultations-board?completed=1, as the page asks) through the page's own
+  // list (the "Test records hidden" filter the switch adds), on the Booked tab with Monday–Sunday — what the link opens.
+  const dash = require('../src/services/dashboardService');
+  const o1 = snap.io.fetchLeads, o2 = dash.fetchAllItems;
+  snap.io.fetchLeads = async () => list; dash.fetchAllItems = async () => [];
+  let board;
+  try { snap._reset(); board = await portal.getConsultationsBoard({ now: new Date(WED), withCompleted: true }); }
+  finally { snap.io.fetchLeads = o1; dash.fetchAllItems = o2; snap._reset(); }
+  const byId = (a) => a.slice().sort((x, y) => Number(x.id) - Number(y.id));
+  assert.deepEqual(byId(portal.upcomingConsultRows(list, '2026-12-09')), byId(board.consultations), 'the box reads the same rows as the page (the page sorts them)');
+  const pageRows = (board.consultations || []).concat(board.completed || []);
+  const { listCore } = require('../src/routes/listFilters');
+  const S = require('../src/routes/listSpecs');
+  const LT = listCore(require('../src/routes/adminConsultation').consultGlanceFlags(S.consultListSpec({ today: () => '2026-12-09' })));
+  const shown = (from, to, noTest) => {
+    const st = LT.emptyState(); st.sel.tab = ['booked']; st.noTest = noTest; LT.setDates(st, from, to, 'booked');
+    return LT.filterRows(pageRows, st).length;
+  };
+  assert.equal(shown('2026-12-07', '2026-12-13', true), glance.consultsWeek, 'the box = the Booked tab, this week, tests hidden');
+  assert.equal(shown('2026-12-09', '2026-12-09', true), glance.consultsToday, '"N today" = the Booked tab, today');
+  assert.equal(shown('2026-12-07', '2026-12-13', false), glance.consultsWeek + 1, 'the test record is on the page until hidden');
+  // the filter's test is the boxes' own test (kpiService.TEST_NAME_RE)
+  assert.ok(require('../src/routes/adminConsultation').consultGlanceFlags.toString().includes('/' + kpi.TEST_NAME_RE.source + '/i'));
 });
 
 test('Box D: the week is Monday to Sunday in Toronto, also on a Sunday night and across a DST change', () => {

@@ -30,7 +30,8 @@ function swap(html, from, to, label) {
   return html.replace(from, () => to);
 }
 const NEW_WORDS = ['LeadsGlance', 'lg-strip', 'leadsGlanceFlags', 'leadsTableGlanceSpec', 'noOutcome', 'expiredRecent', 'noTest', 'listShow',
-  'consultInitial', 'consultListOptsWithInitial', 'leads-glance-line', 'urgent leads first'];
+  'consultInitial', 'consultListOptsWithInitial', 'consultListSpecWithTest', 'consultGlanceFlags', 'glanceWindow', 'leadsTableGlanceOpts',
+  'leads-glance-line', 'urgent leads first'];
 
 test('switch off: the shared list engine and the injected Leads / Consultations pieces carry none of the new code', () => {
   for (const [name, src] of [['listTableUi', LFil.listTableUi.toString()], ['listCore', LFil.listCore.toString()],
@@ -62,7 +63,7 @@ test('switch off: the Leads page is the on page without the strip, its CSS and s
   assert.equal(x, off, 'nothing else differs');
 });
 
-test('switch off: the Consultations page has no ?list= link reading; on, only that is added', () => {
+test('switch off: the Consultations page has no ?list= link reading; on, only that and the "Test records hidden" filter are added', () => {
   const build = () => require('../src/routes/adminConsultation').buildQueueHTML();
   const off = withSwitch(undefined, build), off2 = withSwitch('off', build), on = withSwitch('on', build);
   assert.equal(off, off2);
@@ -73,6 +74,8 @@ test('switch off: the Consultations page has no ?list= link reading; on, only th
   const optsOn = x.match(/\(function consultListOptsWithInitial\(ctx\) \{ var o = \([\s\S]*?\)\(ctx\); o\.initial = ctx && ctx\.initial; return o; \}\)/);
   assert.ok(optsOn, 'on: the options with the link reading');
   x = swap(x, optsOn[0], S.consultListOpts.toString(), 'the options');
+  const specOn = '(function consultListSpecWithTest(ctx) { return (' + require('../src/routes/adminConsultation').consultGlanceFlags.toString() + ')((' + S.consultListSpec.toString() + ')(ctx)); })';
+  x = swap(x, specOn, S.consultListSpec.toString(), 'the spec with "Test records hidden"');
   x = swap(x, '{ onChange: consultOnChange, initial: consultInitial }', '{ onChange: consultOnChange }', 'the page ctx');
   assert.equal(x, off, 'nothing else differs');
 });

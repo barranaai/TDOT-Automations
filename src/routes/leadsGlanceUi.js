@@ -9,7 +9,8 @@
  *   B  Urgent — no invite yet              — click: New tab, Urgent only, No outcome yet, test records hidden, oldest first
  *   C  Invite sent, no booking after 7 days — click: Expired tab, No outcome yet, Expired in the last 7 days, test records
  *                                            hidden, oldest first. "Still loading" (no click) while the notes copy is not ready.
- *   D  Consultations this week             — a link: the Consultations page, Booked tab, this week
+ *   D  Consultations this week             — a link: the Consultations page, Booked tab, this week, test records hidden
+ *                                            (the box counts those same rows: still to come, today to Sunday)
  *   E  Typical wait for a first invite     — no click (a health figure, not a to-do list)
  * A box click shows exactly the leads the box counts (listFilters.listShow, an add-on to the list — the focus stays put). The box whose list
  * is on view shows pressed (worked out from the list's own state at every draw, so a list kept from earlier shows too);
@@ -48,11 +49,16 @@ function leadsGlanceCore() {
     if (d < 10) { var r = Math.round(d * 10) / 10; return (r === 1 ? '1 day' : r + ' days'); }
     return Math.round(d) + ' days';
   }
-  /** "10:42" — the Toronto time the numbers were worked out. */
-  function asOf(iso) {
+  /** "10:42" — the Toronto time the numbers were worked out; with the day in front ("Mon, Dec 7 10:42") when that is not
+      today in Toronto (a page left open overnight: the numbers are from the last load, and say so). */
+  function asOf(iso, now) {
     var t = Date.parse(String(iso || ''));
     if (!isFinite(t)) return '';
-    try { return new Date(t).toLocaleTimeString('en-CA', { timeZone: 'America/Toronto', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }); } catch (e) { return ''; }
+    try {
+      var tz = 'America/Toronto', hm = new Date(t).toLocaleTimeString('en-CA', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+      if (n(now) == null || new Date(t).toLocaleDateString('en-CA', { timeZone: tz }) === new Date(now).toLocaleDateString('en-CA', { timeZone: tz })) return hm;
+      return new Date(t).toLocaleDateString('en-CA', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' }) + ' ' + hm;
+    } catch (e) { return ''; }
   }
   /** What each box's click shows (listShow's choices) — exactly the leads the box counts. */
   function clicks(g) {
@@ -99,6 +105,14 @@ function leadsGlanceCore() {
     return u.length ? u.concat(o) : rows;
   }
   var LOADING = 'Still loading — check again in a few minutes';
+  /** What a screen reader says for a box: the visible label first (so voice control finds it by its words), the number,
+      every line the box shows, then what a click does. */
+  function ariaOf(b) {
+    var parts = [b.loading ? b.label : b.label + ': ' + b.big].concat(b.lines);
+    if (b.sources && b.sources.length) parts.push('Most from: ' + b.sources.join(', '));
+    if (b.act) parts.push(b.act);
+    return parts.join('. ') + '.';
+  }
   /** The boxes to draw: [{ id, tone, label, big, lines: [text], kind: 'button' | 'link' | 'plain', href, aria, loading }]. */
   function boxes(g) {
     if (!g) return [];
@@ -106,33 +120,32 @@ function leadsGlanceCore() {
     // A — new leads
     var nl = n(g.newLeads) || 0, sw = n(g.stillWaiting) || 0, src = Array.isArray(g.topSources) ? g.topSources : [];
     out.push({ id: 'A', tone: 'blue', kind: 'button', label: 'New leads · last 7 days', big: String(nl),
-      lines: [sw + ' still waiting to book'], sources: src.map(function (x) { return String(x.label) + ' ' + x.count; }),
-      aria: 'New leads in the last 7 days: ' + nl + '. ' + sw + ' of them still waiting to book. Show the ' + sw + ' still waiting.' });
+      lines: [sw + ' still on the Leads list'], sources: src.map(function (x) { return String(x.label) + ' ' + x.count; }),
+      act: 'Shows the ' + sw + ' still on the Leads list' });
     // B — urgent, no invite yet
     var u = n(g.urgentNoInvite) || 0, lb = [];
     if (u > 0) {
       if (n(g.oldestUrgentMs) != null) lb.push('Oldest waiting: ' + age(g.oldestUrgentMs));
       if (n(g.olderUrgent)) lb.push('+ ' + plural(g.olderUrgent, 'older one', 'older ones') + ' (over ' + (n(g.urgentAgeLimitDays) || 30) + ' days)');
       if (n(g.noEmailUrgent)) lb.push(g.noEmailUrgent === 1 ? '1 has no email — phone them' : g.noEmailUrgent + ' have no email — phone them');
-    } else lb.push('Every urgent lead has an invite');
-    if (!trusted(g)) lb.push('Notes still loading — a few may already have an invite');
+      if (!trusted(g)) lb.push('Notes still loading — a few may already have an invite');
+    } else lb.push('No urgent lead is waiting for an invite');
     out.push({ id: 'B', tone: u > 0 ? 'red' : 'green', kind: 'button', label: 'Urgent — no invite yet', big: u > 0 ? String(u) : 'None', lines: lb,
-      aria: 'Urgent leads with no booking invite yet: ' + u + '.' + (u > 0 ? ' Show them, oldest first.' : ' Every urgent lead has an invite.') });
+      act: u > 0 ? 'Shows them, oldest first' : '' });
     // C — invite sent, no booking after 7 days
     if (canClick('C', g)) {
       var er = g.expiredRecent, lc = ['Expired in the last 7 days'];
-      if (n(g.expiredAll) != null) lc.push(g.expiredAll + ' in all on the Expired tab');
+      if (n(g.expiredAll) != null) lc.push(g.expiredAll + ' with no outcome yet on the Expired tab');
       if (g.notes.capped) lc.push('Older invites may be missing');
       out.push({ id: 'C', tone: er > 0 ? 'red' : 'green', kind: 'button', label: 'Invite sent, no booking after 7 days', big: String(er), lines: lc,
-        aria: 'Invites sent with no booking after 7 days, expired in the last 7 days: ' + er + '.' + (n(g.expiredAll) != null ? ' ' + g.expiredAll + ' in all on the Expired tab.' : '') + ' Show them, oldest first.' });
+        act: 'Shows them, oldest first' });
     } else {
-      out.push({ id: 'C', tone: 'grey', kind: 'plain', loading: true, label: 'Invite sent, no booking after 7 days', big: '…', lines: [LOADING],
-        aria: 'Invites sent with no booking after 7 days: ' + LOADING + '.' });
+      out.push({ id: 'C', tone: 'grey', kind: 'plain', loading: true, label: 'Invite sent, no booking after 7 days', big: '…', lines: [LOADING] });
     }
     // D — consultations this week
     var cw = n(g.consultsWeek) || 0, ct = n(g.consultsToday) || 0;
     out.push({ id: 'D', tone: 'green', kind: 'link', href: '/admin/consultations?list=booked&when=week', label: 'Consultations this week', big: String(cw),
-      lines: [ct + ' today'], aria: 'Consultations this week: ' + cw + ', ' + ct + ' of them today. Opens the Consultations page on Booked, this week.' });
+      lines: ['Still to come, today to Sunday', ct + ' today'], act: 'Opens the Consultations page on Booked, this week' });
     // E — typical wait for a first invite
     if (trusted(g) && n(g.firstInviteN) != null) {
       var fn = g.firstInviteN, le = [];
@@ -143,16 +156,16 @@ function leadsGlanceCore() {
       if (g.notes.capped) le.push('Older invites may be missing');
       k = fn > 0 ? wait(g.firstInviteMedianMs) : '—';
       out.push({ id: 'E', tone: 'grey', kind: 'plain', label: 'Typical wait for a first invite', big: k, lines: le,
-        aria: 'Typical wait for a first booking invite: ' + (fn > 0 ? k : 'not known yet') + '. ' + le.join('. ') + '.' });
+        aria: fn > 0 ? '' : 'Typical wait for a first invite: not known yet. ' + le.join('. ') + '.' });
     } else {
-      out.push({ id: 'E', tone: 'grey', kind: 'plain', loading: true, label: 'Typical wait for a first invite', big: '…', lines: [LOADING],
-        aria: 'Typical wait for a first booking invite: ' + LOADING + '.' });
+      out.push({ id: 'E', tone: 'grey', kind: 'plain', loading: true, label: 'Typical wait for a first invite', big: '…', lines: [LOADING] });
     }
+    for (var i = 0; i < out.length; i++) { if (!out[i].aria) out[i].aria = ariaOf(out[i]); }
     return out;
   }
   /** The line beside the heading. */
-  function meta(g) { var t = asOf(g && g.asOf); return (t ? 'numbers as of ' + t + ' · ' : '') + 'test records left out'; }
-  return { age: age, wait: wait, asOf: asOf, clicks: clicks, matches: matches, pressed: pressed, release: release, canClick: canClick,
+  function meta(g, now) { var t = asOf(g && g.asOf, now); return (t ? 'numbers as of ' + t + ' · ' : '') + 'test records left out'; }
+  return { age: age, wait: wait, asOf: asOf, ariaOf: ariaOf, clicks: clicks, matches: matches, pressed: pressed, release: release, canClick: canClick,
     order: order, boxes: boxes, meta: meta, LOADING: LOADING, FLAG_KEYS: FLAG_KEYS };
 }
 
@@ -179,7 +192,7 @@ function leadsGlanceUi(C, win, show) {
     var focusId = doc.activeElement && box.contains(doc.activeElement) ? doc.activeElement.getAttribute('data-lg') : null;
     var on = C.pressed(LAST, G);
     box.hidden = false;
-    box.innerHTML = '<div class="lg-head"><h2 class="lg-h" id="lg-h">Whole office</h2><span class="lg-meta">' + esc(C.meta(G)) + '</span></div>'
+    box.innerHTML = '<div class="lg-head"><h2 class="lg-h" id="lg-h">Whole office</h2><span class="lg-meta">' + esc(C.meta(G, Date.now())) + '</span></div>'
       + '<div class="lg-grid">' + C.boxes(G).map(function (b) { return boxHtml(b, b.id === on); }).join('') + '</div>';
     Array.prototype.forEach.call(box.querySelectorAll('button[data-lg]'), function (b) {
       b.onclick = function () {
@@ -197,6 +210,9 @@ function leadsGlanceUi(C, win, show) {
     /** Every list draw: the pressed box follows the list's own state. */
     render: function (st) { LAST = st || null; draw(); },
     order: function (rows, h) { return C.order(rows, h); },
+    /** The boxes' 7 days ({ from, to }, Toronto days) from the last load, or null — the list's "Expired in the last 7 days"
+        filter uses it, so box C's click shows the box's own count also on a page left open past midnight. */
+    window: function () { return G && G.window && G.window.from && G.window.to ? { from: String(G.window.from), to: String(G.window.to) } : null; },
     /** One ready-made list on the Leads list (a box's click); the search box is emptied, the focus stays. */
     show: function (v) { var lt = list(); return lt ? show(lt, v, doc.getElementById('q-search')) : null; },
   };

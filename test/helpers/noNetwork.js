@@ -22,6 +22,10 @@
    any module of the app loads — dotenv never replaces a key that is already there. A test that wants a part on sets
    REPORTS itself for that test (see test/reportWeekPeriods.test.js). */
 process.env.REPORTS = '';
+/* The same for the Leads "at a glance" switch (LEADS_GLANCE, 2026-12-08): OFF for the whole suite, whatever the shell or a
+   local .env says — the older Leads / Consultations tests pin the pages and the urgent rule as they are with it off. A
+   test that wants it on sets it itself (test/leadsGlance*.test.js). */
+process.env.LEADS_GLANCE = '';
 
 const DENY = /(^|\.)(squareup\.com|squareupsandbox\.com|monday\.com|microsoft\.com|microsoftonline\.com|live\.com|office\.com|documenso\.com|cloudconvert\.com|zoom\.us|sharepoint\.com|onedrive\.com|anthropic\.com|onrender\.com|googleapis\.com)$/i;
 

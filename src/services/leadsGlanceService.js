@@ -15,8 +15,13 @@
  *                                  and the whole Expired tab with no Outcome (= the weekly email's
  *                                  "Invites expired, no booking and no outcome"). Only when the notes copy can be
  *                                  trusted — else null with the reason, never a 0.
- *   D  Consultations this week   — confirmed consultations with a booked time Monday–Sunday this week, and today
- *                                  (the Reporting rule: kpiService consultations.booked).
+ *   D  Consultations this week   — the rows its link opens: the Consultations page's Booked tab on Monday–Sunday of
+ *                                  this week, with test records hidden — so the ones still to come, today to Sunday
+ *                                  (a past day is under Needs outcome or Completed there); and today's. Counted with the
+ *                                  page's own rows (consultantPortalService.upcomingConsultRows) and its own tab rule
+ *                                  (listSpecs.consultListSpec). This is NOT the weekly email's "consultations booked"
+ *                                  figure (the Reporting rule counts the whole week, held ones too): the two differ on
+ *                                  purpose — the box is the list its link opens (review 2026-12-08).
  *   E  Typical wait for a first invite — the median time from a lead arriving to its FIRST booking invite, for
  *                                  leads received 7 to 37 days ago; never-invited leads and leads whose invite
  *                                  time the notes copy does not hold are counted apart, never as 0. Trust-checked
@@ -69,9 +74,10 @@ function median(xs) {
  * @param {object[]} leads  the WHOLE Lead Board copy (leadSnapshot.leads()) — booked, signed and retained too
  * @param {object[]} rows   the Leads-list rows (consultantPortalService.getLeadsQueue's own, with `test` and `expiredDay`)
  * @param {number}   now    epoch ms
- * @param {{ notesState?: Function, activityFor?: Function, classify?: Function }} deps
+ * @param {{ notesState?: Function, activityFor?: Function, classify?: Function, upcomingConsults?: Function }} deps
  *   notesState → leadStatusService.copyState() · activityFor(id) → the notes copy for one lead ·
- *   classify(l) → consultantPortalService.classifyLead ('lead' = still on the Leads list)
+ *   classify(l) → consultantPortalService.classifyLead ('lead' = still on the Leads list) ·
+ *   upcomingConsults(leads, today) → consultantPortalService.upcomingConsultRows (the Consultations page's rows)
  */
 function computeGlance(leads, rows, now, deps = {}) {
   const kpi = require('./kpiService');
@@ -115,10 +121,16 @@ function computeGlance(leads, rows, now, deps = {}) {
     expiredRecent = exp.filter((r) => inWin(s(r.expiredDay))).length;
   }
 
-  // ── D: consultations this week, and today ──
+  // ── D: consultations this week (the Booked tab, Monday–Sunday, test records hidden), and today ──
+  // The page's own rows and tab rule, so the box = the list its link opens. Tests by the row's name, as the page's
+  // "Test records hidden" filter does.
   const week = weekOf(today);
-  const consultsWeek = Number(kpi.computeKpis(list, '', { now, from: week.from, to: week.to }).consultations.booked) || 0;
-  const consultsToday = Number(kpi.computeKpis(list, '', { now, from: today, to: today }).consultations.booked) || 0;
+  const CS = require('../routes/listSpecs').consultListSpec({ today: () => today });
+  const tabOf = CS.facets.tab.get, slotDay = CS.date.get;
+  const upcoming = (typeof deps.upcomingConsults === 'function' ? deps.upcomingConsults(Array.isArray(leads) ? leads : [], today) : [])
+    .filter((r) => r && !kpi.TEST_NAME_RE.test(s(r.name)) && tabOf(r) === 'booked');
+  const consultsWeek = upcoming.filter((r) => { const d = slotDay(r); return d >= week.from && d <= week.to; }).length;
+  const consultsToday = upcoming.filter((r) => slotDay(r) === today).length;
 
   // ── E: typical wait for a first invite (leads received 7–37 days ago) ──
   const waitWin = { from: addDays(today, -WAIT_FROM_DAYS), to: addDays(today, -WAIT_TO_DAYS) };
