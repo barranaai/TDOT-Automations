@@ -278,6 +278,8 @@ async function getConsultationDetail(leadId, { actor } = {}) {
     deadline:       deadlineView(lead),   // the client's deadline (2026-11-05): shown and edited on the record page
     onList:         listFor(lead),   // the record page's way back: the list the client is on right now (2026-11-05)
     caseDeleted:    String(lead.clientMasterItemId || '').trim() ? '' : String(lead.caseDeleted || '').trim(),   // its case was deleted, this record kept (point 8)
+    // A direct-retainer client with a blank outcome: "Mark retainer signed" works without Retain (2026-12-08).
+    directSignNoRetain: isDirectClient(lead) && directSignBlankOutcome(lead),
     onListTab:      retainerTab(lead),   // …and on Retainers & follow-ups, the outcome tab the client is under (point 7)
 
     // KPI attribution (staff-entered on the detail page)
@@ -1707,8 +1709,13 @@ async function applyAction({ leadId, action, value, amend = false, staffName = '
       // Precondition: signing implies the consultation was retained. Without
       // this, a mis-click on an un-retained lead would still flow through to
       // handoffService and create a spurious Client Master case.
-      if (lead.outcome !== 'Retain') {
-        const e = new Error('Set the outcome to “Retain” before marking the retainer signed.');
+      // A direct-retainer client with a BLANK outcome may be marked signed too
+      // (option B, 2026-12-08): its case is already open, and setting Retain
+      // first would email a new agreement where a template exists.
+      const directBlank = isDirectClient(lead) && directSignBlankOutcome(lead);
+      if (lead.outcome !== 'Retain' && !directBlank) {
+        const e = new Error(isDirectClient(lead) ? directSignRefusal(lead)
+          : 'Set the outcome to “Retain” before marking the retainer signed.');
         e.badRequest = true; throw e;
       }
       // Its case was deleted and this record kept (2026-11-05, point 8): marking signed would open a new case.
@@ -1730,8 +1737,16 @@ async function applyAction({ leadId, action, value, amend = false, staffName = '
           ? `The retainer was already marked signed on ${lead.retainerSigned} and the case is open — no change.`
           : `The retainer was already marked signed on ${lead.retainerSigned} and the client is retained — no change. No case is linked: to open one, clear “Case deleted” on the lead if it is filled in, then in Monday clear the Retainer Signed date and type it again.` };
       }
+      // An e-sign agreement the app sent is still waiting for this client's signature:
+      // a hand mark would leave it live (no longer voidable here) and a later e-sign
+      // would ask the consultant to countersign and could hold onboarding.
+      if (directBlank && !alreadySigned) {
+        const pending = directPendingEsign(lead);
+        if (pending) { const e = new Error(pending); e.badRequest = true; throw e; }
+      }
       await leadService.updateLead(leadId, { retainerSigned: v.normalized });
       await postPortalNote(leadId, `Retainer marked signed (${v.normalized}).`);
+      if (directBlank) return { ok: true, message: directSignedMessage({ ...lead, retainerSigned: v.normalized }) };
       return { ok: true, message: String(lead.email || '').trim()
         ? 'Retainer marked signed — the case is being created and the payment link emailed to the client.'
         : 'Retainer marked signed — the case is being created. There is no client email, so the payment link is NOT emailed: it is in a note on the lead — share it with the client yourself.' };
@@ -2083,6 +2098,56 @@ async function getSignedRetainerAgreementPdf(leadId) {
 // isDirectClient(), which knows both.
 const { isDirectClient, shownSource: directShownSource, MARK: DIRECT_MARK } = require('../utils/directClient');
 const DIRECT_SOURCE = require('../utils/directClient').LEGACY_SOURCE;
+
+// ─── "Mark retainer signed" on a direct-retainer client (option B, 2026-12-08) ─
+// The RAW outcome, not canonicalOutcome() (which turns unknown text into '' and
+// would unlock it); "Webinar" reads as a blank outcome, so it is checked apart.
+function directSignBlankOutcome(lead) {
+  return String((lead && lead.outcome) || '').trim() === '' && String((lead && lead.webinar) || '').trim() !== 'Yes';
+}
+/** PURE — why a direct client with an outcome that is set (not Retain) cannot be marked signed. */
+function directSignRefusal(lead) {
+  const shown = String(lead.webinar || '').trim() === 'Yes' ? 'Webinar' : String(lead.outcome || '').trim();
+  return `This client’s outcome is “${shown}”. If they have signed the retainer, clear the outcome (leave it blank) and click again. ` +
+    'Do not set it to “Retain” for this — that can email them a new agreement.';
+}
+/** PURE — the refusal text when an app-sent e-sign agreement still waits for the client ('' when none). */
+function directPendingEsign(lead) {
+  const rc = require('./retainerCountersignService').parseRetainerCountersign(lead);
+  if (!String(lead.retainerSent || '').trim() || !String(rc.clientEnvelopeId || '').trim() || rc.clientSignedVia === 'documenso') return '';
+  return `An e-sign retainer agreement sent on ${String(lead.retainerSent).trim()} is still waiting for this client’s signature. ` +
+    'When they sign it, the app records it by itself — nothing to click. If they signed a paper copy instead, set the outcome to “Retain” ' +
+    '(no new agreement goes out, because one was already sent) and click again.';
+}
+/** PURE — what really happens after a direct client is marked signed (lead as read at the click, with the new date). */
+function directSignedMessage(lead) {
+  const ms = require('./milestonePaymentService');
+  const first = (ms.parsePayments(lead) || {})[0] || {};
+  const hasEmail = !!String(lead.email || '').trim();
+  if (String(lead.retainerPaid || '').trim() || first.status === 'paid') {
+    const gate = require('./caseGateService').signatureGateForLead(lead);
+    if (gate.missing.includes('RCIC countersignature')) {
+      return 'Retainer marked signed. The payment is already recorded; the case starts as soon as the consultant countersigns.';
+    }
+    return 'Retainer marked signed. The payment is already recorded, so onboarding starts: the case moves to Document Collection and the client gets the “Your case is ready” email (checklist + questionnaire) in a minute or two. No payment request is sent.' +
+      (hasEmail ? '' : ' There is no client email on this record — check the case has one, or the “Your case is ready” email cannot go out.');
+  }
+  const row = ms.scheduleRows(lead)[0];
+  if (!row || !(row.totalCents > 0)) {
+    return 'Retainer marked signed. No retainer fee is set, so no payment request was sent — enter the “Retainer Fee (CAD)” and the first payment request is emailed to the client automatically. Their case starts once you record that payment.';
+  }
+  if (first.status === 'partial') {
+    return 'Retainer marked signed. Part of the first payment is already recorded, so no payment request is sent — record the balance when it arrives. Their case starts once the first payment is fully recorded.';
+  }
+  if (first.status === 'requested') {
+    return 'Retainer marked signed. The first payment request was already emailed to the client, so no new email goes out. Their case starts once you record that payment.';
+  }
+  const dollars = (Math.round(row.totalCents) / 100).toLocaleString('en-CA', { style: 'currency', currency: 'CAD' });
+  if (!hasEmail) {
+    return `Retainer marked signed. There is no client email, so the first payment request (${dollars} by e-transfer) is NOT emailed — the e-transfer details will be in a note on the lead; give them to the client yourself. Their case starts once you record that payment.`;
+  }
+  return `Retainer marked signed. The first payment request (${dollars} by e-transfer) is being emailed to the client. Their case starts once you record that payment.`;
+}
 const { isDirectConsult } = require('../utils/directConsult');   // a hand-added consultation (step 2) — never on the Leads list
 
 // ─── Staff-entered lead (phone-in — meeting 2026-08-13 "direct leads") ────────
@@ -3531,4 +3596,6 @@ module.exports = {
   buildConsultPaymentRecord, writeRecordedBooking, slotsOverlap, withRecordLock, postPortalNote, escHtmlNote,
   conflictBody, normalizeLeadLocation,
   followUpDateRequired, FOLLOW_UP_DATE_NEEDED, FOLLOW_UP_DATE_PAST, FOLLOW_UP_DATE_KEPT,   // "Follow-Up needs a date" (2026-11-23)
+
+  directSignBlankOutcome, directSignRefusal, directPendingEsign, directSignedMessage,   // direct client "Mark retainer signed" (2026-12-08)
 };

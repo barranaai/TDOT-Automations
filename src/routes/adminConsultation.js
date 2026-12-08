@@ -2223,6 +2223,8 @@ function applyRetainerLock(){
   // signed→handoff→payment-link chain on a completed retention.
   var signedBtn=document.getElementById('btn-signed');
   if(signedBtn){ signedBtn.disabled = RP_SIGNED; signedBtn.title = RP_SIGNED ? RP_SIGNED_WHY : ''; }
+  /* a direct-retainer client with a blank outcome: marked signed without Retain (2026-12-08) */
+  if(signedBtn && !RP_SIGNED && LAST_DETAIL && LAST_DETAIL.directSignNoRetain){ signedBtn.title = 'Direct-retainer client: the outcome stays blank and no agreement is emailed'; }
   // "Sign retainer as consultant": the envelope now goes to the consultant
   // automatically when the client signs, so the button is mostly a way to
   // RE-OPEN that signing page (or to issue it if the auto-send failed). It
@@ -2751,7 +2753,10 @@ function initActions(){
     doAction('retainerFee', fee, 'Set the retainer fee to $'+fee+'? If the retainer is already signed, this emails the payment link to the client.');
   };
   document.getElementById('btn-signed').onclick=function(){
-    doAction('retainerSigned','', 'Mark the retainer SIGNED? This creates the client case and emails the payment link to the client.');
+    var dsn=!!(LAST_DETAIL && LAST_DETAIL.directSignNoRetain);
+    doAction('retainerSigned','', dsn
+      ? 'Mark the retainer SIGNED? Their case is already open and the outcome stays blank. If the payment is recorded, the case starts and the client gets the “Your case is ready” email; if not, the first payment request is emailed.'
+      : 'Mark the retainer SIGNED? This creates the client case and emails the payment link to the client.');
   };
   document.getElementById('btn-invite').onclick=function(){
     doAction('bookingInvite',null,'Email the client their booking invite now?');
