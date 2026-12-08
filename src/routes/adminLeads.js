@@ -1184,7 +1184,7 @@ function hydrateOwnerLocation(d){
   if(os) os.addEventListener('change',function(){ OWNER_DIRTY=true; });
   if(ob) ob.onclick=function(){
     var p=doAction(ob,'saveLeadOwner',null,os.value,'lead-owner-msg'); if(!p) return;
-    p.then(function(res){ if(res&&res.ok){ OWNER_DIRTY=false; load(); var r=window.tdotUpdatesReload_updw; if(typeof r==='function') r(); } });
+    p.then(function(res){ if(res&&res.ok){ OWNER_DIRTY=false; load(); var r=window.tdotUpdatesReload_updw; if(typeof r==='function') r(); }${lqOn ? LQ.OWNER_USE_PLAN_JS : ''} });
   };
   Array.prototype.forEach.call(document.querySelectorAll('input[name="lead-incanada"]'),function(r){ r.addEventListener('change',function(){ LOC_DIRTY=true; document.getElementById('lead-country-row').style.display=(leadLoc()==='No')?'':'none'; }); });
   var cs=document.getElementById('lead-country'); if(cs) cs.addEventListener('change',function(){ LOC_DIRTY=true; });

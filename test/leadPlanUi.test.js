@@ -198,7 +198,10 @@ test('panel: the box sits after the email warning and before the two columns, th
   // the old owner script is the one the switched-off page carries
   const offHtml = withEnv({ mode: null, col: '' }, () => adminLeads.buildLeadDetailHTML('501'));
   const ownerJs = (h) => h.slice(h.indexOf('var OWNER_DIRTY=false'), h.indexOf('startClock(); checkApiStatus(); load();'));
-  assert.ok(ownerJs(html).length > 500 && ownerJs(html) === ownerJs(offHtml));
+  // ... with ONE piece added on: a 'use-plan' refusal loads the lead again (review 12-08)
+  assert.ok(ownerJs(html).length > 500 && ownerJs(html).split(UI.OWNER_USE_PLAN_JS).length === 2);
+  assert.equal(ownerJs(html).replace(UI.OWNER_USE_PLAN_JS, ''), ownerJs(offHtml));
+  assert.ok(!offHtml.includes('use-plan'), 'off: the page never speaks of use-plan');
   // render() draws the box next to the owner, and the script is after the remarks code
   assert.ok(html.includes('hydrateOwnerLocation(d);\n  hydrateLeadPlan(d);'));
   assert.ok(at('function tdotRemarksMount') < at('function tdotLeadPlan'));
@@ -378,6 +381,36 @@ test('the owner on a lead that moved on: the old select saves through saveLeadOw
   P.show(detail({ ...BASE, leadOwner: 'Prajawal' }, ''));
   assert.equal(P.$('lead-owner-edit').style.display, 'none');
   assert.equal(text(P.$('lead-owner-ro')), 'Prajawal');
+});
+
+test('the old Save owner refused with use-plan (the lead was reopened meanwhile): the page loads the lead again and the box comes back', async () => {
+  const P = page();
+  const run = P.html.slice(P.html.indexOf('var OWNER_DIRTY=false'), P.html.indexOf('startClock(); checkApiStatus(); load();'));
+  assert.ok(run.includes(UI.OWNER_USE_PLAN_JS), 'switched on: the Save owner answer handles use-plan');
+  assert.doesNotMatch(UI.OWNER_USE_PLAN_JS, /[`\\]|\$\{/, 'it sits in a template literal');
+  vm.runInContext(run, P.sb);
+  P.sb.render = (d) => { P.sb.hydrateOwnerLocation(d); P.sb.hydrateLeadPlan(d); };
+  const lead = { ...BASE, bookingStatus: 'Booked', leadOwner: 'Arpit' };
+  P.show(detail(lead, ''));
+  assert.equal(P.$('lq-card').style.display, 'none', 'moved on, no plan: no box');
+  const sel = P.$('lead-owner');
+  sel.value = 'Prajawal'; sel.dispatchEvent({ type: 'change', target: sel });
+  P.$('btn-lead-owner').onclick();
+  await P.answer({ ok: false, j: { error: 'Change the person in the Lead plan box.', code: 'use-plan' } });
+  assert.equal(P.rec.loads, 1, 'the page loads the lead again');
+  assert.equal(P.rec.updates, 0, 'nothing was written, so the Updates box is not reloaded');
+  // the reload: the lead is open again — the box shows, the old select goes, and the select is no longer "being edited"
+  P.show(detail({ ...BASE, leadOwner: 'Arpit' }, ''));
+  assert.notEqual(P.$('lq-card').style.display, 'none', 'the box is back');
+  assert.equal(P.$('lead-owner-edit').style.display, 'none');
+  assert.equal(P.$('lead-owner-ro-wrap').style.display, '');
+  assert.equal(text(P.$('lead-owner-ro')), 'Arpit');
+  assert.equal(sel.value, 'Arpit', 'the select follows the lead again (not left on the refused pick)');
+  // any other refusal: no reload (as before)
+  P.show(detail(lead, ''));
+  P.$('btn-lead-owner').onclick();
+  await P.answer({ ok: false, j: { error: 'Internal server error' } });
+  assert.equal(P.rec.loads, 1, 'no reload for another error');
 });
 
 test('a plan cell that cannot be read: the owner follows the lead itself, as the server does (booked → select; open → text)', () => {

@@ -133,8 +133,8 @@ const LQ_LINE_START = `
   <div id="lead-plan-line" role="status" style="margin:18px 0 0;padding:10px 14px;border:1px solid var(--border,#e2e8f0);border-radius:10px;background:#fff;font-size:13px;line-height:1.5;color:var(--muted,#64748b)">`;
 const LQ_LINE_END = '</div>';
 const LQ_WORDS = {
-  panel: 'Lead plan: switched on (LEAD_QUALIFY=panel). Each lead page shows the Lead plan box. The Leads list is not changed.',
-  on: 'Lead plan: switched on (LEAD_QUALIFY=on). Each lead page shows the Lead plan box.',
+  panel: 'Lead plan: switched on (LEAD_QUALIFY=panel). Each open lead page shows the Lead plan box; a lead that has moved on shows it only if a plan was saved before. The Leads list is not changed.',
+  on: 'Lead plan: switched on (LEAD_QUALIFY=on). Each open lead page shows the Lead plan box; a lead that has moved on shows it only if a plan was saved before.',
   closeOn: ' Closing leads is on (LEAD_CLOSE).',
   closeOff: ' Closing leads is off (LEAD_CLOSE).',
   // the column not made yet: ONE line instead of the words above, so it never says the box shows and does not show

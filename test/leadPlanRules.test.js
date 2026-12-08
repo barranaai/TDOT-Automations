@@ -576,7 +576,12 @@ test('Engine Controls: the Lead plan line only while LEAD_QUALIFY is not off; of
   assert.equal(panel.split(panelLine).length, 2, 'once, saying the column is not made');
   assert.equal(panel.replace(panelLine, ''), offPages[0]);
   // one plain line: it never says the box shows while the column is not made (review 12-08)
-  assert.ok(!panel.includes(LQ_WORDS.panel), 'not "Each lead page shows the Lead plan box" as well');
+  assert.ok(!panel.includes(LQ_WORDS.panel), 'not "Each open lead page shows the Lead plan box" as well');
+  // a lead that has moved on with no plan shows no box (Faran X1 = A): the line never says every lead page shows it
+  for (const w of [LQ_WORDS.panel, LQ_WORDS.on]) {
+    assert.match(w, /Each open lead page shows the Lead plan box; a lead that has moved on shows it only if a plan was saved before\./);
+    assert.doesNotMatch(w, /Each lead page/);
+  }
   const onNoCol = withEnv({ LEAD_QUALIFY: 'on' }, () => page.buildEnginesHTML());
   assert.equal(onNoCol.replace(LQ_LINE_START + LQ_WORDS.noColumn.on + LQ_LINE_END, ''), offPages[0]);
   withColumn('long_text_test1', () => {

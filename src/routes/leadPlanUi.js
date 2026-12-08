@@ -127,6 +127,12 @@ ${selectHtml}
 const WEB_CONSENT_HTML = '<div id="web-consent" class="alert amber" role="status" style="display:none"><div>No marketing consent is recorded for this client — the website form does not ask for it yet. You can still send the webinar email.</div></div>';
 const WEB_CONSENT_RENDER_JS = "var wcn=document.getElementById('web-consent'); if(wcn) wcn.style.display=(WEBINAR&&WEBINAR.consent!==true)?'':'none';";
 const WEB_CONSENT_ASK_JS = "if(WEBINAR.consent!==true) ask+=' (no marketing consent recorded)';";
+/**
+ * The old "Save owner" (a lead that has moved on) refused with 'use-plan': someone reopened the lead meanwhile, so the
+ * server wants the change made in the box. The page loads the lead again, so the box (hidden on a moved-on lead with no
+ * plan) comes back and the old select goes. Appended to the Save owner handler's answer only while the switch is on.
+ */
+const OWNER_USE_PLAN_JS = " else if(res&&res.j&&res.j.code==='use-plan'){ OWNER_DIRTY=false; load(); }";
 
 // ── The page functions (their source goes on the page; the tests run them as they are) ──
 
@@ -542,7 +548,7 @@ const LEAD_PLAN_JS = '/* ── The Lead plan box (leadPlanUi.js) ── */' + N
 
 module.exports = {
   LQ_WORDS, LEAD_PLAN_CSS, LEAD_PLAN_JS, LEAD_PLAN_SUMMARY_HTML, LEAD_OWNER_RO_HTML, leadOwnerHtml,
-  WEB_CONSENT_HTML, WEB_CONSENT_RENDER_JS, WEB_CONSENT_ASK_JS,
+  WEB_CONSENT_HTML, WEB_CONSENT_RENDER_JS, WEB_CONSENT_ASK_JS, OWNER_USE_PLAN_JS,
   leadPlanCardHtml, LEAD_PLAN_FUNCTIONS, leadPlanBoot,
   lqEsc, lqLaneClass, lqClassified, lqNoPlan, lqHideBox, lqShowCard, lqSummaryHtml, lqWhyHtml, lqGroupHtml, lqSuggHtml, lqReviewHtml, lqFocusBtn, lqOwnerLines, lqBare, tdotLeadPlan,
 };
