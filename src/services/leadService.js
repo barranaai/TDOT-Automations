@@ -543,14 +543,47 @@ async function listAllLeads({ max = 100000 } = {}) {
 // ─── AI qualification ─────────────────────────────────────────────────────────
 
 const Anthropic = require('@anthropic-ai/sdk');
-const ANTHROPIC_MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-5';
+// Claude Sonnet 4.5 was retired on the API on 2026-11-30 (every call failed with
+// not_found_error); the owner chose Claude Sonnet 5.5 (2026-12-08). Exact id, no date suffix.
+const DEFAULT_QUALIFY_MODEL = 'claude-sonnet-5-5';
+// Model ids the API no longer serves. An ANTHROPIC_MODEL left pointing at one of these
+// (e.g. an old 'claude-sonnet-4-5' left in the host's env) would keep every call failing, so it
+// is ignored with a warning. Prefix match — keep entries specific so live ids
+// (claude-opus-4-8, claude-sonnet-4-6, ...) never match.
+const RETIRED_MODEL_PREFIXES = [
+  'claude-sonnet-4-5', 'claude-3-', 'claude-2', 'claude-instant', 'claude-1',
+  'claude-sonnet-4-0', 'claude-sonnet-4-20250514', 'claude-opus-4-0', 'claude-opus-4-1', 'claude-opus-4-20250514',
+];
+
+/**
+ * The model qualifyLead asks, read at CALL time (so a changed env is seen without a
+ * restart, and a test can set it). ANTHROPIC_MODEL overrides the default unless it
+ * names a retired model — then one warning and the default.
+ * @returns {string}
+ */
+function resolveQualifyModel() {
+  const fromEnv = String(process.env.ANTHROPIC_MODEL || '').trim();
+  if (!fromEnv) return DEFAULT_QUALIFY_MODEL;
+  if (RETIRED_MODEL_PREFIXES.some((p) => fromEnv.startsWith(p))) {
+    console.warn(`[Lead] ANTHROPIC_MODEL "${fromEnv}" is a retired model — ignored; using ${DEFAULT_QUALIFY_MODEL}`);
+    return DEFAULT_QUALIFY_MODEL;
+  }
+  return fromEnv;
+}
 
 let _anthropic = null;
+let _anthropicOverride = null;   // tests only — see _setAnthropicClientForTest
 function getAnthropic() {
+  if (_anthropicOverride) return _anthropicOverride;
   if (_anthropic) return _anthropic;
   const Ctor = Anthropic.default || Anthropic;
   _anthropic = new Ctor({ apiKey: process.env.ANTHROPIC_API_KEY });
   return _anthropic;
+}
+/** Tests only: put a fake Anthropic client in place (null puts the real one back). Refuses outside the node test runner. */
+function _setAnthropicClientForTest(client) {
+  if (!process.env.NODE_TEST_CONTEXT) throw new Error('the Anthropic client can only be replaced inside the test runner');
+  _anthropicOverride = client || null;
 }
 
 const QUALIFY_SYSTEM_PROMPT = `You are an immigration lead qualifier for TDOT Immigration (a Toronto-based RCIC firm).
@@ -600,15 +633,49 @@ Source: ${lead.sourceChannel || 'Website'}`
     + opt('Recent refusal', lead.recentRefusal === 'Yes' ? `${lead.refusalType || ''} ${lead.refusalDate || ''}`.trim() : '')
     + opt('CRS score', lead.crsScore);
 
+  // Claude Sonnet 5.5: thinking is on (adaptive) by default and counts toward
+  // max_tokens, hence 16000 (still non-streaming: under the SDK's 10-minute rule).
+  // effort 'low' — this is a classification. No thinking / temperature params
+  // (both rejected on this model).
   const response = await getAnthropic().messages.create({
-    model: ANTHROPIC_MODEL,
-    max_tokens: 1000,
+    model: resolveQualifyModel(),
+    max_tokens: 16000,
+    output_config: { effort: 'low' },
     system: QUALIFY_SYSTEM_PROMPT,
     messages: [{ role: 'user', content: userPrompt }],
   });
 
-  const text = response.content?.[0]?.text || '';
-  const result = parseJsonLoose(text);
+  // Nothing is written to the lead unless the answer is complete and usable.
+  const stop = response && response.stop_reason;
+  if (stop === 'refusal') {
+    const category = (response.stop_details && response.stop_details.category) || 'none given';
+    console.warn(`[Lead] AI opinion for ${leadId}: the model declined (refusal, category ${category}) — nothing written`);
+    return null;
+  }
+  if (stop === 'max_tokens') {
+    console.warn(`[Lead] AI opinion for ${leadId}: the answer was cut off (max_tokens) — nothing written`);
+    return null;
+  }
+  // The answer can START with a thinking block (empty text by default) — read the text blocks, never content[0].
+  const text = (Array.isArray(response && response.content) ? response.content : [])
+    .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
+    .map((b) => b.text)
+    .join('');
+  if (!text.trim()) {
+    console.warn(`[Lead] AI opinion for ${leadId}: no text in the answer (stop_reason ${stop || 'none'}) — nothing written`);
+    return null;
+  }
+  let result;
+  try {
+    result = parseJsonLoose(text);
+  } catch (e) {
+    console.warn(`[Lead] AI opinion for ${leadId}: the answer was not valid JSON (${e && e.name ? e.name : 'error'}) — nothing written`);
+    return null;
+  }
+  if (!result || typeof result.tier !== 'string' || !result.tier.trim()) {
+    console.warn(`[Lead] AI opinion for ${leadId}: the answer had no tier — nothing written`);
+    return null;
+  }
 
   // The AI is a SECOND OPINION: the deterministic rules engine
   // (leadPriorityService) owns the Tier/Priority columns. The AI writes its
@@ -671,4 +738,7 @@ async function generateInviteMessage(lead) {
 
 module.exports = {
   stripInvisibles, createLead, qualifyLead, generateInviteMessage, getLead, updateLead, readBackMatches, renameLead, findByColumnValue, findAllByColumnValue, listAllLeads, parseItem,
-  pageItemsByColumnValue, readBookedLeadItems, PAGED_SIZE };
+  pageItemsByColumnValue, readBookedLeadItems, PAGED_SIZE,
+  resolveQualifyModel, DEFAULT_QUALIFY_MODEL,
+  _setAnthropicClientForTest,   // tests only: swap in a fake Anthropic client — refuses outside the node test runner
+};
