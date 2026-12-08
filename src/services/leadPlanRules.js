@@ -293,8 +293,9 @@ function isExistingClient(lead) { return clientKind(lead) !== ''; }
 // ── Basics, closed, open ─────────────────────────────────────────────────────
 
 /**
- * The basics a lead is missing, in this order: Name, Phone, Email, Service, Source, Status, Expiry.
- * Shown only — it never blocks anything (Add lead still needs only a name).
+ * The basics a lead is missing, in this order: Name, Phone, Email, Service, Source, Current status, Status expiry.
+ * Shown only — it never blocks anything (Add lead still needs only a name). The lead page shows them lowercased
+ * ("Missing: current status, status expiry" — the immigration-status pair, Faran X2 = A, 2026-12-08).
  * Phone / Email: the list copy keeps only hasPhone / hasEmail; a full lead has the values.
  */
 function missingBasics(lead) {
@@ -306,8 +307,8 @@ function missingBasics(lead) {
   if (!has('hasEmail', l.email)) out.push('Email');
   if (!s(l.confirmedCaseType || l.serviceRequired || l.caseTypeInterest)) out.push('Service');
   if (!s(l.sourceChannel)) out.push('Source');
-  if (!s(l.currentStatus)) out.push('Status');
-  if (!s(l.statusExpiry)) out.push('Expiry');
+  if (!s(l.currentStatus)) out.push('Current status');
+  if (!s(l.statusExpiry)) out.push('Status expiry');
   return out;
 }
 

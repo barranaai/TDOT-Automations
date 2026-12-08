@@ -360,14 +360,14 @@ test('existing client: the SAME rule as Reporting (kpiService, shared not copied
 
 // ─── basics, closed, open ─────────────────────────────────────────────────────
 
-test('missingBasics: Name, Phone, Email, Service, Source, Status, Expiry in that order; list rows use hasPhone / hasEmail', () => {
-  assert.deepEqual(R.missingBasics({}), ['Name', 'Phone', 'Email', 'Service', 'Source', 'Status', 'Expiry']);
+test('missingBasics: Name, Phone, Email, Service, Source, Current status, Status expiry in that order; list rows use hasPhone / hasEmail', () => {
+  assert.deepEqual(R.missingBasics({}), ['Name', 'Phone', 'Email', 'Service', 'Source', 'Current status', 'Status expiry']);
   const full = { fullName: 'A', phone: '416', email: 'a@b.c', caseTypeInterest: 'Study', sourceChannel: 'Website', currentStatus: 'Visitor', statusExpiry: '2027-01-01' };
   assert.deepEqual(R.missingBasics(full), []);
   assert.deepEqual(R.missingBasics({ ...full, phone: '', email: ' ' }), ['Phone', 'Email']);
   const row = { fullName: 'A', hasPhone: false, hasEmail: true, serviceRequired: 'X', sourceChannel: 'Y', currentStatus: '', statusExpiry: '' };
-  assert.deepEqual(R.missingBasics(row), ['Phone', 'Status', 'Expiry']);
-  assert.deepEqual(R.missingBasics({ ...row, confirmedCaseType: '', serviceRequired: '', caseTypeInterest: '' }), ['Phone', 'Service', 'Status', 'Expiry']);
+  assert.deepEqual(R.missingBasics(row), ['Phone', 'Current status', 'Status expiry']);
+  assert.deepEqual(R.missingBasics({ ...row, confirmedCaseType: '', serviceRequired: '', caseTypeInterest: '' }), ['Phone', 'Service', 'Current status', 'Status expiry']);
 });
 
 test('isClosed: only with closing switched on; an unread cell is not closed. isOpen: the Leads list rule (FQ8 = A)', () => {
@@ -434,7 +434,7 @@ test('duty: Today for a review, getting information (whatever its date), due tod
   assert.deepEqual([unread.unread, unread.closed, unread.open, unread.lane], [true, false, true, '']);
 
   assert.equal(R.duty(lead({ relationshipWithTdot: PREVIOUS }), plan({}), TODAY, false).existing, true);
-  assert.deepEqual(R.duty(lead({}), plan({}), TODAY, false).basics, ['Phone', 'Email', 'Service', 'Source', 'Status', 'Expiry']);
+  assert.deepEqual(R.duty(lead({}), plan({}), TODAY, false).basics, ['Phone', 'Email', 'Service', 'Source', 'Current status', 'Status expiry']);
 });
 
 // ─── suggested person (FQ8 / A-Q8, NQ1 = A) ───────────────────────────────────

@@ -359,8 +359,9 @@ test('the owner on a lead that moved on: the old select saves through saveLeadOw
   P.show(detail(lead, ''));
   const sel = P.$('lead-owner');
   assert.equal(sel.value, 'Arpit', 'the old select is filled by its own script');
+  assert.equal(P.$('lq-card').style.display, 'none', 'moved on with no plan saved: no box (Faran X1 = A)');
   assert.equal(P.$('lq-person').value, 'Arpit');
-  assert.ok(P.$('lq-person').disabled, 'Who does it stays read-only in the box');
+  assert.ok(P.$('lq-person').disabled, 'Who does it stays read-only in the (hidden) box');
   sel.value = 'Prajawal'; sel.dispatchEvent({ type: 'change', target: sel });
   P.$('btn-lead-owner').onclick();
   assert.deepEqual(P.rec.actions.map(plain), [{ action: 'saveLeadOwner', value: 'Prajawal', msgId: 'lead-owner-msg' }]);
@@ -458,7 +459,7 @@ test('"Why this priority": the reasons, then the AI\'s view only when it disagre
 test('the summary line: review needed, missing basics, the lane words', () => {
   const lead = { ...BASE, phone: '', statusExpiry: '', deadlineDate: '2027-01-10', leadOwner: '' };
   const b = blockFor(lead, '');
-  assert.equal(UI.lqSummaryHtml(b, UI.LQ_WORDS).replace(/<[^>]+>/g, ''), 'Not classified yet: fill in the Lead plan below Review needed Missing: phone, expiry');
+  assert.equal(UI.lqSummaryHtml(b, UI.LQ_WORDS).replace(/<[^>]+>/g, ''), 'Not classified yet: fill in the Lead plan below Review needed Missing: phone, status expiry');
   const cell = R.serialize({ v: 1, rev: 1, u: { val: 'standard', by: 'A', at: '2026-12-01T15:00:00Z' }, r: { val: 'future', by: 'A', at: '2026-12-01T15:00:00Z' } });
   const b2 = blockFor({ ...BASE }, cell);
   assert.equal(UI.lqSummaryHtml(b2, UI.LQ_WORDS), '<span class="chip blue">Future potential</span> <span class="lq-next">Next: not chosen yet</span>');
@@ -692,4 +693,89 @@ test('a "stale" refusal with no clash (the reasons to review, or the owner, chan
   assert.deepEqual(P.rec.msgs['lq-msg'], { cls: 'err', t: 'The reasons to review changed just now. Nothing was saved. The page has been refreshed.' });
   assert.equal(P.rec.loads, 1);
   assert.ok(d.closed);
+});
+
+// ── Faran 2026-12-08: X1 = A (no box on a moved-on lead with no plan), X2 = A ("current status", "status expiry") ──
+
+test('X1: a lead that moved on with no plan ever saved — no box; "Why this priority", the owner select and the summary stay right', () => {
+  for (const lead of [{ ...BASE, bookingStatus: 'Booked' }, { ...BASE, outcome: 'Not Wanted' }, { ...BASE, retainerSigned: '2026-12-01' }]) {
+    const P = page();
+    P.show(detail({ ...lead, leadOwner: 'Arpit', priority: 'High' }, '', { priorityReasons: 'High: refusal in the last year' }));
+    assert.equal(P.sb.LEAD_DETAIL.leadMovedOn, true);
+    assert.equal(P.$('lq-card').style.display, 'none', 'the box is hidden');
+    assert.ok(P.$('lq-row').classList.contains('lq-solo'), '"Why this priority" takes the whole row');
+    assert.notEqual(P.$('lq-row').style.display, 'none');
+    assert.notEqual(P.$('lq-why-card').style.display, 'none');
+    assert.equal(text(P.$('lq-why')), 'High: refusal in the last year');
+    // the old owner select (07e7994) still shows, the read-only text does not
+    assert.equal(P.$('lead-owner-edit').style.display, '');
+    assert.equal(P.$('lead-owner-ro-wrap').style.display, 'none');
+    // the summary line never invites filling in a box that is not there
+    assert.equal(text(P.$('lq-summary')), '');
+    assert.equal(P.$('lq-summary').querySelectorAll('[data-lq-go]').length, 0);
+  }
+  assert.ok(!UI.lqHideBox({ state: 'ok', rev: 0, plan: { v: 1, rev: 0 }, duty: { open: true } }), 'an open lead: never hidden');
+  assert.ok(UI.lqHideBox({ state: 'ok', rev: 0, plan: { v: 1, rev: 0 }, duty: { open: false } }));
+  assert.ok(!UI.lqHideBox({ state: 'ok', rev: 1, plan: { v: 1, rev: 1 }, duty: { open: false } }), 'saved before (rev moved): shown');
+  assert.ok(!UI.lqHideBox({ state: 'ok', rev: 0, plan: { v: 1, rev: 0, u: { val: 'standard' } }, duty: { open: false } }), 'a part saved: shown');
+  assert.ok(!UI.lqHideBox({ state: 'unread', rev: null, plan: null, duty: { open: false } }), 'could not be read: shown');
+  assert.ok(!UI.lqHideBox(null));
+});
+
+test('X1: a moved-on lead WITH a saved plan still shows the box read-only; the layout is two cards again', () => {
+  const P = page();
+  P.show(detail({ ...BASE, bookingStatus: 'Booked' }, ''));
+  assert.equal(P.$('lq-card').style.display, 'none');
+  const cell = R.serialize({ v: 1, rev: 2, u: { val: 'standard', by: 'Arpit', at: '2026-12-01T15:00:00Z' } });
+  P.show(detail({ ...BASE, bookingStatus: 'Booked' }, cell));
+  assert.equal(P.$('lq-card').style.display, '');
+  assert.ok(!P.$('lq-row').classList.contains('lq-solo'));
+  assert.equal(text(P.$('lq-state')), 'This lead has moved on (booked, retainer, case, or Not Wanted) — the plan is kept as it was.');
+  assert.equal(P.$('lq-save').style.display, 'none');
+  assert.ok(pressed(P.btn('lq-urg', 'standard')));
+  for (const b of P.btns('lq-urg')) assert.ok(off(b));
+  // the CSS puts "Why this priority" across the row only while the box is hidden
+  assert.ok(UI.LEAD_PLAN_CSS.includes('.lq-row.lq-solo { grid-template-columns:minmax(0,1fr); }'));
+});
+
+test('X1: a moved-on lead whose plan cell cannot be read still shows the box with its could-not-read line', () => {
+  const P = page();
+  P.show(detail({ ...BASE, bookingStatus: 'Booked' }, '{"v":9,"rev":1}'));
+  assert.equal(P.$('lq-card').style.display, '');
+  assert.ok(!P.$('lq-row').classList.contains('lq-solo'));
+  assert.equal(text(P.$('lq-state')), 'This lead’s plan could not be read. Nothing was changed.');
+  assert.equal(text(P.$('lq-summary')), 'The lead plan could not be read');
+});
+
+test('X1: an open lead with nothing saved keeps the box and the "Not classified yet" link that scrolls to it', () => {
+  const P = page();
+  P.show(detail({ ...BASE }, ''));
+  assert.equal(P.$('lq-card').style.display, '');
+  assert.ok(!P.$('lq-row').classList.contains('lq-solo'));
+  assert.equal(P.$('lead-owner-edit').style.display, 'none');
+  const go = P.$('lq-summary').querySelector('[data-lq-go]');
+  assert.ok(go && text(go) === 'Not classified yet: fill in the Lead plan below');
+  P.click(go);
+  assert.equal(P.rec.scrolled, 1);
+  // the same page, the lead then moves on (no plan saved): the box goes, a stray click scrolls nowhere
+  P.show(detail({ ...BASE, bookingStatus: 'Booked' }, ''));
+  assert.equal(P.$('lq-card').style.display, 'none');
+  P.$('lq-summary').innerHTML = '<button type="button" class="lq-go" data-lq-go="1">x</button>';
+  P.click(P.$('lq-summary').querySelector('[data-lq-go]'));
+  assert.equal(P.rec.scrolled, 1, 'never scrolls to a hidden box');
+  // and back to open: the box is back
+  P.show(detail({ ...BASE }, ''));
+  assert.equal(P.$('lq-card').style.display, '');
+  assert.ok(!P.$('lq-row').classList.contains('lq-solo'));
+});
+
+test('X2: the "Missing" pill says "current status" and "status expiry", in the basics order', () => {
+  const b = blockFor({ ...BASE, currentStatus: '', statusExpiry: '' }, '');
+  assert.deepEqual(b.duty.basics, ['Current status', 'Status expiry']);
+  assert.equal(UI.lqSummaryHtml(b, UI.LQ_WORDS).replace(/<[^>]+>/g, ''), 'Not classified yet: fill in the Lead plan below Missing: current status, status expiry');
+  const P = page();
+  P.show(detail({ ...BASE, phone: '', currentStatus: '', statusExpiry: '' }, ''));
+  assert.match(text(P.$('lq-summary')), /Missing: phone, current status, status expiry$/);
+  const c = blockFor({ ...BASE, currentStatus: '' }, '');
+  assert.match(UI.lqSummaryHtml(c, UI.LQ_WORDS), /Missing: current status<\/span>$/);
 });

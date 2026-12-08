@@ -9,10 +9,13 @@
  *   #lq-summary   the "Lead plan summary" line under the header chips: lane · next step — person, due date,
  *                 "Overdue", "Review needed", "Missing: …"; nothing saved yet → "Not classified yet: fill in
  *                 the Lead plan below" (a click scrolls to the box). The URGENT chip and banner stay as they are.
+ *                 A lead that has moved on shows none of these pills (they are for open leads).
  *   #lq-card      the box: Urgency / Readiness / Next step buttons, Who does it, By when, Save. A suggestion
  *                 shows a grey "suggested" tag; nothing is saved until Save. The forced review (any deadline,
  *                 a removal order, a CBSA / IRCC letter, Priority Critical) shows a red box with each reason and
  *                 its date; Urgent and Standard wait until a person presses "I have reviewed it".
+ *                 Hidden on a lead that has moved on and never had a plan saved (lqHideBox — Faran X1 = A, 2026-12-08);
+ *                 a moved-on lead WITH a saved plan shows it read-only, and a cell that could not be read still shows.
  *   #lq-why-card  "Why this priority": the priority reasons, then the AI's own view when it disagrees.
  *
  * The server half: services/leadPlanService (planBlock = the box's data, handle = the saves) and the pure rules in
@@ -38,6 +41,7 @@ const LEAD_PLAN_CSS = `
   /* The Lead plan box (Round 2) */
   .lq-row { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr); gap:16px; align-items:start; margin-bottom:14px; }
   @media (max-width:900px){ .lq-row { grid-template-columns:minmax(0,1fr); } }
+  .lq-row.lq-solo { grid-template-columns:minmax(0,1fr); }
   .lq-l { display:block; font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:#64748b; margin:12px 0 6px; font-weight:700; }
   .lq-grp { display:flex; flex-wrap:wrap; gap:6px; }
   .lq-b { min-height:44px; padding:8px 12px; border:1px solid var(--border, #e2e8f0); border-radius:8px; background:#fff; color:var(--navy, #1e3a5f); font:inherit; font-size:13px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:6px; text-align:left; }
@@ -141,6 +145,27 @@ function lqClassified(plan) {
   return !!(p.u || p.r || p.n || p.h);
 }
 
+/** Was nothing ever saved in the plan? Only an empty cell: read fine, rev 0, no part. A cell that could not be read is NOT this. */
+function lqNoPlan(block) {
+  var b = block || {}, p = b.plan || {}, k;
+  if (b.state !== 'ok' || Number(b.rev) > 0) return false;
+  for (k in p) { if (Object.prototype.hasOwnProperty.call(p, k) && k !== 'v' && k !== 'rev') return false; }
+  return true;
+}
+
+/** Hide the box? A lead that has moved on (the box's own 'moved' state) with no plan ever saved (Faran X1 = A, 2026-12-08). */
+function lqHideBox(block) {
+  var b = block || {};
+  return b.state === 'ok' && !(b.duty && b.duty.open) && lqNoPlan(b);
+}
+
+/** The box hidden or shown; with it hidden, "Why this priority" takes the whole row (lq-solo). */
+function lqShowCard(doc, show) {
+  var row = doc.getElementById('lq-row'), card = doc.getElementById('lq-card');
+  if (card) card.style.display = show ? '' : 'none';
+  if (row && row.classList) row.classList.toggle('lq-solo', !show);
+}
+
 /** The plan summary line (#lq-summary). block = the server's leadPlan block; words = LQ_WORDS. */
 function lqSummaryHtml(block, words) {
   if (!block) return '';
@@ -237,9 +262,9 @@ function lqOwnerLines(doc, owner, hint, movedOn) {
 /** No box data (a slip on the server, or the box script did not start): the owner and the priority reasons still show; only the box is hidden. */
 function lqBare(doc, d) {
   var x = d || {};
-  var row = doc.getElementById('lq-row'), card = doc.getElementById('lq-card'), sum = doc.getElementById('lq-summary'), wy = doc.getElementById('lq-why');
+  var row = doc.getElementById('lq-row'), sum = doc.getElementById('lq-summary'), wy = doc.getElementById('lq-why');
   if (row) row.style.display = '';
-  if (card) card.style.display = 'none';
+  lqShowCard(doc, false);
   if (sum) sum.innerHTML = '';
   if (wy) wy.innerHTML = lqWhyHtml(x);
   lqOwnerLines(doc, x.leadOwner || '', 'The owner cannot be changed on this page for now.', x.leadMovedOn === true);
@@ -436,10 +461,11 @@ function tdotLeadPlan(o) {
   }
   function hydrate(d) {
     S.d = d;
-    var row = el('lq-row'), sum = el('lq-summary'), card = el('lq-card');
+    var row = el('lq-row'), sum = el('lq-summary');
     if (!d || !d.leadPlan) { lqBare(doc, d); return; }
     if (row) row.style.display = '';
-    if (card) card.style.display = '';
+    /* moved on with no plan ever saved: no box ("Why this priority" and the owner select still show) */
+    lqShowCard(doc, !lqHideBox(d.leadPlan));
     S.block = d.leadPlan;
     if (!S.dirty) fill();   /* never overwrite half-made choices (their rev stays: a change by someone else is refused, not lost) */
     var wy = el('lq-why'); if (wy) wy.innerHTML = lqWhyHtml(d);
@@ -477,7 +503,7 @@ function tdotLeadPlan(o) {
   if (psum) psum.addEventListener('click', function (e) {
     var b = e && e.target && e.target.closest ? e.target.closest('[data-lq-go]') : null;
     var c = b ? el('lq-card') : null;
-    if (c && c.scrollIntoView) c.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (c && c.style.display !== 'none' && c.scrollIntoView) c.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
   return { hydrate: hydrate, draw: draw, save: save, pick: pick, openReview: openReview, payload: payload, check: check, state: function () { return S; } };
 }
@@ -503,7 +529,7 @@ function leadPlanBoot(words) {
 }
 
 const NL = '\n';
-const LEAD_PLAN_FUNCTIONS = [lqEsc, lqLaneClass, lqClassified, lqSummaryHtml, lqWhyHtml, lqGroupHtml, lqSuggHtml, lqReviewHtml, lqFocusBtn, lqOwnerLines, lqBare, tdotLeadPlan];
+const LEAD_PLAN_FUNCTIONS = [lqEsc, lqLaneClass, lqClassified, lqNoPlan, lqHideBox, lqShowCard, lqSummaryHtml, lqWhyHtml, lqGroupHtml, lqSuggHtml, lqReviewHtml, lqFocusBtn, lqOwnerLines, lqBare, tdotLeadPlan];
 const WORDS_JSON = JSON.stringify(LQ_WORDS);
 // The words go into a page script: plain text only (no tag, no backslash) — checked here, once.
 if (/[<\\`]|\$\{/.test(WORDS_JSON)) throw new Error('leadPlanUi: the Lead plan words must be plain text');
@@ -518,5 +544,5 @@ module.exports = {
   LQ_WORDS, LEAD_PLAN_CSS, LEAD_PLAN_JS, LEAD_PLAN_SUMMARY_HTML, LEAD_OWNER_RO_HTML, leadOwnerHtml,
   WEB_CONSENT_HTML, WEB_CONSENT_RENDER_JS, WEB_CONSENT_ASK_JS,
   leadPlanCardHtml, LEAD_PLAN_FUNCTIONS, leadPlanBoot,
-  lqEsc, lqLaneClass, lqClassified, lqSummaryHtml, lqWhyHtml, lqGroupHtml, lqSuggHtml, lqReviewHtml, lqFocusBtn, lqOwnerLines, lqBare, tdotLeadPlan,
+  lqEsc, lqLaneClass, lqClassified, lqNoPlan, lqHideBox, lqShowCard, lqSummaryHtml, lqWhyHtml, lqGroupHtml, lqSuggHtml, lqReviewHtml, lqFocusBtn, lqOwnerLines, lqBare, tdotLeadPlan,
 };
