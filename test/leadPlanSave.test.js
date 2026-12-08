@@ -450,16 +450,91 @@ test('after a save the Leads queue cache keeps its shape and only `at` is 0', as
 
 // ── the old owner box ────────────────────────────────────────────────────────
 
-test('saveLeadOwner while the Lead plan box is on → conflict "use-plan" and NO Monday read', async () => {
-  const off = on();
-  let reads = 0;
-  const r = stub(leadService, 'getLead', async () => { reads++; return { id: '77' }; });
-  try {
-    await rejects(portal.applyAction({ leadId: '77', action: 'saveLeadOwner', value: 'Melanie', actor: ME }), (e) => {
-      assert.equal(e.conflict, true); assert.equal(e.code, 'use-plan'); assert.equal(e.message, 'Change the person in the Lead plan box.');
-    });
-    assert.equal(reads, 0);
-  } finally { r(); off(); }
+test('saveLeadOwner on an OPEN lead while the Lead plan box is on → conflict "use-plan" after the one read, nothing written', async () => {
+  for (const mode of ['panel', 'on']) {
+    const off = on(mode);
+    let reads = 0; const writes = [], notes = [];
+    const lead = { id: '77', fullName: 'Test Person', bookingStatus: 'Not Yet', leadOwner: 'Arpit', leadPlan: '' };
+    const r1 = stub(leadService, 'getLead', async () => { reads++; return { ...lead }; });
+    const r2 = stub(leadService, 'updateLead', async (id, f) => { writes.push(f); });
+    const r3 = stub(mondayApi, 'query', async (q) => { notes.push(q); return {}; });
+    try {
+      await rejects(portal.applyAction({ leadId: '77', action: 'saveLeadOwner', value: 'Melanie', actor: ME }), (e) => {
+        assert.equal(e.conflict, true); assert.equal(e.code, 'use-plan'); assert.equal(e.message, 'Change the person in the Lead plan box.');
+      });
+      assert.equal(reads, 1, 'one read');
+      assert.deepEqual(writes, []); assert.deepEqual(notes, [], 'no write, no note');
+      // a plan cell that cannot be read does not change it: the lead is open by its own columns
+      lead.leadPlan = '{"v":9,"rev":1}';
+      await rejects(portal.applyAction({ leadId: '77', action: 'saveLeadOwner', value: 'Melanie', actor: ME }), (e) => assert.equal(e.code, 'use-plan'));
+      assert.deepEqual(writes, []);
+      // the shape is checked first (no read), and a missing lead is "not found", not "use-plan"
+      reads = 0;
+      await rejects(portal.applyAction({ leadId: '77', action: 'saveLeadOwner', value: 'Not A Person', actor: ME }), (e) => assert.equal(e.badRequest, true));
+      assert.equal(reads, 0);
+      r1(); const r1b = stub(leadService, 'getLead', async () => null);
+      try { await rejects(portal.applyAction({ leadId: '78', action: 'saveLeadOwner', value: 'Melanie', actor: ME }), (e) => assert.equal(e.notFound, true)); } finally { r1b(); }
+    } finally { r3(); r2(); r1(); off(); }
+  }
+});
+
+test('saveLeadOwner on a lead that has MOVED ON while the Lead plan box is on (Faran PA-Q1 = A): one read, one write, one note', async () => {
+  const moved = [
+    ['booked', { bookingStatus: 'Booked' }],
+    ['Not Wanted', { outcome: 'Not Wanted' }],
+    ['retainer', { retainerSigned: '2026-12-01' }],
+    ['a case', { conversionStatus: 'Retained', clientMasterItemId: '9001' }],
+    ['booked, plan cell unreadable', { bookingStatus: 'Booked', leadPlan: '{"v":9,"rev":1}' }],
+  ];
+  for (const [why, cols] of moved) {
+    const off = on();
+    let reads = 0; const writes = [], qs = [];
+    const lead = { id: '77', fullName: 'Test Person', bookingStatus: 'Not Yet', leadOwner: 'Arpit', leadPlan: R.serialize({ v: 1, rev: 2 }), ...cols };
+    const r1 = stub(leadService, 'getLead', async () => { reads++; return { ...lead }; });
+    const r2 = stub(leadService, 'updateLead', async (id, f, o) => { writes.push({ id, f, o }); });
+    const r3 = stub(mondayApi, 'query', async (q, vars) => { qs.push({ q, vars }); return {}; });
+    try {
+      assert.equal(portal.leadMovedOn(lead), true, why);
+      const ans = await portal.applyAction({ leadId: '77', action: 'saveLeadOwner', value: 'Prajawal', actor: ME });
+      assert.equal(ans.ok, true); assert.equal(ans.message, 'Lead owner: Prajawal.'); assert.equal(ans.leadOwner, 'Prajawal');
+      assert.equal(reads, 1, `${why}: one read`);
+      assert.deepEqual(writes, [{ id: '77', f: { leadOwner: 'Prajawal' }, o: { clearKeys: [] } }], `${why}: one write, the owner only`);
+      assert.equal(qs.length, 1, `${why}: one note`);
+      assert.match(JSON.stringify(qs[0]), /Lead owner set to Prajawal \(was Arpit\) by Melanie Smith\./);
+      // the same owner again: no change, nothing written
+      lead.leadOwner = 'Prajawal';
+      const same = await portal.applyAction({ leadId: '77', action: 'saveLeadOwner', value: 'Prajawal', actor: ME });
+      assert.equal(same.message, 'No change.'); assert.equal(writes.length, 1); assert.equal(qs.length, 1);
+    } finally { r3(); r2(); r1(); off(); }
+  }
+});
+
+test('switched off (or the column not made): saveLeadOwner on an open lead is as before — one read, one write, one note', async () => {
+  for (const [mode, col] of [['off', COL], [null, COL], ['panel', '']]) {
+    const keepCol = board.columns.leadPlan; board.columns.leadPlan = col;
+    const env = setEnv({ LEAD_QUALIFY: mode });
+    let reads = 0; const writes = [], qs = [];
+    const r1 = stub(leadService, 'getLead', async () => { reads++; return { id: '77', fullName: 'Test Person', bookingStatus: 'Not Yet', leadOwner: '' }; });
+    const r2 = stub(leadService, 'updateLead', async (id, f) => { writes.push(f); });
+    const r3 = stub(mondayApi, 'query', async (q) => { qs.push(q); return {}; });
+    try {
+      const ans = await portal.applyAction({ leadId: '77', action: 'saveLeadOwner', value: 'Melanie', actor: ME });
+      assert.equal(ans.message, 'Lead owner: Melanie.');
+      assert.equal(reads, 1); assert.deepEqual(writes, [{ leadOwner: 'Melanie' }]); assert.equal(qs.length, 1);
+    } finally { r3(); r2(); r1(); env(); board.columns.leadPlan = keepCol; }
+  }
+});
+
+test('the lead detail says whether the lead has moved on (leadMovedOn) only with the Lead plan on — the same rule as the save', () => {
+  const R0 = require('../src/services/leadPlanRules');
+  for (const [lead, movedOn] of [
+    [{ bookingStatus: 'Not Yet' }, false], [{ bookingStatus: 'Booked' }, true], [{ outcome: 'Not Wanted' }, true],
+    [{ retainerSent: '2026-12-01' }, true], [{ bookingStatus: 'Not Yet', leadPlan: 'garbage' }, false],
+  ]) {
+    assert.equal(portal.leadMovedOn(lead), movedOn, JSON.stringify(lead));
+    const p = R0.parse(lead.leadPlan);
+    assert.equal(R0.isOpen(lead, p.ok ? p.plan : null, false), !movedOn, 'the Lead plan box says the same');
+  }
 });
 
 test('saveLeadOwner (switch off) writes under the lead lock: it waits for a Lead plan save holding the lead', async () => {

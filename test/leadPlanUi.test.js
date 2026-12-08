@@ -42,6 +42,11 @@ if (!Object.getOwnPropertyDescriptor(El.prototype, 'innerHTML')) {
   });
 }
 
+// ... and a select's options (the page's old owner script reads them).
+if (!Object.getOwnPropertyDescriptor(El.prototype, 'options')) {
+  Object.defineProperty(El.prototype, 'options', { configurable: true, get() { return this.querySelectorAll('option'); } });
+}
+
 // ... and focus (the box puts the keyboard focus back after a redraw): the document remembers the focused element.
 if (!El.prototype.focus) {
   El.prototype.focus = function focus() { let n = this; while (n.parentElement) n = n.parentElement; n._focused = this; FOCUS.el = this; };
@@ -70,9 +75,11 @@ const BASE = {
   id: '501', fullName: 'Test Person', email: 'test.person@example.com', phone: '4165550101', bookingStatus: 'Not Yet',
   serviceRequired: 'Study Permit', sourceChannel: 'Website', currentStatus: 'Visitor', statusExpiry: '2027-03-01',
 };
+/** The lead detail as getLeadDetail sends it with the Lead plan on: the box, and leadMovedOn from the server's own rule. */
 function detail(lead, cell, extra) {
+  const leadMovedOn = panel(() => require('../src/services/consultantPortalService').leadMovedOn({ ...lead, leadPlan: cell == null ? '' : cell }));
   return { leadId: '501', name: lead.fullName, leadOwner: lead.leadOwner || '', priority: lead.priority || '',
-    priorityReasons: '', aiTierOpinion: '', aiDisagrees: false, ...extra, leadPlan: blockFor(lead, cell, extra && extra._opts) };
+    priorityReasons: '', aiTierOpinion: '', aiDisagrees: false, leadMovedOn, ...extra, leadPlan: blockFor(lead, cell, extra && extra._opts) };
 }
 
 /** The served page on the fake DOM, with the Lead plan script running against recording fakes. */
@@ -88,7 +95,8 @@ function page({ viewer = { signedIn: true, name: 'Melanie' } } = {}) {
     TDOT_BL: { viewer: { signedIn: true } },
     LEAD_DETAIL: null,
     doAction(btn, action, confirmText, value, msgId) {
-      rec.actions.push({ action, value: JSON.parse(value), msgId });
+      let v = value; try { v = JSON.parse(value); } catch (_) { /* the old owner select sends a plain name */ }
+      rec.actions.push({ action, value: v, msgId });
       return new Promise((resolve) => rec.pending.push(resolve));
     },
     actMsg(id, cls, t) { rec.msgs[id] = { cls, t }; },
@@ -180,8 +188,17 @@ test('panel: the box sits after the email warning and before the two columns, th
   assert.ok(!html.includes('<div class="subhead">Priority reasons</div>'));
   const ckl = withEnv({ mode: 'panel', col: COL, checklist: 'on' }, () => adminLeads.buildLeadDetailHTML('501'));
   assert.ok(ckl.includes('AI briefing</div><div id="c-ai">') && !ckl.includes('<div class="subhead">Priority reasons</div>'));
-  // one owner editor: the old select is read-only text
-  assert.ok(!html.includes('id="lead-owner"') && !html.includes('id="btn-lead-owner"') && html.includes('id="lead-owner-ro"'));
+  // the owner: the read-only text (shown first) AND the old select + Save owner exactly as live, hidden until the lead is
+  // known to have moved on (Faran PA-Q1 = A)
+  assert.ok(html.includes('<div id="lead-owner-ro-wrap">\n' + UI.LEAD_OWNER_RO_HTML + '\n          </div>'));
+  assert.ok(html.includes('<div id="lead-owner-edit" style="display:none">\n' + LIVE_OWNER_HTML));
+  assert.ok(html.includes(LIVE_OWNER_TAIL.replace('\n          <div class="al-l" id="lead-incanada-l"', '\n          </div>\n          <div class="al-l" id="lead-incanada-l"')));
+  assert.ok(at('id="lead-owner-ro-wrap"') < at('id="lead-owner-edit"') && at('id="lead-owner-edit"') < at('id="lead-owner"') && at('id="btn-lead-owner"') < at('id="lead-incanada-l"'));
+  for (const id of ['lead-owner', 'btn-lead-owner', 'lead-owner-msg', 'lead-owner-ro', 'lead-owner-ro-hint']) assert.equal(html.split(`id="${id}"`).length, 2, `${id} once`);
+  // the old owner script is the one the switched-off page carries
+  const offHtml = withEnv({ mode: null, col: '' }, () => adminLeads.buildLeadDetailHTML('501'));
+  const ownerJs = (h) => h.slice(h.indexOf('var OWNER_DIRTY=false'), h.indexOf('startClock(); checkApiStatus(); load();'));
+  assert.ok(ownerJs(html).length > 500 && ownerJs(html) === ownerJs(offHtml));
   // render() draws the box next to the owner, and the script is after the remarks code
   assert.ok(html.includes('hydrateOwnerLocation(d);\n  hydrateLeadPlan(d);'));
   assert.ok(at('function tdotRemarksMount') < at('function tdotLeadPlan'));
@@ -319,12 +336,58 @@ test('a lead that moved on (booked, retainer, case, Not Wanted): the box is read
     assert.ok(pressed(P.btn('lq-urg', 'standard')), 'the plan as it was');
     assert.equal(text(P.$('lq-sugg')), '');
     assert.ok(!/Not classified|Review needed|Missing/.test(text(P.$('lq-summary'))));
-    // the owner line never sends staff to a box they cannot change
-    assert.equal(text(P.$('lead-owner-ro-hint')), 'This lead has moved on (booked, retainer, case, or Not Wanted), so the owner is not changed on this page.');
+    // the owner: the old select + Save owner instead of the read-only text (Faran PA-Q1 = A)
+    assert.equal(P.$('lead-owner-edit').style.display, '');
+    assert.equal(P.$('lead-owner-ro-wrap').style.display, 'none');
   }
   const Q = page();
   Q.show(detail({ ...BASE }, ''));
+  assert.equal(Q.$('lead-owner-edit').style.display, 'none', 'an open lead: no old select');
+  assert.equal(Q.$('lead-owner-ro-wrap').style.display, '');
   assert.equal(text(Q.$('lead-owner-ro-hint')), 'Change it in the Lead plan box at the top of the page (Who does it).', 'an open lead: the box');
+  // the moved-on wording is gone from the page
+  assert.ok(!Q.html.includes('so the owner is not changed on this page'));
+});
+
+test('the owner on a lead that moved on: the old select saves through saveLeadOwner, and after the reload every owner line shows the new one', async () => {
+  const P = page();
+  const run = P.html.slice(P.html.indexOf('var OWNER_DIRTY=false'), P.html.indexOf('startClock(); checkApiStatus(); load();'));
+  vm.runInContext(run, P.sb);
+  P.sb.render = (d) => { P.sb.hydrateOwnerLocation(d); P.sb.hydrateLeadPlan(d); };
+  P.$('c-status').innerHTML = '<div class="kv"><div class="k">Lead owner</div><div class="v">x</div></div>';
+  const lead = { ...BASE, bookingStatus: 'Booked', leadOwner: 'Arpit' };
+  P.show(detail(lead, ''));
+  const sel = P.$('lead-owner');
+  assert.equal(sel.value, 'Arpit', 'the old select is filled by its own script');
+  assert.equal(P.$('lq-person').value, 'Arpit');
+  assert.ok(P.$('lq-person').disabled, 'Who does it stays read-only in the box');
+  sel.value = 'Prajawal'; sel.dispatchEvent({ type: 'change', target: sel });
+  P.$('btn-lead-owner').onclick();
+  assert.deepEqual(P.rec.actions.map(plain), [{ action: 'saveLeadOwner', value: 'Prajawal', msgId: 'lead-owner-msg' }]);
+  await P.answer({ ok: true, j: { ok: true, message: 'Lead owner: Prajawal.', leadOwner: 'Prajawal' } });
+  assert.equal(P.rec.loads, 1, 'the page loads the lead again');
+  assert.equal(P.rec.updates, 1);
+  // the reload
+  P.show(detail({ ...lead, leadOwner: 'Prajawal' }, ''));
+  assert.equal(sel.value, 'Prajawal');
+  assert.equal(P.$('lq-person').value, 'Prajawal', 'the box shows the new owner');
+  assert.equal(text(P.$('c-status').querySelector('.v')), 'Prajawal', 'the Lead status card line');
+  assert.equal(P.$('lead-owner-edit').style.display, '');
+  // an open lead on the same page: the text again, never the select
+  P.show(detail({ ...BASE, leadOwner: 'Prajawal' }, ''));
+  assert.equal(P.$('lead-owner-edit').style.display, 'none');
+  assert.equal(text(P.$('lead-owner-ro')), 'Prajawal');
+});
+
+test('a plan cell that cannot be read: the owner follows the lead itself, as the server does (booked → select; open → text)', () => {
+  const P = page();
+  P.show(detail({ ...BASE, bookingStatus: 'Booked' }, '{"v":9,"rev":1}'));
+  assert.equal(P.$('lead-owner-edit').style.display, '');
+  assert.equal(P.$('lead-owner-ro-wrap').style.display, 'none');
+  const Q = page();
+  Q.show(detail({ ...BASE }, '{"v":9,"rev":1}'));
+  assert.equal(Q.$('lead-owner-edit').style.display, 'none');
+  assert.equal(text(Q.$('lead-owner-ro-hint')), 'The owner cannot be changed on this page for now.');
 });
 
 test('a plan that could not be read: read-only, the plain line, never shown as "not classified"', () => {
@@ -487,8 +550,12 @@ test('the lead detail sends consent: null on the Webinar email only with the Lea
     };
     const offD = await run(null, '');
     assert.ok(offD.webinarEmail && !('consent' in offD.webinarEmail));
+    assert.ok(!('leadMovedOn' in offD), 'off: no leadMovedOn');
     const onD = await run('panel', COL);
     assert.equal(onD.webinarEmail.consent, null);
+    assert.equal(onD.leadMovedOn, false, 'an open lead');
+    leadService.getLead = async () => ({ ...BASE, bookingStatus: 'Booked' });
+    assert.equal((await run('panel', COL)).leadMovedOn, true, 'a booked lead has moved on');
   } finally { for (const [o, k, v] of keep) o[k] = v; }
 });
 
@@ -544,6 +611,11 @@ test('no box data on the detail (the server left it out after a slip): owner, re
   assert.equal(text(P.$('lq-why')), 'Medium: study permit');
   assert.equal(P.$('lq-card').style.display, 'none');
   assert.equal(text(P.$('lq-summary')), '');
+  assert.equal(P.$('lead-owner-edit').style.display, 'none', 'an open lead (or not known): the text');
+  // no box data on a lead that has moved on: the old select still shows (leadMovedOn comes apart from the box)
+  P.show({ leadId: '501', leadOwner: 'Prajawal', leadMovedOn: true });
+  assert.equal(P.$('lead-owner-edit').style.display, '');
+  assert.equal(P.$('lead-owner-ro-wrap').style.display, 'none');
   // a later load with the data: the box is back
   P.show(detail({ ...BASE, leadOwner: 'Prajawal' }, ''));
   assert.equal(P.$('lq-card').style.display, '');
@@ -559,6 +631,9 @@ test('the box script did not start (LQ null): hydrateLeadPlan still shows the ow
   sb.hydrateLeadPlan({ leadOwner: 'Arpit', priorityReasons: 'Low' });
   assert.equal(text(doc.getElementById('lead-owner-ro')), 'Arpit');
   assert.equal(text(doc.getElementById('lq-why')), 'Low');
+  assert.equal(doc.getElementById('lead-owner-edit').style.display, 'none');
+  sb.hydrateLeadPlan({ leadOwner: 'Arpit', leadMovedOn: true });
+  assert.equal(doc.getElementById('lead-owner-edit').style.display, '', 'moved on: the old select');
 });
 
 test('keyboard: after a choice the focus stays on the pressed button (the group is redrawn); in the review pop-up too', () => {

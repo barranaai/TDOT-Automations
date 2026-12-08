@@ -849,6 +849,9 @@ async function getLeadDetail(leadId) {
     try {
       detail.leadPlan = require('./leadPlanService').planBlock(lead, require('./leadPlanRules').parse(lead.leadPlan), { routedName: detail.routedConsultant });
     } catch (err) { console.warn(`[Leads] the Lead plan box could not be worked out for lead ${lead.id}: ${err.message}`); }
+    // The owner on the lead page: the old select on a lead that has moved on (saveLeadOwner's rule), read-only text
+    // on an open one. Absent after a slip: the page shows the read-only text (saveLeadOwner would slip the same way).
+    try { detail.leadMovedOn = leadMovedOn(lead); } catch (err) { console.warn(`[Leads] could not tell whether lead ${lead.id} has moved on: ${err.message}`); }
     // "Why this priority": the AI's own view, shown when it disagrees with the rules (priorityReasons is above).
     detail.aiTierOpinion = String(lead.aiTierOpinion || '').trim();
     detail.aiDisagrees = String(lead.aiDisagrees || '').trim() === 'Yes';
@@ -1320,6 +1323,19 @@ function directRetainGuard(lead, confirm) {
   }
 }
 
+/**
+ * Has this lead moved on from the Lead plan (booked, retainer, case, Not Wanted — or closed, once closing is built)?
+ * The Lead plan's own rule (leadPlanRules.isOpen), on the lead as read: the lead page shows the old owner select on
+ * such a lead (getLeadDetail sends this as leadMovedOn) and saveLeadOwner is allowed there — one rule for both.
+ * A plan cell that cannot be read is passed as null, exactly as the box does (planBlock → duty): openness then comes
+ * from the lead's own columns, so a booked lead with an unreadable cell has moved on and an open one has not.
+ */
+function leadMovedOn(lead) {
+  const rules = require('./leadPlanRules');
+  const parsed = rules.parse(lead && lead.leadPlan);
+  return !rules.isOpen(lead, parsed.ok ? parsed.plan : null, require('./leadPlanGate').closeOn());
+}
+
 /** The Lead plan's actions (Round 2) — services/leadPlanService answers them all. Close / Reopen are B-close. */
 const LEAD_PLAN_ACTIONS = ['leadPlanSave', 'leadPlanClearReview', 'leadClose', 'leadReopen'];
 /** How long a lead-owner or Lead plan save waits for the lead's lock before "try again" (leadMutex). */
@@ -1328,17 +1344,18 @@ const LEAD_PLAN_LOCK_WAIT_MS = 20000;
 async function applyAction({ leadId, action, value, amend = false, staffName = '', actor = null, confirm = false, now = new Date() }) {
   // The Lead plan (Round 2, switch LEAD_QUALIFY): its own door, BEFORE any Monday read — switched off it answers 503.
   if (LEAD_PLAN_ACTIONS.includes(action)) return require('./leadPlanService').handle({ leadId, action, value, actor, now });
-  // While the Lead plan box is on, it is the ONLY place the person is changed (FQ4 = A): refused here, before the
-  // lead is read — a refusal after getLead would still cost a Monday call.
-  if (action === 'saveLeadOwner' && require('./leadPlanGate').partA()) {
-    const e = new Error('Change the person in the Lead plan box.'); e.conflict = true; e.code = 'use-plan'; throw e;
-  }
   const who = String(staffName || '').trim().slice(0, 60);
   const v = validateAction(action, value);
   if (!v.ok) { const e = new Error(v.error); e.badRequest = true; throw e; }
 
   const lead = await leadService.getLead(leadId);
   if (!lead) { const e = new Error('Consultation not found'); e.notFound = true; throw e; }
+  // While the Lead plan box is on, it is the ONLY place the person is changed on an OPEN lead (FQ4 = A): refused here,
+  // after the one read and before any write. A lead that has moved on (booked, retainer, case, Not Wanted — the Lead
+  // plan's own isOpen) keeps the old "Save owner" (Faran PA-Q1 = A, 2026-12-08): its box is read-only.
+  if (action === 'saveLeadOwner' && require('./leadPlanGate').partA() && !leadMovedOn(lead)) {
+    const e = new Error('Change the person in the Lead plan box.'); e.conflict = true; e.code = 'use-plan'; throw e;
+  }
 
   // Once the retainer agreement has been emailed, its contractual terms — the fee
   // and the milestone schedule / plan — are locked: the client may already hold an
@@ -3738,7 +3755,7 @@ module.exports = {
   resolveFamilyMembers, FAMILY_MEMBER_TYPES, MILESTONE_TRIGGER_STAGES,
   createDirectClient, getDirectClientOptions, getDirectRetainerQueue, invalidateDirectRetainerQueue, findClientMatches, DIRECT_SOURCE,
   createStaffLead, STAFF_LEAD_SOURCES,
-  invalidateLeadsQueue, markLeadsQueueStale, _leadsQueueCacheForTests, LEAD_PLAN_ACTIONS, LEAD_PLAN_LOCK_WAIT_MS,   // the Lead plan (Round 2)
+  invalidateLeadsQueue, markLeadsQueueStale, _leadsQueueCacheForTests, LEAD_PLAN_ACTIONS, LEAD_PLAN_LOCK_WAIT_MS, leadMovedOn,   // the Lead plan (Round 2)
   classifyLead, consultationDone, completedConsultation, upcomingConsultRows, consultChecklist, listFor, convertRefusal, retainerTab, RETAINED_TAB, RETAINER_TABS, getConsultationsBoard, CASE_REFS_WAIT_MS, addCaseRefs,
   _recordPackageView: recordPackageView, _packageResultLine: packageResultLine,   // test seams
   // Direct consultation (step 2): the shared pieces its service reuses.

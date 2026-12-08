@@ -448,9 +448,12 @@ function buildLeadDetailHTML(leadId) {
   // (read on every page build). Off = the page is exactly the old page.
   const lqOn = require('../services/leadPlanGate').partA();
   const LQ = lqOn ? require('./leadPlanUi') : null;
-  const ownerHtml = lqOn ? LQ.LEAD_OWNER_RO_HTML : `          <label class="al-l" for="lead-owner">Lead owner <span style="text-transform:none;letter-spacing:0;font-weight:400">(follows up on this lead)</span></label>
+  const ownerSelectHtml = `          <label class="al-l" for="lead-owner">Lead owner <span style="text-transform:none;letter-spacing:0;font-weight:400">(follows up on this lead)</span></label>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="lead-owner" style="border:1px solid #e2e8f0;border-radius:8px;padding:7px 10px;font:inherit;min-width:200px">${STAFF_OPTS}</select><button class="btn" id="btn-lead-owner">Save owner</button></div>
           <div id="lead-owner-msg" class="act-msg"></div>`;
+  // With the Lead plan on: the read-only owner (an open lead — changed in the box) AND the old select, hidden until the
+  // lead is known to have moved on (Faran PA-Q1 = A). Off: the old select alone, exactly as before.
+  const ownerHtml = lqOn ? LQ.leadOwnerHtml(ownerSelectHtml) : ownerSelectHtml;
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TDOT — Lead</title><style>

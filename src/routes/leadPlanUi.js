@@ -100,10 +100,24 @@ function leadPlanCardHtml(o) {
 /** The plan summary line's place: under the header chips. */
 const LEAD_PLAN_SUMMARY_HTML = '<div class="lq-sum" id="lq-summary" aria-live="polite"></div>';
 
-/** "Owner & where the client is": with the Lead plan on, the owner is changed only in the Lead plan box (one editor). */
+/** "Owner & where the client is": with the Lead plan on, the owner of an OPEN lead is changed only in the Lead plan box (one editor). */
 const LEAD_OWNER_RO_HTML = `          <div class="al-l">Lead owner <span style="text-transform:none;letter-spacing:0;font-weight:400">(follows up on this lead)</span></div>
           <div style="font-size:13.5px;font-weight:600;color:var(--navy)" id="lead-owner-ro">—</div>
           <div class="muted" style="margin-top:2px" id="lead-owner-ro-hint">Change it in the Lead plan box at the top of the page (Who does it).</div>`;
+
+/**
+ * The owner part of "Owner & where the client is" with the Lead plan on: the read-only text above (shown first) and the
+ * page's old owner select + Save owner, as it is with the switch off (selectHtml), hidden. lqOwnerLines shows the select
+ * instead of the text on a lead that has moved on (d.leadMovedOn — the server allows saveLeadOwner there; Faran PA-Q1 = A).
+ */
+function leadOwnerHtml(selectHtml) {
+  return `          <div id="lead-owner-ro-wrap">
+${LEAD_OWNER_RO_HTML}
+          </div>
+          <div id="lead-owner-edit" style="display:none">
+${selectHtml}
+          </div>`;
+}
 
 /** The Webinar email card: nothing collects marketing consent yet, so this shows on every send. Nothing is blocked. */
 const WEB_CONSENT_HTML = '<div id="web-consent" class="alert amber" role="status" style="display:none"><div>No marketing consent is recorded for this client — the website form does not ask for it yet. You can still send the webinar email.</div></div>';
@@ -203,10 +217,16 @@ function lqFocusBtn(root, g, v) {
   }
 }
 
-/** The read-only owner text, its hint, and the "Lead owner" line of the Lead status card — all from one value. */
-function lqOwnerLines(doc, owner, hint) {
+/**
+ * The read-only owner text, its hint, and the "Lead owner" line of the Lead status card — all from one value.
+ * movedOn (the detail's leadMovedOn, the server's own rule): the old owner select + Save owner instead of the text.
+ */
+function lqOwnerLines(doc, owner, hint, movedOn) {
   var ro = doc.getElementById('lead-owner-ro'); if (ro) ro.textContent = owner || 'Not set';
   var hi = doc.getElementById('lead-owner-ro-hint'); if (hi && hint) hi.textContent = hint;
+  var rw = doc.getElementById('lead-owner-ro-wrap'), ew = doc.getElementById('lead-owner-edit');
+  if (rw) rw.style.display = movedOn ? 'none' : '';
+  if (ew) ew.style.display = movedOn ? '' : 'none';
   var st = doc.getElementById('c-status'), kvs = st && st.querySelectorAll ? st.querySelectorAll('.kv') : [], i;
   for (i = 0; i < kvs.length; i++) {
     var k = kvs[i].querySelector('.k'), v = kvs[i].querySelector('.v');
@@ -222,7 +242,7 @@ function lqBare(doc, d) {
   if (card) card.style.display = 'none';
   if (sum) sum.innerHTML = '';
   if (wy) wy.innerHTML = lqWhyHtml(x);
-  lqOwnerLines(doc, x.leadOwner || '', 'The owner cannot be changed on this page for now.');
+  lqOwnerLines(doc, x.leadOwner || '', 'The owner cannot be changed on this page for now.', x.leadMovedOn === true);
 }
 
 /**
@@ -236,7 +256,6 @@ function tdotLeadPlan(o) {
   var MOVED = 'This lead has moved on (booked, retainer, case, or Not Wanted) — the plan is kept as it was.';
   var STALE = 'Someone else changed this lead' + String.fromCharCode(8217) + 's plan just now — the page has been refreshed.';
   var OWNER_HINT = 'Change it in the Lead plan box at the top of the page (Who does it).';
-  var OWNER_MOVED = 'This lead has moved on (booked, retainer, case, or Not Wanted), so the owner is not changed on this page.';
   var OWNER_UNREAD = 'The owner cannot be changed on this page for now.';
   var S = { d: null, block: null, rev: 0, sel: { u: '', r: '', n: '' }, src: { u: '', r: '', n: '' }, dirty: false, viewer: null, asked: false, revHtml: null, ownerFilled: '' };
   function el(id) { return doc.getElementById(id); }
@@ -425,7 +444,8 @@ function tdotLeadPlan(o) {
     if (!S.dirty) fill();   /* never overwrite half-made choices (their rev stays: a change by someone else is refused, not lost) */
     var wy = el('lq-why'); if (wy) wy.innerHTML = lqWhyHtml(d);
     var bm = mode();
-    lqOwnerLines(doc, S.block.leadOwner || '', bm === 'unread' ? OWNER_UNREAD : bm === 'moved' ? OWNER_MOVED : OWNER_HINT);
+    /* a lead that has moved on shows the old owner select instead (leadMovedOn); the hint is for an open lead's text */
+    lqOwnerLines(doc, S.block.leadOwner || '', (bm === 'unread' || bm === 'moved') ? OWNER_UNREAD : OWNER_HINT, d.leadMovedOn === true);
     if (sum) sum.innerHTML = lqSummaryHtml(S.block, W);
     if (!S.viewer && !S.asked && o.viewer) { S.asked = true; o.viewer(function (v) { S.viewer = v || { signedIn: false }; draw(); }); }
     draw();
@@ -495,7 +515,7 @@ const LEAD_PLAN_JS = '/* ── The Lead plan box (leadPlanUi.js) ── */' + N
   + 'function hydrateLeadPlan(d){ if(!LQ){ try{ lqBare(document,d); }catch(e){} return; } try{ LQ.hydrate(d); }catch(e){ if(typeof console!=="undefined"&&console.warn) console.warn("Lead plan box: "+(e&&e.message)); try{ lqBare(document,d); }catch(e2){} } }' + NL;
 
 module.exports = {
-  LQ_WORDS, LEAD_PLAN_CSS, LEAD_PLAN_JS, LEAD_PLAN_SUMMARY_HTML, LEAD_OWNER_RO_HTML,
+  LQ_WORDS, LEAD_PLAN_CSS, LEAD_PLAN_JS, LEAD_PLAN_SUMMARY_HTML, LEAD_OWNER_RO_HTML, leadOwnerHtml,
   WEB_CONSENT_HTML, WEB_CONSENT_RENDER_JS, WEB_CONSENT_ASK_JS,
   leadPlanCardHtml, LEAD_PLAN_FUNCTIONS, leadPlanBoot,
   lqEsc, lqLaneClass, lqClassified, lqSummaryHtml, lqWhyHtml, lqGroupHtml, lqSuggHtml, lqReviewHtml, lqFocusBtn, lqOwnerLines, lqBare, tdotLeadPlan,
