@@ -136,7 +136,19 @@ test('the notes copy: back to the horizon at first, then only the new notes; a f
 test('wiring: the list rows carry the status; the page shows it; remarks, invites and reminders update it at once; the copy is refreshed every 10 minutes', async () => {
   const snap = require('../src/services/leadSnapshot');
   const portal = require('../src/services/consultantPortalService');
-  assert.ok(!snap.SNAPSHOT_KEYS.includes('currentStatus'), 'the immigration status is no longer read for the list');
+  // While the Lead plan column is not made (id ''), the immigration status is not read for the list. (Once it is made
+  // the list copy reads it as one of the Lead plan's basics — Round 2 spec §2 — and the rows are still built field by field, without it.)
+  // leadSnapshot reads the id when it is loaded: a fresh copy with the id empty, then the shared module put back.
+  const board = require('../src/data/newLeadsBoard.json');
+  const file = require.resolve('../src/services/leadSnapshot');
+  const had = require.cache[file], keepCol = board.columns.leadPlan;
+  let noCol;
+  board.columns.leadPlan = '';
+  try {
+    delete require.cache[file];
+    noCol = require('../src/services/leadSnapshot');
+  } finally { require.cache[file] = had; board.columns.leadPlan = keepCol; }
+  assert.ok(!noCol.SNAPSHOT_KEYS.includes('currentStatus'), 'the immigration status is no longer read for the list');
   snap._reset(); portal.invalidateLeadsQueue();
   const keep = snap.io.fetchLeads;
   snap.io.fetchLeads = async () => [{ id: '1', fullName: 'A', bookingInvite: '', createdAt: '2026-10-10T12:00:00Z' }, { id: '2', fullName: 'B', outcome: 'Newsletter', createdAt: '2026-10-11T12:00:00Z' }];

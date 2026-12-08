@@ -28,10 +28,27 @@ function withEnv(vars, fn) {
   for (const k of Object.keys(vars)) { keep[k] = Object.prototype.hasOwnProperty.call(process.env, k) ? process.env[k] : undefined; if (vars[k] == null) delete process.env[k]; else process.env[k] = vars[k]; }
   try { return fn(); } finally { for (const k of Object.keys(keep)) { if (keep[k] === undefined) delete process.env[k]; else process.env[k] = keep[k]; } }
 }
+// The real Lead plan column id is shipped (newLeadsBoard.json, 12-08). Each test sets the id it means: '' for
+// "the column is not made", a made-up id for "the column is made" — never the shipped value by luck.
 function withColumn(id, fn) {
   const keep = board.columns.leadPlan;
   board.columns.leadPlan = id;
   try { return fn(); } finally { board.columns.leadPlan = keep; }
+}
+async function withColumnAsync(id, fn) {
+  const keep = board.columns.leadPlan;
+  board.columns.leadPlan = id;
+  try { return await fn(); } finally { board.columns.leadPlan = keep; }
+}
+// leadSnapshot reads the id when it is loaded (SNAPSHOT_KEYS): a fresh copy with the id given, then the module
+// everyone else holds is put back in the require cache exactly as it was (also on failure).
+function freshSnapshot(id) {
+  const file = require.resolve('../src/services/leadSnapshot');
+  const had = require.cache[file];
+  return withColumn(id, () => {
+    delete require.cache[file];
+    try { return require('../src/services/leadSnapshot'); } finally { if (had) require.cache[file] = had; else delete require.cache[file]; }
+  });
 }
 function stub(obj, key, fn) { const keep = obj[key]; obj[key] = fn; return () => { obj[key] = keep; }; }
 const lead = (o) => ({ id: '1', fullName: 'Test Person', bookingStatus: 'Not Yet', ...o });
@@ -48,17 +65,20 @@ test('LEAD_QUALIFY is off | panel | on (anything else off); LEAD_CLOSE counts on
   }
 });
 
-test('the board config ships with an empty Lead plan id, and with it empty everything is inert even when switched on', () => {
+test('the board config ships with the real Lead plan column id, and with the id empty everything is inert even when switched on', () => {
   assert.ok(Object.prototype.hasOwnProperty.call(board.columns, 'leadPlan'));
-  assert.equal(board.columns.leadPlan, '', 'the id is pasted in its own commit after the script is run');
-  for (const q of ['off', 'panel', 'on']) {
-    withEnv({ LEAD_QUALIFY: q, LEAD_CLOSE: 'on' }, () => {
-      assert.equal(gate.leadPlanLive(), false);
-      assert.equal(gate.partA(), false);
-      assert.equal(gate.partB(), false);
-      assert.equal(gate.closeOn(), false);
-    });
-  }
+  // made on the Lead Board 12-08 (scripts/create-lead-plan-column.js) and pasted in its own commit: a guard against clearing it by accident
+  assert.equal(board.columns.leadPlan, 'long_text_mm9vv71k', 'the Lead plan column made on the Lead Board 12-08');
+  withColumn('', () => {
+    for (const q of ['off', 'panel', 'on']) {
+      withEnv({ LEAD_QUALIFY: q, LEAD_CLOSE: 'on' }, () => {
+        assert.equal(gate.leadPlanLive(), false);
+        assert.equal(gate.partA(), false);
+        assert.equal(gate.partB(), false);
+        assert.equal(gate.closeOn(), false);
+      });
+    }
+  });
 });
 
 test('with the column id: panel = Part A only; on = Part A and B; closing only with on + LEAD_CLOSE', () => {
@@ -75,20 +95,14 @@ test('with the column id: panel = Part A only; on = Part A and B; closing only w
 test('the Lead plan column: long text in COL_TYPE; the list copy reads it (and the two basics) only once its id is set', () => {
   const src = fs.readFileSync(path.join(__dirname, '../src/services/leadService.js'), 'utf8');
   assert.match(src, /leadPlan: 'long_text'/);
-  const snap = require('../src/services/leadSnapshot');
+  // Load fresh copies of the snapshot module with the id empty and with it set (it reads the id when loaded).
+  const snap = freshSnapshot('');
   for (const k of ['leadPlan', 'currentStatus', 'statusExpiry', 'hasPhone', 'crsScore']) assert.ok(!snap.SNAPSHOT_KEYS.includes(k), `no ${k} without the column`);
-  // Load a second copy of the snapshot module with the id set (this test file runs in its own process).
-  const file = require.resolve('../src/services/leadSnapshot');
-  withColumn('long_text_test1', () => {
-    delete require.cache[file];
-    try {
-      const on = require('../src/services/leadSnapshot');
-      const tail = on.SNAPSHOT_KEYS.slice(-3);
-      assert.deepEqual(tail, ['leadPlan', 'currentStatus', 'statusExpiry']);
-      assert.ok(!on.SNAPSHOT_KEYS.includes('crsScore'), 'not the CRS score');
-      assert.ok(on.SNAPSHOT_IDS.includes('long_text_test1'));
-    } finally { delete require.cache[file]; require('../src/services/leadSnapshot'); }
-  });
+  const on = freshSnapshot('long_text_test1');
+  const tail = on.SNAPSHOT_KEYS.slice(-3);
+  assert.deepEqual(tail, ['leadPlan', 'currentStatus', 'statusExpiry']);
+  assert.ok(!on.SNAPSHOT_KEYS.includes('crsScore'), 'not the CRS score');
+  assert.ok(on.SNAPSHOT_IDS.includes('long_text_test1'));
 });
 
 test('the list copy keeps hasPhone (yes / no, never the number) only once the Lead plan column exists', async () => {
@@ -100,15 +114,13 @@ test('the list copy keeps hasPhone (yes / no, never the number) only once the Le
     stub(leadService, 'parseItem', (it) => ({ id: it.id, fullName: it.name, phone: it.id === '11' ? '4165550100' : '' })),
   ];
   try {
-    const off = await snap.io.fetchLeads();
+    const off = await withColumnAsync('', () => snap.io.fetchLeads());
     assert.ok(off.every((l) => !('hasPhone' in l)), 'without the column the rows are as they were');
-    const keep = board.columns.leadPlan;
-    board.columns.leadPlan = 'long_text_test1';
-    try {
+    await withColumnAsync('long_text_test1', async () => {
       const on = await snap.io.fetchLeads();
       assert.deepEqual(on.map((l) => l.hasPhone), [true, false]);
       assert.ok(!JSON.stringify(on).includes('4165550100'), 'the number never stays on the row');
-    } finally { board.columns.leadPlan = keep; }
+    });
   } finally { back.reverse().forEach((r) => r()); }
 });
 
@@ -571,7 +583,9 @@ test('Engine Controls: the Lead plan line only while LEAD_QUALIFY is not off; of
     assert.equal(html, offPages[0]);
     assert.doesNotMatch(html, /lead-plan-line|LEAD_QUALIFY|LEAD_CLOSE/);
   }
-  const panel = withEnv({ LEAD_QUALIFY: 'panel' }, () => page.buildEnginesHTML());
+  // off, the page is the same with the column not made and with it made
+  for (const id of ['', 'long_text_test1']) assert.equal(withColumn(id, () => withEnv({ LEAD_QUALIFY: 'off', LEAD_CLOSE: 'on' }, () => page.buildEnginesHTML())), offPages[0], `column id ${JSON.stringify(id)}`);
+  const panel = withColumn('', () => withEnv({ LEAD_QUALIFY: 'panel' }, () => page.buildEnginesHTML()));
   const panelLine = LQ_LINE_START + LQ_WORDS.noColumn.panel + LQ_LINE_END;
   assert.equal(panel.split(panelLine).length, 2, 'once, saying the column is not made');
   assert.equal(panel.replace(panelLine, ''), offPages[0]);
@@ -582,7 +596,7 @@ test('Engine Controls: the Lead plan line only while LEAD_QUALIFY is not off; of
     assert.match(w, /Each open lead page shows the Lead plan box; a lead that has moved on shows it only if a plan was saved before\./);
     assert.doesNotMatch(w, /Each lead page/);
   }
-  const onNoCol = withEnv({ LEAD_QUALIFY: 'on' }, () => page.buildEnginesHTML());
+  const onNoCol = withColumn('', () => withEnv({ LEAD_QUALIFY: 'on' }, () => page.buildEnginesHTML()));
   assert.equal(onNoCol.replace(LQ_LINE_START + LQ_WORDS.noColumn.on + LQ_LINE_END, ''), offPages[0]);
   withColumn('long_text_test1', () => {
     // Closing is not built yet (B-close): the line never says closing is on or off, whatever LEAD_CLOSE says.
