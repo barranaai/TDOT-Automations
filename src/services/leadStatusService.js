@@ -10,7 +10,8 @@
  *   otherwise the LATEST of: Invite sent · 1st reminder sent · 2nd reminder sent ·
  *   a remark from "Outcome & remarks" (its preset, e.g. "No answer / voicemail") ·
  *   Booking not finished (a held time ran out) · Expired (no booking 7 days
- *   after the first invite — both reminders are over by then);
+ *   after the first invite — both reminders are over by then; 9 days, and a
+ *   3rd reminder sent, in a 3-reminder round — bookingRemindersService);
  *   Invite failed / Invite sending; New (nothing yet).
  *
  * The invite, the reminders and the remarks live in the lead's NOTES. Reading
@@ -32,6 +33,11 @@ const MAX_PAGES_FULL = 70;
 const MAX_PAGES_STEP = 15;
 const FULL_EVERY_MS  = 6 * HOUR;
 const EXPIRE_AFTER_MS = 7 * DAY;     // no booking 7 days after the first invite (reminders at 2 and 5 days)
+const EXPIRE_AFTER_3_MS = 9 * DAY;   // a 3-reminder round (reminders at 2, 5 and 7 days — PB4-Q7 = B): 9 days
+const EMPTY_REM = Object.freeze({ claims: [], fails: [], copies: [] });
+/** The reminder numbers of a round (numbers, never Object.keys strings): 1, 2 — and 3 in a 3-reminder round. */
+const nsFor = (ep) => (ep && ep.three ? [1, 2, 3] : [1, 2]);
+const REMINDER_LABEL = { 1: '1st reminder sent', 2: '2nd reminder sent', 3: '3rd reminder sent' };
 
 const s = (v) => String(v == null ? '' : v).trim();
 const INVITE_RE = /Booking invite emailed|Booking invite email WAS DELIVERED/i;
@@ -74,7 +80,7 @@ function classify(text) {
   if (INVITE_RE.test(t)) return { kind: 'invite' };
   if (WEBINAR_RE.test(t)) return { kind: 'webinar' };
   const BR = require('./bookingRemindersService');
-  for (const n of [1, 2]) {
+  for (const n of [1, 2, 3]) {   // no note before the 3rd reminder carries its "3 (the last)" words
     if (t.includes(BR.failText(n))) return { kind: 'fail', n };
     if (t.includes(BR.copyText(n))) return { kind: 'copy', n };
     if (t.includes(BR.claimText(n))) return { kind: 'claim', n };
@@ -96,7 +102,7 @@ function apply(map, itemId, at, c) {
   if (c.kind === 'invite') e.invites.push(at);
   else if (c.kind === 'webinar') e.webinars.push(at);
   else if (c.kind === 'remark') { if (!e.remark || at >= e.remark.at) e.remark = { label: c.label, by: c.by, at, text: c.text || '' }; }
-  else e.rem[c.n][{ claim: 'claims', fail: 'fails', copy: 'copies' }[c.kind]].push(at);
+  else (e.rem[c.n] = e.rem[c.n] || { claims: [], fails: [], copies: [] })[{ claim: 'claims', fail: 'fails', copy: 'copies' }[c.kind]].push(at);
 }
 
 /**
@@ -168,8 +174,9 @@ function bookedByHand(l) {
 
 /**
  * The invite facts both the status and the stage read (one place, so they never disagree). Pure.
- * invite: { at } the latest invite of the current pair · reminders[1|2]: { at } sent in that pair ·
- * abandoned: { at } a held time ran out · expired: { at } no booking 7 days after the pair's first invite.
+ * invite: { at } the latest invite of the current pair · reminders[1|2]: { at } sent in that pair (and [3] in a
+ * 3-reminder round) · abandoned: { at } a held time ran out · expired: { at } no booking 7 days after the pair's first
+ * invite (9 days in a 3-reminder round).
  */
 function inviteFacts(l, act, now) {
   const st = s(l.bookingStatus);
@@ -180,12 +187,12 @@ function inviteFacts(l, act, now) {
   if (invited || invites.length) {
     ep = BR.episodeOf(invites.map((at) => ({ at, text: 'Booking invite emailed' })), invited ? s(l.inviteSentAt).slice(0, 10) : '');
   }
-  const out = { invited, ep, invite: null, reminders: { 1: null, 2: null }, abandoned: null, expired: null };
+  const out = { invited, ep, invite: null, reminders: ep && ep.three ? { 1: null, 2: null, 3: null } : { 1: null, 2: null }, abandoned: null, expired: null };
   const lastInvite = ep ? ep.lastInvite : NaN;   // a resend whose note was lost counts by its Booking Invite date
   if (Number.isFinite(lastInvite) && (invited || invites.length)) out.invite = { at: lastInvite };
   if (act && ep) {
-    for (const n of [1, 2]) {
-      const r = act.rem[n];
+    for (const n of nsFor(ep)) {
+      const r = act.rem[n] || EMPTY_REM;
       const inPair = (xs) => xs.filter((t) => t >= ep.anchor);
       const claims = inPair(r.claims), fails = inPair(r.fails), copies = inPair(r.copies);
       if (claims.length > fails.length || copies.length) out.reminders[n] = { at: Math.max(...claims, ...copies) };
@@ -195,7 +202,8 @@ function inviteFacts(l, act, now) {
     const at = Date.parse(s(l.slotHeldUntil));
     out.abandoned = { at: Number.isFinite(at) ? at : 0 };
   }
-  if (ep && invited && now >= ep.anchor + EXPIRE_AFTER_MS) out.expired = { at: ep.anchor + EXPIRE_AFTER_MS };
+  const expMs = ep && ep.three ? EXPIRE_AFTER_3_MS : EXPIRE_AFTER_MS;
+  if (ep && invited && now >= ep.anchor + expMs) out.expired = { at: ep.anchor + expMs };
   if (invited && !ep) {
     // "Sent" with no date and no invite note in the 45-day copy (2026-11-05 review): an invite from before the date
     // stamp (2026-07-04) or set by hand — when is unknown. It IS an invite (never "New"), and expired once the lead
@@ -232,8 +240,8 @@ function leadStatus(l, act, now) {
   const events = [];
   const f = inviteFacts(l, act, now);
   if (f.invite) events.push({ key: 'invite', label: 'Invite sent', at: f.invite.at, tone: 'blue' });
-  for (const n of [1, 2]) {
-    if (f.reminders[n]) events.push({ key: `reminder${n}`, label: n === 1 ? '1st reminder sent' : '2nd reminder sent', at: f.reminders[n].at, tone: 'amber' });
+  for (const n of nsFor(f.ep)) {
+    if (f.reminders[n]) events.push({ key: `reminder${n}`, label: REMINDER_LABEL[n], at: f.reminders[n].at, tone: 'amber' });
   }
   if (act && act.remark) events.push({ key: 'remark', label: act.remark.label, at: act.remark.at, tone: 'grey', by: act.remark.by, detail: act.remark.text || '' });
   if (f.abandoned) events.push({ key: 'abandoned', label: 'Booking not finished', at: f.abandoned.at, tone: 'amber' });
@@ -250,11 +258,12 @@ function leadStatus(l, act, now) {
  *   invite     — invite sent, no reminder yet; also a booking in progress, a booking not finished, and paid /
  *                fee recorded with no time yet (Faran: "booking in progress under invite sent")
  *   reminder1  — the 48-hour reminder went out · reminder2 — the 5-day reminder went out
- *   expired    — no booking 7 days after the first invite (the same rule as the "Expired" status)
+ *   reminder3  — the 7-day reminder went out (only in a 3-reminder round, PB4-Q7 = B; not in PHASES)
+ *   expired    — no booking 7 days after the first invite (9 in a 3-reminder round; the same rule as the "Expired" status)
  * The tab is the latest invite step, picked exactly as the Current status picks it; a remark or an Outcome never
  * moves a lead between tabs (the Current status column shows those). Pure.
  */
-const PHASES = ['new', 'invite', 'reminder1', 'reminder2', 'expired'];
+const PHASES = ['new', 'invite', 'reminder1', 'reminder2', 'expired'];   // 'reminder3' exists only in 3-reminder rounds (not listed here)
 function leadPhase(l, act, now) {
   const st = s(l.bookingStatus);
   // Booking under way or done (live hold, paid / fee recorded, booked by hand): in the booking, never New or Expired.
@@ -265,7 +274,7 @@ function leadPhase(l, act, now) {
   // and Outcomes; "Booking not finished" counts as the invite stage (and never New).
   const steps = [];
   if (f.invite) steps.push({ phase: 'invite', at: f.invite.at });
-  for (const n of [1, 2]) if (f.reminders[n]) steps.push({ phase: `reminder${n}`, at: f.reminders[n].at });
+  for (const n of nsFor(f.ep)) if (f.reminders[n]) steps.push({ phase: `reminder${n}`, at: f.reminders[n].at });
   if (f.abandoned) steps.push({ phase: 'invite', at: f.abandoned.at });
   if (f.expired) steps.push({ phase: 'expired', at: f.expired.at });
   if (!steps.length) return 'new';
@@ -288,7 +297,7 @@ function expiredDayOf(l, act, now) {
 
 module.exports = {
   refresh, record, activityFor, ready, copyState, leadStatus, leadPhase, inviteFacts, expiredDayOf, PHASES, bookedByHand, classify,
-  EXPIRE_AFTER_MS, HORIZON_DAYS,
+  EXPIRE_AFTER_MS, EXPIRE_AFTER_3_MS, HORIZON_DAYS,
   io,
   _reset: () => { _byItem = new Map(); _seen = new Set(); _at = 0; _fullAt = 0; _inFlight = null; _fullCapped = false; },
 };

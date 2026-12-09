@@ -41,6 +41,15 @@
  * than 24 hours late: a reminder the app could not send in time (an outage, or
  * an invite older than the switch-on) is skipped, never sent days late.
  *
+ * THE 3RD REMINDER (Round 2 Part B, PB4-Q7 = B, 2026-12-09): with BOOKING_REMINDER_3=on and a start day in
+ * BOOKING_REMINDER_3_FROM (a Toronto day, YYYY-MM-DD), an invite round whose FIRST invite is on or after that day
+ * gets a third, last reminder 7 days after it; its round lasts 8 days (a resend after that starts a new round) and
+ * it shows Expired after 9 days instead of 7. Every other round — the switch off, no / a bad start day, or a round
+ * that started before the start day — keeps the two reminders and Expired after 7 days exactly. Reminders 1 and 2
+ * keep their "N of 2" notes in every round, so switching off (or going back to an older version) never sends one
+ * twice. Until the 3rd reminder's text is approved (R3_TEXT_APPROVED, read through io.r3TextApproved) the switch
+ * does nothing at all. The start day must be a day AFTER the day the switch goes on (Engine Controls warns).
+ *
  * Switch: BOOKING_REMINDERS — ON unless set to 0/off/false/no (kill switch).
  * Runs hourly (scheduler); admin: GET /admin/booking-reminders/preview
  * (read-only: who is due and why), POST /admin/booking-reminders/run.
@@ -67,15 +76,25 @@ const BOOKED_RECENT_MS      = 7 * DAY; // a booking on another row this recent (
 // a fresh read. Latest invite date (Toronto) between 7 days and 1 day ago.
 const CANDIDATE_MAX_AGE_DAYS = 7;
 
+// ── The 3rd reminder (PB4-Q7 = B): only for rounds that start on/after BOOKING_REMINDER_3_FROM, and only once its
+// text is approved. DRAFT: R3_TEXT_APPROVED stays false until Faran approves the 3rd reminder's email and notes
+// (spec §6.4); it is flipped to true in its own commit. While false, BOOKING_REMINDER_3 changes nothing.
+const R3_TEXT_APPROVED = false;
+const REMINDER_3   = { n: 3, afterMs: 7 * DAY, label: '7 days' };
+const REMINDERS_3  = [...REMINDERS, REMINDER_3];
+const EPISODE_3_MS = REMINDER_3.afterMs + LATE_LIMIT_MS;   // 8 days: a 3-reminder round's length
+const TORONTO_DAY_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto' });   // built once (every list row asks)
+
 // The invite's own notes: sent, or sent but the "Sent" stamp failed (the email DID
 // go out — it counts toward the clock and the quiet day of a later invite).
 const INVITE_RE = /Booking invite emailed|Booking invite email WAS DELIVERED/i;
-const claimText = (n) => `Booking reminder ${n} of 2 emailed`;
-const failText  = (n) => `Booking reminder ${n} of 2 did not go out`;
+// Reminder 3's notes (DRAFT — approved with its email, spec §6.4) say "3 (the last)"; 1 and 2 say "N of 2" in every round.
+const claimText = (n) => (n === 3 ? 'Booking reminder 3 (the last) emailed' : `Booking reminder ${n} of 2 emailed`);
+const failText  = (n) => (n === 3 ? 'Booking reminder 3 (the last) did not go out' : `Booking reminder ${n} of 2 did not go out`);
 // After a send, a copy of the record on the person's other rows invited in the
 // pair — so archiving the sending row, or editing its email, never loses the
 // record (counts as sent; never a claim in the race, never a try).
-const copyText  = (n) => `Booking reminder ${n} of 2 was emailed from lead`;
+const copyText  = (n) => (n === 3 ? 'Booking reminder 3 (the last) was emailed from lead' : `Booking reminder ${n} of 2 was emailed from lead`);
 /** The address an invite note says it went to ('' when the note does not say). */
 const inviteAddress = (text) => { const m = /Booking invite emailed to (\S+@\S+?)\s+on\s/i.exec(String(text || '')); return m ? m[1].trim().toLowerCase() : ''; };
 
@@ -88,6 +107,8 @@ const idNum = (x) => Number(x && x.id) || 0;
 /** The side effects behind one seam (tests replace them). */
 const io = {
   now: () => Date.now(),
+  /** Is the 3rd reminder's text approved in this version? (R3_TEXT_APPROVED; tests and the offline look replace it.) */
+  r3TextApproved: () => R3_TEXT_APPROVED,
   snapshot: async () => (await require('./leadSnapshot').getLeadSnapshot()).leads,
   getLead: (id) => require('./leadService').getLead(id),
   /** Leads whose Email column matches (Monday search; throws on failure). */
@@ -139,6 +160,20 @@ function torontoWallToUtc(wall) {
 }
 /** 09:00 Toronto on a YYYY-MM-DD day (the stand-in when no invite note exists). */
 const torontoNine = (day) => torontoWallToUtc(s(day).slice(0, 10));
+
+/** The 3rd reminder is live: its text approved AND BOOKING_REMINDER_3=on with a real start day. */
+function r3Live() {
+  return io.r3TextApproved() === true && require('../../config/features').bookingReminder3On();
+}
+/** Does the round whose first invite was at anchorMs get the 3rd reminder? (its Toronto day on/after the start day) */
+function threeRound(anchorMs) {
+  return r3Live() && Number.isFinite(anchorMs) && TORONTO_DAY_FMT.format(new Date(anchorMs)) >= require('../../config/features').bookingReminder3From();
+}
+/** The reminders of a round, and how long a round lasts. */
+const remindersFor = (ep) => (ep && ep.three ? REMINDERS_3 : REMINDERS);
+const episodeMsFor = (anchorMs) => (threeRound(anchorMs) ? EPISODE_3_MS : EPISODE_MS);
+/** How many Toronto days an invite stays a candidate: one more for an invite on/after the start day (its reminder 3). */
+const maxAgeDaysFor = (inviteDay) => (r3Live() && s(inviteDay) >= require('../../config/features').bookingReminder3From() ? CANDIDATE_MAX_AGE_DAYS + 1 : CANDIDATE_MAX_AGE_DAYS);
 
 /**
  * Why this row has moved on (booked, paying, paid, an Outcome, a retainer, a
@@ -192,10 +227,11 @@ function episodeOf(notes, fallbackDay) {
   const invites = (notes || []).filter((x) => x && Number.isFinite(x.at) && INVITE_RE.test(x.text)).map((x) => x.at).sort((a, b) => a - b);
   if (!invites.length) {
     const t = torontoNine(fallbackDay);
-    return Number.isFinite(t) ? { anchor: t, lastInvite: t, fromColumn: true } : null;
+    // A 3-reminder round gains `three: true` — and only then (no new key otherwise: the same object as before).
+    return Number.isFinite(t) ? (threeRound(t) ? { anchor: t, lastInvite: t, fromColumn: true, three: true } : { anchor: t, lastInvite: t, fromColumn: true }) : null;
   }
   let anchor = invites[0];
-  for (const t of invites) if (t - anchor > EPISODE_MS) anchor = t;   // a later invite after the pair is over: a fresh pair
+  for (const t of invites) if (t - anchor > episodeMsFor(anchor)) anchor = t;   // a later invite after the pair is over: a fresh pair
   let lastInvite = invites[invites.length - 1];
   // The Booking Invite date is LATER than the newest invite note: a resend whose
   // note was not saved (best-effort). Its hour is unknown — quiet as if it went
@@ -205,7 +241,7 @@ function episodeOf(notes, fallbackDay) {
     const late = torontoWallToUtc(`${day} 23:59`);
     if (Number.isFinite(late)) lastInvite = Math.max(lastInvite, late);
   }
-  return { anchor, lastInvite, fromColumn: false };
+  return threeRound(anchor) ? { anchor, lastInvite, fromColumn: false, three: true } : { anchor, lastInvite, fromColumn: false };
 }
 
 /**
@@ -217,7 +253,7 @@ function planFor(notes, now, ep) {
   const { anchor, lastInvite } = ep;
   const list = (notes || []).filter((x) => x && Number.isFinite(x.at) && x.at >= anchor);   // this pair's notes only
   const out = { anchor, sent: [], skipped: [], gaveUp: [] };
-  for (const r of REMINDERS) {
+  for (const r of remindersFor(ep)) {
     const claims = list.filter((x) => x.text.includes(claimText(r.n)));
     const fails = list.filter((x) => x.text.includes(failText(r.n)));
     const copies = list.filter((x) => x.text.includes(copyText(r.n)));
@@ -236,12 +272,12 @@ function planFor(notes, now, ep) {
   return { ...out, state: 'finished' };
 }
 
-/** A candidate from the lead list: invited 1–7 Toronto days ago and not obviously done. */
+/** A candidate from the lead list: invited 1–7 Toronto days ago (1–8 for an invite on/after the 3rd reminder's start day) and not obviously done. */
 function isCandidate(l, now) {
   if (s(l.bookingInvite) !== 'Sent') return false;
   const day = s(l.inviteSentAt).slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
-  const today = torontoDay(now), oldest = torontoDay(now - CANDIDATE_MAX_AGE_DAYS * DAY);
+  const today = torontoDay(now), oldest = torontoDay(now - maxAgeDaysFor(day) * DAY);
   if (!(day < today && day >= oldest)) return false;
   return !progressReason(l, now);
 }
@@ -260,6 +296,13 @@ function reminderEmail(lead, n) {
   const first = escHtml(String(lead.fullName || 'there').split(' ')[0]);   // as the invite (an "Unnamed Lead" reads "there")
   const url = bs.bookingUrl(lead.id, s(lead.leadToken));
   const ignore = 'If you have already booked, or no longer need a consultation, please ignore this email.';
+  // Reminder 3 (the last; 3-reminder rounds only). DRAFT — needs Faran's approval before BOOKING_REMINDER_3 goes on
+  // (spec §6.4; R3_TEXT_APPROVED). It never says the link expires: it never does.
+  if (n === 3) {
+    const last = { subject: 'A last reminder: book your consultation with TDOT Immigration', heading: 'A last reminder from us',
+      body: `<p>This is our last reminder about your consultation with TDOT Immigration. Your personal booking link still works, and you can choose a time below whenever you are ready.</p><p>${ignore}</p>` };
+    return { to: s(lead.email), subject: last.subject, html: bs.bookingEmailHtml({ heading: last.heading, first, bodyHtml: last.body, url, feeLine: bs.inviteFeeLine(lead) }) };
+  }
   const copy = n === 1
     ? { subject: 'Reminder: book your consultation with TDOT Immigration', heading: 'Book your consultation',
       body: `<p>This is a quick reminder that your personal link to book a consultation with TDOT Immigration is ready whenever you are.</p><p>${ignore}</p>` }
@@ -356,7 +399,7 @@ async function remindPerson(ids, { dryRun = false, preloaded } = {}) {
   }
   if (dryRun) return { ...base, result: 'due', n: plan.n, dueAt: plan.dueAt };
 
-  const r = REMINDERS.find((x) => x.n === plan.n);
+  const r = REMINDERS_3.find((x) => x.n === plan.n);   // 1 and 2 are found the same; 3 only in a 3-reminder round
   const leadId = a.driver.id;
   let msg;
   try { msg = reminderEmail(lead, r.n); } catch (err) { return { ...base, result: 'error', why: `the email could not be built: ${err.message}` }; }
@@ -414,8 +457,9 @@ async function personRows(leadId, email, now = io.now()) {
     for (const l of (await io.rowsByEmail(e)) || []) if (l && normEmail(l.email) === normEmail(e)) leads.set(String(l.id), l);
     // Rows invited lately first (never capped away — two of them may hold this
     // pair's record), then the newest.
-    const oldest = torontoDay(now - (CANDIDATE_MAX_AGE_DAYS + 2) * DAY);
-    const recent = (l) => (s(l.bookingInvite) === 'Sent' && s(l.inviteSentAt).slice(0, 10) >= oldest ? 1 : 0);
+    // Per row: an invite on/after the 3rd reminder's start day stays "lately" one day longer (old rounds: 9 days exactly).
+    const oldest = (day) => torontoDay(now - (maxAgeDaysFor(day) + 2) * DAY);
+    const recent = (l) => { const day = s(l.inviteSentAt).slice(0, 10); return (s(l.bookingInvite) === 'Sent' && day >= oldest(day) ? 1 : 0); };
     const order = [...leads.values()].sort((x, y) => (recent(y) - recent(x))
       || (Date.parse(s(y.createdAt)) || 0) - (Date.parse(s(x.createdAt)) || 0) || (Number(y.id) - Number(x.id)));
     ids.push(...order.map((l) => String(l.id)));
@@ -474,14 +518,15 @@ async function describeForLead(lead) {
     if (!lead || s(lead.bookingInvite) !== 'Sent') return '';
     const now = io.now();
     // Nothing can still be due past this — and the page should not pay for the reads.
-    if (!(s(lead.inviteSentAt).slice(0, 10) >= torontoDay(now - (CANDIDATE_MAX_AGE_DAYS + 2) * DAY))) return '';
+    const inviteDay = s(lead.inviteSentAt).slice(0, 10);   // one day longer for an invite on/after the 3rd reminder's start day
+    if (!(inviteDay >= torontoDay(now - (maxAgeDaysFor(inviteDay) + 2) * DAY))) return '';
     const p = await personRows(lead.id, lead.email, now).catch(() => ({ ids: [String(lead.id)], leads: new Map() }));
     p.leads.set(String(lead.id), lead);
     const a = await assessPerson(p.ids, now, p.leads);
     const plan = a.plan;
     if (plan.state === 'no-invite') return '';
     const when = (ms) => new Date(ms).toLocaleString('en-CA', { timeZone: 'America/Toronto', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-    const nth = (n) => (n === 1 ? '1st' : '2nd');
+    const nth = (n) => (n === 1 ? '1st' : n === 2 ? '2nd' : '3rd');
     const parts = plan.sent.map((x) => `${nth(x.n)} emailed ${when(x.at)}`);
     if (plan.skipped.length) parts.push(`${plan.skipped.map(nth).join(' and ')} not sent (too late)`);
     if (plan.gaveUp.length) parts.push(`${plan.gaveUp.map(nth).join(' and ')} failed ${MAX_TRIES} times`);
@@ -501,5 +546,7 @@ module.exports = {
   // pure rules, exported for tests
   planFor, episodeOf, stopReason, progressReason, isCandidate, personRows, reminderEmail, openClaims, torontoNine, torontoWallToUtc,
   REMINDERS, LATE_LIMIT_MS, QUIET_AFTER_INVITE_MS, EPISODE_MS, MAX_TRIES, claimText, failText, copyText, inviteAddress,
+  // the 3rd reminder (PB4-Q7 = B)
+  REMINDER_3, REMINDERS_3, EPISODE_3_MS, threeRound, r3Live, R3_TEXT_APPROVED, maxAgeDaysFor,
   io,
 };

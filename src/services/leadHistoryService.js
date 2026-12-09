@@ -24,7 +24,8 @@
  *        NOT always the very first action: the notes copy keeps every invite but only the LATEST remark, so
  *        when several actions fall between two checks an earlier remark is not seen. The true first action
  *        lies between `prev` and `at` — a report must read fa as "between prev and at", not as the minute.
- *   exp  invite expiry seen — the lead stood at "Expired" (no booking 7 days after the invite):
+ *   exp  invite expiry seen — the lead stood at "Expired" (no booking 7 days after the invite; 9 days for a
+ *        3-reminder round):
  *        [{ at (the expiry moment), seen, how, prev }]. ONLY when the invite is known from a note; one per
  *        invite round; and only from a Lead Board copy read AFTER the moment (see "A moment" below).
  *        late: true = the moment was already 20 minutes or more past at the check before, whose copy was
@@ -159,7 +160,7 @@ function factsOf(lead, act, now, copyAt) {
   // expiry moment is a guess from the latest-invite day or the lead's age, and it moves with every resend.
   const f = LS.inviteFacts(l, act, asOf);
   if (f.expired && f.ep && f.ep.fromColumn === false && invites.length && Number.isFinite(f.expired.at)
-    && LS.leadPhase(l, act, asOf) === 'expired') out.exp = { at: f.expired.at };
+    && LS.leadPhase(l, act, asOf) === 'expired') out.exp = f.ep.three ? { at: f.expired.at, round: require('./bookingRemindersService').EPISODE_3_MS } : { at: f.expired.at };
 
   // bk — booked by the Current status's own rule (Booked, or the signs a booking made by hand leaves). One
   // difference: a time that is only HELD, or a hold that ran out, is never a booking here. The list's rule calls
@@ -246,7 +247,7 @@ function applyCheck(data, leads, activityFor, now, copyAt) {
     // the app's own entry gives way to Monday's note a minute or two later, and old notes fall out of the 45-day
     // copy. The expiry moment then moves by up to one round's length — the same expiry, never a second one.
     if (f.exp) {
-      const round = Math.max(require('./bookingRemindersService').EPISODE_MS, SAME_NOTE_MS);
+      const round = Math.max(f.exp.round || require('./bookingRemindersService').EPISODE_MS, SAME_NOTE_MS);   // a 3-reminder round: 8 days
       if (!(has('exp') && e.exp.some((x) => near(x && x.at, f.exp.at, round)))) {
         const stamp = { at: iso(f.exp.at), seen: nowIso, how: how(HOWS.note), prev };
         // Late = the check before could already have seen it: its copy was under 20 minutes old, so a moment
