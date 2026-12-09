@@ -22,7 +22,7 @@
  */
 
 const { torontoDay } = require('../utils/torontoTime');
-const { isNotWanted, canonicalOutcome, OUTCOME_NEWSLETTER, OUTCOME_WEBINAR } = require('../../config/outcomes');
+const { isNotWanted, canonicalOutcome, OUTCOME_NEWSLETTER, OUTCOME_WEBINAR, OUTCOME_FOLLOW_UP } = require('../../config/outcomes');
 const { isDirectConsult } = require('../utils/directConsult');
 const { classifyLead } = require('../utils/classifyLead');
 // The SAME rules Reporting uses (owner answer NQ1 = A, 2026-12-08): shared, never copied.
@@ -570,7 +570,13 @@ function validateChange(prev, change, lead, roster, today) {
   if (has('urgency') && !(str('urgency') && URGENCY[c.urgency])) return bad('urgency', 'Choose Urgent, Standard or Human review required.');
   if (has('readiness') && !(str('readiness') && READINESS[c.readiness])) return bad('readiness', 'Choose Ready now, Future opportunity or Information needed.');
   if (has('next') && !(str('next') && NEXT[c.next])) return bad('next', 'Choose a next step from the list.');
-  if (has('next') && c.next === 'close') return bad('next', 'Use Close lead to close a lead.');
+  // A saved Close step (a closure left while closing is off, spec v3 §0.7) may be re-sent as it is: the page re-sends the
+  // saved step. A NEW Close goes through Close lead. Close never carries a date.
+  const savedClose = !!(p.n && p.n.val === 'close');
+  if (has('next') && c.next === 'close' && !savedClose) return bad('next', 'Use Close lead to close a lead.');
+  if (savedClose && has('next') && c.next === 'close' && has('due') && s(c.due) !== '') {
+    return bad('due', 'Close has no date. Choose another next step to set a date.');
+  }
   if (has('due')) {
     if (!str('due')) return bad('due', 'The date is not a day.');
     if (c.due !== '') {
@@ -616,11 +622,24 @@ function mergeChange(prev, change, by, at) {
   if (c.urgency !== undefined && c.urgency !== ((p.u && p.u.val) || '')) out.u = { val: c.urgency, ...stamp };
   if (c.readiness !== undefined && c.readiness !== ((p.r && p.r.val) || '')) out.r = { val: c.readiness, ...stamp };
   const nextNow = (p.n && p.n.val) || '', dueNow = (p.n && p.n.due) || '';
-  const next = c.next !== undefined ? c.next : nextNow;
-  const due = c.due !== undefined ? c.due : dueNow;
-  if (next !== nextNow || due !== dueNow) {
-    if (next || due) out.n = { ...(next ? { val: next } : {}), ...(due ? { due } : {}), ...stamp };
-    else delete out.n;
+  if (nextNow === 'close') {
+    // A saved Close (spec v3 §0.7 / step 5): a save that re-sends next:'close' keeps the closure (only the person or
+    // nothing changed). ANY other save leaves Close for good: c goes, ro is stamped, and the step becomes the one sent
+    // or none (a date sent alone stays as n.due, as for any plan with no step). No note (the ro stamp records it).
+    if (c.next !== 'close') {
+      delete out.c;
+      delete out.n;
+      const due = c.due !== undefined ? c.due : '';
+      if (c.next || due) out.n = { ...(c.next ? { val: c.next } : {}), ...(due ? { due } : {}), ...stamp };
+      out.ro = { ...stamp };
+    }
+  } else {
+    const next = c.next !== undefined ? c.next : nextNow;
+    const due = c.due !== undefined ? c.due : dueNow;
+    if (next !== nextNow || due !== dueNow) {
+      if (next || due) out.n = { ...(next ? { val: next } : {}), ...(due ? { due } : {}), ...stamp };
+      else delete out.n;
+    }
   }
   if (!out.f) out.f = { ...stamp };
   out.rev = (Number.isInteger(p.rev) ? p.rev : 0) + 1;
@@ -642,6 +661,81 @@ function mergeClearReview(prev, lead, to, by, at) {
   return out;
 }
 
+// ── Closing a lead (B-close, Round 2 Part B, 2026-12-09) ─────────────────────
+// Only keys PART_KEYS already knows are written (c, n, ro, f, rev), so a cell written here reads on 101eec0 too.
+
+/**
+ * May this lead be closed? Closing is on, the lead is open, and no retainer is under way. An open deadline review
+ * does NOT block (PB-Q2 = A): the close window repeats the warning and the note records it.
+ */
+function canClose(lead, plan, closeOn) {
+  const l = lead || {};
+  return !!closeOn && isOpen(l, plan, closeOn) && !/retained/i.test(s(l.conversionStatus));
+}
+
+/**
+ * Check a Close: the reason is one of REASONS; Other needs CLOSE_TEXT_MIN..MAX trimmed characters; Not eligible or
+ * not viable stores no text (A-Q10: only Other is typed).
+ * @returns {{ok:true, reason:string, text:string}|{ok:false, field:string, error:string}}
+ */
+function validateClose(input) {
+  const i = input || {};
+  const reason = typeof i.reason === 'string' ? i.reason : '';
+  if (!REASONS[reason]) return { ok: false, field: 'reason', error: 'Choose a reason.' };
+  if (reason !== 'other') return { ok: true, reason, text: '' };
+  const text = typeof i.text === 'string' ? i.text.trim() : '';
+  if (text.length < CLOSE_TEXT_MIN) return { ok: false, field: 'text', error: 'Say why (at least 3 characters).' };
+  if (text.length > CLOSE_TEXT_MAX) return { ok: false, field: 'text', error: `Say why in at most ${CLOSE_TEXT_MAX} characters.` };
+  return { ok: true, reason, text };
+}
+
+/** Close: c {reason, text?, by, at} and the Close step n {val:'close', by, at} (no due). f set if missing; rev + 1; u/r/h kept. */
+function mergeClose(prev, reason, text, by, at) {
+  const out = JSON.parse(serialize(prev || {}));
+  const stamp = sameStamp(by, at);
+  out.c = { reason, ...(reason === 'other' && s(text) ? { text: s(text) } : {}), ...stamp };
+  out.n = { val: 'close', ...stamp };
+  if (!out.f) out.f = { ...stamp };
+  out.rev = (Number.isInteger(out.rev) ? out.rev : 0) + 1;
+  return out;
+}
+
+/** May this lead be reopened? Only while its closure is in force (not once it was booked, signed or marked Not Wanted). */
+function canReopen(lead, plan, closeOn) { return closedInForce(lead, plan, closeOn); }
+
+/** Reopen: c goes; n goes only when it is the Close step; ro {by, at}; rev + 1; f/u/r/h kept (idea 1: needs a new next step and date). */
+function mergeReopen(prev, by, at) {
+  const out = JSON.parse(serialize(prev || {}));
+  delete out.c;
+  if (out.n && out.n.val === 'close') delete out.n;
+  out.ro = { ...sameStamp(by, at) };
+  out.rev = (Number.isInteger(out.rev) ? out.rev : 0) + 1;
+  return out;
+}
+
+/** The closure on record, for the lead page: {reason, words, text, by, at} (at as saved); null when there is none. */
+function closedInfo(plan) {
+  const c = plan && plan.c;
+  if (!c) return null;
+  return { reason: s(c.reason), words: REASONS[s(c.reason)] || '', text: s(c.text), by: s(c.by), at: s(c.at) };
+}
+
+/**
+ * THE one call for readers outside the lead page (reminders, glance, weekly email, Reporting): is this lead's
+ * closure in force? Codes only — a reader never sees who closed it or the typed text. Unread cell → false.
+ */
+function isClosedCell(lead, text, closeOn) {
+  if (!closeOn) return false;
+  const r = parse(text);
+  return r.ok && closedInForce(lead, r.plan, closeOn);
+}
+
+/** NQ2 = A: the Outcome is Follow-Up with a Follow-Up date — it stays and still shows as due after a close. */
+function followUpStays(lead) {
+  const l = lead || {};
+  return canonicalOutcome(l.outcome) === OUTCOME_FOLLOW_UP && !!s(l.followUpDate);
+}
+
 module.exports = {
   // wording
   URGENCY, READINESS, NEXT, REASONS, LANES, LANE_ORDER, LANE_UNREAD, NEXT_STEPS, OFFICER_TEXT, PREVIOUS_TEXT,
@@ -655,6 +749,8 @@ module.exports = {
   // the Leads list (Part B)
   outcomeSheet, oldUntouched, sheetsOf, listRow,
   validateChange, mergeChange, mergeClearReview,
+  // closing (B-close)
+  canClose, validateClose, mergeClose, canReopen, mergeReopen, closedInfo, isClosedCell, followUpStays,
   // days
   torontoToday, realDay,
 };
