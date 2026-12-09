@@ -39,7 +39,7 @@ if (!Object.getOwnPropertyDescriptor(El.prototype, 'options')) {
 }
 if (!El.prototype.focus) El.prototype.focus = function focus() {};
 
-/** LEAD_QUALIFY + the column, and closing on / off (while CLOSE_BUILT is false the gate is stubbed). */
+/** LEAD_QUALIFY + the column, and closing on / off (the real switches since step 8: CLOSE_BUILT is true). */
 function withEnv(env, fn) {
   const back = setEnvFor(env);
   try { return fn(); } finally { back(); }

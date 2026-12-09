@@ -31,11 +31,12 @@ function partA() { return leadPlanLive() && features.leadQualifyMode() !== 'off'
 function partB() { return leadPlanLive() && features.leadQualifyMode() === 'on'; }
 
 /**
- * Is closing built in this deploy? Close / Reopen (B-close) come with Part B. Until then LEAD_CLOSE does nothing:
- * the box never offers the Close step (there is no Close lead button to finish it) and Engine Controls never
- * says closing is on. Part B-close sets this to true.
+ * Is closing built in this deploy? Yes since Round 2 Part B step 8: Close lead, Reopen, the closed state, the Closed
+ * sheet and the side effects are all in. Closing is still OFF until LEAD_QUALIFY=on AND LEAD_CLOSE=on (closeOn); with
+ * LEAD_QUALIFY=panel every page, answer, email and report is as before. closureKept() (the reminder stop) needs only
+ * the column — and no lead has a closure on record until closing has been switched on.
  */
-const CLOSE_BUILT = false;
+const CLOSE_BUILT = true;
 
 /** Closing a lead (B-close): built, LEAD_QUALIFY=on, LEAD_CLOSE on, and the column made. */
 function closeOn() { return CLOSE_BUILT && leadPlanLive() && features.leadCloseEnabled(); }

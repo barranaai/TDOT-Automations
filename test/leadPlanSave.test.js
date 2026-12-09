@@ -74,11 +74,17 @@ test('switched off (or the column not made) → 503 for all four actions, and no
   } finally { w.done(); }
 });
 
-test('close and reopen are B-close: still 503 in Part A, even with LEAD_QUALIFY=on and LEAD_CLOSE=on', async () => {
+test('close and reopen: 503 with closing off (panel, or LEAD_CLOSE off) — nothing read; with closing on they get past the switch', async () => {
+  for (const [q, c] of [['panel', 'on'], ['on', 'off'], ['on', null]]) {
+    const off = on(q, c); const w = world();
+    try {
+      for (const a of ['leadClose', 'leadReopen']) await rejects(act(a, { rev: 0 }), (e) => assert.equal(e.status, 503), `${q}/${c}`);
+      assert.equal(w.calls.reads, 0);
+    } finally { w.done(); off(); }
+  }
   const off = on('on', 'on'); const w = world();
   try {
-    for (const a of ['leadClose', 'leadReopen']) await rejects(act(a, { rev: 0 }), (e) => assert.equal(e.status, 503));
-    assert.equal(w.calls.reads, 0);
+    for (const a of ['leadClose', 'leadReopen']) await rejects(act(a, { rev: 0 }), (e) => assert.notEqual(e.status, 503), a);
   } finally { w.done(); off(); }
 });
 

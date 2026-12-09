@@ -26,8 +26,8 @@ function setEnv(vars) {
   for (const k of Object.keys(vars)) { keep[k] = process.env[k]; if (vars[k] == null) delete process.env[k]; else process.env[k] = vars[k]; }
   return () => { for (const k of Object.keys(keep)) { if (keep[k] === undefined) delete process.env[k]; else process.env[k] = keep[k]; } };
 }
-/** LEAD_QUALIFY + LEAD_CLOSE and the column, for one test. closeStub: force gate.closeOn (true/false) — null = the real gate. */
-function on(mode = 'on', close = 'on', closeStub = true) {
+/** LEAD_QUALIFY + LEAD_CLOSE and the column, for one test. closeStub: force gate.closeOn (true/false) — null (the default since step 8) = the real gate. */
+function on(mode = 'on', close = 'on', closeStub = null) {
   const keepCol = board.columns.leadPlan;
   board.columns.leadPlan = COL;
   const env = setEnv({ LEAD_QUALIFY: mode, LEAD_CLOSE: close });

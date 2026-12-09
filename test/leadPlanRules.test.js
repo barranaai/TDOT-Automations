@@ -86,10 +86,16 @@ test('with the column id: panel = Part A only; on = Part A and B; closing only w
     withEnv({ LEAD_QUALIFY: 'off', LEAD_CLOSE: 'on' }, () => assert.deepEqual([gate.partA(), gate.partB(), gate.closeOn()], [false, false, false]));
     withEnv({ LEAD_QUALIFY: 'panel', LEAD_CLOSE: 'on' }, () => assert.deepEqual([gate.partA(), gate.partB(), gate.closeOn()], [true, false, false]));
     withEnv({ LEAD_QUALIFY: 'on', LEAD_CLOSE: null }, () => assert.deepEqual([gate.partA(), gate.partB(), gate.closeOn()], [true, true, false]));
-    // Closing is B-close: not built yet, so LEAD_CLOSE does nothing even with LEAD_QUALIFY=on (self-check 12-08).
-    assert.equal(gate.CLOSE_BUILT, false);
-    withEnv({ LEAD_QUALIFY: 'on', LEAD_CLOSE: 'on' }, () => assert.deepEqual([gate.partA(), gate.partB(), gate.closeOn(), features.leadCloseEnabled()], [true, true, false, true]));
+    // Closing is built (Round 2 Part B step 8): ON only with LEAD_QUALIFY=on AND LEAD_CLOSE=on; OFF otherwise.
+    assert.equal(gate.CLOSE_BUILT, true);
+    withEnv({ LEAD_QUALIFY: 'on', LEAD_CLOSE: 'on' }, () => assert.deepEqual([gate.partA(), gate.partB(), gate.closeOn(), features.leadCloseEnabled()], [true, true, true, true]));
+    withEnv({ LEAD_QUALIFY: 'on', LEAD_CLOSE: 'off' }, () => assert.deepEqual([gate.partA(), gate.partB(), gate.closeOn(), features.leadCloseEnabled()], [true, true, false, false]));
+    withEnv({ LEAD_QUALIFY: 'panel', LEAD_CLOSE: 'on' }, () => assert.deepEqual([gate.closeOn(), features.leadCloseEnabled()], [false, false]));
+    // closures on record keep the reminders stopped (PB-Q3 = A): with the column, whatever the switches say
+    for (const q of ['off', 'panel', 'on']) for (const c of ['on', null]) withEnv({ LEAD_QUALIFY: q, LEAD_CLOSE: c }, () => assert.equal(gate.closureKept(), true, `${q}/${c}`));
   });
+  // …and never without the column
+  withColumn('', () => withEnv({ LEAD_QUALIFY: 'on', LEAD_CLOSE: 'on' }, () => assert.equal(gate.closureKept(), false)));
 });
 
 test('the Lead plan column: long text in COL_TYPE; the list copy reads it (and the two basics) only once its id is set', () => {
@@ -603,14 +609,16 @@ test('Engine Controls: the Lead plan line only while LEAD_QUALIFY is not off; of
   const onNoCol = withColumn('', () => withEnv({ LEAD_QUALIFY: 'on' }, () => page.buildEnginesHTML()));
   assert.equal(onNoCol.replace(LQ_LINE_START + LQ_WORDS.noColumn.on + LQ_LINE_END, ''), offPages[0]);
   withColumn('long_text_test1', () => {
-    // Closing is not built yet (B-close): the line never says closing is on or off, whatever LEAD_CLOSE says.
-    // With LEAD_QUALIFY=on the line also says what the Leads list shows, then the sheet owners (Round 2 Part B, 12-09).
-    const line = LQ_LINE_START + LQ_WORDS.on + LQ_WORDS.onList + LQ_WORDS.ownersNone + LQ_LINE_END;
-    for (const close of ['on', null]) {
+    // Closing is built (Round 2 Part B step 8): with LEAD_QUALIFY=on the line says what the Leads list shows, the
+    // sheet owners, then whether closing is ON or OFF (LEAD_CLOSE).
+    for (const [close, words] of [['on', LQ_WORDS.closeOn], [null, LQ_WORDS.closeOff], ['off', LQ_WORDS.closeOff]]) {
+      const line = LQ_LINE_START + LQ_WORDS.on + LQ_WORDS.onList + LQ_WORDS.ownersNone + words + LQ_LINE_END;
       const onPage = withEnv({ LEAD_QUALIFY: 'on', LEAD_CLOSE: close, LEAD_SHEET_OWNERS: null }, () => page.buildEnginesHTML());
       assert.equal(onPage.replace(line, ''), offPages[0], `LEAD_CLOSE ${close}`);
-      assert.doesNotMatch(onPage, /LEAD_CLOSE/);
+      assert.equal(onPage.split('(LEAD_CLOSE)').length, 2, 'said once');
     }
+    assert.equal(LQ_WORDS.closeOn, ' Closing leads is on (LEAD_CLOSE).');
+    assert.equal(LQ_WORDS.closeOff, ' Closing leads is off (LEAD_CLOSE).');
     const p2 = withEnv({ LEAD_QUALIFY: 'panel', LEAD_CLOSE: 'on' }, () => page.buildEnginesHTML());
     assert.equal(p2.replace(LQ_LINE_START + LQ_WORDS.panel + LQ_LINE_END, ''), offPages[0], 'panel never speaks of closing');
     // panel never speaks of the sheets or their owners, with the owners set too

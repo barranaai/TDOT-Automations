@@ -195,12 +195,17 @@ test('privacy: once the column exists the raw cell is in the shared copy — its
   for (const out of [kpis, email]) { assert.ok(!out.includes('Zelda')); assert.ok(!out.includes('SECRET')); }
 });
 
-test('LEAD_QUALIFY=on with LEAD_CLOSE=on in this build: the box never offers Close (closing is B-close, not built yet)', async () => {
-  const w = world({ ...LEAD, leadPlan: '' });
-  const keep = process.env.LEAD_CLOSE; process.env.LEAD_CLOSE = 'on';
+test('LEAD_QUALIFY=on: the box offers Close only with LEAD_CLOSE=on (closing built, Round 2 Part B step 8); panel never', async () => {
+  const keep = process.env.LEAD_CLOSE;
   try {
-    const p = (await withSetup({ mode: 'on', col: COL }, () => portal.getLeadDetail('501'))).leadPlan;
-    assert.equal(p.closeEnabled, false);
-    for (const steps of Object.values(p.allowedNextByCombo)) assert.ok(!steps.includes('close'));
-  } finally { if (keep === undefined) delete process.env.LEAD_CLOSE; else process.env.LEAD_CLOSE = keep; w.done(); }
+    for (const [mode, close, want] of [['on', 'on', true], ['on', 'off', false], ['on', undefined, false], ['panel', 'on', false]]) {
+      const w = world({ ...LEAD, leadPlan: '' });
+      try {
+        if (close === undefined) delete process.env.LEAD_CLOSE; else process.env.LEAD_CLOSE = close;
+        const p = (await withSetup({ mode, col: COL }, () => portal.getLeadDetail('501'))).leadPlan;
+        assert.equal(p.closeEnabled, want, `${mode}/${close}`);
+        assert.equal(Object.values(p.allowedNextByCombo).some((steps) => steps.includes('close')), want, `${mode}/${close}`);
+      } finally { w.done(); }
+    }
+  } finally { if (keep === undefined) delete process.env.LEAD_CLOSE; else process.env.LEAD_CLOSE = keep; }
 });

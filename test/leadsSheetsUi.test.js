@@ -640,7 +640,7 @@ test('suggestPerson: the same answer with LEAD_SHEET_OWNERS set, under panel and
 test('closing on at page build: Closed after All; closed rows only under Closed with the Closed column; closed then Not Wanted under All on its stage tab', async () => {
   const gate = require('../src/services/leadPlanGate');
   const keep = gate.closeOn;
-  gate.closeOn = () => true;   // CLOSE_BUILT is still false here; step 8 turns it on in code
+  gate.closeOn = () => true;   // closing on for the page build (the real switches need LEAD_QUALIFY=on + LEAD_CLOSE=on + the column)
   try {
     const p = await leadsPage();
     assert.equal(p.LQL().close, true, 'the page was built with closing on');
