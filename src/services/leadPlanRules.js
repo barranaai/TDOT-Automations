@@ -22,7 +22,7 @@
  */
 
 const { torontoDay } = require('../utils/torontoTime');
-const { isNotWanted, canonicalOutcome, OUTCOME_NEWSLETTER } = require('../../config/outcomes');
+const { isNotWanted, canonicalOutcome, OUTCOME_NEWSLETTER, OUTCOME_WEBINAR } = require('../../config/outcomes');
 const { isDirectConsult } = require('../utils/directConsult');
 const { classifyLead } = require('../utils/classifyLead');
 // The SAME rules Reporting uses (owner answer NQ1 = A, 2026-12-08): shared, never copied.
@@ -45,6 +45,9 @@ const LANES = {
   info: 'Getting information', grey: 'Closed', '': 'Not classified',
 };
 const LANE_ORDER = ['red', 'orange', 'green', 'info', 'blue', '', 'grey'];
+/** The Lead plan filter word for a cell that could not be read (Part B). Its own constant, NOT a LANES key: LANES goes
+ *  to the live lead page as it is. */
+const LANE_UNREAD = 'Could not read';
 
 /** The serialized cell is at most this long; a save over it is refused, never cut short. */
 const MAX_CELL_CHARS = 1500;
@@ -313,17 +316,32 @@ function missingBasics(lead) {
 }
 
 /**
- * THE closed rule (used by every reader): closing is switched on AND the plan has a closure.
+ * The closure on record: closing is switched on AND the plan has a closure AND its saved step is Close.
+ * A close always writes both; a `c` without the Close step only comes from a save made after a rollback, and
+ * must not close the lead again (Round 2 Part B, 2026-12-09).
  * `plan` is from a parse that was ok — a cell that could not be read (pass null) counts as NOT closed.
+ * Readers use closedInForce, which also asks whether the lead is still open apart from the closure.
  * @param {object|null} plan
  * @param {boolean} closeOn  services/leadPlanGate.closeOn(), passed in by the caller
  */
-function isClosed(plan, closeOn) { return !!closeOn && !!(plan && plan.c); }
+function isClosed(plan, closeOn) { return !!closeOn && !!(plan && plan.c && plan.n && plan.n.val === 'close'); }
 
 /** Is the lead still the Lead plan's to work on (FQ8 = A)? On the Leads list, not a direct consultation, not closed, not Not Wanted. */
 function isOpen(lead, plan, closeOn) {
   const l = lead || {};
   return classifyLead(l) === 'lead' && !isDirectConsult(l) && !isClosed(plan, closeOn) && !isNotWanted(l.outcome);
+}
+
+/**
+ * THE closed rule (used by every reader): the closure is IN FORCE — on record (isClosed) and the lead would still be
+ * open without it. A lead closed and then booked, signed or marked Not Wanted has a closure on record but not in force:
+ * it is not counted as closed anywhere (it sits on its stage tab, or has left the list).
+ */
+function closedInForce(lead, plan, closeOn) {
+  if (!isClosed(plan, closeOn)) return false;
+  const rest = { ...plan };
+  delete rest.c;
+  return isOpen(lead, rest, closeOn);
 }
 
 // ── Duty: what is owed on this lead today ────────────────────────────────────
@@ -344,19 +362,22 @@ function duty(lead, plan, today, closeOn) {
   const unread = plan == null;
   const p = plan || { v: 1, rev: 0 };
   const open = isOpen(l, unread ? null : p, closeOn);
-  const closed = isClosed(unread ? null : p, closeOn);
+  const closed = closedInForce(l, unread ? null : p, closeOn);
   const review = reviewOpen(l, p);
   const urgency = effectiveUrgency(l, p);
   const readiness = (p.r && p.r.val) || null;
   const next = (p.n && p.n.val) || null;
   const due = (p.n && p.n.due) || '';
   const t = realDay(today);
+  // A saved Close step counts as no step unless the lead is closed (a closure left while closing is off): it shows
+  // the "next step" and "due date" gaps, so the lead is on Needs triage.
+  const step = next === 'close' && !closed ? null : next;
   const missing = [];
   if (urgency == null || review) missing.push('urgency');
   if (!readiness) missing.push('readiness');
-  if (!next) missing.push('next step');
+  if (!step) missing.push('next step');
   if (!s(l.leadOwner)) missing.push('person');
-  if (next !== 'close' && !due) missing.push('due date');
+  if (step !== 'close' && !due) missing.push('due date');
   const overdue = !!due && !!t && due < t;
   return {
     open, closed, unread,
@@ -368,6 +389,111 @@ function duty(lead, plan, today, closeOn) {
     today: open && (review || next === 'getinfo' || (!!due && !!t && due <= t)),
     triage: open && missing.length > 0,
   };
+}
+
+// ── The Leads list (Round 2 Part B, 2026-12-09) ──────────────────────────────
+
+/** The sheets above the stage tabs, in order (PB4-Q1 = A); then All, then Closed (only while closing is on). */
+const SHEET_ORDER = ['today', 'triage', 'urgent-ready', 'standard-ready', 'urgent-unclear', 'getting-info', 'future', 'no-fit'];
+const SHEET_NOFIT = 'No service fit';
+const SHEET_WORDS = {
+  today: 'Today', triage: 'Needs triage', 'urgent-ready': LANES.red, 'standard-ready': LANES.green,
+  'urgent-unclear': LANES.orange, 'getting-info': LANES.info, future: LANES.blue, 'no-fit': SHEET_NOFIT, closed: LANES.grey, '': 'All',
+};
+const LANE_SHEET = { red: 'urgent-ready', green: 'standard-ready', orange: 'urgent-unclear', info: 'getting-info', blue: 'future' };
+/** PB4-Q13 = B: leads received before this Toronto day, never invited, with no saved plan, are left out of Needs triage (screen only). */
+const TRIAGE_FROM_DAY = '2026-12-01';
+
+/** The Outcome's sheet ('no-fit' | 'future' | ''), read with Current status's own precedence (leadStatusService.leadStatus). */
+function outcomeSheet(lead) {
+  const l = lead || {};
+  const oc = canonicalOutcome(l.outcome) || s(l.outcome) || (s(l.webinar) === 'Yes' ? OUTCOME_WEBINAR : '');
+  return oc === OUTCOME_NEWSLETTER ? 'no-fit' : oc === OUTCOME_WEBINAR ? 'future' : '';
+}
+
+/** PB4-Q13 = B. ctx: { phase, createdDay, cellEmpty }. True only for a real day before TRIAGE_FROM_DAY, never invited
+ *  (stage tab New) and an empty cell (an unread cell is not empty: it stays on Needs triage). */
+function oldUntouched(ctx) {
+  const c = ctx || {};
+  const d = realDay(c.createdDay);
+  return !!d && d < TRIAGE_FROM_DAY && c.phase === 'new' && c.cellEmpty === true;
+}
+
+/**
+ * The sheets a row is on, in SHEET_ORDER order (All is implicit: every row whose sheets are not ['closed']). Pure.
+ * d = duty(...) of the row; for an unread cell d.lane is ignored and only d.review counts.
+ */
+function sheetsOf(lead, d, ctx) {
+  if (d.closed) return ['closed'];                  // the closure in force — only under Closed
+  if (!d.open) return [];                           // Not Wanted (and anything not open): only under All (idea 12)
+  const oc = outcomeSheet(lead);
+  // The Outcome wins over the plan's lane; off Today and Needs triage (PB4-Q3). An OPEN deadline review still puts the
+  // lead on Urgent + unclear as well (a forced review is not the plan's lane) — spec v4 §10 Q2.
+  if (oc) return d.review ? ['urgent-unclear', oc] : [oc];
+  const out = [];
+  if (d.today) out.push('today');
+  if (d.triage && !oldUntouched(ctx)) out.push('triage');
+  const ln = d.review ? 'orange' : (d.unread ? '' : d.lane);
+  if (LANE_SHEET[ln]) out.push(LANE_SHEET[ln]);
+  return out;
+}
+
+/**
+ * The order key of the Today and Needs triage sheets (ascending): clients first (existing and previous), then an open
+ * review, then overdue (oldest due first), then the lane in LANE_ORDER (an unread cell sorts with Not classified).
+ * The page breaks ties by createdAt (newest first), then id.
+ */
+function actionKey(client, review, overdue, due, laneCode) {
+  const li = LANE_ORDER.indexOf(laneCode);
+  return [client ? '0' : '1', review ? '0' : '1', overdue ? `0${due}` : '1', String(li < 0 ? LANE_ORDER.indexOf('') : li)].join('|');
+}
+
+/**
+ * The Lead plan fields of one Leads-list row. Fed the raw snapshot lead (the list copy) and the parse of its cell.
+ * Never the typed close text, never a phone, never who saved an open plan.
+ * @param {object} lead
+ * @param {{ok:boolean, plan?:object}} parsed  parse(lead.leadPlan)
+ * @param {string} today    today's Toronto day
+ * @param {boolean} closeOn leadPlanGate.closeOn()
+ * @param {{phase?:string, createdDay?:string}} [ctx]  the row's stage tab and received day (for PB4-Q13)
+ */
+function listRow(lead, parsed, today, closeOn, ctx) {
+  const l = lead || {};
+  const ok = !!(parsed && parsed.ok);
+  const plan = ok ? parsed.plan : null;
+  const d = duty(l, plan, today, closeOn);
+  const cellEmpty = s(l.leadPlan) === '';
+  const sheets = sheetsOf(l, d, { ...(ctx || {}), cellEmpty });
+  const client = clientKind(l);
+  const laneCode = ok ? d.lane : '';
+  const nextStep = ok ? (d.next || '') : '';
+  const due = ok ? d.due : '';
+  const overdue = ok ? d.overdue : false;
+  const row = {
+    planState: ok ? 'ok' : 'unread',
+    lane: laneCode,
+    urgency: d.urgency || '',
+    nextStep,
+    due,
+    overdue,
+    review: d.review,
+    today: sheets.includes('today'),
+    triage: sheets.includes('triage'),
+    closed: d.closed,
+    missing: ok ? d.missing.slice() : [],
+    basics: d.basics,
+    client,
+    actionKey: actionKey(client, d.review, overdue, due, laneCode),
+    sheets,
+  };
+  if (d.review) row.reviewWhy = riskSignals(l, today).why[0] || '';
+  if (d.closed) {
+    const c = plan.c || {};
+    row.closeReason = s(c.reason);
+    row.closedBy = s(c.by);
+    row.closedAt = realDay(torontoDay(s(c.at)));
+  }
+  return row;
 }
 
 // ── Suggested person (lead page only; shown, never saved by itself) ─────────
@@ -518,13 +644,16 @@ function mergeClearReview(prev, lead, to, by, at) {
 
 module.exports = {
   // wording
-  URGENCY, READINESS, NEXT, REASONS, LANES, LANE_ORDER, NEXT_STEPS, OFFICER_TEXT, PREVIOUS_TEXT,
+  URGENCY, READINESS, NEXT, REASONS, LANES, LANE_ORDER, LANE_UNREAD, NEXT_STEPS, OFFICER_TEXT, PREVIOUS_TEXT,
   MAX_CELL_CHARS, CLOSE_TEXT_MIN, CLOSE_TEXT_MAX,
+  SHEET_ORDER, SHEET_NOFIT, SHEET_WORDS, LANE_SHEET, TRIAGE_FROM_DAY,
   // the cell
   parse, serialize,
   // rules
   riskSignals, riskSig, reviewOpen, effectiveUrgency, prefillUrgency, prefillNext, allowedNext, lane,
-  clientKind, isExistingClient, missingBasics, isClosed, isOpen, duty, suggestPerson,
+  clientKind, isExistingClient, missingBasics, isClosed, closedInForce, isOpen, duty, suggestPerson,
+  // the Leads list (Part B)
+  outcomeSheet, oldUntouched, sheetsOf, listRow,
   validateChange, mergeChange, mergeClearReview,
   // days
   torontoToday, realDay,

@@ -142,6 +142,28 @@ function leadCloseEnabled() {
   return leadQualifyMode() === 'on' && on(process.env.LEAD_CLOSE);
 }
 
+/** 'off' | 'on' — the BOOKING_REMINDER_3 switch (PB4-Q7 = B, 2026-12-09); anything else is off. */
+function bookingReminder3Mode() {
+  const v = String(process.env.BOOKING_REMINDER_3 == null ? '' : process.env.BOOKING_REMINDER_3).trim().toLowerCase();
+  return v === 'on' ? 'on' : 'off';
+}
+
+/** 'YYYY-MM-DD' when v is a real calendar day; '' otherwise (the same check as leadPlanRules.realDay — features.js
+ *  requires no service). */
+function realCalendarDay(v) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v == null ? '' : v));
+  if (!m) return '';
+  const t = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return t.getUTCFullYear() === Number(m[1]) && t.getUTCMonth() === Number(m[2]) - 1 && t.getUTCDate() === Number(m[3]) ? m[0] : '';
+}
+
+/** The first Toronto day whose invite rounds get the 3rd reminder ('' = not set or not a day → the 3rd reminder is off).
+ *  Lenient: trimmed, and 'YYYY-MM-DDT…' keeps its first 10 characters. */
+function bookingReminder3From() {
+  const v = String(process.env.BOOKING_REMINDER_3_FROM == null ? '' : process.env.BOOKING_REMINDER_3_FROM).trim().slice(0, 10);
+  return realCalendarDay(v) ? v : '';
+}
+
 module.exports = {
   // Default ON (user decision 2026-08-04: accounts accrete from future
   // applications; no backfill). Set CLIENT_ACCOUNTS_ENABLED=false to kill.
@@ -178,4 +200,9 @@ module.exports = {
   // The Lead plan (Round 2, 2026-12-08). Default OFF. Inert without the column id: ask services/leadPlanGate.
   leadQualifyMode,
   leadCloseEnabled,
+  // The 3rd booking reminder (PB4-Q7 = B, 2026-12-09). Default OFF; also off without a real start day.
+  // Read by nobody yet (step 9 of Round 2 Part B).
+  bookingReminder3Mode,
+  bookingReminder3From,
+  bookingReminder3On: () => bookingReminder3Mode() === 'on' && !!bookingReminder3From(),
 };

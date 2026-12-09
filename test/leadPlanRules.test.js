@@ -383,8 +383,12 @@ test('missingBasics: Name, Phone, Email, Service, Source, Current status, Status
 });
 
 test('isClosed: only with closing switched on; an unread cell is not closed. isOpen: the Leads list rule (FQ8 = A)', () => {
-  const closed = plan({ c: { reason: 'other', text: 'test' } });
+  // A closure is on record only with the Close step too (Part B, 12-09): a c left beside another step (a save made
+  // after a rollback) does not close the lead again.
+  const closed = plan({ n: { val: 'close' }, c: { reason: 'other', text: 'test' } });
   assert.equal(R.isClosed(closed, true), true);
+  assert.equal(R.isClosed(plan({ n: { val: 'consultation', due: TODAY }, c: { reason: 'other', text: 'test' } }), true), false, 'c without the Close step');
+  assert.equal(R.isClosed(plan({ c: { reason: 'other', text: 'test' } }), true), false, 'c with no step');
   assert.equal(R.isClosed(closed, false), false, 'closing switched off: open');
   assert.equal(R.isClosed(null, true), false, 'could not read: open');
   assert.equal(R.isClosed(plan({}), true), false);
@@ -610,4 +614,196 @@ test('Engine Controls: the Lead plan line only while LEAD_QUALIFY is not off; of
     assert.equal(p2.replace(LQ_LINE_START + LQ_WORDS.panel + LQ_LINE_END, ''), offPages[0], 'panel never speaks of closing');
   });
   for (const w of [LQ_LINE_START, LQ_LINE_END, ...Object.values(LQ_WORDS).flatMap((x) => (typeof x === 'string' ? [x] : Object.values(x)))]) assert.doesNotMatch(w, /[`\\]|\$\{/, 'it sits in a template literal');
+});
+
+// ─── the Leads list rows (Round 2 Part B step 1, 2026-12-09) ──────────────────
+
+// A list-copy lead with its cell as text (as the snapshot holds it) and the row the list gets.
+const cell = (p) => (p == null ? '' : JSON.stringify(p));
+function listRowOf(o, p, closeOn, ctx) {
+  const l = lead({ leadOwner: 'Melanie', ...o, leadPlan: typeof p === 'string' ? p : cell(p) });
+  return R.listRow(l, R.parse(l.leadPlan), TODAY, !!closeOn, ctx || { phase: 'invite', createdDay: '2026-12-05' });
+}
+const P = {
+  red: () => plan({ u: { val: 'urgent' }, r: { val: 'ready' }, n: { val: 'consultation', due: addDays(TODAY, 3) } }),
+  green: () => plan({ u: { val: 'standard' }, r: { val: 'ready' }, n: { val: 'consultation', due: addDays(TODAY, 3) } }),
+  blue: () => plan({ u: { val: 'standard' }, r: { val: 'future' }, n: { val: 'nurture', due: addDays(TODAY, 3) } }),
+  info: () => plan({ u: { val: 'standard' }, r: { val: 'info' }, n: { val: 'getinfo', due: addDays(TODAY, 3) } }),
+  urgentInfo: () => plan({ u: { val: 'urgent' }, r: { val: 'info' }, n: { val: 'assess', due: addDays(TODAY, 3) } }),
+  urgentFuture: () => plan({ u: { val: 'urgent' }, r: { val: 'future' }, n: { val: 'assess', due: addDays(TODAY, 3) } }),
+  picked: () => plan({ u: { val: 'review' }, r: { val: 'ready' }, n: { val: 'assess', due: addDays(TODAY, 3) } }),
+  closed: () => plan({ u: { val: 'standard' }, r: { val: 'ready' }, n: { val: 'close', by: 'Melanie', at: '2026-12-05T03:00:00Z' },
+    c: { reason: 'other', text: 'SECRET CLOSE TEXT', by: 'Melanie', at: '2026-12-05T03:00:00Z' } }),
+};
+const DEADLINE = { deadlineDate: '2027-01-20' };
+
+test('Part B words: sheets in order, their words from LANES (never copied), the PB4-Q13 day; LANES / LANE_ORDER unchanged', () => {
+  assert.deepEqual(R.SHEET_ORDER, ['today', 'triage', 'urgent-ready', 'standard-ready', 'urgent-unclear', 'getting-info', 'future', 'no-fit']);
+  assert.deepEqual(R.SHEET_WORDS, {
+    today: 'Today', triage: 'Needs triage', 'urgent-ready': 'Urgent + ready', 'standard-ready': 'Standard + ready',
+    'urgent-unclear': 'Urgent + unclear', 'getting-info': 'Getting information', future: 'Future potential',
+    'no-fit': 'No service fit', closed: 'Closed', '': 'All',
+  });
+  assert.equal(R.SHEET_NOFIT, 'No service fit');
+  assert.equal(R.TRIAGE_FROM_DAY, '2026-12-01');
+  assert.equal(R.LANE_UNREAD, 'Could not read');
+  assert.ok(!Object.values(R.LANES).includes(R.LANE_UNREAD), 'not a LANES word: LANES goes to the live lead page as it is');
+  assert.deepEqual(R.LANES, { red: 'Urgent + ready', orange: 'Urgent + unclear', green: 'Standard + ready', blue: 'Future potential', info: 'Getting information', grey: 'Closed', '': 'Not classified' });
+  assert.deepEqual(R.LANE_ORDER, ['red', 'orange', 'green', 'info', 'blue', '', 'grey']);
+});
+
+test('closedInForce: closed → true; closed then Not Wanted / booked → false; c without the Close step → false; closing off → false', () => {
+  const c = P.closed();
+  assert.equal(R.closedInForce(lead({}), c, true), true);
+  assert.equal(R.closedInForce(lead({}), c, false), false, 'closing off');
+  assert.equal(R.closedInForce(lead({}), null, true), false, 'unread');
+  assert.equal(R.closedInForce(lead({ outcome: 'Not Wanted' }), c, true), false, 'closed then Not Wanted');
+  assert.equal(R.closedInForce(lead({ bookingStatus: 'Booked' }), c, true), false, 'closed then booked');
+  assert.equal(R.closedInForce(lead({ conversionStatus: 'Retained' }), c, true), false, 'closed then signed');
+  assert.equal(R.closedInForce(lead({}), plan({ ...c, n: { val: 'consultation', due: TODAY } }), true), false, 'c with a step that is not Close');
+
+  // duty.closed is the in-force rule: closed then Not Wanted is not open, not triage, lane from u / r.
+  const nw = R.duty(lead({ outcome: 'Not Wanted', leadOwner: 'Melanie' }), c, TODAY, true);
+  assert.deepEqual([nw.closed, nw.open, nw.triage, nw.today, nw.lane], [false, false, false, false, 'green']);
+  const inForce = R.duty(lead({ leadOwner: 'Melanie' }), c, TODAY, true);
+  assert.deepEqual([inForce.closed, inForce.open, inForce.lane], [true, false, 'grey']);
+});
+
+test('duty: a saved Close step counts as no step while the lead is not closed (closing off) — Needs triage', () => {
+  const left = R.duty(lead({ leadOwner: 'Melanie' }), P.closed(), TODAY, false);
+  assert.equal(left.closed, false);
+  assert.deepEqual(left.missing, ['next step', 'due date']);
+  assert.equal(left.triage, true);
+  assert.equal(left.lane, 'green');
+  const shut = R.duty(lead({ leadOwner: 'Melanie' }), P.closed(), TODAY, true);
+  assert.deepEqual(shut.missing, [], 'closed: the Close step needs no date');
+});
+
+test('listRow: exactly the key set; reviewWhy only with a review; close fields only when closed; never the close text, a phone or who saved', () => {
+  const base = ['planState', 'lane', 'urgency', 'nextStep', 'due', 'overdue', 'review', 'today', 'triage', 'closed', 'missing', 'basics', 'client', 'actionKey', 'sheets'];
+  const open = listRowOf({ phone: '4165550100', hasPhone: true }, { ...P.green(), u: { val: 'standard', by: 'Zelda Marker', at: '2026-12-01T10:00:00Z' } });
+  assert.deepEqual(Object.keys(open), base);
+  const rv = listRowOf(DEADLINE, P.green());
+  assert.deepEqual(Object.keys(rv), [...base, 'reviewWhy']);
+  assert.match(rv.reviewWhy, /^Deadline date 2027-01-20 \(in \d+ days\)$/);
+  const closed = listRowOf({}, P.closed(), true);
+  assert.deepEqual(Object.keys(closed), [...base, 'closeReason', 'closedBy', 'closedAt']);
+  assert.deepEqual([closed.closeReason, closed.closedBy, closed.closedAt], ['other', 'Melanie', '2026-12-04'], 'the Toronto day (03:00 UTC is the evening before)');
+  for (const r of [open, rv, closed]) {
+    const j = JSON.stringify(r);
+    assert.ok(!j.includes('SECRET CLOSE TEXT') && !j.includes('4165550100') && !j.includes('Zelda Marker'), j);
+  }
+});
+
+test('listRow: every lane, its sheet, the effective urgency, next step, due and overdue', () => {
+  const t = (p) => { const r = listRowOf({}, p); return [r.lane, r.urgency, r.nextStep, r.sheets.join(',')]; };
+  assert.deepEqual(t(P.red()), ['red', 'urgent', 'consultation', 'urgent-ready']);
+  assert.deepEqual(t(P.green()), ['green', 'standard', 'consultation', 'standard-ready']);
+  assert.deepEqual(t(P.blue()), ['blue', 'standard', 'nurture', 'future']);
+  assert.deepEqual(t(P.info()), ['info', 'standard', 'getinfo', 'today,getting-info'], 'getting information is on Today until done (A-Q3)');
+  assert.deepEqual(t(P.urgentInfo()), ['orange', 'urgent', 'assess', 'urgent-unclear']);
+  assert.deepEqual(t(P.urgentFuture()), ['orange', 'urgent', 'assess', 'urgent-unclear']);
+  assert.deepEqual(t(plan({})), ['', '', '', 'triage'], 'not classified: Needs triage + All');
+  const late = listRowOf({}, { ...P.green(), n: { val: 'consultation', due: addDays(TODAY, -2) } });
+  assert.deepEqual([late.due, late.overdue, late.today], [addDays(TODAY, -2), true, true]);
+});
+
+test('listRow: unread → planState unread, no lane, no gaps, still on Needs triage; its review comes from the columns', () => {
+  const u = listRowOf({}, '{not json');
+  assert.deepEqual([u.planState, u.lane, u.nextStep, u.due, u.overdue, u.closed, u.triage, u.today, u.review], ['unread', '', '', '', false, false, true, false, false]);
+  assert.deepEqual(u.missing, []);
+  assert.deepEqual(u.sheets, ['triage']);
+  const ur = listRowOf(DEADLINE, '{not json', true);
+  assert.deepEqual([ur.review, ur.today, ur.triage, ur.lane, ur.closed], [true, true, true, '', false]);
+  assert.deepEqual(ur.sheets, ['today', 'triage', 'urgent-unclear']);
+  const old = listRowOf({}, '{not json', false, { phase: 'new', createdDay: '2026-11-20' });
+  assert.deepEqual(old.sheets, ['triage'], 'an unread cell is not an empty cell: it stays on Needs triage (PB4-Q13)');
+});
+
+test('listRow: a review outside the 30-day pill window; a hand-picked review is orange with review:false and urgency review', () => {
+  const far = listRowOf({ deadlineDate: '2025-01-01' }, P.green());
+  assert.deepEqual([far.review, far.urgency, far.lane, far.today], [true, 'review', 'orange', true]);
+  assert.match(far.reviewWhy, /passed/);
+  const hand = listRowOf({}, P.picked());
+  assert.deepEqual([hand.review, hand.urgency, hand.lane, hand.today], [false, 'review', 'orange', false]);
+  assert.deepEqual(hand.sheets, ['urgent-unclear'], 'not on Today unless due');
+  const handDue = listRowOf({}, { ...P.picked(), n: { val: 'assess', due: TODAY } });
+  assert.deepEqual(handDue.sheets, ['today', 'urgent-unclear']);
+});
+
+test('sheetsOf: the table (PB4-Q1 / Q3 / FQ8 / FQ11, spec v4 §2.2)', () => {
+  const sh = (o, p, closeOn, ctx) => listRowOf(o, p, closeOn, ctx).sheets;
+  assert.deepEqual(sh(DEADLINE, plan({})), ['today', 'triage', 'urgent-unclear'], 'an open review with no plan');
+  assert.deepEqual(sh({ ...DEADLINE, outcome: 'Newsletter' }, P.red()), ['urgent-unclear', 'no-fit'], 'Newsletter + red + open review');
+  assert.deepEqual(sh({ outcome: 'Newsletter' }, P.red()), ['no-fit'], 'the Outcome wins over the lane');
+  const cleared = plan({ ...P.red(), h: { sig: R.riskSig(DEADLINE), to: 'urgent' } });
+  assert.deepEqual(sh({ ...DEADLINE, outcome: 'Newsletter' }, cleared), ['no-fit'], 'after "I have reviewed it"');
+  assert.deepEqual(sh({ removalOrder: 'Yes', outcome: 'Webinar' }, plan({})), ['urgent-unclear', 'future'], 'Webinar with a removal order');
+  assert.deepEqual(sh({ outcome: 'Webinar' }, P.green()), ['future']);
+  assert.deepEqual(sh({ webinar: 'Yes' }, plan({})), ['future'], 'the Webinar mark alone');
+  assert.deepEqual(sh({ outcome: 'Not Wanted' }, P.red()), [], 'Not Wanted: only under All (idea 12)');
+  assert.deepEqual(sh({ outcome: 'Don’t Retain — Not Wanted' }, P.red()), []);
+  assert.deepEqual(sh({ bookingStatus: 'Booked' }, P.red()), [], 'not open');
+  assert.deepEqual(sh({ directConsult: 'New' }, plan({})), [], 'a direct consultation');
+  assert.deepEqual(sh({}, P.closed(), true), ['closed']);
+  assert.deepEqual(sh({ outcome: 'Not Wanted' }, P.closed(), true), [], 'closed then Not Wanted: under All, not Closed');
+  assert.deepEqual(sh({}, P.closed(), false), ['triage', 'standard-ready'], 'closing off: normal sheets, Close counts as no step');
+  assert.deepEqual(sh({ outcome: 'Follow-Up' }, P.green()), ['standard-ready'], 'Follow-Up keeps its lane');
+  for (const r of [[DEADLINE, plan({})], [{ outcome: 'Newsletter' }, P.red()], [{}, P.info()]]) {
+    const row = listRowOf(r[0], r[1]);
+    assert.equal(row.today, row.sheets.includes('today'));
+    assert.equal(row.triage, row.sheets.includes('triage'));
+  }
+  const nl = listRowOf({ ...DEADLINE, outcome: 'Newsletter' }, plan({}));
+  assert.deepEqual([nl.today, nl.triage], [false, false], 'an Outcome lead leaves Today and Needs triage');
+  // Sheets come out in SHEET_ORDER.
+  for (const r of [sh(DEADLINE, plan({})), sh({ ...DEADLINE, outcome: 'Newsletter' }, P.red()), sh({ removalOrder: 'Yes', outcome: 'Webinar' }, plan({}))]) {
+    const idx = r.map((x) => R.SHEET_ORDER.indexOf(x));
+    assert.deepEqual(idx, idx.slice().sort((a, b) => a - b));
+    assert.ok(idx.every((i) => i >= 0));
+  }
+});
+
+test('oldUntouched (PB4-Q13 = B): received before 2026-12-01, never invited, empty cell', () => {
+  assert.equal(R.oldUntouched({ phase: 'new', createdDay: '2026-11-30', cellEmpty: true }), true);
+  assert.equal(R.oldUntouched({ phase: 'new', createdDay: '2026-12-01', cellEmpty: true }), false);
+  assert.equal(R.oldUntouched({ phase: 'invite', createdDay: '2026-11-30', cellEmpty: true }), false);
+  assert.equal(R.oldUntouched({ phase: 'expired', createdDay: '2026-11-30', cellEmpty: true }), false);
+  assert.equal(R.oldUntouched({ phase: 'new', createdDay: '2026-11-30', cellEmpty: false }), false, 'a saved plan / an unread cell');
+  assert.equal(R.oldUntouched({ phase: 'new', createdDay: '', cellEmpty: true }), false);
+  assert.equal(R.oldUntouched({ phase: 'new', createdDay: '2026-02-30', cellEmpty: true }), false, 'not a day');
+  assert.equal(R.oldUntouched(undefined), false);
+
+  const old = { phase: 'new', createdDay: '2026-11-20' };
+  assert.deepEqual(listRowOf({}, null, false, old).sheets, [], 'off Needs triage, still under All');
+  assert.equal(listRowOf({}, null, false, old).triage, false);
+  assert.deepEqual(listRowOf({}, plan({ u: { val: 'standard' } }), false, old).sheets, ['triage'], 'a saved plan brings it back');
+  assert.deepEqual(listRowOf({}, null, false, { phase: 'new', createdDay: '2026-12-03' }).sheets, ['triage']);
+  assert.deepEqual(listRowOf({}, null, false, { phase: 'expired', createdDay: '2026-11-20' }).sheets, ['triage'], 'invited before: stays');
+  const dl = listRowOf(DEADLINE, null, false, old);
+  assert.deepEqual(dl.sheets, ['today', 'urgent-unclear'], 'a deadline lead stays on Urgent + unclear and Today');
+  assert.deepEqual([dl.today, dl.triage], [true, false]);
+});
+
+test('actionKey: clients first, then a review, overdue oldest first, then the lane order; unread sorts with Not classified', () => {
+  const k = (o, p) => listRowOf(o, p).actionKey;
+  const keys = [
+    k({ relationshipWithTdot: PREVIOUS }, P.green()),
+    k({ priority: 'Existing Client' }, plan({})),
+    k(DEADLINE, P.green()),
+    k({}, { ...P.green(), n: { val: 'consultation', due: addDays(TODAY, -9) } }),
+    k({}, { ...P.green(), n: { val: 'consultation', due: addDays(TODAY, -2) } }),
+    k({}, P.red()),
+    k({}, P.urgentInfo()),
+    k({}, P.green()),
+    k({}, P.info()),
+    k({}, P.blue()),
+    k({}, plan({})),
+  ];
+  assert.deepEqual(keys.slice().sort(), keys);
+  assert.equal(new Set(keys.slice(5)).size, 6, 'each lane its own place');
+  assert.equal(k({}, '{bad'), k({}, plan({})), 'unread = Not classified');
+  assert.equal(listRowOf({ priority: 'Existing Client' }, plan({})).client, 'existing');
+  assert.equal(listRowOf({ relationshipWithTdot: PREVIOUS }, plan({})).client, 'previous');
+  assert.equal(listRowOf({}, plan({})).client, '');
 });
