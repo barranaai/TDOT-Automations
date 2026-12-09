@@ -337,3 +337,28 @@ test('adminLeads list with LEAD_QUALIFY=on: every script parses, no mangled rege
     for (const [k, had, v] of keep) { if (had) process.env[k] = v; else delete process.env[k]; }
   }
 });
+
+// Round 2 Part B step 9b (2026-12-09): the 3rd booking reminder live (approval stubbed through BR.io) — the Leads page and
+// the lead page still parse, with the plain list, the glance strip and the Lead plan sheets.
+test('adminLeads with the 3rd booking reminder live: every script parses, no mangled regex', () => {
+  const BR = require('../src/services/bookingRemindersService');
+  const keys = ['BOOKING_REMINDER_3', 'BOOKING_REMINDER_3_FROM', 'LEADS_GLANCE', 'LEAD_QUALIFY'];
+  const keep = keys.map((k) => [k, Object.prototype.hasOwnProperty.call(process.env, k), process.env[k]]);
+  const keepOk = BR.io.r3TextApproved;
+  try {
+    BR.io.r3TextApproved = () => true;
+    process.env.BOOKING_REMINDER_3 = 'on'; process.env.BOOKING_REMINDER_3_FROM = '2026-12-15';
+    for (const lq of ['', 'on']) for (const g of ['', 'on']) {
+      if (lq) process.env.LEAD_QUALIFY = lq; else delete process.env.LEAD_QUALIFY;
+      if (g) process.env.LEADS_GLANCE = g; else delete process.env.LEADS_GLANCE;
+      const html = require('../src/routes/adminLeads').buildLeadsQueueHTML();
+      assert.ok(html.includes('reminder3'), 'the 3rd reminder is on the page');
+      assertScriptsParse(html, `leads queue (3rd reminder, lq ${lq || 'unset'}, glance ${g || 'off'})`);
+      assertNoMangledRegexes(html, `leads queue (3rd reminder, lq ${lq || 'unset'}, glance ${g || 'off'})`);
+      assertScriptsParse(require('../src/routes/adminLeads').buildLeadDetailHTML('501'), 'lead detail (3rd reminder)');
+    }
+  } finally {
+    BR.io.r3TextApproved = keepOk;
+    for (const [k, had, v] of keep) { if (had) process.env[k] = v; else delete process.env[k]; }
+  }
+});

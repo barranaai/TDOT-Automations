@@ -169,6 +169,11 @@ function r3Live() {
 function threeRound(anchorMs) {
   return r3Live() && Number.isFinite(anchorMs) && TORONTO_DAY_FMT.format(new Date(anchorMs)) >= require('../../config/features').bookingReminder3From();
 }
+/** The start day in words for the pages, the email and the list ("Dec 15, 2026" / "Dec 15") — '' unless the 3rd
+    reminder is live (so with it off not one word changes anywhere). */
+function r3StartWords(withYear) {
+  return r3Live() ? require('../utils/torontoTime').dayWords(require('../../config/features').bookingReminder3From(), withYear) : '';
+}
 /** The reminders of a round, and how long a round lasts. */
 const remindersFor = (ep) => (ep && ep.three ? REMINDERS_3 : REMINDERS);
 const episodeMsFor = (anchorMs) => (threeRound(anchorMs) ? EPISODE_3_MS : EPISODE_MS);
@@ -547,6 +552,6 @@ module.exports = {
   planFor, episodeOf, stopReason, progressReason, isCandidate, personRows, reminderEmail, openClaims, torontoNine, torontoWallToUtc,
   REMINDERS, LATE_LIMIT_MS, QUIET_AFTER_INVITE_MS, EPISODE_MS, MAX_TRIES, claimText, failText, copyText, inviteAddress,
   // the 3rd reminder (PB4-Q7 = B)
-  REMINDER_3, REMINDERS_3, EPISODE_3_MS, threeRound, r3Live, R3_TEXT_APPROVED, maxAgeDaysFor,
+  REMINDER_3, REMINDERS_3, EPISODE_3_MS, threeRound, r3Live, r3StartWords, R3_TEXT_APPROVED, maxAgeDaysFor,
   io,
 };

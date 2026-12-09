@@ -645,7 +645,8 @@ async function loadLeadsQueue() {
     inviteSentAt:  l.inviteSentAt || '',  // blank for invites sent before the stamp existed
     // Where the lead is WITH US (Faran 2026-10-28) — invite, reminders, a remark, booked, expired, the Outcome.
     status:        require('./leadStatusService').leadStatus(l, require('./leadStatusService').activityFor(l.id), Date.now()),
-    // The Leads list tabs (Faran 2026-11-05): New · Invite sent · 1st reminder · 2nd reminder · Expired — from the same invite facts.
+    // The Leads list tabs (Faran 2026-11-05): New · Invite sent · 1st reminder · 2nd reminder · Expired — from the same invite facts
+    // (· 3rd reminder in a 3-reminder round, PB4-Q7 = B).
     phase:         require('./leadStatusService').leadPhase(l, require('./leadStatusService').activityFor(l.id), Date.now()),
     // Leads "at a glance" (LEADS_GLANCE on only — off, the rows are exactly as before): the Toronto day the lead
     // expired ('' = not on the Expired tab, or not known), and the office's own test records (the boxes leave them out).

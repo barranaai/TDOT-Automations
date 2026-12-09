@@ -159,6 +159,39 @@ function sheetOwnersSentence() {
   return t;
 }
 
+// ── The 3rd booking reminder (PB4-Q7 = B, 2026-12-09): one fixed line, put into the page ONLY while BOOKING_REMINDER_3
+// is on (read when the page is built). Off: not a byte of it is sent. Fixed words chosen from the switches, the start
+// day and whether the reminder's text is approved in this version — nothing about any lead is read. Plain quotes only.
+const R3_LINE_START = `
+
+  <!-- The 3rd booking reminder: the switch is on (fixed words, nothing read) -->
+  <div id="booking-reminder-3-line" role="status" style="margin:18px 0 0;padding:10px 14px;border:1px solid var(--border,#e2e8f0);border-radius:10px;background:#fff;font-size:13px;line-height:1.5;color:var(--muted,#64748b)">`;
+const R3_WORDS = {
+  noDay: 'Booking reminders: BOOKING_REMINDER_3 is on, but BOOKING_REMINDER_3_FROM is not a day (YYYY-MM-DD), so nothing changes: every invite keeps 2 reminders.',
+  notApproved: "Booking reminders: BOOKING_REMINDER_3 is on, but the 3rd reminder's text is not approved in this version yet, so nothing changes: every invite keeps 2 reminders.",
+  on: (day) => 'Booking reminders: a 3rd reminder is switched on (BOOKING_REMINDER_3) for invites first sent on or after ' + day + ' (BOOKING_REMINDER_3_FROM): reminders 48 hours, 5 days and 7 days after the first invite, and Expired after 9 days. Older invites keep 2 reminders and Expired after 7 days.',
+  early: (day) => ' <span style="color:#b91c1c;font-weight:600">The start day is today or earlier: invites already sent since ' + day + ' get a 3rd reminder and may leave the Expired tab. Set a later day.</span>',
+  remindersOff: ' Booking reminders are switched off (BOOKING_REMINDERS), so no reminder email goes out.',
+};
+/** The 3rd reminder's line for the switches now; '' while BOOKING_REMINDER_3 is not on. Checked in this order: no / a bad
+    start day, then the text not approved, then the "on" line (with the early-day warning and the reminders-off words). */
+function r3Line(now = Date.now()) {
+  const features = require('../../config/features');
+  if (features.bookingReminder3Mode() !== 'on') return '';
+  const from = features.bookingReminder3From();
+  const BR = require('../services/bookingRemindersService');
+  let words;
+  if (!from) words = R3_WORDS.noDay;
+  else if (BR.io.r3TextApproved() !== true) words = R3_WORDS.notApproved;
+  else {
+    const day = require('../utils/torontoTime').dayWords(from, true);
+    words = R3_WORDS.on(day)
+      + (from <= require('../utils/torontoTime').torontoDay(new Date(now).toISOString()) ? R3_WORDS.early(day) : '')
+      + (BR.enabled() ? '' : R3_WORDS.remindersOff);
+  }
+  return R3_LINE_START + words + LQ_LINE_END;
+}
+
 /** The line for the switches now; '' while LEAD_QUALIFY is off. */
 function leadPlanLine() {
   const features = require('../../config/features');
@@ -959,7 +992,7 @@ ${buildNavHeader('engines')}
       </div>
     </div>
 
-  </div><!-- /board-utils-grid -->${lhOn ? LH_MARKUP : ''}${reOn ? RE_MARKUP : ''}${lgOn ? LG_MARKUP : ''}${leadPlanLine()}
+  </div><!-- /board-utils-grid -->${lhOn ? LH_MARKUP : ''}${reOn ? RE_MARKUP : ''}${lgOn ? LG_MARKUP : ''}${leadPlanLine()}${r3Line()}
 
   <!-- Activity Log -->
   <div class="sec-hd">
@@ -1393,5 +1426,6 @@ module.exports = router;
 module.exports.buildEnginesHTML = buildEnginesHTML;   // tests parse the emitted <script> (the inline-script trap)
 module.exports._leadHistoryParts = { LH_MARKUP, LH_CALL, LH_SCRIPT };   // tests: the page without these is the page as it was
 module.exports._reportEmailParts = { RE_MARKUP, RE_CALL, RE_SCRIPT };   // tests: the same for the weekly report email's pieces
-module.exports._leadsGlanceParts = { LG_MARKUP };   // tests: the same for the Leads "at a glance" line
+module.exports._leadsGlanceParts = { LG_MARKUP };
+module.exports._r3Parts = { r3Line, R3_WORDS, R3_LINE_START };   // tests: the 3rd booking reminder's line   // tests: the same for the Leads "at a glance" line
 module.exports._leadPlanParts = { LQ_LINE_START, LQ_LINE_END, LQ_WORDS, leadPlanLine, sheetOwnersSentence };   // tests: the same for the Lead plan line

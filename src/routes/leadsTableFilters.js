@@ -147,6 +147,35 @@ function leadsPlanOpts(o, ctx) {
   return o;
 }
 
+/** The 3rd booking reminder on the Leads list (PB4-Q7 = B, 2026-12-09) — only while it is live (bookingRemindersService
+    r3Live, read when the page is built): the "3rd reminder" stage tab after "2nd reminder", and "3rd reminder sent" in
+    the Current status filter. An add-on, so with it not live the page carries the spec exactly as it was.
+    Plain browser JavaScript (injected with toString). */
+function leadsR3Spec(spec) {
+  var facets = spec.facets = Object.assign({}, spec.facets);
+  var ph = facets.phase, st = facets.status, phText = ph.text, stText = st.text;
+  facets.phase = Object.assign({}, ph, { order: ['new', 'invite', 'reminder1', 'reminder2', 'reminder3', 'expired'],
+    text: function (v) { return v === 'reminder3' ? '3rd reminder' : phText(v); } });
+  var order = st.order.slice();
+  order.splice(order.indexOf('reminder2') + 1, 0, 'reminder3');
+  facets.status = Object.assign({}, st, { order: order, text: function (v) { return v === 'reminder3' ? '3rd reminder sent' : stText(v); } });
+  spec.CST_ORDER = order;
+  return spec;
+}
+
+/** The Leads list's options while the 3rd reminder is live: the "3rd reminder" tab and its hint, and the Expired hint with
+    the start day (ctx.r3.from, "Dec 15, 2026" — put in when the page is built). The rule is the round's start day, not
+    whether reminder 3 went out. Plain browser JavaScript (injected with toString). */
+function leadsR3Opts(o, ctx) {
+  var q = o.quick, from = (ctx && ctx.r3 && ctx.r3.from) || '';
+  var vals = q.values.slice();
+  vals.splice(vals.indexOf('reminder2') + 1, 0, 'reminder3');
+  q.values = vals;
+  q.hints = Object.assign({}, q.hints, { reminder3: 'The third reminder went out (7 days after the invite)',
+    expired: 'No booking 7 days after the first invite (9 days for invites first sent on or after ' + from + ')' });
+  return o;
+}
+
 /** The Leads spec with the "at a glance" filters, as page source text (for listTableScript). */
 const LEADS_GLANCE_SPEC_SRC = '(function leadsTableGlanceSpec(ctx) { return (' + leadsGlanceFlags.toString() + ')((' + leadsTableSpec.toString() + ')(ctx), ctx); })';
 
@@ -155,6 +184,7 @@ const LEADS_GLANCE_SPEC_SRC = '(function leadsTableGlanceSpec(ctx) { return (' +
 function leadsTableCore(ctx) {
   var spec = ctx && ctx.glance ? leadsGlanceFlags(leadsTableSpec(), ctx) : leadsTableSpec();
   if (ctx && ctx.lq) spec = leadsPlanAddOn(spec, ctx);   // the Lead plan (LEAD_QUALIFY=on): ctx.words = LEADS_PLAN_WORDS
+  if (ctx && ctx.r3) spec = leadsR3Spec(spec, ctx);       // the 3rd booking reminder (only while it is live)
   var LT = listCore(spec);
   LT.CST_ORDER = spec.CST_ORDER; LT.cstKey = spec.cstKey;
   return LT;
@@ -200,6 +230,7 @@ const LEADS_TABLE_CSS = LIST_TABLE_CSS + `
 /** The browser script: the core, then the UI wired to the page. opts.glance: with the "at a glance" filters (LEADS_GLANCE
     on); without it the script is exactly what it was. */
 function leadsTableScript(opts) {
+  if (opts && opts.r3) return leadsR3TableScript(opts);
   if (opts && opts.lq) return leadsPlanTableScript(opts);
   return opts && opts.glance ? listTableScript(LEADS_GLANCE_SPEC_SRC, LEADS_GLANCE_OPTS_SRC, LEADS_GLANCE_CTX) : listTableScript(leadsTableSpec, leadsTableOpts);
 }
@@ -216,13 +247,31 @@ if (/[<\\`]|\$\{/.test(LEADS_PLAN_WORDS_JSON)) throw new Error('leadsTableFilter
 /** The list script with the Lead plan (LEAD_QUALIFY=on), as page source text in the house pattern: the add-ons wrap the
     spec and the options the page carries now (with or without the "at a glance" filters). ONE ctx for both. */
 function leadsPlanTableScript(opts) {
+  const p = leadsPlanParts(opts);
+  return listTableScript(p.spec, p.opts, p.ctx);
+}
+function leadsPlanParts(opts) {
   const glance = !!(opts && opts.glance), close = !!(opts && opts.close);
   const specSrc = '(function leadsTablePlanSpec(ctx) { return (' + leadsPlanAddOn.toString() + ')((' + (glance ? LEADS_GLANCE_SPEC_SRC : leadsTableSpec.toString()) + ')(ctx), ctx); })';
   const optsSrc = '(function leadsTablePlanOpts(ctx) { return (' + leadsPlanOpts.toString() + ')((' + (glance ? LEADS_GLANCE_OPTS_SRC : leadsTableOpts.toString()) + ')(ctx), ctx); })';
   const ctx = '{ ' + (glance ? 'glanceWindow: function () { return window.LeadsGlance && window.LeadsGlance.window ? window.LeadsGlance.window() : null; }, ' : '')
     + 'glance: ' + glance + ', lq: true, close: ' + close + ', words: ' + LEADS_PLAN_WORDS_JSON + ' }';
+  return { spec: specSrc, opts: optsSrc, ctx };
+}
+
+/** The list script with the 3rd booking reminder (opts.r3 = its start day in words, only while it is live): the add-ons
+    wrap whichever spec and options the page carries now (plain, "at a glance", the Lead plan). ONE ctx, with r3 added. */
+function leadsR3TableScript(opts) {
+  const from = String(opts.r3);
+  if (/['"<>\\`]|\$\{/.test(from)) throw new Error('leadsTableFilters: the 3rd reminder start day must be plain words');
+  const base = opts.lq ? leadsPlanParts(opts)
+    : opts.glance ? { spec: LEADS_GLANCE_SPEC_SRC, opts: LEADS_GLANCE_OPTS_SRC, ctx: LEADS_GLANCE_CTX }
+      : { spec: leadsTableSpec.toString(), opts: leadsTableOpts.toString(), ctx: '{}' };
+  const specSrc = '(function leadsTableR3Spec(ctx) { return (' + leadsR3Spec.toString() + ')((' + base.spec + ')(ctx), ctx); })';
+  const optsSrc = '(function leadsTableR3Opts(ctx) { return (' + leadsR3Opts.toString() + ')((' + base.opts + ')(ctx), ctx); })';
+  const ctx = '{ r3: ' + JSON.stringify({ from }) + ', ' + base.ctx.slice(1).trim();
   return listTableScript(specSrc, optsSrc, ctx);
 }
 
 module.exports = { leadsTableCore, leadsTableSpec, leadsGlanceFlags, leadsGlanceOpts, LEADS_GLANCE_SPEC_SRC, LEADS_GLANCE_OPTS_SRC, LEADS_GLANCE_CTX, leadsTableOpts, leadsTableScript, LEADS_TABLE_CSS,
-  leadsPlanAddOn, leadsPlanOpts, leadsPlanTableScript, LEADS_PLAN_WORDS };
+  leadsPlanAddOn, leadsPlanOpts, leadsPlanTableScript, LEADS_PLAN_WORDS, leadsR3Spec, leadsR3Opts, leadsR3TableScript };

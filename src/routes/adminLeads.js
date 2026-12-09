@@ -59,6 +59,10 @@ function buildLeadsQueueHTML() {
   const closeOn = lqOn && gate.closeOn();
   const LQL = lqOn ? require('./leadsPlanListUi') : null;
   const lqCfg = lqOn ? { owners: require('../services/leadSheetOwners').fromEnv().owners, close: closeOn, glance: lgOn } : null;
+  // The 3rd booking reminder (PB4-Q7 = B): its stage tab, colour and words only while it is live (read on every page
+  // build). Not live = '' = the page is exactly the old page.
+  const BR3 = require('../services/bookingRemindersService');
+  const r3 = BR3.r3StartWords(true), r3Short = r3 ? BR3.r3StartWords(false) : '';
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TDOT — Leads</title><style>
@@ -114,7 +118,8 @@ function buildLeadsQueueHTML() {
   /* The stage tabs' counts in the stage's colour (the same colours as the Current status pills). */
   #q-phase .lt-tab[data-quick="new"], #q-phase .lt-tab[data-quick="invite"] { --tn-bg:var(--st-blue-bg); --tn-fg:var(--st-blue-fg); --tn-solid:var(--st-blue-solid); }
   #q-phase .lt-tab[data-quick="reminder1"], #q-phase .lt-tab[data-quick="reminder2"] { --tn-bg:var(--st-amber-bg); --tn-fg:var(--st-amber-fg); --tn-solid:var(--st-amber-solid); }
-  #q-phase .lt-tab[data-quick="expired"] { --tn-bg:var(--st-red-bg); --tn-fg:var(--st-red-fg); --tn-solid:var(--st-red-solid); }${lqOn ? LQL.LEADS_PLAN_LIST_CSS : ''}
+  #q-phase .lt-tab[data-quick="expired"] { --tn-bg:var(--st-red-bg); --tn-fg:var(--st-red-fg); --tn-solid:var(--st-red-solid); }${r3 ? `
+  #q-phase .lt-tab[data-quick="reminder3"] { --tn-bg:var(--st-amber-bg); --tn-fg:var(--st-amber-fg); --tn-solid:var(--st-amber-solid); }` : ''}${lqOn ? LQL.LEADS_PLAN_LIST_CSS : ''}
   ${DELETE_UI_CSS}
   ${BLACKLIST_UI_CSS}
   ${REFERRAL_CSS}
@@ -438,8 +443,8 @@ tdotBindDelete(function(){ load(); });
 window.addEventListener('pageshow',function(e){ if(e.persisted) load(); });
 startClock(); checkApiStatus(); load();
 </script>
-<script>${leadsTableScript({ glance: lgOn, lq: lqOn, close: closeOn })}</script>${lgOn ? `
-<script>${leadsGlanceScript({ lq: lqOn, close: closeOn })}</script>` : ''}${lqOn ? `
+<script>${leadsTableScript(r3 ? { glance: lgOn, lq: lqOn, close: closeOn, r3 } : { glance: lgOn, lq: lqOn, close: closeOn })}</script>${lgOn ? `
+<script>${leadsGlanceScript(r3 ? { lq: lqOn, close: closeOn, r3: r3Short } : { lq: lqOn, close: closeOn })}</script>` : ''}${lqOn ? `
 <script>${LQL.leadsPlanListScript()}</script>` : ''}</body></html>`;
 }
 
@@ -460,6 +465,8 @@ function buildLeadDetailHTML(leadId) {
   // "send anyway?" asks. Both build-time only — the panel page is exactly as before (spec v4 §0.12).
   const lqB = lqOn && require('../services/leadPlanGate').partB();
   const lqClose = lqB && require('../services/leadPlanGate').closeOn();
+  // The 3rd booking reminder (PB4-Q7 = B): the reminder sentence names it only while it is live (read on every build).
+  const r3 = require('../services/bookingRemindersService').r3StartWords(true);
   const ownerSelectHtml = `          <label class="al-l" for="lead-owner">Lead owner <span style="text-transform:none;letter-spacing:0;font-weight:400">(follows up on this lead)</span></label>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="lead-owner" style="border:1px solid #e2e8f0;border-radius:8px;padding:7px 10px;font:inherit;min-width:200px">${STAFF_OPTS}</select><button class="btn" id="btn-lead-owner">Save owner</button></div>
           <div id="lead-owner-msg" class="act-msg"></div>`;
@@ -687,7 +694,7 @@ ${ownerHtml}
             <button class="btn primary" id="btn-invite" title="Email the client this message with their booking link">${I.send} Send booking invite</button>
           </div>
           <div id="inv-msg" class="act-msg"></div>
-          <div class="muted" style="margin-top:8px;line-height:1.5">If the client does not book, the app emails them a reminder 48 hours and 5 days after the first invite. Setting an Outcome stops the reminders.${lqClose ? LQ.CLOSED_REMINDER_SENTENCE : ''}</div>
+          <div class="muted" style="margin-top:8px;line-height:1.5">If the client does not book, the app emails them a reminder 48 hours and 5 days after the first invite${r3 ? `, and a last one after 7 days for invites first sent on or after ${r3}` : ''}. Setting an Outcome stops the reminders.${lqClose ? LQ.CLOSED_REMINDER_SENTENCE : ''}</div>
           </div>
         </div>
         <div class="card">

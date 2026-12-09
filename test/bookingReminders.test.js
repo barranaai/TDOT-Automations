@@ -343,7 +343,13 @@ test('the lead page is full width and shows the reminder line + how to stop them
   assert.match(detail, /\.wrap \{ max-width:none; margin:0; padding:20px 14px 90px; \}/);
   assert.ok(!/\.wrap \{ max-width:1140px/.test(src), 'the old 1140px cap is gone');
   assert.match(detail, /if\(d\.bookingReminders\) st\+=kv\('Booking reminders', d\.bookingReminders\);/);
-  assert.match(detail, /emails them a reminder 48 hours and 5 days after the first invite\. Setting an Outcome stops the reminders\./);
+  // The sentence as the page shows it (the source now adds the 3rd reminder's words only while it is live — step 9b).
+  assert.match(detail, /emails them a reminder 48 hours and 5 days after the first invite\$\{r3 \?/);
+  const had = Object.prototype.hasOwnProperty.call(process.env, 'BOOKING_REMINDER_3'), old = process.env.BOOKING_REMINDER_3;
+  delete process.env.BOOKING_REMINDER_3;
+  try {
+    assert.match(require('../src/routes/adminLeads').buildLeadDetailHTML('501'), /emails them a reminder 48 hours and 5 days after the first invite\. Setting an Outcome stops the reminders\./);
+  } finally { if (had) process.env.BOOKING_REMINDER_3 = old; }
   const sched = fs.readFileSync(path.join(__dirname, '../src/services/scheduler.js'), 'utf8');
   assert.match(sched, /cron\.schedule\('19 \* \* \* \*', \(\) =>\s*require\('\.\/bookingRemindersService'\)\.runOnce\(\)/);
   const minutes = (sched.match(/cron\.schedule\('([^']+)'/g) || []).map((x) => x.slice(15, -1)).filter((c) => c !== '19 * * * *');

@@ -126,4 +126,21 @@ function stampDay(now) {
   return require('../../config/features').dateStampsTorontoOn() ? torontoDay(iso) : iso.split('T')[0];
 }
 
-module.exports = { torontoTime, torontoWallClock, torontoDay, torontoYear, stampDay };
+/**
+ * A Toronto calendar day in words: '2026-12-15' → "Dec 15, 2026" (withYear) or "Dec 15" (2026-12-09, the 3rd
+ * booking reminder's start day). The day is already a Toronto day: it is read at noon UTC and written in UTC, so it is
+ * never moved to the day before (new Date('2026-12-15') shown in Toronto is Dec 14). '' when it is not a day.
+ *
+ * @param {string} day       'YYYY-MM-DD'
+ * @param {boolean} [withYear]
+ * @returns {string}
+ */
+function dayWords(day, withYear) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day == null ? '' : day).trim());
+  if (!m) return '';
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12));
+  if (Number.isNaN(d.getTime()) || d.getUTCDate() !== Number(m[3])) return '';
+  return d.toLocaleDateString('en-US', withYear ? { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' } : { timeZone: 'UTC', month: 'short', day: 'numeric' });
+}
+
+module.exports = { torontoTime, torontoWallClock, torontoDay, torontoYear, stampDay, dayWords };

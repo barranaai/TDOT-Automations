@@ -220,7 +220,8 @@ function startScheduler() {
   console.log('[Scheduler] Job registered — email → lead every 5 min');
 
   // ── Booking-invite reminders (Faran 2026-10-28): a lead invited to book who
-  // has not booked gets a reminder 48 hours and 5 days after the first invite.
+  // has not booked gets a reminder 48 hours and 5 days after the first invite (and a 3rd at 7 days for rounds on/after
+  // BOOKING_REMINDER_3_FROM while BOOKING_REMINDER_3 is on — bookingRemindersService).
   // Hourly, at :19 (no other job runs at :19). BOOKING_REMINDERS=off stops it.
   cron.schedule('19 * * * *', () =>
     require('./bookingRemindersService').runOnce().catch((err) =>

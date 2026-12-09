@@ -11,7 +11,8 @@
  *   B  Urgent — no invite yet    — Leads-list rows that are urgent (services/leadUrgency, the pill's own flag),
  *                                  on the New tab, with no Outcome; the oldest wait among those received in the
  *                                  last 30 days, how many older ones, how many have no email.
- *   C  Invite sent, no booking after 7 days — Expired-tab rows with no Outcome that expired in the last 7 days;
+ *   C  Invite sent, no booking after 7 days (9 days in a 3-reminder round — leadStatusService) — Expired-tab rows
+ *                                  with no Outcome that expired in the last 7 days;
  *                                  and the whole Expired tab with no Outcome (= the weekly email's
  *                                  "Invites expired, no booking and no outcome"). Only when the notes copy can be
  *                                  trusted — else null with the reason, never a 0.

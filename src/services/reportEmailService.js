@@ -301,6 +301,8 @@ function figures(leads, now, deps = {}) {
     ...expiredInvites(list, now, deps),
     // B-close: closed leads are left out of the expired line — said in its footnote (only while closing is on).
     ...(typeof deps.isClosedRow === 'function' && require('./leadPlanGate').closeOn() ? { expiredClosedOut: true } : {}),
+    // The 3rd booking reminder (PB4-Q7 = B): its start day, said in the expired line's footnote — only while it is live.
+    ...(require('./bookingRemindersService').r3Live() ? { r3From: require('./bookingRemindersService').r3StartWords(true) } : {}),
     unreadable: num(K.period && K.period.unreadable),
   };
 }
@@ -457,7 +459,10 @@ function buildEmail(F, o = {}) {
     'Counted at the standard fee: bookings paid through the booking link with no fee on the record.',
     `Waiting for an outcome: still on the Consultations list with no outcome, ${F.waitingDays} full working days after the consultation day.`,
     'Follow-up date passed: the “Needs attention” list’s own count from its last check.',
-    'Invites expired: the Leads list’s Expired tab (no booking 7 days after the invite) minus the records that have an outcome'
+    // Built from parts: the 3rd reminder's start day and closing each add their own words (off/off = the old sentence).
+    'Invites expired: the Leads list’s Expired tab (no booking 7 days after the invite'
+      + (F.r3From ? `, or 9 days for invites first sent on or after ${F.r3From}, which get a 3rd reminder` : '')
+      + ') minus the records that have an outcome'
       + (F.expiredClosedOut ? ' or were closed in the Lead plan' : '') + '. One person can have more than one record.',
     'Test records are left out of every number here, so a number can be lower than the same card on the Reporting page.',
     // "Booked" is the per-consultant totals' Booked, not the outcome bar's count (the bar counts the time-passed ones);

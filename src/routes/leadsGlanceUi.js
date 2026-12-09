@@ -291,6 +291,7 @@ const STILL_LIVE = "' still on the Leads list'";
 const STILL_CLOSE = "(g.closedOut === true ? ' still open on the Leads list' : ' still on the Leads list')";
 
 function leadsGlanceScript(opts) {
+  if (opts && opts.r3) return leadsGlanceR3Script(opts);
   if (!(opts && opts.lq)) return `(function(){ (${leadsGlanceUi.toString()})((${leadsGlanceCore.toString()})(), window, (${listShow.toString()})); })();`;
   const ui = leadsGlanceUi.toString();
   if (ui.split(PRESSED_LIVE).length !== 2) throw new Error('leadsGlanceUi: the pressed-box test must occur exactly once');
@@ -302,4 +303,24 @@ function leadsGlanceScript(opts) {
   return `(function(){ var C=(${core})(); C.FLAG_KEYS.push("review"); (${ui.replace(PRESSED_LIVE, () => PRESSED_DRAWN)})(C, window, (${listShow.toString()})); })();`;
 }
 
-module.exports = { leadsGlanceCore, leadsGlanceUi, leadsGlanceHtml, leadsGlanceScript, LEADS_GLANCE_CSS, PRESSED_LIVE, PRESSED_DRAWN, STILL_LIVE, STILL_CLOSE };
+// The 3rd booking reminder (PB4-Q7 = B, only while it is live): box C's first line names the 9 days of the rounds that
+// started on/after the start day. ONE literal of the core is replaced, with the day put in when the page is built.
+const EXPIRED_LINE_LIVE = "'Expired in the last 7 days (7 days after the invite)'";
+const expiredLineR3 = (day) => "'Expired in the last 7 days (7 days after the invite, or 9 for invites first sent on or after " + day + ")'";
+
+/** The strip's script with the 3rd reminder's words (opts.r3 = the start day, "Dec 15"); the rest as leadsGlanceScript
+    builds it without r3 — the same core text with one literal replaced. */
+function leadsGlanceR3Script(opts) {
+  const day = String(opts.r3);
+  if (/['"<>\\`]|\$\{/.test(day)) throw new Error('leadsGlanceUi: the 3rd reminder start day must be plain words');
+  const core = leadsGlanceCore.toString();
+  if (core.split(EXPIRED_LINE_LIVE).length !== 2) throw new Error('leadsGlanceCore: the box C line must occur exactly once');
+  const rest = Object.assign({}, opts); delete rest.r3;
+  const plain = leadsGlanceScript(rest);
+  // The core text sits in the plain script exactly once; its one literal is replaced there.
+  if (plain.split(EXPIRED_LINE_LIVE).length !== 2) throw new Error('leadsGlanceScript: the box C line must occur exactly once');
+  return plain.replace(EXPIRED_LINE_LIVE, () => expiredLineR3(day));
+}
+
+module.exports = { leadsGlanceCore, leadsGlanceUi, leadsGlanceHtml, leadsGlanceScript, LEADS_GLANCE_CSS, PRESSED_LIVE, PRESSED_DRAWN, STILL_LIVE, STILL_CLOSE,
+  EXPIRED_LINE_LIVE, expiredLineR3 };
