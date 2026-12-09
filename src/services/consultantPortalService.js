@@ -1175,6 +1175,8 @@ function validateAction(action, value) {
     // checked by leadPlanService.handle, which applyAction calls before anything else.
     case 'leadPlanSave':
     case 'leadPlanClearReview':
+    case 'leadClose':
+    case 'leadReopen':
       return require('./leadPlanService').readValue(action, value);
     case 'saveLeadOwner': {
       const n = String(value == null ? '' : value).trim();
@@ -1343,7 +1345,9 @@ function directRetainGuard(lead, confirm) {
 }
 
 /**
- * Has this lead moved on from the Lead plan (booked, retainer, case, Not Wanted — or closed, once closing is built)?
+ * Has this lead moved on from the Lead plan (booked, retainer, case, Not Wanted — or closed while closing is on)?
+ * A closed lead counts as moved on, so its page shows the old owner select (PB-Q1 = A, 2026-12-09): no code for it,
+ * isOpen already says a closed lead is not open.
  * The Lead plan's own rule (leadPlanRules.isOpen), on the lead as read: the lead page shows the old owner select on
  * such a lead (getLeadDetail sends this as leadMovedOn) and saveLeadOwner is allowed there — one rule for both.
  * A plan cell that cannot be read is passed as null, exactly as the box does (planBlock → duty): openness then comes

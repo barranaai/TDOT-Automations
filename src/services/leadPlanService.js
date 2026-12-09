@@ -21,7 +21,10 @@
  *
  * The lock is in-process (leadMutex): ONE Render instance is assumed (not verified).
  *
- * Close / Reopen (B-close, switch LEAD_CLOSE) come with Part B; until then they answer 503 like the switch off.
+ * Close / Reopen (B-close, 2026-12-09): answered only while closing is on (leadPlanGate.closeOn — LEAD_QUALIFY=on,
+ * LEAD_CLOSE, the column, and CLOSE_BUILT); otherwise 503 like the switch off. The same read → check → ONE write
+ * ({leadPlan} only — never the owner, the Conversion Status or the Outcome, never an email) → markStale path, and ONE
+ * note after the lock. An open deadline review does not block a close (PB-Q2 = A): the note records it.
  */
 
 const rules = require('./leadPlanRules');
@@ -40,6 +43,17 @@ const NOT_OPEN = 'This lead is not open (booked, retainer, case, or Not Wanted).
 const RELOAD = 'Reload the page and try again.';
 const REASONS_CHANGED = 'The reasons to review changed just now. Nothing was saved.';
 const OWNER_CHANGED = 'The owner was changed by someone else just now. Nothing was saved.';
+const RETAINED = 'A retainer is under way for this lead, so it cannot be closed here. Nothing was changed.';
+const NOT_CLOSED = 'This lead is not closed. Reload the page.';
+/** A closed lead (closure in force): "This lead was closed by X on <Toronto day>. Reopen it first. Nothing was changed." */
+const closedWords = (c) => {
+  const day = dayWords(c && c.at);
+  return `This lead was closed${s(c && c.by) ? ` by ${s(c.by)}` : ''}${day ? ` on ${day}` : ''}. Reopen it first. Nothing was changed.`;
+};
+// Typed "Other" text that looks like an app marker (an invite, a reminder, a webinar note) is left out of the note:
+// INVITE_RE has no anchor, so such text could move a lead's tab (spec v3 §0.21).
+const MARKER_LIKE = [/Booking invite emailed|Booking invite email WAS DELIVERED/i, /Booking reminder\s*\d/i, /Webinar email sent to/i];
+const OTHER_HIDDEN = 'Other (the reason is in the Lead plan)';
 
 /** The side effects behind one seam (tests replace them). Monday is reached only through these. */
 const io = {
@@ -67,6 +81,8 @@ const badRequest = (message, field) => fail({ badRequest: true, ...(field ? { fi
  * Read what the page sent. PURE — validateAction calls this too.
  *   leadPlanSave:        { rev, urgency?, readiness?, next?, due?, person?, ownerWas? }
  *   leadPlanClearReview: { rev, to: 'urgent' | 'standard', sig }   sig = the reasons the person was shown
+ *   leadClose:           { rev, reason: 'not-viable' | 'other', text }   text only for Other (3–200 characters)
+ *   leadReopen:          { rev }
  * ownerWas = the owner the box was filled from (sent with person): someone else's owner change is refused, not undone.
  * A JSON string or an object. A part left out (or '') for urgency / readiness / next is "not in this save" —
  * a save never un-chooses them. due '' clears the date; person '' clears the person.
@@ -80,6 +96,12 @@ function readValue(action, value) {
   }
   if (!o || typeof o !== 'object' || Array.isArray(o)) return { ok: false, error: RELOAD };
   if (!Number.isInteger(o.rev) || o.rev < 0) return { ok: false, error: RELOAD };
+  if (action === 'leadClose') {
+    const c = rules.validateClose({ reason: o.reason, text: o.text });
+    if (!c.ok) return { ok: false, error: c.error };
+    return { ok: true, normalized: { rev: o.rev, reason: c.reason, text: c.text } };
+  }
+  if (action === 'leadReopen') return { ok: true, normalized: { rev: o.rev } };
   if (action === 'leadPlanClearReview') {
     if (o.to !== 'urgent' && o.to !== 'standard') return { ok: false, error: 'Choose Urgent or Standard.' };
     if (typeof o.sig !== 'string') return { ok: false, error: RELOAD };
@@ -118,6 +140,15 @@ function lastStamp(plan) {
     if (p && p.at && (!best || String(p.at) > String(best.at))) best = { by: s(p.by), at: s(p.at) };
   }
   return best;
+}
+
+/** "4 Dec 2026" — the Toronto day of an instant; '' when it is not a time. */
+function dayWords(iso) {
+  const ms = Date.parse(s(iso));
+  if (Number.isNaN(ms)) return '';
+  const t = torontoTime(ms);
+  const i = t.indexOf(', ');
+  return i < 0 ? '' : t.slice(0, i);
 }
 
 /** "at 3:02 pm" today, "on 4 Dec 2026 at 3:02 pm" another day — Toronto. '' when it is not a time. */
@@ -236,6 +267,16 @@ function planBlock(lead, parsed, opts) {
   const h = plan.h || null;
   const last = lastStamp(plan);
   const duty = rules.duty(lead, plan, today, closeOn);
+  // B-close: the closure on record (sent under panel too, so the box can draw it read-only — spec v3 §5.3), the last
+  // reopen, and NQ2's Follow-Up line (only while closing is on). Each key only when there is something to send, so a
+  // plan with no closure answers exactly as before.
+  const extra = {};
+  if (plan.c) {
+    const ci = rules.closedInfo(plan);
+    extra.closure = { reason: ci.reason, words: ci.words, text: ci.text, by: ci.by, at: torontoWallClock(ci.at), inForce: duty.closed };
+  }
+  if (plan.ro) extra.reopened = { by: s(plan.ro.by), at: torontoWallClock(plan.ro.at) };
+  if (closeOn) extra.followUpStays = rules.followUpStays(lead);
   return {
     ...base,
     rev: plan.rev,
@@ -262,6 +303,7 @@ function planBlock(lead, parsed, opts) {
     suggestions,
     suggestedByChoice,
     lastSaved: last ? { by: last.by, at: torontoWallClock(last.at) } : null,
+    ...extra,
   };
 }
 
@@ -283,8 +325,9 @@ function planChanges(plan, change) {
  * @returns {Promise<{ok:true, message:string, leadPlan:object, leadOwner:string, noted:boolean}>}
  */
 async function handle({ leadId, action, value, actor } = {}) {
-  // 1. The switch (and the column). Close / Reopen are B-close — not built yet: the same answer.
-  if (!gate.partA() || action === 'leadClose' || action === 'leadReopen') throw fail({ status: 503 }, NOT_ON);
+  // 1. The switch (and the column). Close / Reopen need closing switched on (B-close); the rest need the box (Part A).
+  const closing = action === 'leadClose' || action === 'leadReopen';
+  if (closing ? !gate.closeOn() : !gate.partA()) throw fail({ status: 503 }, NOT_ON);
   // 2. Who: a Monday sign-in. The shared team key alone does not say who did it.
   if (!actor || !actor.verified) throw fail({ status: 401, loginUrl: LOGIN_URL }, SIGN_IN);
   // 3. The shape.
@@ -301,21 +344,52 @@ async function handle({ leadId, action, value, actor } = {}) {
     if (!parsed.ok) throw conflict('unread', UNREAD);
     const plan = parsed.plan;
     const closeOn = gate.closeOn();
-    // A lead booked (or signed, or Not Wanted) after the page loaded is refused here.
-    if (!rules.isOpen(lead, plan, closeOn)) throw conflict('not-open', NOT_OPEN);
-    if (v.normalized.rev !== plan.rev) {
+    const stale = () => {
       const last = lastStamp(plan) || { by: '', at: '' };
       const when = whenWords(last.at, io.now());
-      throw conflict('stale', `Changed${last.by ? ` by ${last.by}` : ''}${when ? ` ${when}` : ''} — reload to see it. Nothing was saved.`,
+      return conflict('stale', `Changed${last.by ? ` by ${last.by}` : ''}${when ? ` ${when}` : ''} — reload to see it. Nothing was saved.`,
         { clash: { by: last.by, at: torontoWallClock(last.at) } });
+    };
+    // A closed lead (the closure in force): only Reopen. A page that is behind reloads and shows the closure.
+    if (action !== 'leadReopen' && rules.closedInForce(lead, plan, closeOn)) {
+      if (v.normalized.rev !== plan.rev) throw stale();
+      throw conflict('not-open', closedWords(plan.c));
     }
+    if (action === 'leadReopen') {
+      if (!rules.isClosed(plan, closeOn)) {
+        if (v.normalized.rev !== plan.rev) throw stale();
+        throw badRequest(NOT_CLOSED);
+      }
+      // A closure on record but not in force (booked, signed or Not Wanted since): it cannot be reopened.
+      if (!rules.canReopen(lead, plan, closeOn)) throw conflict('not-open', NOT_OPEN);
+    } else {
+      // A lead booked (or signed, or Not Wanted) after the page loaded is refused here.
+      if (!rules.isOpen(lead, plan, closeOn)) throw conflict('not-open', NOT_OPEN);
+      if (action === 'leadClose' && !rules.canClose(lead, plan, closeOn)) throw conflict('not-open', RETAINED);
+    }
+    if (v.normalized.rev !== plan.rev) throw stale();
     const nowMs = io.now();
     const at = new Date(nowMs).toISOString();
     const today = rules.torontoToday(nowMs);
     const ownerBefore = s(lead.leadOwner);
     let merged, ownerAfter = ownerBefore, message, note = '';
 
-    if (action === 'leadPlanClearReview') {
+    if (action === 'leadClose') {
+      const { reason, text } = v.normalized;
+      const reviewWasOpen = rules.reviewOpen(lead, plan);
+      merged = rules.mergeClose(plan, reason, text, by, at);
+      message = 'Lead closed.';
+      const typed = reason === 'other' && !MARKER_LIKE.some((re) => re.test(text)) ? `Other: ${esc(text)}` : (reason === 'other' ? OTHER_HIDDEN : esc(rules.REASONS[reason]));
+      note = `Lead plan: closed by ${esc(by)} — ${typed}.`;
+      // PB-Q2 = A: a lead may be closed with a deadline warning open; the note records it.
+      if (reviewWasOpen) note += ` A deadline warning was open: ${esc(rules.riskSignals(lead, today).why.join('; '))}.`;
+    } else if (action === 'leadReopen') {
+      const ci = rules.closedInfo(plan) || {};
+      merged = rules.mergeReopen(plan, by, at);
+      message = 'Lead reopened. Choose a next step and a date.';
+      const day = dayWords(ci.at);
+      note = `Lead plan: reopened by ${esc(by)} (closed${ci.by ? ` by ${esc(ci.by)}` : ''}${day ? ` on ${esc(day)}` : ''}: ${esc(ci.words)}).`;
+    } else if (action === 'leadPlanClearReview') {
       if (rules.riskSig(lead) !== v.normalized.sig) throw conflict('stale', REASONS_CHANGED);
       if (!rules.reviewOpen(lead, plan)) throw badRequest('There is no review to clear on this lead now. Reload the page.');
       merged = rules.mergeClearReview(plan, lead, v.normalized.to, by, at);   // h AND u, in the one write
@@ -358,19 +432,26 @@ async function handle({ leadId, action, value, actor } = {}) {
   });
   if (r && r.busy) throw conflict('busy', BUSY);
 
-  // 6. After the lock: the review clear posts ONE note (a failed note is logged; the save stands). Plain saves post none.
+  // 6. After the lock: the review clear, Close and Reopen post ONE note (a failed note is logged; the save stands).
+  // Plain saves post none.
   let noted = false;
   if (r.wrote && r.note) noted = (await io.postNote(id, r.note)) === true;
-  return {
+  const out = {
     ok: true,
     message: r.message,
     leadPlan: planBlock(r.lead, { ok: true, plan: r.plan }),
     leadOwner: s(r.lead.leadOwner),
     noted,
   };
+  // While closing is on, the answer says whether the lead has moved on (closed counts — PB-Q1 = A), so the page swaps
+  // the owner area without a reload. Closing off: the answer is exactly as before.
+  const closeNow = gate.closeOn();
+  if (closeNow) out.leadMovedOn = !rules.isOpen(r.lead, r.plan, closeNow);
+  return out;
 }
 
 module.exports = {
   handle, readValue, planBlock, knownLinks, routedNameFor, whenWords, lastStamp, io,
   LOCK_WAIT_MS, NOT_ON, SIGN_IN, LOGIN_URL, BUSY, UNREAD, NOT_OPEN, REASONS_CHANGED, OWNER_CHANGED,
+  RETAINED, NOT_CLOSED, OTHER_HIDDEN, closedWords, dayWords,
 };
