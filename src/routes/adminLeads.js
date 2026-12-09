@@ -439,7 +439,7 @@ window.addEventListener('pageshow',function(e){ if(e.persisted) load(); });
 startClock(); checkApiStatus(); load();
 </script>
 <script>${leadsTableScript({ glance: lgOn, lq: lqOn, close: closeOn })}</script>${lgOn ? `
-<script>${leadsGlanceScript({ lq: lqOn })}</script>` : ''}${lqOn ? `
+<script>${leadsGlanceScript({ lq: lqOn, close: closeOn })}</script>` : ''}${lqOn ? `
 <script>${LQL.leadsPlanListScript()}</script>` : ''}</body></html>`;
 }
 

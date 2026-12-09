@@ -33,7 +33,7 @@ const { reportPeriodsUi } = require('./reportPeriodsUi');
 const { reportOutcomesUi } = require('./reportOutcomesUi');
 // The breakdowns in Reporting (round 3 step 5): the switch part "breakdowns" and its small page helper — on the page
 // only when the part is on (buildDashboardHTML opts.breakdowns).
-const { reportBreakdownsUi } = require('./reportBreakdownsUi');
+const { reportBreakdownsSrc } = require('./reportBreakdownsUi');
 // The "Process checks" card in Reporting (round 3 step 7): the switch part "checks" and its small page helper — on the
 // page only when the part is on (buildDashboardHTML opts.checks).
 const { reportChecksUi } = require('./reportChecksUi');
@@ -1335,7 +1335,7 @@ var CM_PRE_ONBOARDING = ${clientMasterViews.PRE_ONBOARDING_INDEX};   // Case Sta
 var CM_TABCOLS = ${JSON.stringify(cmTabCols(views))};
 ${isSummary ? '' : 'var CMW = (' + clientMasterWindows.toString() + ')(); var CMU = (' + clientMasterUi.toString() + ')(CMW);'}${todoOn ? '\nvar TDU = (' + todoUi.toString() + ')(CMW, CMU);' : ''}
 // The columns a person chose for each tab (the Columns button; remembered on this browser): CMCOLS.ids(tab) is what is drawn.
-${isSummary ? '' : cmColumnsBoot(views)}${todoOn ? '\n' + todoPage.TODO_PAGE_JS : ''}${periodsOn ? '\n/* Week periods (REPORTS part "periods"): the week choices of the Period box. */\nvar RPP = (' + reportPeriodsUi.toString() + ')();' : ''}${outcomesOn ? '\n/* The outcome bar (REPORTS part "outcomes"): the sub-heading above the cards and the bar under them. */\nvar RPO = (' + reportOutcomesUi.toString() + ')();' : ''}${breakdownsOn ? '\n/* The breakdowns (REPORTS part "breakdowns"): the small lists under the cards and the note on the "New / existing" card. */\nvar RPB = (' + reportBreakdownsUi.toString() + ')();' : ''}${checksOn ? '\n/* The process checks (REPORTS part "checks"): the "Process checks" card, last in the Reporting figures. */\nvar RPC = (' + reportChecksUi.toString() + ')();' : ''}${consultantsOn ? '\n/* The per-consultant table (switch REPORT_CONSULTANTS): an empty place last in the Reporting figures, filled only for a listed viewer. */\nvar RPT = (' + reportConsultantsUi.toString() + ')();' : ''}
+${isSummary ? '' : cmColumnsBoot(views)}${todoOn ? '\n' + todoPage.TODO_PAGE_JS : ''}${periodsOn ? '\n/* Week periods (REPORTS part "periods"): the week choices of the Period box. */\nvar RPP = (' + reportPeriodsUi.toString() + ')();' : ''}${outcomesOn ? '\n/* The outcome bar (REPORTS part "outcomes"): the sub-heading above the cards and the bar under them. */\nvar RPO = (' + reportOutcomesUi.toString() + ')();' : ''}${breakdownsOn ? '\n/* The breakdowns (REPORTS part "breakdowns"): the small lists under the cards and the note on the "New / existing" card. */\nvar RPB = (' + reportBreakdownsSrc({ close: require('../services/leadPlanGate').closeOn() }) + ')();' : ''}${checksOn ? '\n/* The process checks (REPORTS part "checks"): the "Process checks" card, last in the Reporting figures. */\nvar RPC = (' + reportChecksUi.toString() + ')();' : ''}${consultantsOn ? '\n/* The per-consultant table (switch REPORT_CONSULTANTS): an empty place last in the Reporting figures, filled only for a listed viewer. */\nvar RPT = (' + reportConsultantsUi.toString() + ')();' : ''}
 
 /* ── Count-up animation ──────────────────────────────────────────── */
 function countUp(id, target) {

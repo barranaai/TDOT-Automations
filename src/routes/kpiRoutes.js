@@ -39,6 +39,8 @@ async function kpis(req, res, deps) {
     const want = {};
     if (reportParts.on('outcomes')) want.outcomes = true;
     if (reportParts.on('breakdowns')) want.breakdowns = true;
+    // B-close (NQ3 = A): closed leads out of "Lead deadlines" — only while closing is on.
+    if (want.breakdowns && require('../services/leadPlanGate').closeOn()) want.closedOut = true;
     if (reportParts.on('checks')) want.checks = true;
     const more = Object.keys(want).length ? [want] : [];
     if ((given(q.from) || given(q.to)) && reportParts.on('periods')) {

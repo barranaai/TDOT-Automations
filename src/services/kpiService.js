@@ -91,7 +91,8 @@
  *   - deadlines: leads whose website-form deadline (Deadline Date — the client's own answer) is from today
  *     to DEADLINE_DAYS days ahead, not signed (no Retainer Signed date, and not marked Retained — a client signed
  *     outside the app has no date but is off the Leads list), not Not Wanted. Counted from NOW, whatever the
- *     period — it is a look ahead, not a figure of the period. Not a full deadline list.
+ *     period — it is a look ahead, not a figure of the period. Not a full deadline list. With opts.closedOut (B-close,
+ *     asked by the route only while closing is on) leads closed in the Lead plan are left out too, and the block says so.
  *   - The "New / existing" card, ONLY with this option: a "Previous client…" relationship counts as existing
  *     (the older rule misses that label). existingRule.previousClients says how many rows that moved. Without
  *     the option the card is counted exactly as it always was.
@@ -557,7 +558,10 @@ function computeKpis(leads = [], month = '', opts = {}) {
       if (inM(l.retainerSigned) && !monthKey(l.retainerSent)) BD.sent.signedNoSent++;
       // The website-form deadline, from today to DEADLINE_DAYS days ahead — by the clock, not by the period.
       const dl = dayKey(l.deadlineDate);
-      if (dl && dl >= today && dl <= deadlineTo && !monthKey(l.retainerSigned) && String(l.conversionStatus == null ? '' : l.conversionStatus).trim() !== 'Retained' && !require('../../config/outcomes').isNotWanted(l.outcome)) BD.deadlines++;
+      if (dl && dl >= today && dl <= deadlineTo && !monthKey(l.retainerSigned) && String(l.conversionStatus == null ? '' : l.conversionStatus).trim() !== 'Retained' && !require('../../config/outcomes').isNotWanted(l.outcome)
+        // B-close (NQ3 = A): a lead closed in the Lead plan (the closure in force), only when asked. leadPlanRules is
+        // required here, lazily: it requires this file when it loads.
+        && !(opts.closedOut === true && require('./leadPlanRules').isClosedCell(l, l.leadPlan, true))) BD.deadlines++;
     }
     if (CK && bk === 'booked' && !isTestNamed(l)) {
       // Waiting for an outcome: still on the Consultations list, nothing recorded, and two full working days gone.
@@ -638,7 +642,7 @@ function computeKpis(leads = [], month = '', opts = {}) {
       how: BD.how,
       existingRule: { previousClients: BD.previousClients },
       sent: BD.sent,
-      deadlines: { count: BD.deadlines, from: today, to: deadlineTo, days: DEADLINE_DAYS },
+      deadlines: { count: BD.deadlines, from: today, to: deadlineTo, days: DEADLINE_DAYS, ...(opts.closedOut === true ? { closedOut: true } : {}) },
     };
   }
   if (CK) {
@@ -754,6 +758,7 @@ async function loadLeads() { return require('./leadSnapshot').leads(); }
  * block, counted from the same copy; left out, the answer is as before. { breakdowns: true } (REPORTS part "breakdowns")
  * adds the breakdowns block the same way, and the two can be asked together. { checks: true } (REPORTS part "checks")
  * adds the process checks; only then checkFacts() is asked — three things already in memory, no read of any kind.
+ * { closedOut: true } (B-close, with breakdowns, only while closing is on) leaves leads closed in the Lead plan out of "Lead deadlines".
  * { consultants: true } adds the per-consultant table's block — asked ONLY by its own route (routes/reportConsultantsRoutes,
  * outside /api, listed viewers only), never by /api/kpis.
  */
@@ -765,6 +770,7 @@ async function getKpis(month = '', period = null, more = null) {
   if (more && more.breakdowns === true) opts.breakdowns = true;   // the breakdowns: the same, with REPORTS part "breakdowns" on
   if (more && more.checks === true) { opts.checks = true; opts.checkFacts = checkFacts(); }   // the process checks: the same, with REPORTS part "checks" on
   if (more && more.consultants === true) opts.consultants = true;   // the per-consultant table: only its own route asks
+  if (more && more.closedOut === true) opts.closedOut = true;   // B-close: closed leads out of "Lead deadlines" (the route asks while closing is on)
   return { ...computeKpis(leads, period ? '' : month, opts), months: distinctMonths(leads, now) };
 }
 

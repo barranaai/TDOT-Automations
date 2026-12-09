@@ -120,6 +120,8 @@ const io = {
   activityFor: (leadId) => require('./leadStatusService').activityFor(leadId),
   /** Is this row on the Leads list? The list's own two tests (consultantPortalService.getLeadsQueue). */
   isLeadRow: (l) => require('./consultantPortalService').classifyLead(l) === 'lead' && !require('../utils/directConsult').isDirectConsult(l),
+  /** Is this row closed in the Lead plan (B-close: closing on, the closure in force — codes only)? Never while closing is off. */
+  isClosedRow: (l) => require('./leadPlanGate').closeOn() && require('./leadPlanRules').isClosedCell(l, l.leadPlan, true),
   /** → { data, etag } | null (no file yet); throws err.corrupt when it is not a JSON object. */
   readState: () => require('./oneDriveService').readJsonFile(FILE_PATH),
   /** With etag: only over that version. Without: only when there is no file yet. A clash throws err.conflict. */
@@ -297,6 +299,8 @@ function figures(leads, now, deps = {}) {
     // null = not known (no check since the app started, or it could not read the client records) — never a 0.
     followUpsDue: typeof fu.due === 'number' ? num(fu.due) : null, followUpsCheckedAt: s(fu.checkedAt), followUpsUnchecked: fu.unchecked === true,
     ...expiredInvites(list, now, deps),
+    // B-close: closed leads are left out of the expired line — said in its footnote (only while closing is on).
+    ...(typeof deps.isClosedRow === 'function' && require('./leadPlanGate').closeOn() ? { expiredClosedOut: true } : {}),
     unreadable: num(K.period && K.period.unreadable),
   };
 }
@@ -318,6 +322,7 @@ function expiredInvites(list, now, deps) {
     let n = 0;
     for (const l of list) {
       if (!deps.isLeadRow(l)) continue;
+      if (typeof deps.isClosedRow === 'function' && deps.isClosedRow(l)) continue;   // B-close: under Closed, not on the Expired tab
       const act = deps.activityFor(l.id);
       if (LS.leadPhase(l, act, now) !== 'expired') continue;
       if (LS.leadStatus(l, act, now).key === 'outcome') continue;
@@ -452,7 +457,8 @@ function buildEmail(F, o = {}) {
     'Counted at the standard fee: bookings paid through the booking link with no fee on the record.',
     `Waiting for an outcome: still on the Consultations list with no outcome, ${F.waitingDays} full working days after the consultation day.`,
     'Follow-up date passed: the “Needs attention” list’s own count from its last check.',
-    'Invites expired: the Leads list’s Expired tab (no booking 7 days after the invite) minus the records that have an outcome. One person can have more than one record.',
+    'Invites expired: the Leads list’s Expired tab (no booking 7 days after the invite) minus the records that have an outcome'
+      + (F.expiredClosedOut ? ' or were closed in the Lead plan' : '') + '. One person can have more than one record.',
     'Test records are left out of every number here, so a number can be lower than the same card on the Reporting page.',
     // "Booked" is the per-consultant totals' Booked, not the outcome bar's count (the bar counts the time-passed ones);
     // the first line's "consultations booked" is the same figure, so it is named too.
@@ -607,7 +613,7 @@ async function readLeadsFresh(askedAt) {
 const memoryDeps = () => {
   let checkFacts = null;
   try { checkFacts = io.checkFacts(); } catch (_) { /* not known: the email says "not checked" */ }
-  return { checkFacts, notesState: io.notesState, activityFor: io.activityFor, isLeadRow: io.isLeadRow };
+  return { checkFacts, notesState: io.notesState, activityFor: io.activityFor, isLeadRow: io.isLeadRow, isClosedRow: io.isClosedRow };
 };
 
 /** After the send: write the result on OUR claim (read again, only over that version). → true when written. */

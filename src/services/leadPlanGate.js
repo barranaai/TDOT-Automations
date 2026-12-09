@@ -40,4 +40,11 @@ const CLOSE_BUILT = false;
 /** Closing a lead (B-close): built, LEAD_QUALIFY=on, LEAD_CLOSE on, and the column made. */
 function closeOn() { return CLOSE_BUILT && leadPlanLive() && features.leadCloseEnabled(); }
 
-module.exports = { leadPlanLive, partA, partB, closeOn, CLOSE_BUILT };
+/**
+ * Do closures on record keep the booking reminders stopped (PB-Q3 = A, Faran 2026-12-09)? Closing built and the column
+ * made — whatever LEAD_QUALIFY / LEAD_CLOSE say — so a closed lead's reminders stay stopped after closing is switched
+ * off, until it is reopened or a save leaves Close. Read only by the reminder stop (bookingRemindersService).
+ */
+function closureKept() { return CLOSE_BUILT && leadPlanLive(); }
+
+module.exports = { leadPlanLive, partA, partB, closeOn, closureKept, CLOSE_BUILT };

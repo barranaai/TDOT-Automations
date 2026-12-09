@@ -94,4 +94,15 @@ function reportBreakdownsUi() {
   return { HOW: HOW, FOOTNOTES: FOOTNOTES, EXISTING_RULE_SINCE: EXISTING_RULE_SINCE, cardNote: cardNote, lists: lists };
 }
 
-module.exports = { reportBreakdownsUi };
+/** The "Lead deadlines" note with closing on (B-close, NQ3 = A): only when the answer says closed leads were left out. */
+const DL_NOTE_LIVE = "small('Leads who have signed or are marked Not Wanted are left out. Counted as of today; the Period box does not change it.')";
+const DL_NOTE_CLOSE = "small((dl.closedOut === true ? 'Leads who have signed, are marked Not Wanted or were closed in the Lead plan are left out.' : 'Leads who have signed or are marked Not Wanted are left out.') + ' Counted as of today; the Period box does not change it.')";
+/** The page's source: exactly reportBreakdownsUi's own, or — built with closing on — with the note above swapped in. */
+function reportBreakdownsSrc(o) {
+  const src = reportBreakdownsUi.toString();
+  if (!(o && o.close)) return src;
+  if (src.split(DL_NOTE_LIVE).length !== 2) throw new Error('reportBreakdownsUi: the Lead deadlines note must occur exactly once');
+  return src.split(DL_NOTE_LIVE).join(DL_NOTE_CLOSE);
+}
+
+module.exports = { reportBreakdownsUi, reportBreakdownsSrc, DL_NOTE_LIVE, DL_NOTE_CLOSE };

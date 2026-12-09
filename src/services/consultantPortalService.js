@@ -676,6 +676,7 @@ async function loadLeadsQueue() {
       glance = require('./leadsGlanceService').computeGlance(leads, rows, urgentNow, {
         notesState: () => LS.copyState(), activityFor: (id) => LS.activityFor(id), classify: classifyLead,
         upcomingConsults: upcomingConsultRows,   // Box D: the Consultations page's own rows, from this same board read
+        ...(closeOn ? { closedOut: true } : {}),   // B-close: closed leads out of A's line, B and C
       });
     } catch (err) { console.warn(`[Leads] the at-a-glance numbers could not be counted: ${err.message}`); glance = null; }
   }

@@ -286,11 +286,20 @@ const PRESSED_DRAWN = 'C.pressed(LAST, G) === id';
 /** The browser script: the pure core, then the strip wired to the page (window.LeadsGlance), with the list's listShow.
     opts.lq (LEAD_QUALIFY=on): "Review needed only" counts as one of the box filters (a box is pressed only with it off),
     and the click tests the drawn box (above). Without it the script is exactly what it was. */
+/** Box A's "still" words with closing on (B-close): only when the numbers say closed leads were left out. */
+const STILL_LIVE = "' still on the Leads list'";
+const STILL_CLOSE = "(g.closedOut === true ? ' still open on the Leads list' : ' still on the Leads list')";
+
 function leadsGlanceScript(opts) {
   if (!(opts && opts.lq)) return `(function(){ (${leadsGlanceUi.toString()})((${leadsGlanceCore.toString()})(), window, (${listShow.toString()})); })();`;
   const ui = leadsGlanceUi.toString();
   if (ui.split(PRESSED_LIVE).length !== 2) throw new Error('leadsGlanceUi: the pressed-box test must occur exactly once');
-  return `(function(){ var C=(${leadsGlanceCore.toString()})(); C.FLAG_KEYS.push("review"); (${ui.replace(PRESSED_LIVE, () => PRESSED_DRAWN)})(C, window, (${listShow.toString()})); })();`;
+  let core = leadsGlanceCore.toString();
+  if (opts.close) {
+    if (core.split(STILL_LIVE).length !== 3) throw new Error('leadsGlanceCore: the "still on the Leads list" words must occur exactly twice');
+    core = core.split(STILL_LIVE).join(STILL_CLOSE);
+  }
+  return `(function(){ var C=(${core})(); C.FLAG_KEYS.push("review"); (${ui.replace(PRESSED_LIVE, () => PRESSED_DRAWN)})(C, window, (${listShow.toString()})); })();`;
 }
 
-module.exports = { leadsGlanceCore, leadsGlanceUi, leadsGlanceHtml, leadsGlanceScript, LEADS_GLANCE_CSS, PRESSED_LIVE, PRESSED_DRAWN };
+module.exports = { leadsGlanceCore, leadsGlanceUi, leadsGlanceHtml, leadsGlanceScript, LEADS_GLANCE_CSS, PRESSED_LIVE, PRESSED_DRAWN, STILL_LIVE, STILL_CLOSE };

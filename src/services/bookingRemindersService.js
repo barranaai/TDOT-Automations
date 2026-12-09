@@ -33,8 +33,10 @@
  *   time held while they pay, paid (online or recorded / waived), any Outcome
  *   set, a retainer under way or a case opened, retained, the Booking Invite
  *   column no longer "Sent", no email, no booking link, archived / deleted, on
- *   the Not Wanted list (or the list could not be checked — tried next run).
- *   Staff stop the reminders for a lead by setting its Outcome.
+ *   the Not Wanted list (or the list could not be checked — tried next run),
+ *   closed in the Lead plan (B-close; it stays stopped after closing is
+ *   switched off — leadPlanGate.closureKept, PB-Q3 = A — until reopened).
+ *   Staff stop the reminders for a lead by setting its Outcome (or closing it).
  * Never within 24 hours of a booking invite email (a resend), and never more
  * than 24 hours late: a reminder the app could not send in time (an outage, or
  * an invite older than the switch-on) is skipped, never sent days late.
@@ -162,6 +164,11 @@ function progressReason(lead, now) {
   if (s(lead.conversionStatus) === 'Retained') return 'retained';
   if (require('../utils/directClient').isDirectClient(lead) || s(lead.retainerSent) || s(lead.retainerSigned) || s(lead.retainerPaid)) return 'a retainer is under way';
   if (s(lead.clientMasterItemId)) return 'a case is open';
+  // Closed in the Lead plan (B-close, FQ10): last, so every real reason above is named first. The closure in force
+  // (closed, and open apart from that), read from the cell itself — codes only. PB-Q3 = A: closureKept(), not
+  // closeOn(), so the reminders stay stopped after closing is switched off, until the lead is reopened or a save
+  // leaves Close. Before closing is built (CLOSE_BUILT false) this never stops anything.
+  if (require('./leadPlanGate').closureKept() && require('./leadPlanRules').isClosedCell(lead, lead.leadPlan, true)) return 'the lead was closed';
   return '';
 }
 

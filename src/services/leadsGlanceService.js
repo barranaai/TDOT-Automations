@@ -28,6 +28,7 @@
  *                                  like C.
  *
  * The office's own test records ("Test client", "e2e" — kpiService.TEST_NAME_RE) are left out of every number.
+ * With closing on (B-close), leads closed in the Lead plan are left out of A's "still" line, B and C (deps.closedOut).
  *
  * PURE: the board list, the Leads-list rows, the time and two things from memory in → numbers out. No Monday,
  * no OneDrive, no clock of its own. The answer holds numbers, Toronto days, source labels and fixed words only —
@@ -84,7 +85,11 @@ function computeGlance(leads, rows, now, deps = {}) {
   const { rankSources, notesTrust } = require('./reportEmailService');
   const list = (Array.isArray(leads) ? leads : []).filter((l) => l && !isTestLead(l));
   const testsLeftOut = (Array.isArray(leads) ? leads : []).filter((l) => l && isTestLead(l)).length;
-  const R = (Array.isArray(rows) ? rows : []).filter((r) => r && !r.test);
+  // Closed leads (B-close: the closure in force — r.closed comes only with closing on) leave Box A's "still" line,
+  // B and C: each box is the list its click opens, and closed leads sit under the Closed sheet only. newLeads and
+  // Box E are unchanged (a closed lead is still a lead received).
+  const R = (Array.isArray(rows) ? rows : []).filter((r) => r && !r.test && r.closed !== true);
+  const closedOut = deps.closedOut === true;
   const today = torontoToday(now);
   const win = { from: addDays(today, -(NEW_WINDOW_DAYS - 1)), to: today, label: 'last 7 days' };
   const inWin = (day) => !!day && day >= win.from && day <= win.to;
@@ -165,6 +170,8 @@ function computeGlance(leads, rows, now, deps = {}) {
     week, consultsWeek, consultsToday,
     waitWindow: waitWin, firstInviteMedianMs, firstInviteN, neverInvited, firstInviteUnknown, bookedNoInvite,
     notes: { ok: notes.ok, why: notes.why, capped: notes.capped },
+    // with closing on: Box A says "still open on the Leads list" (closed leads are on the list, under Closed)
+    ...(closedOut ? { closedOut: true } : {}),
   };
 }
 
