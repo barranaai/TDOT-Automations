@@ -197,6 +197,15 @@ function lqSummaryHtml(block, words) {
   return out.join(' ');
 }
 
+/** The plan summary line with the Lead plan sheets on (LEAD_QUALIFY=on, Round 2 Part B): the same line, and a lead with
+    nothing saved but a lane (an open deadline review: orange) shows that lane's chip before "Not classified yet" — so the
+    lead page agrees with the Leads list. Put on the page only with Part B (LEAD_PLAN_ON_JS): the panel page never carries it. */
+function lqSummaryHtmlOn(block, words) {
+  if (!block || block.state !== 'ok' || lqClassified(block.plan || {}) || !(block.duty || {}).open || !block.lane) return lqSummaryHtml(block, words);
+  var w = words || {};
+  return '<span class="chip ' + lqLaneClass(block.lane) + '">' + lqEsc((w.lanes || {})[block.lane] || block.lane) + '</span> ' + lqSummaryHtml(block, words);
+}
+
 /** "Why this priority": the priority reasons, then the AI's own view when it disagrees. */
 function lqWhyHtml(d) {
   var x = d || {}, h = '';
@@ -545,9 +554,14 @@ const LEAD_PLAN_JS = '/* ── The Lead plan box (leadPlanUi.js) ── */' + N
   /* a slip in the box never stops the rest of the lead page from drawing */
   /* without the box the owner and the priority reasons still show (lqBare) */
   + 'function hydrateLeadPlan(d){ if(!LQ){ try{ lqBare(document,d); }catch(e){} return; } try{ LQ.hydrate(d); }catch(e){ if(typeof console!=="undefined"&&console.warn) console.warn("Lead plan box: "+(e&&e.message)); try{ lqBare(document,d); }catch(e2){} } }' + NL;
+/** With Part B (LEAD_QUALIFY=on) only, after LEAD_PLAN_JS: the summary line that agrees with the Leads list. Never on the panel page. */
+const LEAD_PLAN_ON_JS = '/* ── the Lead plan summary with the Leads list sheets (leadPlanUi.js) ── */' + NL
+  + 'var lqSummaryHtmlOff = lqSummaryHtml;' + NL
+  + lqSummaryHtmlOn.toString().split('lqSummaryHtml(block, words)').join('lqSummaryHtmlOff(block, words)') + NL
+  + 'lqSummaryHtml = lqSummaryHtmlOn;' + NL;
 
 module.exports = {
-  LQ_WORDS, LEAD_PLAN_CSS, LEAD_PLAN_JS, LEAD_PLAN_SUMMARY_HTML, LEAD_OWNER_RO_HTML, leadOwnerHtml,
+  LQ_WORDS, LEAD_PLAN_CSS, LEAD_PLAN_JS, LEAD_PLAN_ON_JS, lqSummaryHtmlOn, LEAD_PLAN_SUMMARY_HTML, LEAD_OWNER_RO_HTML, leadOwnerHtml,
   WEB_CONSENT_HTML, WEB_CONSENT_RENDER_JS, WEB_CONSENT_ASK_JS, OWNER_USE_PLAN_JS,
   leadPlanCardHtml, LEAD_PLAN_FUNCTIONS, leadPlanBoot,
   lqEsc, lqLaneClass, lqClassified, lqNoPlan, lqHideBox, lqShowCard, lqSummaryHtml, lqWhyHtml, lqGroupHtml, lqSuggHtml, lqReviewHtml, lqFocusBtn, lqOwnerLines, lqBare, tdotLeadPlan,

@@ -52,6 +52,13 @@ function buildLeadsQueueHTML() {
   // The "at a glance" strip and urgent leads first (2026-12-08): only while the switch LEADS_GLANCE is on (read on every
   // page build). Off = the page is the old page: no strip, newest first, no box filters.
   const lgOn = require('../../config/features').leadsGlanceOn();
+  // The Lead plan sheets, the slim table and the Lead plan column (Round 2 Part B, 2026-12-09): only while LEAD_QUALIFY=on
+  // and the Lead plan column is made (read on every page build). panel / off = the page is exactly the old page.
+  const gate = require('../services/leadPlanGate');
+  const lqOn = gate.partB();
+  const closeOn = lqOn && gate.closeOn();
+  const LQL = lqOn ? require('./leadsPlanListUi') : null;
+  const lqCfg = lqOn ? { owners: require('../services/leadSheetOwners').fromEnv().owners, close: closeOn, glance: lgOn } : null;
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TDOT — Leads</title><style>
@@ -107,7 +114,7 @@ function buildLeadsQueueHTML() {
   /* The stage tabs' counts in the stage's colour (the same colours as the Current status pills). */
   #q-phase .lt-tab[data-quick="new"], #q-phase .lt-tab[data-quick="invite"] { --tn-bg:var(--st-blue-bg); --tn-fg:var(--st-blue-fg); --tn-solid:var(--st-blue-solid); }
   #q-phase .lt-tab[data-quick="reminder1"], #q-phase .lt-tab[data-quick="reminder2"] { --tn-bg:var(--st-amber-bg); --tn-fg:var(--st-amber-fg); --tn-solid:var(--st-amber-solid); }
-  #q-phase .lt-tab[data-quick="expired"] { --tn-bg:var(--st-red-bg); --tn-fg:var(--st-red-fg); --tn-solid:var(--st-red-solid); }
+  #q-phase .lt-tab[data-quick="expired"] { --tn-bg:var(--st-red-bg); --tn-fg:var(--st-red-fg); --tn-solid:var(--st-red-solid); }${lqOn ? LQL.LEADS_PLAN_LIST_CSS : ''}
   ${DELETE_UI_CSS}
   ${BLACKLIST_UI_CSS}
   ${REFERRAL_CSS}
@@ -124,7 +131,7 @@ ${buildNavHeader('leads')}
       <h1 class="page-h" style="margin-bottom:0">Leads</h1>
       <span style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">${REPORTING_LINK_HTML}<button class="btn primary" id="btn-add-lead" type="button" title="Phone-in / walk-in caller — add them as a lead with the basics; send the booking invite from their page">＋ Add lead</button></span>
     </div>
-    <p class="page-sub">Intake submissions awaiting a consultation booking — ${lgOn ? 'urgent leads first, then newest first' : 'newest first'}, in tabs by how far the booking invite has gone. Once a consultation is booked, the lead moves to Consultations.</p>${lgOn ? '\n' + leadsGlanceHtml() : ''}
+    <p class="page-sub">Intake submissions awaiting a consultation booking — ${lgOn ? 'urgent leads first, then newest first' : 'newest first'}, in tabs by how far the booking invite has gone. Once a consultation is booked, the lead moves to Consultations.${lqOn ? LQL.PAGE_SENTENCE : ''}</p>${lgOn ? '\n' + leadsGlanceHtml() : ''}
 
     <div id="al-overlay" class="tdlg-ov" hidden>
       <div id="al-modal" class="tdlg" role="dialog" aria-modal="true" aria-labelledby="al-title">
@@ -160,11 +167,11 @@ ${buildNavHeader('leads')}
       </div>
     </div>
 
-    <div class="lt-tabs" id="q-phase" role="tablist" aria-label="Leads by stage"></div>
+    ${lqOn ? LQL.SHEETS_HTML : ''}<div class="lt-tabs" id="q-phase" role="tablist" aria-label="Leads by stage"></div>
     <div class="q-toolbar">
       <h2 class="sec-h">Awaiting booking <span id="q-count" class="muted" style="font-weight:500" aria-live="polite"></span></h2>
       <div class="q-tools"><div class="q-search"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M7 2a5 5 0 0 1 3.96 8.05l3 3-.92.92-3-3A5 5 0 1 1 7 2zm0 1.3a3.7 3.7 0 1 0 0 7.4 3.7 3.7 0 0 0 0-7.4z"/></svg><input id="q-search" type="search" placeholder="Search by name, phone or email…" aria-label="Search leads by name, phone or email" autocomplete="off"></div>
-        <button class="btn" id="btn-export" type="button" title="Download the leads shown below (this tab, with your search and filters) as an Excel file: name, email, contact number, service, source / reference, referred by, current status"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8.65 1.5v7.03l2.4-2.4.92.92L8 11.02 4.03 7.05l.92-.92 2.4 2.4V1.5h1.3zM2.5 12.2h11v1.3h-11z"/></svg>Export</button></div>
+        <button class="btn" id="btn-export" type="button" title="Download the leads shown below (this tab, with your search and filters) as an Excel file: name, email, contact number, service, source / reference, referred by, current status"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8.65 1.5v7.03l2.4-2.4.92.92L8 11.02 4.03 7.05l.92-.92 2.4 2.4V1.5h1.3zM2.5 12.2h11v1.3h-11z"/></svg>Export</button>${lqOn ? LQL.ALLCOLS_BTN_HTML : ''}</div>
       <div id="q-export-msg" class="q-export-msg" role="status" aria-live="polite"></div>
     </div>
     <div id="q-chips" class="q-chips" style="display:none" aria-live="polite"></div>
@@ -206,7 +213,7 @@ function invitePill(c){
   if(!c.inviteSent) return '<span class="pill grey">—</span>';
   return qpill('blue', c.inviteSentAt?('Sent '+String(c.inviteSentAt).slice(0,10)):'Sent');   /* sent = blue on every page */
 }
-var SHOWN=[], SHOWN_TAB='';   /* what the table is showing right now — what Export sends */
+${lqOn ? LQL.leadsPlanRowsJs(lqCfg) : `var SHOWN=[], SHOWN_TAB='';   /* what the table is showing right now — what Export sends */
 function renderRows(rows,why,st,h){
   var tb=document.getElementById('qbody');${lgOn ? `
   if(window.LeadsGlance){ rows=LeadsGlance.order(rows||[],h); LeadsGlance.render(st); }   /* urgent leads first under the normal order; the boxes' pressed look */` : ''}
@@ -244,7 +251,7 @@ function renderRows(rows,why,st,h){
   Array.prototype.forEach.call(document.querySelectorAll('tr.row'),function(tr){
     tr.onclick=function(){ window.location.href='/admin/lead/'+encodeURIComponent(tr.getAttribute('data-id')); };
   });
-}
+}`}
 function load(){
   var key=getKey(); if(!key) return;
   fetch('/api/leads',{headers:{'X-Api-Key':key}})
@@ -431,8 +438,9 @@ tdotBindDelete(function(){ load(); });
 window.addEventListener('pageshow',function(e){ if(e.persisted) load(); });
 startClock(); checkApiStatus(); load();
 </script>
-<script>${leadsTableScript({ glance: lgOn })}</script>${lgOn ? `
-<script>${leadsGlanceScript()}</script>` : ''}</body></html>`;
+<script>${leadsTableScript({ glance: lgOn, lq: lqOn, close: closeOn })}</script>${lgOn ? `
+<script>${leadsGlanceScript({ lq: lqOn })}</script>` : ''}${lqOn ? `
+<script>${LQL.leadsPlanListScript()}</script>` : ''}</body></html>`;
 }
 
 // ─── Detail page ────────────────────────────────────────────────────────────────
@@ -710,7 +718,7 @@ var OUTCOME_FOLLOW_UP=${jsLit(OUTCOME_FOLLOW_UP)};
 var LEAD_DETAIL=null;   /* the lead as last loaded: the Follow-Up button reads from it whether the follow-up date is required, and the saved date */
 var REMARKS=${jsLit(REMARK_PRESETS)};
 ${BLACKLIST_UI_JS}
-${REMARKS_JS}${lqOn ? '\n' + LQ.LEAD_PLAN_JS : ''}
+${REMARKS_JS}${lqOn ? '\n' + LQ.LEAD_PLAN_JS + (require('../services/leadPlanGate').partB() ? LQ.LEAD_PLAN_ON_JS : '') : ''}
 ${UPDATES_WIDGET_JS}
 tdotUpdatesMount({ prefix: 'updw', threadUrl: '/api/updates/' + encodeURIComponent(LEAD_ID), itemId: LEAD_ID });
 tdotRemarksMount({ prefix:'rmk', leadId: LEAD_ID, presets: REMARKS, updatesPrefix:'updw' });

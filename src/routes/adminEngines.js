@@ -135,6 +135,10 @@ const LQ_LINE_END = '</div>';
 const LQ_WORDS = {
   panel: 'Lead plan: switched on (LEAD_QUALIFY=panel). Each open lead page shows the Lead plan box; a lead that has moved on shows it only if a plan was saved before. The Leads list is not changed.',
   on: 'Lead plan: switched on (LEAD_QUALIFY=on). Each open lead page shows the Lead plan box; a lead that has moved on shows it only if a plan was saved before.',
+  // only with LEAD_QUALIFY=on (Round 2 Part B, 2026-12-09): what the Leads list shows, then the sheet owners
+  onList: ' The Leads list shows the Lead plan sheets above the stage tabs (Today, Needs triage and one sheet for each lane), the Lead plan column, and a slimmer table with an All columns button.',
+  ownersNone: ' No sheet owners are set (LEAD_SHEET_OWNERS).',
+  ownersStart: ' Sheet owners (LEAD_SHEET_OWNERS): ',
   closeOn: ' Closing leads is on (LEAD_CLOSE).',
   closeOff: ' Closing leads is off (LEAD_CLOSE).',
   // the column not made yet: ONE line instead of the words above, so it never says the box shows and does not show
@@ -143,6 +147,18 @@ const LQ_WORDS = {
     on: 'Lead plan: switched on (LEAD_QUALIFY=on), but the Lead plan column is not made on the Lead Board yet, so no lead page shows it.',
   },
 };
+/** The sheet owners sentence (LEAD_SHEET_OWNERS, display only — PB4-Q4 = A): who looks after each sheet, and any key not
+    understood. Names and keys are escaped (they are cleaned already: letters, spaces, . ' - only). */
+function sheetOwnersSentence() {
+  const { owners, ignored } = require('../services/leadSheetOwners').fromEnv();
+  const words = require('../services/leadPlanRules').SHEET_WORDS;
+  const esc = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const keys = Object.keys(owners);
+  let t = keys.length ? LQ_WORDS.ownersStart + keys.map((k) => esc(words[k]) + ': ' + owners[k].map(esc).join(', ')).join(' · ') + '.' : LQ_WORDS.ownersNone;
+  if (ignored.length) t += ' Not understood: ' + ignored.map(esc).join(', ') + '.';
+  return t;
+}
+
 /** The line for the switches now; '' while LEAD_QUALIFY is off. */
 function leadPlanLine() {
   const features = require('../../config/features');
@@ -152,6 +168,7 @@ function leadPlanLine() {
   const live = gate.leadPlanLive();
   if (!live) return LQ_LINE_START + LQ_WORDS.noColumn[mode] + LQ_LINE_END;
   return LQ_LINE_START + LQ_WORDS[mode]
+    + (mode === 'on' ? LQ_WORDS.onList + sheetOwnersSentence() : '')
     // Closing (LEAD_CLOSE) is spoken of only once it is built (B-close): until then the switch does nothing.
     + (mode === 'on' && gate.CLOSE_BUILT ? (features.leadCloseEnabled() ? LQ_WORDS.closeOn : LQ_WORDS.closeOff) : '')
     + LQ_LINE_END;
@@ -1377,4 +1394,4 @@ module.exports.buildEnginesHTML = buildEnginesHTML;   // tests parse the emitted
 module.exports._leadHistoryParts = { LH_MARKUP, LH_CALL, LH_SCRIPT };   // tests: the page without these is the page as it was
 module.exports._reportEmailParts = { RE_MARKUP, RE_CALL, RE_SCRIPT };   // tests: the same for the weekly report email's pieces
 module.exports._leadsGlanceParts = { LG_MARKUP };   // tests: the same for the Leads "at a glance" line
-module.exports._leadPlanParts = { LQ_LINE_START, LQ_LINE_END, LQ_WORDS, leadPlanLine };   // tests: the same for the Lead plan line
+module.exports._leadPlanParts = { LQ_LINE_START, LQ_LINE_END, LQ_WORDS, leadPlanLine, sheetOwnersSentence };   // tests: the same for the Lead plan line

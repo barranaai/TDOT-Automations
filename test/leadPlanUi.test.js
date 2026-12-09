@@ -812,3 +812,23 @@ test('X2: the "Missing" pill says "current status" and "status expiry", in the b
   const c = blockFor({ ...BASE, currentStatus: '' }, '');
   assert.match(UI.lqSummaryHtml(c, UI.LQ_WORDS), /Missing: current status<\/span>$/);
 });
+
+// Round 2 Part B step 3 (2026-12-09): with LEAD_QUALIFY=on the summary line starts with the lane chip; panel is unchanged.
+test('the summary line with LEAD_QUALIFY=on: the lane chip also before "Not classified yet" when the lane is known; classified and panel lines unchanged', () => {
+  const cell = R.serialize({ v: 1, rev: 1, u: { val: 'urgent', by: 'A', at: '2026-12-01T15:00:00Z' }, r: { val: 'ready', by: 'A', at: '2026-12-01T15:00:00Z' } });
+  const b = blockFor({ ...BASE }, cell);
+  assert.equal(UI.lqSummaryHtmlOn(b, UI.LQ_WORDS), UI.lqSummaryHtml(b, UI.LQ_WORDS), 'classified: the chip is already there');
+  const none = blockFor({ ...BASE }, '');
+  assert.ok(none.duty.open);
+  const forced = { ...none, lane: 'orange' };   // e.g. a forced review: lane known, nothing classified
+  assert.equal(UI.lqSummaryHtmlOn(forced, UI.LQ_WORDS), '<span class="chip amber">Urgent + unclear</span> ' + UI.lqSummaryHtml(forced, UI.LQ_WORDS));
+  assert.equal(UI.lqSummaryHtmlOn({ ...none, lane: '' }, UI.LQ_WORDS), UI.lqSummaryHtml({ ...none, lane: '' }, UI.LQ_WORDS), 'no lane: the panel line');
+  assert.equal(UI.lqSummaryHtmlOn({ ...forced, duty: { ...none.duty, open: false } }, UI.LQ_WORDS), UI.lqSummaryHtml({ ...forced, duty: { ...none.duty, open: false } }, UI.LQ_WORDS), 'moved on: the panel line');
+  assert.ok(UI.LEAD_PLAN_ON_JS.includes('var lqSummaryHtmlOff = lqSummaryHtml;') && UI.LEAD_PLAN_ON_JS.includes('lqSummaryHtml = lqSummaryHtmlOn;'));
+  assert.ok(!UI.LEAD_PLAN_ON_JS.includes('`') && !UI.LEAD_PLAN_ON_JS.includes('${') && !UI.LEAD_PLAN_ON_JS.includes('\\'));
+  const pPanel = withEnv({ mode: 'panel', col: COL }, () => adminLeads.buildLeadDetailHTML('501'));
+  const pOn = withEnv({ mode: 'on', col: COL }, () => adminLeads.buildLeadDetailHTML('501'));
+  assert.equal(pOn.split(UI.LEAD_PLAN_ON_JS).length, 2);
+  assert.equal(pOn.replace(UI.LEAD_PLAN_ON_JS, () => ''), pPanel, 'the on page = the panel page + the summary swap only');
+  assert.ok(!pPanel.includes('lqSummaryHtmlOn'));
+});

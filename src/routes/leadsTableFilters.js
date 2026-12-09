@@ -103,13 +103,59 @@ const LEADS_GLANCE_OPTS_SRC = '(function leadsTableGlanceOpts(ctx) { return (' +
 /* The page's ctx while the switch is on: the boxes' 7 days, read when the filter runs (the strip's script comes after the list's). */
 const LEADS_GLANCE_CTX = '{ glanceWindow: function () { return window.LeadsGlance && window.LeadsGlance.window ? window.LeadsGlance.window() : null; } }';
 
+/** The Lead plan on the Leads list (Round 2 Part B, LEAD_QUALIFY=on, 2026-12-09): the "Lead plan" column's two filters
+    (the lane — urgency and readiness — and the next step), "Review needed only" (a forced or a hand-picked review) and
+    the sort by lane. The sheets above the stage tabs are NOT here: they are built outside the engine (leadsPlanListUi.js).
+    An add-on to the spec, so with the switch not on the page carries the spec exactly as it was. The words come in
+    through ctx.words (from leadPlanRules, never copied). Plain browser JavaScript (injected with toString). */
+function leadsPlanAddOn(spec, ctx) {
+  function s(v) { return String(v == null ? '' : v).trim(); }
+  var W = (ctx && ctx.words) || {}, LANES = W.lanes || {}, NEXT = W.next || {}, ORDER = W.laneOrder || [];
+  var facets = spec.facets = Object.assign({}, spec.facets);
+  function laneOf(r) { return r.planState === 'unread' ? 'unread' : s(r.lane); }
+  facets.lane = { label: 'Lead plan', get: laneOf, none: LANES[''] || 'Not classified',
+    order: ['red', 'orange', 'green', 'blue', 'info'].concat(ctx && ctx.close ? ['grey'] : []).concat(['unread']),
+    text: function (v) { return v === 'unread' ? (W.unread || v) : (LANES[v] || v); } };
+  facets.nextStep = { label: 'Next step', get: function (r) { return s(r.nextStep); }, none: 'No next step', order: W.nextOrder || [],
+    text: function (v) { return NEXT[v] || v; } };
+  var flags = spec.flags = Object.assign({}, spec.flags);
+  flags.review = { chip: 'Review needed only', test: function (r) { return r.urgency === 'review'; } };
+  var sorts = spec.sorts = Object.assign({}, spec.sorts);
+  /* a cell that could not be read sorts with "Not classified" */
+  sorts.lane = function (r) { var k = r.planState === 'unread' ? '' : s(r.lane), i = ORDER.indexOf(k); return i < 0 ? ORDER.length : i; };
+  return spec;
+}
+
+/** The Leads list's options with the Lead plan (LEAD_QUALIFY=on): the sheet row counts the step tabs and the filters inside
+    the chosen sheet (o.countable), the page picks the columns to draw (o.pickCols: the slim table, "All columns", Due /
+    Missing / Closed on their sheet), the "Lead plan" column after Priority, then Due, Missing and Closed (no menu, no sort).
+    Plain browser JavaScript (injected with toString). */
+function leadsPlanOpts(o, ctx) {
+  o.countable = 'lqlInSheet';
+  o.pickCols = 'lqlPickCols';
+  var cols = [];
+  (o.cols || []).forEach(function (c) {
+    if (c.id === 'received') c.note = 'While no other sort is picked: the Today and Needs triage sheets show existing and previous clients first, then reviews, overdue (oldest first), lane, newest. Other sheets: ' + (ctx && ctx.glance ? 'urgent leads first, then ' : '') + 'newest first.';
+    cols.push(c);
+    if (c.id === 'priority') {
+      cols.push({ id: 'leadPlan', label: 'Lead plan', title: 'The Lead plan: urgency and readiness, then the next step and its date', menu: 'facet', facets: ['lane', 'nextStep'], flags: ['review'],
+        sort: 'lane', sortText: ['Most urgent first', 'Least urgent first'], sortDirs: ['asc', 'desc'] });
+      cols.push({ id: 'due', label: 'Due' }, { id: 'missing', label: 'Missing' }, { id: 'closed', label: 'Closed' });
+    }
+  });
+  o.cols = cols;
+  return o;
+}
+
 /** The Leads spec with the "at a glance" filters, as page source text (for listTableScript). */
 const LEADS_GLANCE_SPEC_SRC = '(function leadsTableGlanceSpec(ctx) { return (' + leadsGlanceFlags.toString() + ')((' + leadsTableSpec.toString() + ')(ctx), ctx); })';
 
 /** The pure part for the Leads list (unit-tested in Node): the shared engine with the Leads spec.
     ctx.glance: with the "at a glance" filters (the switch LEADS_GLANCE on); ctx.now: the clock for them (tests). */
 function leadsTableCore(ctx) {
-  var spec = ctx && ctx.glance ? leadsGlanceFlags(leadsTableSpec(), ctx) : leadsTableSpec(), LT = listCore(spec);
+  var spec = ctx && ctx.glance ? leadsGlanceFlags(leadsTableSpec(), ctx) : leadsTableSpec();
+  if (ctx && ctx.lq) spec = leadsPlanAddOn(spec, ctx);   // the Lead plan (LEAD_QUALIFY=on): ctx.words = LEADS_PLAN_WORDS
+  var LT = listCore(spec);
   LT.CST_ORDER = spec.CST_ORDER; LT.cstKey = spec.cstKey;
   return LT;
 }
@@ -154,7 +200,29 @@ const LEADS_TABLE_CSS = LIST_TABLE_CSS + `
 /** The browser script: the core, then the UI wired to the page. opts.glance: with the "at a glance" filters (LEADS_GLANCE
     on); without it the script is exactly what it was. */
 function leadsTableScript(opts) {
+  if (opts && opts.lq) return leadsPlanTableScript(opts);
   return opts && opts.glance ? listTableScript(LEADS_GLANCE_SPEC_SRC, LEADS_GLANCE_OPTS_SRC, LEADS_GLANCE_CTX) : listTableScript(leadsTableSpec, leadsTableOpts);
 }
 
-module.exports = { leadsTableCore, leadsTableSpec, leadsGlanceFlags, leadsGlanceOpts, LEADS_GLANCE_SPEC_SRC, LEADS_GLANCE_OPTS_SRC, LEADS_GLANCE_CTX, leadsTableOpts, leadsTableScript, LEADS_TABLE_CSS };
+/** The Lead plan words the list needs (leadPlanRules, never copied): checked once to be plain text for a page script. */
+const LEADS_PLAN_WORDS = (() => {
+  const R = require('../services/leadPlanRules');
+  return { lanes: R.LANES, unread: R.LANE_UNREAD, next: R.NEXT, laneOrder: R.LANE_ORDER,
+    nextOrder: ['consultation', 'direct', 'nurture', 'assess', 'getinfo', 'close'].filter((k) => Object.prototype.hasOwnProperty.call(R.NEXT, k)) };
+})();
+const LEADS_PLAN_WORDS_JSON = JSON.stringify(LEADS_PLAN_WORDS);
+if (/[<\\`]|\$\{/.test(LEADS_PLAN_WORDS_JSON)) throw new Error('leadsTableFilters: the Lead plan words must be plain text');
+
+/** The list script with the Lead plan (LEAD_QUALIFY=on), as page source text in the house pattern: the add-ons wrap the
+    spec and the options the page carries now (with or without the "at a glance" filters). ONE ctx for both. */
+function leadsPlanTableScript(opts) {
+  const glance = !!(opts && opts.glance), close = !!(opts && opts.close);
+  const specSrc = '(function leadsTablePlanSpec(ctx) { return (' + leadsPlanAddOn.toString() + ')((' + (glance ? LEADS_GLANCE_SPEC_SRC : leadsTableSpec.toString()) + ')(ctx), ctx); })';
+  const optsSrc = '(function leadsTablePlanOpts(ctx) { return (' + leadsPlanOpts.toString() + ')((' + (glance ? LEADS_GLANCE_OPTS_SRC : leadsTableOpts.toString()) + ')(ctx), ctx); })';
+  const ctx = '{ ' + (glance ? 'glanceWindow: function () { return window.LeadsGlance && window.LeadsGlance.window ? window.LeadsGlance.window() : null; }, ' : '')
+    + 'glance: ' + glance + ', lq: true, close: ' + close + ', words: ' + LEADS_PLAN_WORDS_JSON + ' }';
+  return listTableScript(specSrc, optsSrc, ctx);
+}
+
+module.exports = { leadsTableCore, leadsTableSpec, leadsGlanceFlags, leadsGlanceOpts, LEADS_GLANCE_SPEC_SRC, LEADS_GLANCE_OPTS_SRC, LEADS_GLANCE_CTX, leadsTableOpts, leadsTableScript, LEADS_TABLE_CSS,
+  leadsPlanAddOn, leadsPlanOpts, leadsPlanTableScript, LEADS_PLAN_WORDS };

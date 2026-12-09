@@ -307,3 +307,31 @@ test('table cells wrap on BOTH engines: text inputs → auto-growing textareas; 
   assert.equal((src.match(/row\.querySelectorAll\('input, select'\)/g) || []).length, 0, 'no collector left on the narrow selector');
   assert.equal((src.match(/row\.querySelectorAll\('input, select, textarea'\)/g) || []).length, 2, 'both table collectors widened');
 });
+
+// Round 2 Part B step 3 (2026-12-09): the Leads list as Lead plan sheets (LEAD_QUALIFY=on), glance on / off, odd owner names.
+test('adminLeads list with LEAD_QUALIFY=on: every script parses, no mangled regex, the page pieces inside the inline-JS rules', () => {
+  const board = require('../src/data/newLeadsBoard.json');
+  const LQL = require('../src/routes/leadsPlanListUi');
+  const LF = require('../src/routes/leadsTableFilters');
+  const keys = ['LEAD_QUALIFY', 'LEADS_GLANCE', 'LEAD_SHEET_OWNERS'];
+  const keep = keys.map((k) => [k, Object.prototype.hasOwnProperty.call(process.env, k), process.env[k]]);
+  const keepCol = board.columns.leadPlan;
+  board.columns.leadPlan = keepCol || 'long_text_inline_test';
+  try {
+    process.env.LEAD_QUALIFY = 'on';
+    for (const g of ['', 'on']) for (const ow of ['', 'urgent-ready=Melanie', 'no-fit=<\/script>`${x}\\y; future=Zoë O’Neil']) {
+      if (g) process.env.LEADS_GLANCE = g; else delete process.env.LEADS_GLANCE;
+      if (ow) process.env.LEAD_SHEET_OWNERS = ow; else delete process.env.LEAD_SHEET_OWNERS;
+      const html = require('../src/routes/adminLeads').buildLeadsQueueHTML();
+      assertScriptsParse(html, `leads queue (sheets, glance ${g || 'off'})`, { min: g ? 4 : 3 });
+      assertNoMangledRegexes(html, `leads queue (sheets, glance ${g || 'off'})`);
+    }
+    for (const f of LQL.LQL_ROW_FUNCTIONS.concat([LQL.lqlStart, LF.leadsPlanAddOn, LF.leadsPlanOpts])) {
+      const s = f.toString();
+      assert.ok(!s.includes('`') && !s.includes('${') && !s.includes('\\'), `${f.name}: inside the inline-JS rules`);
+    }
+  } finally {
+    board.columns.leadPlan = keepCol;
+    for (const [k, had, v] of keep) { if (had) process.env[k] = v; else delete process.env[k]; }
+  }
+});

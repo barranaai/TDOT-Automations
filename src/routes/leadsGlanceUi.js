@@ -276,9 +276,21 @@ function leadsGlanceHtml() {
   return '<section id="lg-strip" class="lg" aria-labelledby="lg-h" hidden></section>';
 }
 
-/** The browser script: the pure core, then the strip wired to the page (window.LeadsGlance), with the list's listShow. */
-function leadsGlanceScript() {
-  return `(function(){ (${leadsGlanceUi.toString()})((${leadsGlanceCore.toString()})(), window, (${listShow.toString()})); })();`;
+/** With the Lead plan sheets (LEAD_QUALIFY=on, Round 2 Part B): a box is drawn pressed only while the sheet is All (the page
+    gives render() null on any other sheet), so a click must test what is DRAWN — the state render() was last given — never
+    the live list state: on another sheet whose filters equal a box's, a click shows the box's list (and the page puts the
+    sheet back to All first) instead of taking the filters off. ONE literal of the strip's source is swapped (only with lq). */
+const PRESSED_LIVE = 'C.pressed(st, G) === id';
+const PRESSED_DRAWN = 'C.pressed(LAST, G) === id';
+
+/** The browser script: the pure core, then the strip wired to the page (window.LeadsGlance), with the list's listShow.
+    opts.lq (LEAD_QUALIFY=on): "Review needed only" counts as one of the box filters (a box is pressed only with it off),
+    and the click tests the drawn box (above). Without it the script is exactly what it was. */
+function leadsGlanceScript(opts) {
+  if (!(opts && opts.lq)) return `(function(){ (${leadsGlanceUi.toString()})((${leadsGlanceCore.toString()})(), window, (${listShow.toString()})); })();`;
+  const ui = leadsGlanceUi.toString();
+  if (ui.split(PRESSED_LIVE).length !== 2) throw new Error('leadsGlanceUi: the pressed-box test must occur exactly once');
+  return `(function(){ var C=(${leadsGlanceCore.toString()})(); C.FLAG_KEYS.push("review"); (${ui.replace(PRESSED_LIVE, () => PRESSED_DRAWN)})(C, window, (${listShow.toString()})); })();`;
 }
 
-module.exports = { leadsGlanceCore, leadsGlanceUi, leadsGlanceHtml, leadsGlanceScript, LEADS_GLANCE_CSS };
+module.exports = { leadsGlanceCore, leadsGlanceUi, leadsGlanceHtml, leadsGlanceScript, LEADS_GLANCE_CSS, PRESSED_LIVE, PRESSED_DRAWN };
