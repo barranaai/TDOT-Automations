@@ -94,9 +94,11 @@ test('adminLeads detail with the Lead plan on: emitted scripts parse, no mangled
       const html = require('../src/routes/adminLeads').buildLeadDetailHTML('12345');
       assertScriptsParse(html, `lead detail (lead plan ${mode})`);
       assertNoMangledRegexes(html, `lead detail (lead plan ${mode})`);
-      const { LEAD_PLAN_JS } = require('../src/routes/leadPlanUi');
-      assert.ok(html.includes(LEAD_PLAN_JS) && html.includes('function tdotLeadPlan(o)'), 'the Lead plan script is emitted');
-      assert.ok(!LEAD_PLAN_JS.includes('`') && !LEAD_PLAN_JS.includes('${') && !LEAD_PLAN_JS.includes('\\'), 'inside the inline-JS rules');
+      const { LEAD_PLAN_JS, leadPlanJs } = require('../src/routes/leadPlanUi');
+      // panel: the box script exactly as on 101eec0; on: the Part B build of it (closing swaps, closing off at page build)
+      const js = mode === 'panel' ? LEAD_PLAN_JS : leadPlanJs({ on: true, close: false });
+      assert.ok(html.includes(js) && html.includes('function tdotLeadPlan(o)'), 'the Lead plan script is emitted');
+      for (const s of [js, leadPlanJs({ on: true, close: true })]) assert.ok(!s.includes('`') && !s.includes('${') && !s.includes('\\'), 'inside the inline-JS rules');
     }
   } finally {
     board.columns.leadPlan = keepCol;

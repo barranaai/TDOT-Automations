@@ -1050,6 +1050,9 @@ function buildDetailHTML(leadId, opts) {
   // The checklist line and the name "AI briefing" (switch CONSULT_CHECKLIST, read on every page build). Off = the page
   // is exactly the old page: every piece below is an empty string.
   const ckl = require('../../config/features').consultChecklistMode() === 'on';
+  // Closing a lead (B-close, 2026-12-09): with closing on at page build, the booking invite asks "send anyway?" first for
+  // a lead closed in the Lead plan (the detail's leadClosed). Off = not a byte.
+  const closeOn = require('../services/leadPlanGate').closeOn();
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TDOT — Consultation</title><style>
@@ -2791,7 +2794,8 @@ function initActions(){
       ? 'Mark the retainer SIGNED? Their case is already open and the outcome stays blank. '+(LAST_DETAIL.directSignPreview||'If the payment is recorded, the case starts and the client gets the “Your case is ready” email; if not, the first payment request is emailed.')
       : 'Mark the retainer SIGNED? This creates the client case and emails the payment link to the client.');
   };
-  document.getElementById('btn-invite').onclick=function(){
+  document.getElementById('btn-invite').onclick=function(){${closeOn ? `
+    if(LAST_DETAIL && LAST_DETAIL.leadClosed===true && !confirm(${JSON.stringify(require('./leadPlanUi').CLOSED_SEND_ASK)})) return;` : ''}
     doAction('bookingInvite',null,'Email the client their booking invite now?');
   };
   document.getElementById('btn-resend').onclick=function(){

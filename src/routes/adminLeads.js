@@ -456,6 +456,10 @@ function buildLeadDetailHTML(leadId) {
   // (read on every page build). Off = the page is exactly the old page.
   const lqOn = require('../services/leadPlanGate').partA();
   const LQ = lqOn ? require('./leadPlanUi') : null;
+  // Part B (LEAD_QUALIFY=on): the box with the closed state; closing on at page build (B-close): Close / Reopen and the
+  // "send anyway?" asks. Both build-time only — the panel page is exactly as before (spec v4 §0.12).
+  const lqB = lqOn && require('../services/leadPlanGate').partB();
+  const lqClose = lqB && require('../services/leadPlanGate').closeOn();
   const ownerSelectHtml = `          <label class="al-l" for="lead-owner">Lead owner <span style="text-transform:none;letter-spacing:0;font-weight:400">(follows up on this lead)</span></label>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="lead-owner" style="border:1px solid #e2e8f0;border-radius:8px;padding:7px 10px;font:inherit;min-width:200px">${STAFF_OPTS}</select><button class="btn" id="btn-lead-owner">Save owner</button></div>
           <div id="lead-owner-msg" class="act-msg"></div>`;
@@ -683,7 +687,7 @@ ${ownerHtml}
             <button class="btn primary" id="btn-invite" title="Email the client this message with their booking link">${I.send} Send booking invite</button>
           </div>
           <div id="inv-msg" class="act-msg"></div>
-          <div class="muted" style="margin-top:8px;line-height:1.5">If the client does not book, the app emails them a reminder 48 hours and 5 days after the first invite. Setting an Outcome stops the reminders.</div>
+          <div class="muted" style="margin-top:8px;line-height:1.5">If the client does not book, the app emails them a reminder 48 hours and 5 days after the first invite. Setting an Outcome stops the reminders.${lqClose ? LQ.CLOSED_REMINDER_SENTENCE : ''}</div>
           </div>
         </div>
         <div class="card">
@@ -718,7 +722,7 @@ var OUTCOME_FOLLOW_UP=${jsLit(OUTCOME_FOLLOW_UP)};
 var LEAD_DETAIL=null;   /* the lead as last loaded: the Follow-Up button reads from it whether the follow-up date is required, and the saved date */
 var REMARKS=${jsLit(REMARK_PRESETS)};
 ${BLACKLIST_UI_JS}
-${REMARKS_JS}${lqOn ? '\n' + LQ.LEAD_PLAN_JS + (require('../services/leadPlanGate').partB() ? LQ.LEAD_PLAN_ON_JS : '') : ''}
+${REMARKS_JS}${lqOn ? '\n' + LQ.leadPlanJs({ on: lqB, close: lqClose }) : ''}
 ${UPDATES_WIDGET_JS}
 tdotUpdatesMount({ prefix: 'updw', threadUrl: '/api/updates/' + encodeURIComponent(LEAD_ID), itemId: LEAD_ID });
 tdotRemarksMount({ prefix:'rmk', leadId: LEAD_ID, presets: REMARKS, updatesPrefix:'updw' });
@@ -990,7 +994,7 @@ var WEBINAR=null, WEB_DIRTY=false;
 document.getElementById('webinar-msg').addEventListener('input',function(){ WEB_DIRTY=true; });
 document.getElementById('btn-webinar-reset').onclick=function(){ if(!WEBINAR) return; document.getElementById('webinar-msg').value=WEBINAR.standardText||''; WEB_DIRTY=false; actMsg('web-msg','info','The standard text is back in the box.'); };
 document.getElementById('btn-webinar-send').onclick=function(){
-  if(!WEBINAR) return;
+  if(!WEBINAR) return;${lqClose ? '\n  ' + LQ.CLOSED_SEND_JS : ''}
   var sent=WEBINAR.sentDay, unknown=(sent===null);
   var ask=sent?('The Webinar email was already sent to this client on '+sent+'. Send it AGAIN?')
     :unknown?'It could not be checked whether the Webinar email already went to this client (see the Updates below). Send it anyway?'
@@ -1016,7 +1020,7 @@ document.getElementById('btn-invite').onclick=function(){
   var btn=this;
   var pick=document.getElementById('inv-consultant');
   var withWho=pick&&pick.value?(' The booking will be with '+pick.value+'.'):'';
-  // A fee already recorded by staff: the booking link would charge the client again.
+${lqClose ? '  ' + LQ.CLOSED_SEND_JS + '\n' : ''}  // A fee already recorded by staff: the booking link would charge the client again.
   if(FEE_RECORDED && !confirm('A consultation fee is already recorded for this client ('+FEE_RECORDED+'). The booking link asks them to PAY. Send it anyway?')) return;
   var confirmTxt=(WANTS_TO && WANTS_TO!=='Book consultation')
     ? 'THIS CLIENT ASKED FOR "'+WANTS_TO+'" — not a consultation booking. Send the paid-consultation booking invite anyway?'+withWho

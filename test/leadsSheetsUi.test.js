@@ -634,3 +634,40 @@ test('suggestPerson: the same answer with LEAD_SHEET_OWNERS set, under panel and
   const svc = fs.readFileSync(path.join(ROOT, 'src/services/leadPlanRules.js'), 'utf8') + fs.readFileSync(path.join(ROOT, 'src/services/leadPlanService.js'), 'utf8');
   assert.ok(!svc.includes('LEAD_SHEET_OWNERS') && !svc.includes('leadSheetOwners'), 'the rules and the box never read the owners');
 });
+
+// ══ Step 6 (B-close): the Closed sheet with closing on at page build ═════════════════════════════════════════
+
+test('closing on at page build: Closed after All; closed rows only under Closed with the Closed column; closed then Not Wanted under All on its stage tab', async () => {
+  const gate = require('../src/services/leadPlanGate');
+  const keep = gate.closeOn;
+  gate.closeOn = () => true;   // CLOSE_BUILT is still false here; step 8 turns it on in code
+  try {
+    const p = await leadsPage();
+    assert.equal(p.LQL().close, true, 'the page was built with closing on');
+    assert.deepEqual(p.sheetBtns().map((b) => b.getAttribute('data-sheet')).slice(-2), ['', 'closed']);
+    const r513 = p.list.find((r) => r.id === '513'), r514 = p.list.find((r) => r.id === '514');
+    assert.deepEqual(plain(r513.sheets), ['closed']);
+    assert.deepEqual(plain(r514.sheets), []);
+    // All: the closed row never; the closed-then-Not-Wanted row on its stage tab
+    p.sheetBtn('').click();
+    p.stepBtn(r514.phase).click();
+    assert.ok(p.shownIds().includes('514'), 'closed then Not Wanted: under All, on its stage tab');
+    assert.ok(!p.shownIds().includes('513'));
+    p.stepBtn(r513.phase).click();
+    assert.ok(!p.shownIds().includes('513'), 'a closed row is never under All');
+    // Closed: only the closed row, with the Closed column (reason · who · day), never the typed text
+    p.sheetBtn('closed').click();
+    p.stepBtn(r513.phase).click();
+    assert.deepEqual(p.shownIds(), ['513']);
+    assert.ok(p.headText().includes('Closed'));
+    assert.equal(p.n(p.sheetBtn('closed')), p.list.filter((r) => (r.sheets || [])[0] === 'closed').length);
+    assert.ok(!words(p.$('qbody')).includes('SECRET CLOSE TEXT'));
+    assert.match(words(p.$('qbody')), /Other · Melanie · Dec 5/);
+    // no other sheet holds it
+    for (const s of R.SHEET_ORDER) { p.sheetBtn(s).click(); assert.ok(!p.shownIds().includes('513'), s); }
+  } finally { gate.closeOn = keep; }
+  // closing off at page build: no Closed sheet, the lead with a closure on record is open again
+  const q = await leadsPage();
+  assert.ok(!q.sheetBtn('closed'));
+  assert.ok(!(q.list.find((r) => r.id === '513').sheets || []).includes('closed'));
+});

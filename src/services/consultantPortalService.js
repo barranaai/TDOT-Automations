@@ -368,6 +368,11 @@ async function getConsultationDetail(leadId, { actor } = {}) {
     ...(require('../../config/features').consultChecklistMode() === 'on'
       ? { checklist: (() => { try { return consultChecklist(lead); } catch (_) { return {}; } })() }
       : {}),
+    // Closing a lead (B-close, 2026-12-09): is this lead closed in the Lead plan (the closure in force)? Sent ONLY while
+    // closing is on — the page then asks "send anyway?" before a booking invite. From the lead already read: 0 calls.
+    ...(require('./leadPlanGate').closeOn()
+      ? { leadClosed: require('./leadPlanRules').isClosedCell(lead, lead.leadPlan, true) }
+      : {}),
   };
 }
 

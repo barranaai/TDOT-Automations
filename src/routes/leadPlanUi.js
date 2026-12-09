@@ -543,6 +543,167 @@ function leadPlanBoot(words) {
   } catch (e) { return null; }
 }
 
+// ── Closing a lead (B-close, Round 2 Part B, 2026-12-09) ─────────────────────
+// Put on the page ONLY with Part B (LEAD_QUALIFY=on), through leadPlanJs(): the panel page carries LEAD_PLAN_JS exactly as
+// on 101eec0 (spec v4 §0.12). With Part B the box's own source gets a few build-time swaps (CLOSE_SWAPS) that call
+// these functions: the 'closed' state, the closure line, the Close window and Reopen. The Close window, Reopen and the
+// "send anyway?" asks need closing switched on when the page was built (LQC.close).
+
+/** The words of the closed lead's box (the reasons) and whether closing was on when the page was built. */
+function lqcWords(close) { return { reasons: rules.REASONS, close: !!close }; }
+
+/** The state line of the box with a closure on record (block.closure). cur = the line the box drew; m = its mode. */
+function lqcStateHtml(b, m, cur, viewer, href) {
+  var c = b && b.closure;
+  if (!c) return cur;
+  var line = (c.by ? ' by ' + lqEsc(c.by) : '') + (c.at ? ' on ' + lqEsc(String(c.at).slice(0, 10)) : '') + ': ' + lqEsc(c.words || c.reason || '')
+    + (c.reason === 'other' && c.text ? '. Other: ' + lqEsc(c.text) : '');
+  if (m === 'closed') {
+    var h = '<div class="lq-line lq-closed" role="status"><b>Closed</b>' + line + '</div>';
+    if (LQC.close) {
+      if (viewer && viewer.signedIn) h += '<div class="lq-acts"><button type="button" class="btn" data-lq-reopen="1">Reopen</button></div>';
+      else if (viewer) h += '<div class="lq-line"><a href="' + lqEsc(href) + '">Sign in with Monday to reopen</a></div>';
+    }
+    return h;
+  }
+  if (m === 'moved') return cur + '<div class="lq-line">Closed earlier' + line + '.</div>';
+  if (!b.closeEnabled && c.inForce === false && m !== 'unread') {
+    /* closing switched off with a closure left (spec v3 §5.3, PB-Q3 = A) */
+    return cur + '<div class="lq-line">Closed earlier' + line + '. Closing is switched off, so this lead is treated as open, but its booking reminders stay stopped. Changing the urgency, readiness or next step and saving removes the closure for good.</div>';
+  }
+  return cur;
+}
+
+/** The plan summary of a closed lead (the closure in force): a grey "Closed" chip and "by X · day" instead of "Next: Close". */
+function lqSummaryHtmlClosed(block, words) {
+  var b = block || {}, c = b.closure;
+  if (b.state !== 'ok' || !c || !(b.duty && b.duty.closed)) return lqSummaryHtmlOpen(block, words);
+  var t = (c.by ? 'by ' + lqEsc(c.by) : '') + (c.at ? (c.by ? ' · ' : '') + lqEsc(String(c.at).slice(0, 10)) : '');
+  return '<span class="chip grey">Closed</span>' + (t ? ' <span class="lq-next">' + t + '</span>' : '');
+}
+
+/** Is the lead on this page closed in the Lead plan (the closure in force)? For the "send anyway?" asks. */
+function lqIsClosed() {
+  return !!(LEAD_DETAIL && LEAD_DETAIL.leadPlan && LEAD_DETAIL.leadPlan.duty && LEAD_DETAIL.leadPlan.duty.closed);
+}
+
+/**
+ * The Close window and Reopen, made inside tdotLeadPlan (by a build-time swap) with its own parts:
+ * x = { o, S, W, el, block, mode, answer, signInHref }. Binds Reopen on #lq-state. Returns { openClose, reopen }.
+ */
+function lqcMake(x) {
+  var o = x.o, S = x.S, APOS = String.fromCharCode(8217);
+  var REOPEN_ASK = 'Reopen this lead? It goes back on its sheet and stage tab. Booking reminders that are still due may go out again.';
+  function openClose() {
+    if (x.mode() !== 'edit' || !LQC.close || !o.dialog) return null;
+    var b = x.block(), d = o.dialog({ labelledBy: 'lq-cl-t', group: 'lq' }), reason = '';
+    var keys = ['not-viable', 'other'];
+    var lines = '<p class="lq-cl-line">No email is sent. Contact the client yourself if they should hear from us.</p>'
+      + '<p class="lq-cl-line">Booking reminders stop.</p>';
+    if (b.followUpStays) lines += '<p class="lq-cl-line">This lead' + APOS + 's Follow-Up date stays and will still show as due. Change the Outcome too if they should not be followed up.</p>';
+    if (b.review && b.review.open) lines += '<p class="lq-dlg-why">This lead has a deadline warning: ' + lqEsc((b.review.why || []).join('; ')) + '. Closing it records that you looked at it.</p>';
+    if (S.dirty) lines += '<p class="lq-cl-line">Your other changes in the box are not saved by closing.</p>';
+    d.box.innerHTML = '<h3 id="lq-cl-t">Close this lead</h3>'
+      + '<div class="lq-l" id="lq-cl-l">Reason</div>'
+      + '<div class="lq-grp" id="lq-cl-grp" role="radiogroup" aria-labelledby="lq-cl-l">' + lqGroupHtml('c', keys, LQC.reasons, '', '', {}) + '</div>'
+      + '<div id="lq-cl-other" style="display:none"><label class="lq-l" for="lq-cl-text">Say why</label><textarea id="lq-cl-text" rows="3" maxlength="200"></textarea></div>'
+      + lines
+      + '<div id="lq-cl-msg" class="act-msg" role="status"></div>'
+      + '<div class="tdlg-actions"><button type="button" class="btn" data-x>Cancel</button><button type="button" class="btn primary" data-go>Close lead</button></div>';
+    var grp = d.box.querySelector('[role="radiogroup"]'), go = d.box.querySelector('[data-go]'), cx = d.box.querySelector('[data-x]');
+    var other = d.box.querySelector('#lq-cl-other'), ta = d.box.querySelector('#lq-cl-text');
+    if (cx) cx.onclick = function () { d.tryClose('x'); };
+    if (ta) ta.addEventListener('input', function () { d.dirty = true; });
+    grp.addEventListener('click', function (e) {
+      var bt = e && e.target && e.target.closest ? e.target.closest('[data-lq-v]') : null;
+      if (!bt || d.busy) return;
+      reason = bt.getAttribute('data-lq-v'); d.dirty = true;
+      grp.innerHTML = lqGroupHtml('c', keys, LQC.reasons, reason, '', {});
+      if (other) other.style.display = reason === 'other' ? '' : 'none';
+      lqFocusBtn(grp, 'c', reason);
+    });
+    go.onclick = function () {
+      if (d.busy) return;
+      if (!reason) { o.actMsg('lq-cl-msg', 'err', 'Choose a reason.'); return; }
+      var text = reason === 'other' && ta ? String(ta.value || '').trim() : '';
+      if (reason === 'other' && text.length < 3) { o.actMsg('lq-cl-msg', 'err', 'Say why (at least 3 characters).'); if (ta && ta.focus) ta.focus(); return; }
+      var id = d.openId;
+      var r = o.doAction(go, 'leadClose', null, JSON.stringify({ rev: S.rev, reason: reason, text: text }), 'lq-cl-msg');
+      if (!r) return;
+      d.setBusy(true);
+      r.then(function (res) {
+        d.setBusy(false);
+        var j = (res && res.j) || {}, here = d.still(id);
+        if ((res && res.ok) || j.code === 'stale') {
+          if (here) d.close(true);
+          x.answer(res, 'lq-msg');
+          if (res && res.ok) o.actMsg('lq-msg', 'ok', j.message || 'Lead closed.');
+          return;
+        }
+        if (j.loginUrl) {
+          x.answer(res, 'lq-msg');
+          var em = here ? x.el('lq-cl-msg') : null;
+          if (em) em.innerHTML = lqEsc(j.error || 'Sign in with Monday first.') + ' <a href="' + lqEsc(x.signInHref()) + '">Sign in with Monday</a>';
+        }
+      });
+    };
+    return d;
+  }
+  function reopen(btn) {
+    if (x.mode() !== 'closed' || !LQC.close || !S.viewer || !S.viewer.signedIn) return null;
+    var r = o.doAction(btn, 'leadReopen', REOPEN_ASK, JSON.stringify({ rev: S.rev }), 'lq-msg');
+    if (!r) return null;
+    return r.then(function (res) { return x.answer(res, 'lq-msg'); });
+  }
+  var st = x.el('lq-state');
+  if (st) st.addEventListener('click', function (e) {
+    var bt = e && e.target && e.target.closest ? e.target.closest('[data-lq-reopen]') : null;
+    if (bt) reopen(bt);
+  });
+  return { openClose: openClose, reopen: reopen };
+}
+
+/** The build-time swaps of the box's source with Part B (each text must be there exactly once; checked at load). */
+const CLOSE_SWAPS = [
+  ["    if (!(b.duty && b.duty.open)) return 'moved';",
+    "    if (b.duty && b.duty.closed) return 'closed';\n    if (!(b.duty && b.duty.open)) return 'moved';"],
+  ["      st.innerHTML = m === 'unread' ?", "      st.innerHTML = lqcStateHtml(b, m, m === 'unread' ?"],
+  ["'\">Sign in with Monday to fill this in</a></div>' : '';", "'\">Sign in with Monday to fill this in</a></div>' : '', S.viewer, signInHref());"],
+  ["var sg = el('lq-sugg'); if (sg) sg.innerHTML = (m === 'unread' || m === 'moved')",
+    "var sg = el('lq-sugg'); if (sg) sg.innerHTML = (m === 'unread' || m === 'moved' || m === 'closed')"],
+  ["if (sv) { sv.style.display = (m === 'unread' || m === 'moved')",
+    "if (sv) { sv.style.display = (m === 'unread' || m === 'moved' || m === 'closed')"],
+  ["(bm === 'unread' || bm === 'moved')", "(bm === 'unread' || bm === 'moved' || bm === 'closed')"],
+  ["    S.sel[g] = v; S.src[g] = 'user'; S.dirty = true;",
+    "    if (g === 'n' && v === 'close' && LQC.close) { LQX.openClose(); return false; }\n    S.sel[g] = v; S.src[g] = 'user'; S.dirty = true;"],
+  ["    if (next && next !== 'close' && !due) return",
+    "    if (p.next === 'close' && p.due) return { msg: 'Close has no date. Choose another next step to set a date.', focus: 'lq-due' };\n    if (next && next !== 'close' && !due) return"],
+  ['  function hydrate(d) {',
+    '  var LQX = lqcMake({ o: o, S: S, W: W, el: el, block: block, mode: mode, answer: answer, signInHref: signInHref });\n  function hydrate(d) {'],
+  ['  return { hydrate: hydrate, draw: draw,', '  return { openClose: LQX.openClose, reopen: LQX.reopen, hydrate: hydrate, draw: draw,'],
+];
+/** The boot's onSaved also takes the answer's leadMovedOn (sent while closing is on): the owner area swaps at once. */
+const BOOT_SWAPS = [
+  ["LEAD_DETAIL.leadOwner = ans.leadOwner || '';",
+    "LEAD_DETAIL.leadOwner = ans.leadOwner || ''; if (typeof ans.leadMovedOn === 'boolean') LEAD_DETAIL.leadMovedOn = ans.leadMovedOn;"],
+];
+function swapAll(src, swaps, name) {
+  let out = src;
+  for (const [from, to] of swaps) {
+    const n = out.split(from).length - 1;
+    if (n !== 1) throw new Error(`leadPlanUi: ${name} swap text found ${n} times: ${from.slice(0, 50)}`);
+    out = out.split(from).join(to);
+  }
+  return out;
+}
+
+/** "This lead is closed — send anyway?" (idea 2): the booking invite and the webinar email ask first, on the lead page and the consultation page. */
+const CLOSED_SEND_ASK = 'This lead is closed in the Lead plan — send anyway? It stays closed and no reminders follow. Reopen it if you are working on it again.';
+/** The ask, put at the top of a send handler on the lead page (only with closing on at page build). */
+const CLOSED_SEND_JS = "if(lqIsClosed() && !confirm(" + JSON.stringify(CLOSED_SEND_ASK) + ")) return;";
+/** The lead page's reminder line, with closing on at page build. */
+const CLOSED_REMINDER_SENTENCE = ' Closing the lead in the Lead plan stops them too.';
+
 const NL = '\n';
 const LEAD_PLAN_FUNCTIONS = [lqEsc, lqLaneClass, lqClassified, lqNoPlan, lqHideBox, lqShowCard, lqSummaryHtml, lqWhyHtml, lqGroupHtml, lqSuggHtml, lqReviewHtml, lqFocusBtn, lqOwnerLines, lqBare, tdotLeadPlan];
 const WORDS_JSON = JSON.stringify(LQ_WORDS);
@@ -560,8 +721,38 @@ const LEAD_PLAN_ON_JS = '/* ── the Lead plan summary with the Leads list she
   + lqSummaryHtmlOn.toString().split('lqSummaryHtml(block, words)').join('lqSummaryHtmlOff(block, words)') + NL
   + 'lqSummaryHtml = lqSummaryHtmlOn;' + NL;
 
+const CLOSE_FUNCTIONS = [lqcStateHtml, lqcMake];
+const LEAD_PLAN_FUNCTIONS_ON = LEAD_PLAN_FUNCTIONS.map((f) => (f === tdotLeadPlan ? swapAll(f.toString(), CLOSE_SWAPS, 'tdotLeadPlan') : f.toString()));
+const BOOT_ON_SRC = swapAll(leadPlanBoot.toString(), BOOT_SWAPS, 'leadPlanBoot');
+
+/**
+ * The lead page's Lead plan script.
+ *   panel (on false): LEAD_PLAN_JS exactly as on 101eec0.
+ *   Part B (on true): the box with the closing swaps, the closure line read-only, the summary that agrees with the list,
+ *   and — with close (closing on at page build) — the Close window, Reopen and lqIsClosed for the "send anyway?" asks.
+ */
+function leadPlanJs(o) {
+  const x = o || {};
+  if (!x.on) return LEAD_PLAN_JS;
+  const lqc = JSON.stringify(lqcWords(!!x.close));
+  if (/[<\\`]|\$\{/.test(lqc)) throw new Error('leadPlanUi: the closing words must be plain text');
+  return '/* ── The Lead plan box (leadPlanUi.js) ── */' + NL
+    + 'var LQC = ' + lqc + ';' + NL
+    + LEAD_PLAN_FUNCTIONS_ON.join(NL) + NL
+    + CLOSE_FUNCTIONS.map((f) => f.toString()).join(NL) + NL
+    + (x.close ? lqIsClosed.toString() + NL : '')
+    + 'var LQ = (' + BOOT_ON_SRC + ')(' + WORDS_JSON + ');' + NL
+    + 'function hydrateLeadPlan(d){ if(!LQ){ try{ lqBare(document,d); }catch(e){} return; } try{ LQ.hydrate(d); }catch(e){ if(typeof console!=="undefined"&&console.warn) console.warn("Lead plan box: "+(e&&e.message)); try{ lqBare(document,d); }catch(e2){} } }' + NL
+    + LEAD_PLAN_ON_JS
+    + '/* ── a closed lead' + String.fromCharCode(8217) + 's summary (leadPlanUi.js) ── */' + NL
+    + 'var lqSummaryHtmlOpen = lqSummaryHtml;' + NL
+    + lqSummaryHtmlClosed.toString() + NL
+    + 'lqSummaryHtml = lqSummaryHtmlClosed;' + NL;
+}
+
 module.exports = {
-  LQ_WORDS, LEAD_PLAN_CSS, LEAD_PLAN_JS, LEAD_PLAN_ON_JS, lqSummaryHtmlOn, LEAD_PLAN_SUMMARY_HTML, LEAD_OWNER_RO_HTML, leadOwnerHtml,
+  LQ_WORDS, LEAD_PLAN_CSS, LEAD_PLAN_JS, LEAD_PLAN_ON_JS, lqSummaryHtmlOn, leadPlanJs, lqcWords, lqcStateHtml, lqcMake, lqSummaryHtmlClosed, lqIsClosed,
+  CLOSE_SWAPS, BOOT_SWAPS, CLOSED_SEND_ASK, CLOSED_SEND_JS, CLOSED_REMINDER_SENTENCE, CLOSE_FUNCTIONS, LEAD_PLAN_SUMMARY_HTML, LEAD_OWNER_RO_HTML, leadOwnerHtml,
   WEB_CONSENT_HTML, WEB_CONSENT_RENDER_JS, WEB_CONSENT_ASK_JS, OWNER_USE_PLAN_JS,
   leadPlanCardHtml, LEAD_PLAN_FUNCTIONS, leadPlanBoot,
   lqEsc, lqLaneClass, lqClassified, lqNoPlan, lqHideBox, lqShowCard, lqSummaryHtml, lqWhyHtml, lqGroupHtml, lqSuggHtml, lqReviewHtml, lqFocusBtn, lqOwnerLines, lqBare, tdotLeadPlan,

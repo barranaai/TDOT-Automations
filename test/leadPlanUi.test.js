@@ -829,6 +829,7 @@ test('the summary line with LEAD_QUALIFY=on: the lane chip also before "Not clas
   const pPanel = withEnv({ mode: 'panel', col: COL }, () => adminLeads.buildLeadDetailHTML('501'));
   const pOn = withEnv({ mode: 'on', col: COL }, () => adminLeads.buildLeadDetailHTML('501'));
   assert.equal(pOn.split(UI.LEAD_PLAN_ON_JS).length, 2);
-  assert.equal(pOn.replace(UI.LEAD_PLAN_ON_JS, () => ''), pPanel, 'the on page = the panel page + the summary swap only');
+  // the on page = the panel page with the box script built for Part B (the summary swap and the closing swaps, B-close)
+  assert.equal(pOn.replace(UI.leadPlanJs({ on: true, close: false }), () => UI.LEAD_PLAN_JS), pPanel, 'the on page = the panel page + the Part B box script only');
   assert.ok(!pPanel.includes('lqSummaryHtmlOn'));
 });
