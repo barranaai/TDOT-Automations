@@ -340,7 +340,7 @@ test('a start day of today or in the past (operator\'s responsibility, Engine Co
   });
 });
 
-test('known limit: two rows of one person across the start day — row B follows a 3-reminder round, the sender follows A\'s round', () => live(D, () => {
+test('a bare row (no notes copy of the person): two rows of one person across the start day — row B alone looks like a 3-reminder round, the sender follows A\'s round', () => live(D, () => {
   const tA = TD - DAY, tB = TD + DAY + HOUR;   // A invited the day before the start day; B the day after, inside A's round
   const merged = [inviteNote(tA, 'a'), inviteNote(tB, 'b'), { id: 'c1', at: tA + 2 * DAY, text: BR.claimText(1) }, { id: 'c2', at: tA + 5 * DAY, text: BR.claimText(2) }];
   const ep = BR.episodeOf(merged, torontoDay(tB));
@@ -353,6 +353,65 @@ test('known limit: two rows of one person across the start day — row B follows
   assert.equal(LS.leadPhase(b, bAct, tB + 9 * DAY), 'expired');
   const aAct = act({ invites: [tA] }); aAct.rem[1].claims.push(tA + 2 * DAY); aAct.rem[2].copies.push(tA + 5 * DAY);
   assert.equal(LS.leadPhase(lead({ inviteSentAt: torontoDay(tA) }), aAct, tA + 8 * DAY), 'expired', 'row A: today\'s rules');
+}));
+
+test('two rows of one person across the start day, with the notes copy: row B follows the person\'s round (2 reminders, Expired at its own day 7), as the sender does (review 2026-12-10)', () => live(D, () => {
+  const tA = TD - DAY + 2 * HOUR, tB = TD + DAY + 5 * HOUR;   // A invited the day before the start day; B after it, inside A's round
+  LS._reset();
+  try {
+    LS.record('7001', `📧 Booking invite emailed to asha@example.com on ${torontoDay(tA)}.`, tA);
+    LS.record('7001', `⏰ ${BR.claimText(1)} to asha@example.com`, tA + 2 * DAY);
+    LS.record('7002', `📧 Booking invite emailed to Asha@Example.com on ${torontoDay(tB)}.`, tB);
+    LS.record('7001', `⏰ ${BR.claimText(2)} to asha@example.com`, tA + 5 * DAY);
+    LS.record('7002', `⏰ ${BR.copyText(2)} 7001 to asha@example.com (the same person)`, tA + 5 * DAY);
+    const merged = [inviteNote(tA, 'a'), inviteNote(tB, 'b'), { id: 'c1', at: tA + 2 * DAY, text: BR.claimText(1) }, { id: 'c2', at: tA + 5 * DAY, text: BR.claimText(2) }];
+    const ep = BR.episodeOf(merged, torontoDay(tB));
+    assert.equal(ep.three, undefined, 'the person\'s round began before the start day');
+    assert.equal(BR.planFor(merged, tA + 7.2 * DAY, ep).state, 'finished', 'the sender never sends reminder 3');
+    // row B: no email on the list row (the list carries none) — found by the address its own invite note names
+    const b = lead({ id: '7002', inviteSentAt: torontoDay(tB) });
+    delete b.email;
+    const f = LS.inviteFacts(b, LS.activityFor('7002'), tA + 7.2 * DAY);
+    assert.equal(f.ep.three, undefined); assert.equal(f.ep.anchor, tB, 'the row keeps its own first invite (as with the switch off)');
+    assert.deepEqual(Object.keys(f.reminders), ['1', '2']);
+    assert.equal(LS.leadPhase(b, LS.activityFor('7002'), tB + 7 * DAY - MIN), 'reminder2');
+    assert.equal(LS.leadPhase(b, LS.activityFor('7002'), tB + 7 * DAY + MIN), 'expired', 'Expired at its day 7, not 9');
+    // the same with the switch off: byte for byte the same facts
+    const offFacts = withEnv({ BOOKING_REMINDER_3: null, BOOKING_REMINDER_3_FROM: null }, () => LS.inviteFacts(b, LS.activityFor('7002'), tA + 7.2 * DAY));
+    assert.deepEqual(f, offFacts);
+    // found by the row's email too
+    const b2 = lead({ id: '7003', email: 'ASHA@example.com', inviteSentAt: torontoDay(tB) });
+    assert.equal(LS.inviteFacts(b2, { ...LS.activityFor('7002') }, tA + 7.2 * DAY).ep.three, undefined);
+    // another person (a different address) invited the day before is not this person's round
+    LS.record('7004', `📧 Booking invite emailed to other@example.com on ${torontoDay(tA)}.`, tA);
+    LS.record('7005', `📧 Booking invite emailed to ravi@example.com on ${torontoDay(tB)}.`, tB);
+    assert.equal(LS.inviteFacts(lead({ id: '7005', inviteSentAt: torontoDay(tB) }), LS.activityFor('7005'), tA + 7.2 * DAY).ep.three, true);
+    // both rows on/after the start day: the person's round is a 3-reminder round, and so is each row's
+    const tC = TD + 2 * HOUR, tE = TD + DAY + 2 * HOUR;
+    LS.record('7006', `📧 Booking invite emailed to mei@example.com on ${torontoDay(tC)}.`, tC);
+    LS.record('7007', `📧 Booking invite emailed to mei@example.com on ${torontoDay(tE)}.`, tE);
+    assert.equal(LS.inviteFacts(lead({ id: '7007', inviteSentAt: torontoDay(tE) }), LS.activityFor('7007'), tC + 7.2 * DAY).ep.three, true);
+    // the person's earlier round was over before row B's invite (more than its 6 days): row B starts its own round
+    const tF = TD - 7 * DAY, tG = TD + 2 * HOUR;
+    LS.record('7008', `📧 Booking invite emailed to lin@example.com on ${torontoDay(tF)}.`, tF);
+    LS.record('7009', `📧 Booking invite emailed to lin@example.com on ${torontoDay(tG)}.`, tG);
+    assert.equal(LS.inviteFacts(lead({ id: '7009', inviteSentAt: torontoDay(tG) }), LS.activityFor('7009'), tG + DAY).ep.three, true);
+  } finally { LS._reset(); }
+}));
+
+test('the notes copy reads the person\'s invites from a board read too (refresh), not only from the app\'s own writes', () => live(D, async () => {
+  const tA = TD - DAY + 2 * HOUR, tB = TD + DAY + 5 * HOUR;
+  const keep = { fetchPage: LS.io.fetchPage, now: LS.io.now };
+  LS._reset();
+  try {
+    LS.io.now = () => tA + 7.2 * DAY;
+    LS.io.fetchPage = async (page) => (page === 1 ? [
+      { id: 'n2', item_id: '7102', created_at: iso(tB), text_body: `📧 Booking invite emailed to asha@example.com on ${torontoDay(tB)}.` },
+      { id: 'n1', item_id: '7101', created_at: iso(tA), text_body: `📧 Booking invite emailed to asha@example.com on ${torontoDay(tA)}.` },
+    ] : []);
+    await LS.refresh({ full: true });
+    assert.equal(LS.inviteFacts(lead({ id: '7102', inviteSentAt: torontoDay(tB) }), LS.activityFor('7102'), tA + 7.2 * DAY).ep.three, undefined);
+  } finally { Object.assign(LS.io, keep); LS._reset(); }
 }));
 
 test('Monday reads in a dry run: one more candidate day, only for rounds on/after the start day', async () => {

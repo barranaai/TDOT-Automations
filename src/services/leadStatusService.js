@@ -105,6 +105,41 @@ function apply(map, itemId, at, c) {
   else (e.rem[c.n] = e.rem[c.n] || { claims: [], fails: [], copies: [] })[{ claim: 'claims', fail: 'fails', copy: 'copies' }[c.kind]].push(at);
 }
 
+/*
+ * The person's invites, across their lead rows (2026-12-10 review of the 3rd reminder). The reminder engine keeps ONE
+ * round per person — every row with the same email, read together — but the list reads one row's notes. A second row
+ * invited on/after the 3rd reminder's start day, inside a round the person began BEFORE it, would otherwise wait for a
+ * 3rd reminder the engine never sends (and stay off Expired for 2 more days). So the copy also remembers, per invite
+ * address, when invites went out (the address the invite note itself names). Kept beside the copy it belongs to (a
+ * full read swaps both at once); held in memory only, never shown or sent anywhere. Read only for a 3-reminder round.
+ */
+const _personIdx = new WeakMap();   // notes copy (Map) → { byAddr: Map<addr, ms[]>, ofItem: Map<itemId, Set<addr>> }
+function personIdx(map) {
+  if (!_personIdx.has(map)) _personIdx.set(map, { byAddr: new Map(), ofItem: new Map() });
+  return _personIdx.get(map);
+}
+function indexInvite(map, itemId, at, text) {
+  const addr = require('./bookingRemindersService').inviteAddress(text);
+  if (!addr || !Number.isFinite(at)) return;
+  const idx = personIdx(map);
+  if (!idx.byAddr.has(addr)) idx.byAddr.set(addr, []);
+  idx.byAddr.get(addr).push(at);
+  const k = String(itemId);
+  if (!idx.ofItem.has(k)) idx.ofItem.set(k, new Set());
+  idx.ofItem.get(k).add(addr);
+}
+/** Every invite time the person had (by the addresses this row's invites went to, and the row's email). [] = not known. */
+function personInvites(l) {
+  const idx = _personIdx.get(_byItem);
+  if (!idx || !l) return [];
+  const addrs = new Set(idx.ofItem.get(s(l.id)) || []);
+  const e = s(l.email).toLowerCase();
+  if (e) addrs.add(e);
+  const out = [];
+  for (const a of addrs) out.push(...(idx.byAddr.get(a) || []));
+  return out;
+}
+
 /**
  * Read the board's notes newest first. full: back to the horizon; otherwise
  * until a note already seen. Never throws (the list keeps the last copy).
@@ -131,7 +166,9 @@ function refresh({ full = false } = {}) {
         const at = Date.parse(s(u.created_at));
         if (at < horizon) { old = true; continue; }
         seen.add(id);
-        apply(map, u.item_id, at, classify(u.text_body));
+        const c = classify(u.text_body);
+        apply(map, u.item_id, at, c);
+        if (c.kind === 'invite') indexInvite(map, u.item_id, at, u.text_body);
       }
       if (old) reachedHorizon = true;
       if (overlap || old) break;
@@ -150,7 +187,11 @@ function refresh({ full = false } = {}) {
 
 /** The app's own writes, added at once (the next read brings the real note too). */
 function record(itemId, text, at = io.now()) {
-  try { apply(_byItem, itemId, at, classify(text)); } catch (_) { /* never in the way of the write */ }
+  try {
+    const c = classify(text);
+    apply(_byItem, itemId, at, c);
+    if (c.kind === 'invite') indexInvite(_byItem, itemId, at, text);
+  } catch (_) { /* never in the way of the write */ }
 }
 
 /** What the notes copy holds for one lead (null = nothing / not read yet). */
@@ -187,6 +228,7 @@ function inviteFacts(l, act, now) {
   if (invited || invites.length) {
     ep = BR.episodeOf(invites.map((at) => ({ at, text: 'Booking invite emailed' })), invited ? s(l.inviteSentAt).slice(0, 10) : '');
   }
+  if (ep && ep.three) ep = personRound(ep, invites, l);
   const out = { invited, ep, invite: null, reminders: ep && ep.three ? { 1: null, 2: null, 3: null } : { 1: null, 2: null }, abandoned: null, expired: null };
   const lastInvite = ep ? ep.lastInvite : NaN;   // a resend whose note was lost counts by its Booking Invite date
   if (Number.isFinite(lastInvite) && (invited || invites.length)) out.invite = { at: lastInvite };
@@ -213,6 +255,24 @@ function inviteFacts(l, act, now) {
     if (!Number.isFinite(c) || now >= c + EXPIRE_AFTER_MS) out.expired = { at: Number.isFinite(c) ? c + EXPIRE_AFTER_MS : 0 };
   }
   return out;
+}
+
+/**
+ * A 3-reminder round on this row, checked against the person's round (only called when ep.three, so with the 3rd
+ * reminder off nothing here runs). The engine's round for the person is the one their FIRST invite started: when
+ * another of their rows was invited earlier, inside the same round (as the engine counts it), and that round began
+ * before the start day, the engine gives it 2 reminders — so this row does too (today's rules: its own first invite,
+ * 7 days to Expired). Anything else keeps the row's 3-reminder round.
+ */
+function personRound(ep, invites, l) {
+  const others = personInvites(l);
+  if (!others.length) return ep;
+  const BR = require('./bookingRemindersService');
+  const upTo = [...new Set([...invites, ...others])].filter((t) => Number.isFinite(t) && t <= ep.lastInvite);
+  const pep = BR.episodeOf(upTo.map((at) => ({ at, text: 'Booking invite emailed' })), '');
+  if (!pep || pep.three || !(pep.anchor < ep.anchor)) return ep;
+  const { three, ...rest } = ep;   // eslint-disable-line no-unused-vars
+  return rest;
 }
 
 /**
