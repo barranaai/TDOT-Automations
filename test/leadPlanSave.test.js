@@ -438,10 +438,10 @@ test('an unconfirmed write through the save: the error reaches the page (502 at 
 test('after a save the Leads queue cache keeps its shape and only `at` is 0', async () => {
   const cache = portal._leadsQueueCacheForTests();
   const keep = { ...cache };
-  Object.assign(cache, { at: 12345, rows: [{ id: '1' }], glance: { a: 1 }, glanceOn: true });
+  Object.assign(cache, { at: 12345, rows: [{ id: '1' }], glance: { a: 1 }, glanceOn: true, lqOn: true, closeOn: false });
   try {
     portal.markLeadsQueueStale();
-    assert.deepEqual(portal._leadsQueueCacheForTests(), { at: 0, rows: [{ id: '1' }], glance: { a: 1 }, glanceOn: true });
+    assert.deepEqual(portal._leadsQueueCacheForTests(), { at: 0, rows: [{ id: '1' }], glance: { a: 1 }, glanceOn: true, lqOn: true, closeOn: false });
     assert.equal(portal._leadsQueueCacheForTests(), cache, 'the same object — not a reset');
     // and the save calls it through its io seam by default
     assert.match(LP.io.markStale.toString(), /markLeadsQueueStale\(\)/);

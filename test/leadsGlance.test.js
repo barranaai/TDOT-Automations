@@ -426,8 +426,11 @@ test('GET /api/leads: off answers exactly { leads }; on answers { leads, glance 
   const at = server.indexOf("app.get('/api/leads', async");
   assert.ok(at > 0);
   const body = server.slice(at, server.indexOf('\n});', at));
-  assert.match(body, /if \(require\('\.\.\/config\/features'\)\.leadsGlanceOn\(\)\) \{\s*const \{ rows, glance \} = await consultantPortalService\.getLeadsQueueAndGlance\(\);\s*return res\.json\(\{ leads: rows, glance: glance \|\| null \}\);\s*\}/);
-  assert.match(body, /const leads = await consultantPortalService\.getLeadsQueue\(\);\s*res\.json\(\{ leads \}\);/);
+  // Round 2 Part B (2026-12-09): `lq` is {} unless LEAD_QUALIFY=on (leadPlanGate.partB) — off / panel, the same bytes
+  // (pinned by sha in test/leadPlanList.test.js).
+  assert.match(body, /const lq = require\('\.\/services\/leadPlanGate'\)\.partB\(\) \? \{ leadQualify: 'on' \} : \{\};/);
+  assert.match(body, /if \(require\('\.\.\/config\/features'\)\.leadsGlanceOn\(\)\) \{\s*const \{ rows, glance \} = await consultantPortalService\.getLeadsQueueAndGlance\(\);\s*return res\.json\(\{ leads: rows, glance: glance \|\| null, \.\.\.lq \}\);\s*\}/);
+  assert.match(body, /const leads = await consultantPortalService\.getLeadsQueue\(\);\s*res\.json\(\{ leads, \.\.\.lq \}\);/);
 });
 
 test('Engine Controls: the LEADS_GLANCE line is sent only while the switch is on; the page is otherwise unchanged', () => {

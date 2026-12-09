@@ -543,14 +543,16 @@ const LEADS_QUEUE_CACHE_MS = 20 * 1000;
 // glance: the Leads page "at a glance" numbers (switch LEADS_GLANCE on; null when off) — counted in the SAME fill as the
 // rows, from the same board read, so the boxes and the list never disagree. glanceOn: the switch when it was filled
 // (a flip refills at once instead of waiting out the 20 seconds).
-let _leadsQueueCache = { at: 0, rows: null, glance: null, glanceOn: false };
+// lqOn / closeOn: the Lead plan gates (leadPlanGate.partB / closeOn) when it was filled — the rows carry the Lead plan
+// fields only with Part B (Round 2 Part B, 2026-12-09); a flip refills at once, like glanceOn.
+let _leadsQueueCache = { at: 0, rows: null, glance: null, glanceOn: false, lqOn: false, closeOn: false };
 /** Drop the funnel-leads queue cache — after a staff create/delete/convert so
     the refreshed list never shows a deleted lead alive or hides a new one.
     The shared board snapshot is marked too: every list reads it. */
-function invalidateLeadsQueue() { _leadsQueueCache = { at: 0, rows: null, glance: null, glanceOn: false }; require('./leadSnapshot').invalidate(); }
+function invalidateLeadsQueue() { _leadsQueueCache = { at: 0, rows: null, glance: null, glanceOn: false, lqOn: false, closeOn: false }; require('./leadSnapshot').invalidate(); }
 /**
  * Mark the Leads list stale after a Lead plan save (Round 2): only `at` goes to 0 — the same idiom the other
- * writes use — so the cache keeps its shape ({at, rows, glance, glanceOn}) and the next load refills from the
+ * writes use — so the cache keeps its shape ({at, rows, glance, glanceOn, lqOn, closeOn}) and the next load refills from the
  * shared copy (already patched by the save). NOT invalidateLeadsQueue: that also makes the next load wait for
  * a whole-board read.
  */
@@ -591,7 +593,12 @@ async function getLeadsGlance() {
 
 async function loadLeadsQueue() {
   const glanceOn = require('../../config/features').leadsGlanceOn();
-  if (_leadsQueueCache.rows && (Date.now() - _leadsQueueCache.at) < LEADS_QUEUE_CACHE_MS && _leadsQueueCache.glanceOn === glanceOn) {
+  // The Lead plan on the Leads list (Round 2 Part B, LEAD_QUALIFY=on): the effective gates, not the raw switch —
+  // panel and off give the same rows.
+  const gate = require('./leadPlanGate');
+  const lqOn = gate.partB(), closeOn = gate.closeOn();
+  if (_leadsQueueCache.rows && (Date.now() - _leadsQueueCache.at) < LEADS_QUEUE_CACHE_MS && _leadsQueueCache.glanceOn === glanceOn
+    && _leadsQueueCache.lqOn === lqOn && _leadsQueueCache.closeOn === closeOn) {
     return _leadsQueueCache;
   }
   const leads = await require('./leadSnapshot').leads();
@@ -604,7 +611,8 @@ async function loadLeadsQueue() {
   // and leads with a retainer under way on Retainers, retained clients on Cases.
   // A direct consultation (step 2) is created already Booked, so classifyLead puts it on
   // Consultations — hidden here too, by its own marker, as a second guard.
-  const rows = leads.filter((l) => classifyLead(l) === 'lead').filter((l) => !isDirectConsult(l)).map((l) => ({
+  const onList = leads.filter((l) => classifyLead(l) === 'lead').filter((l) => !isDirectConsult(l));
+  const rows = onList.map((l) => ({
     id:            l.id,
     name:          l.fullName || l.name,
     createdAt:     l.createdAt || '',                     // raw UTC instant — the sort below needs it
@@ -643,6 +651,17 @@ async function loadLeadsQueue() {
       test:       require('./leadsGlanceService').isTestLead(l),
     } : {}),
   }));
+  // The Lead plan fields (Part B only — off / panel, the rows are exactly as before): the lane, the next step and its
+  // date, the gaps, the sheets the row is on (Today, Needs triage, a lane, No service fit …) and the action order —
+  // from the same copy (the cell is in it): no new Monday read. Added after every existing key.
+  if (lqOn) {
+    const rules = require('./leadPlanRules');
+    const today = rules.torontoToday(urgentNow);
+    for (let i = 0; i < rows.length; i++) {
+      const l = onList[i];
+      Object.assign(rows[i], rules.listRow(l, rules.parse(l.leadPlan), today, closeOn, { phase: rows[i].phase, createdDay: rows[i].createdDay }));
+    }
+  }
   rows.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || Number(b.id) - Number(a.id));
   // The boxes are counted from the WHOLE board read (booked and signed leads too), before the list drops them.
   // A failure here never costs the list: the boxes are left out (null) and the rows go back as always.
@@ -655,7 +674,7 @@ async function loadLeadsQueue() {
       });
     } catch (err) { console.warn(`[Leads] the at-a-glance numbers could not be counted: ${err.message}`); glance = null; }
   }
-  _leadsQueueCache = { at: Date.now(), rows, glance, glanceOn };
+  _leadsQueueCache = { at: Date.now(), rows, glance, glanceOn, lqOn, closeOn };
   return _leadsQueueCache;
 }
 

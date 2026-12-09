@@ -2267,14 +2267,17 @@ app.post('/api/leads/export', require('./services/leadExport').httpHandler({ act
 // Leads "at a glance" (switch LEADS_GLANCE, 2026-12-08): while it is on the answer carries `glance` beside the rows —
 // numbers, Toronto days and source labels only (never a name, an id or an email), counted in the same 20-second cache
 // fill as the rows. Off (the default): exactly { leads } as before.
+// The Lead plan on the Leads list (Round 2 Part B, LEAD_QUALIFY=on): the answer also carries leadQualify:'on' (the rows
+// then carry the plan fields). panel / off: not a byte more.
 app.get('/api/leads', async (_req, res) => {
   try {
+    const lq = require('./services/leadPlanGate').partB() ? { leadQualify: 'on' } : {};
     if (require('../config/features').leadsGlanceOn()) {
       const { rows, glance } = await consultantPortalService.getLeadsQueueAndGlance();
-      return res.json({ leads: rows, glance: glance || null });
+      return res.json({ leads: rows, glance: glance || null, ...lq });
     }
     const leads = await consultantPortalService.getLeadsQueue();
-    res.json({ leads });
+    res.json({ leads, ...lq });
   } catch (err) {
     console.error('[Leads] Queue failed:', err.stack || err.message);
     res.status(500).json({ error: 'Internal server error' });
