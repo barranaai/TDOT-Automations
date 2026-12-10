@@ -1040,10 +1040,16 @@ if (/[`\\]|\$\{/.test(LEADS_PLAN_LIST_CSS)) throw new Error('leadsPlanListUi: th
  *     line on one baseline; the lines of small words take the full width under them;
  *   - the number is 17px (24px on a desk and 20px on a phone before), never splits ("1.5 days") and keeps its tabular
  *     figures; a long label wraps beside it, between words only;
- *   - if a label's longest word cannot stand beside the number (a 320px phone; a very wide number), the number goes to a line of its
- *     own, on the right — nothing overlaps, nothing is squeezed to a letter a line;
+ *   - beside its number a label keeps a least width of 8em (88px; its longest word when that is wider), so the four
+ *     short labels take two lines at most and the long one ("Typical wait for first invite") three — never a word a
+ *     line. Where that does not fit (a wait in hours in a narrow box; "None" on a 360px phone) the number goes under
+ *     the label, on the left, exactly where it is on the live strip. So no box is taller than on the live strip
+ *     (scripts/leads-look-check.js measures it with five sets of numbers at nine widths);
+ *   - on a phone 340px wide and under, the four half-width boxes ALWAYS have the number under the label: there the
+ *     room is 117px, which only a one-digit number would share with a label — an even row instead of a mixed one. The
+ *     full-width box (E) keeps label and number on one line;
  *   - less padding above and under (7px; 10px before, 9px on a phone), and each box is one row of the strip's grid (the
- *     shared label / number / lines rows of the old look are not needed: every number sits on its box's first line).
+ *     old look's three shared rows — label / number / lines — would put every number on a row of its own again).
  * Every rule starts with #lg-strip (the strip's own id), so it wins over the strip's class rules — in their media
  * rules and in their subgrid rule too — without !important, wherever it sits; it is put after them all the same.
  * Not changed here: the small words' size, the left edge, the colours, the pressed look, the keyboard ring, the phone
@@ -1054,10 +1060,11 @@ const GLANCE_QUIET_CSS = `
         category; the strip's own CSS is above and is not changed. ── */
   #lg-strip .lg-grid { row-gap:10px; margin-bottom:0; }
   #lg-strip .lg-box { display:flex; flex-flow:row wrap; align-items:baseline; align-content:flex-start; gap:2px 8px; grid-row:auto; margin-bottom:0; padding-top:7px; padding-bottom:7px; }
-  #lg-strip .lg-l { flex:1 1 0; min-width:min-content; align-self:baseline; overflow-wrap:break-word; }
-  #lg-strip .lg-n { flex:none; margin-left:auto; font-size:17px; line-height:1.2; white-space:nowrap; }
+  #lg-strip .lg-l { flex:1 1 8em; min-width:min-content; align-self:baseline; overflow-wrap:break-word; }
+  #lg-strip .lg-n { flex:none; font-size:17px; line-height:1.2; white-space:nowrap; }
   #lg-strip .lg-b { flex:0 0 100%; }
   @media (max-width:760px) { #lg-strip .lg-grid { row-gap:8px; } }
+  @media (max-width:340px) { #lg-strip .lg-box:not([data-lg="E"]) .lg-l { flex-basis:100%; } }
 `;
 if (/[`\\]|\$\{|!important/.test(GLANCE_QUIET_CSS)) throw new Error('leadsPlanListUi: the quieter at-a-glance CSS must carry no backtick, backslash, dollar-brace or !important');
 

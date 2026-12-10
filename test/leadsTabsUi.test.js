@@ -2230,7 +2230,7 @@ test('at a glance, quieter (answer A2 = B): the rules are on the category page w
   assert.ok(!without.includes('#lg-strip') && without.includes(GUI.LEADS_GLANCE_CSS + '\n</style></head><body>'));
 });
 
-test('at a glance, quieter: every rule starts with the strip\'s id and so wins over the strip\'s class rules without !important; only the layout and the number\'s size change — no colour, edge, pressed look, keyboard ring or least height; the number is 17px and never splits', () => {
+test('at a glance, quieter: every rule starts with the strip\'s id and so wins over the strip\'s class rules without !important; only the layout and the number\'s size change — no colour, edge, pressed look, keyboard ring or least height; the number is 17px and never splits; beside it a label keeps 8em, else the number goes under the label; 340px and under the four half-width boxes always have it under', () => {
   const QUIET = LQL.GLANCE_QUIET_CSS;
   assert.ok(!/[`\\]|\$\{/.test(QUIET), 'no backtick, backslash or dollar-brace');
   assert.ok(!QUIET.includes('!important'));
@@ -2238,15 +2238,16 @@ test('at a glance, quieter: every rule starts with the strip\'s id and so wins o
   // the strip's own rules: classes only (no id) — so one id in front beats every one of them, in their media and subgrid rules too
   assert.ok(own.length > 20);
   for (const r of own) assert.ok(!r.sel.includes('#'), 'the strip\'s own selector has no id: ' + r.sel);
-  assert.deepEqual(rules.map((r) => r.sel), ['#lg-strip .lg-grid', '#lg-strip .lg-box', '#lg-strip .lg-l', '#lg-strip .lg-n', '#lg-strip .lg-b', '#lg-strip .lg-grid']);
-  assert.deepEqual(rules.map((r) => r.at), ['', '', '', '', '', '@media (max-width:760px)']);
+  assert.deepEqual(rules.map((r) => r.sel), ['#lg-strip .lg-grid', '#lg-strip .lg-box', '#lg-strip .lg-l', '#lg-strip .lg-n', '#lg-strip .lg-b', '#lg-strip .lg-grid', '#lg-strip .lg-box:not([data-lg="E"]) .lg-l']);
+  assert.deepEqual(rules.map((r) => r.at), ['', '', '', '', '', '@media (max-width:760px)', '@media (max-width:340px)']);
+  for (const r of rules) assert.ok(r.sel.startsWith('#lg-strip '), 'starts with the strip\'s id: ' + r.sel);
   // the id and the classes are the strip's own (its markup is not edited)
   assert.ok(GUI.leadsGlanceHtml().includes('<section id="lg-strip" class="lg"'));
   const ui = GUI.leadsGlanceUi.toString();
   for (const cls of ['lg-l', 'lg-n', 'lg-b', 'lg-grid']) assert.ok(ui.includes('class="' + cls + '"'), cls);
   assert.ok(ui.includes("var cls = 'lg-box lg-'"));
   // what the rules may touch: the layout, the spacing and the number's size — nothing else
-  const ALLOWED = ['row-gap', 'margin-bottom', 'display', 'flex-flow', 'align-items', 'align-content', 'gap', 'grid-row', 'padding-top', 'padding-bottom', 'flex', 'min-width', 'align-self', 'overflow-wrap', 'margin-left', 'font-size', 'line-height', 'white-space'];
+  const ALLOWED = ['row-gap', 'margin-bottom', 'display', 'flex-flow', 'align-items', 'align-content', 'gap', 'grid-row', 'padding-top', 'padding-bottom', 'flex', 'flex-basis', 'min-width', 'align-self', 'overflow-wrap', 'font-size', 'line-height', 'white-space'];
   const by = {};
   for (const r of rules) for (const [k, v] of declsOf(r.body)) {
     assert.ok(ALLOWED.includes(k), 'not a layout property: ' + k);
@@ -2265,18 +2266,30 @@ test('at a glance, quieter: every rule starts with the strip\'s id and so wins o
   assert.equal(by['#lg-strip .lg-grid row-gap'], '10px');
   assert.equal(by['@media (max-width:760px) #lg-strip .lg-grid row-gap'], '8px');
   assert.equal(by['#lg-strip .lg-b flex'], '0 0 100%');
-  // the label: takes the room that is left, wraps between words only, never narrower than its longest word — then the
-  // number goes to a line of its own instead (the strip's own "overflow-wrap:anywhere" would let it shrink to a letter)
-  assert.equal(by['#lg-strip .lg-l flex'], '1 1 0');
+  // the label: takes the room that is left and wraps between words only. Beside its number it keeps 8em (88px at its
+  // 11px) — or its longest word when that is wider — so it is never a word a line (look review 2026-12-10: with no
+  // least width "Typical wait for first invite" stood in five lines beside "1.5 hours", in a box taller than the live
+  // one). Where 8em does not fit, the number goes under the label instead. (The strip's own "overflow-wrap:anywhere"
+  // would let the label shrink to a letter.)
+  assert.equal(by['#lg-strip .lg-l flex'], '1 1 8em');
+  assert.ok(GUI.LEADS_GLANCE_CSS.includes('.lg-l { font-size:11px;'), 'the label is 11px, so 8em is 88px');
   assert.equal(by['#lg-strip .lg-l min-width'], 'min-content');
   assert.equal(by['#lg-strip .lg-l overflow-wrap'], 'break-word');
   assert.equal(by['#lg-strip .lg-l align-self'], 'baseline', 'the strip\'s subgrid rule sets align-self:start on the label; the baseline is put back');
   assert.ok(GUI.LEADS_GLANCE_CSS.includes('.lg-l { align-self:start; }') && GUI.LEADS_GLANCE_CSS.includes('overflow-wrap:anywhere;'));
-  // the number: smaller, on the right, never split; its tabular figures and its colours are the strip's own
+  // the number: smaller, never split; its tabular figures and its colours are the strip's own. It has no margin of its
+  // own: beside the label it is on the right because the label takes the room that is left; under the label it starts
+  // at the left, where it is on the live strip
   assert.equal(by['#lg-strip .lg-n font-size'], '17px');
   assert.equal(by['#lg-strip .lg-n white-space'], 'nowrap');
   assert.equal(by['#lg-strip .lg-n flex'], 'none');
-  assert.equal(by['#lg-strip .lg-n margin-left'], 'auto');
+  assert.deepEqual(declsOf(rules[3].body).map((d) => d[0]), ['flex', 'font-size', 'line-height', 'white-space'], 'the number\'s rule: nothing that would push it to the right when it is under the label');
+  assert.ok(!/margin-left|margin-inline|justify-content|text-align/.test(QUIET), 'nothing pushes a number under its label to the right');
+  // a phone 340px wide and under (the strip's own rule makes two columns at 600px and under, box E the full width): in the
+  // four half-width boxes the label takes the whole line, so the number is ALWAYS under it — an even row; box E is left as it is
+  assert.equal(rules[6].body, 'flex-basis:100%;');
+  assert.equal(by['@media (max-width:340px) #lg-strip .lg-box:not([data-lg="E"]) .lg-l flex-basis'], '100%');
+  assert.ok(GUI.LEADS_GLANCE_CSS.includes('.lg-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); }') && GUI.leadsGlanceUi.toString().includes("data-lg=\"' + b.id + '\""), 'the two columns and the box ids are the strip\'s own');
   assert.ok(GUI.LEADS_GLANCE_CSS.includes('.lg-n { font-size:24px; font-weight:800; line-height:1.15; color:var(--lg-fg, var(--navy)); font-variant-numeric:tabular-nums; }'));
   assert.ok(GUI.LEADS_GLANCE_CSS.includes('.lg-n { font-size:20px; }'), 'the strip\'s own phone size, which the 17px wins over');
   // what stays the strip's own, word for word: the least height, the left edge, the pressed look, the keyboard ring, the waiting grey
