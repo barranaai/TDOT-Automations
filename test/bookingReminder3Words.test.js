@@ -169,7 +169,8 @@ test('the weekly email footnote: built from parts — off/off is the old sentenc
 test('the list: the "3rd reminder" stage tab after "2nd reminder", its hint and amber colour, the Expired hint with the start day, "3rd reminder sent" in Current status', async () => {
   // The page WITHOUT the Lead plan: the stages are its tab row. (With the Lead plan on, since 2026-12-10, the tab row is
   // the categories and the stage is a filter and a group — the 3rd reminder is then never a tab: below, and
-  // test/leadsListPlan.test.js "regression: with the 3rd reminder live and the Lead plan on…".)
+  // test/leadsListPlan.test.js "regression: with the 3rd reminder live and the Lead plan on…". On the page it is a GROUP
+  // between "2nd reminder" and "Expired", amber, with this hint: test/leadsTabsUi.test.js "a stage the page does not know…".)
   for (const lq of [null]) for (const g of [null, 'on']) {
     const env = { LEAD_QUALIFY: lq, LEADS_GLANCE: g };
     const p = await live(env, () => leadsPage(env));

@@ -310,27 +310,34 @@ test('table cells wrap on BOTH engines: text inputs → auto-growing textareas; 
   assert.equal((src.match(/row\.querySelectorAll\('input, select, textarea'\)/g) || []).length, 2, 'both table collectors widened');
 });
 
-// Round 2 Part B step 3 (2026-12-09): the Leads list as Lead plan sheets (LEAD_QUALIFY=on), glance on / off, odd owner names.
+// Round 2 Part B step 3 (2026-12-09): the Leads list with the Lead plan (LEAD_QUALIFY=on), glance on / off, odd owner names.
+// Since 2026-12-10 it is the list by category (the cards, the stage groups): closing on / off too, and every page
+// function of leadsPlanListUi.js (LQL_ROW_FUNCTIONS + lqlStart) inside the inline-JS rules, each parsing alone.
 test('adminLeads list with LEAD_QUALIFY=on: every script parses, no mangled regex, the page pieces inside the inline-JS rules', () => {
   const board = require('../src/data/newLeadsBoard.json');
   const LQL = require('../src/routes/leadsPlanListUi');
   const LF = require('../src/routes/leadsTableFilters');
-  const keys = ['LEAD_QUALIFY', 'LEADS_GLANCE', 'LEAD_SHEET_OWNERS'];
+  const keys = ['LEAD_QUALIFY', 'LEADS_GLANCE', 'LEAD_SHEET_OWNERS', 'LEAD_CLOSE'];
   const keep = keys.map((k) => [k, Object.prototype.hasOwnProperty.call(process.env, k), process.env[k]]);
   const keepCol = board.columns.leadPlan;
   board.columns.leadPlan = keepCol || 'long_text_inline_test';
   try {
     process.env.LEAD_QUALIFY = 'on';
-    for (const g of ['', 'on']) for (const ow of ['', 'urgent-ready=Melanie', 'no-fit=<\/script>`${x}\\y; future=Zoë O’Neil']) {
+    for (const g of ['', 'on']) for (const cl of ['', 'on']) for (const ow of ['', 'urgent-ready=Melanie', 'no-fit=<\/script>`${x}\\y; future=Zoë O’Neil']) {
       if (g) process.env.LEADS_GLANCE = g; else delete process.env.LEADS_GLANCE;
+      if (cl) process.env.LEAD_CLOSE = cl; else delete process.env.LEAD_CLOSE;
       if (ow) process.env.LEAD_SHEET_OWNERS = ow; else delete process.env.LEAD_SHEET_OWNERS;
       const html = require('../src/routes/adminLeads').buildLeadsQueueHTML();
-      assertScriptsParse(html, `leads queue (sheets, glance ${g || 'off'})`, { min: g ? 4 : 3 });
-      assertNoMangledRegexes(html, `leads queue (sheets, glance ${g || 'off'})`);
+      const what = `leads queue (by category, glance ${g || 'off'}, closing ${cl || 'off'})`;
+      assert.ok(html.includes('id="q-cat"') && html.includes('"close":' + (cl ? 'true' : 'false') + ','), `${what}: the category page, built with closing ${cl || 'off'}`);
+      assertScriptsParse(html, what, { min: g ? 4 : 3 });
+      assertNoMangledRegexes(html, what);
     }
+    assert.ok(LQL.LQL_ROW_FUNCTIONS.length >= 40 && LQL.LQL_ROW_FUNCTIONS.includes(LQL.lqlRenderRows) && LQL.LQL_ROW_FUNCTIONS.includes(LQL.lqlDrawGroups), 'the page functions of the category list');
     for (const f of LQL.LQL_ROW_FUNCTIONS.concat([LQL.lqlStart, LF.leadsPlanAddOn, LF.leadsPlanOpts])) {
       const s = f.toString();
       assert.ok(!s.includes('`') && !s.includes('${') && !s.includes('\\'), `${f.name}: inside the inline-JS rules`);
+      assert.doesNotThrow(() => new vm.Script('(' + s + ')'), `${f.name}: parses alone`);
     }
   } finally {
     board.columns.leadPlan = keepCol;
@@ -342,19 +349,20 @@ test('adminLeads list with LEAD_QUALIFY=on: every script parses, no mangled rege
 // the lead page still parse, with the plain list, the glance strip and the Lead plan sheets.
 test('adminLeads with the 3rd booking reminder live: every script parses, no mangled regex', () => {
   const BR = require('../src/services/bookingRemindersService');
-  const keys = ['BOOKING_REMINDER_3', 'BOOKING_REMINDER_3_FROM', 'LEADS_GLANCE', 'LEAD_QUALIFY'];
+  const keys = ['BOOKING_REMINDER_3', 'BOOKING_REMINDER_3_FROM', 'LEADS_GLANCE', 'LEAD_QUALIFY', 'LEAD_CLOSE'];
   const keep = keys.map((k) => [k, Object.prototype.hasOwnProperty.call(process.env, k), process.env[k]]);
   const keepOk = BR.io.r3TextApproved;
   try {
     BR.io.r3TextApproved = () => true;
     process.env.BOOKING_REMINDER_3 = 'on'; process.env.BOOKING_REMINDER_3_FROM = '2026-12-15';
-    for (const lq of ['', 'on']) for (const g of ['', 'on']) {
+    for (const lq of ['', 'on']) for (const g of ['', 'on']) for (const cl of (lq ? ['', 'on'] : [''])) {
       if (lq) process.env.LEAD_QUALIFY = lq; else delete process.env.LEAD_QUALIFY;
       if (g) process.env.LEADS_GLANCE = g; else delete process.env.LEADS_GLANCE;
+      if (cl) process.env.LEAD_CLOSE = cl; else delete process.env.LEAD_CLOSE;
       const html = require('../src/routes/adminLeads').buildLeadsQueueHTML();
       assert.ok(html.includes('reminder3'), 'the 3rd reminder is on the page');
-      assertScriptsParse(html, `leads queue (3rd reminder, lq ${lq || 'unset'}, glance ${g || 'off'})`);
-      assertNoMangledRegexes(html, `leads queue (3rd reminder, lq ${lq || 'unset'}, glance ${g || 'off'})`);
+      assertScriptsParse(html, `leads queue (3rd reminder, lq ${lq || 'unset'}, glance ${g || 'off'}, closing ${cl || 'off'})`);
+      assertNoMangledRegexes(html, `leads queue (3rd reminder, lq ${lq || 'unset'}, glance ${g || 'off'}, closing ${cl || 'off'})`);
       assertScriptsParse(require('../src/routes/adminLeads').buildLeadDetailHTML('501'), 'lead detail (3rd reminder)');
     }
   } finally {

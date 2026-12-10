@@ -1,0 +1,1446 @@
+'use strict';
+
+// The Leads list by category (2026-12-10 — only with LEAD_QUALIFY=on): the cards row, the stage groups that open and
+// close, the stage buttons, the lines under the panel, the slim / wide table (build spec leads-category-tabs-build-spec-v1,
+// steps 3 and 4; the test plan's "Page" and "Look and words" lists).
+// The page is built as it is served, parsed into the small fake DOM, and the very scripts the page carries run on it:
+// the rows piece (leadsPlanListUi.js), the shared list engine with the Leads spec and options, the glance strip, the
+// start. The rows are the made-up board's GET /api/leads answer (fixed clock, 0 Monday calls).
+// Off / panel = byte for byte the old page: test/leadsSheetsUi.test.js (the 101eec0 pins, not edited).
+//
+// NOT here (the next build steps): the "Due today" button and the Due / Missing columns, Export in group order and each
+// heading's own Export, the "at a glance" boxes' click. No test here pins an answer for truth-table rows 33 and 40.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+
+const { El, parseHtml } = require('./helpers/fakeDom');
+const H = require('./helpers/leadListBoard');
+const LQL = require('../src/routes/leadsPlanListUi');
+const LF = require('../src/routes/leadsTableFilters');
+const GUI = require('../src/routes/leadsGlanceUi');
+const R = require('../src/services/leadPlanRules');
+const BR = require('../src/services/bookingRemindersService');
+const CMU = require('../src/routes/clientMasterUi');   // a PINNED file: only read, to compare answers
+const { STATUS_COLOUR_VARS } = require('../src/routes/adminShared');
+const { LIST_STATE_KEYS_PREFIX } = require('../src/routes/listFilters');
+
+const withEnv = H.withEnv;
+const OWNERS = 'urgent-ready=Melanie; standard-ready=Melanie; no-fit=Prajawal; future=Arpit/Zoë; urgent-unclear=Melanie, Arpit';
+const R3_ON = { BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: '2026-12-15' };
+const R3_OFF = { BOOKING_REMINDER_3: null, BOOKING_REMINDER_3_FROM: null };
+
+/** The Leads page as it is served. r3: the 3rd reminder live (its text's approval stubbed through BR.io, as its own tests do). */
+function leadsHtml(env, r3) {
+  const build = () => withEnv({ LEAD_CLOSE: null, LEAD_SHEET_OWNERS: null, LEADS_GLANCE: null, ...(r3 ? R3_ON : R3_OFF), ...env }, () => require('../src/routes/adminLeads').buildLeadsQueueHTML());
+  if (!r3) return build();
+  const keep = BR.io.r3TextApproved;
+  BR.io.r3TextApproved = () => true;
+  try { return build(); } finally { BR.io.r3TextApproved = keep; }
+}
+
+// ── The fake DOM learns what the page uses ──
+Object.defineProperty(El.prototype, 'innerHTML', {
+  configurable: true,
+  get() { return this._html === undefined ? '' : this._html; },
+  set(v) {
+    for (const n of this._nodes) n.parentElement = null;
+    this._nodes = [];
+    this._html = String(v);
+    const w = parseHtml('<div id="__wrap">' + String(v) + '</div>').html.querySelector('#__wrap');
+    for (const n of w.childNodes) this.appendChild(n);
+  },
+});
+const FOCUS = { el: null, scrolled: [] };
+const MEDIA = [];
+El.prototype.focus = function focus() { FOCUS.el = this; };
+El.prototype.click = function click() { if (typeof this.onclick === 'function') this.onclick({ type: 'click', target: this }); };
+El.prototype.scrollIntoView = function scrollIntoView(o) { FOCUS.scrolled.push([this.getAttribute('data-gk'), o && o.block]); };
+El.prototype.getBoundingClientRect = function getBoundingClientRect() { return { left: 0, right: 100, top: 0, bottom: 20 }; };
+El.prototype.isConnected = true;
+
+function store(init) {
+  const m = { ...(init || {}) };
+  return { m, getItem: (k) => (Object.prototype.hasOwnProperty.call(m, k) ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, removeItem: (k) => { delete m[k]; } };
+}
+const scriptsOf = (html) => [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+function pickFn(js, name) {
+  const i = js.indexOf(`function ${name}(`); assert.ok(i >= 0, name);
+  let depth = 0, j = js.indexOf('{', i);
+  for (; j < js.length; j++) { if (js[j] === '{') depth++; else if (js[j] === '}' && --depth === 0) break; }
+  return js.slice(i, j + 1);
+}
+const plain = (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));   // a value made inside the page's sandbox, as a plain value here
+/** The words a person reads: every text piece, with a space between pieces (the fake DOM drops spaces between tags). */
+function words(el) {
+  const out = [];
+  (function walk(n) { if (n.nodeType === 3) out.push(n.textContent); else (n.childNodes || []).forEach(walk); })(el);
+  return out.join(' ').replace(/\s+/g, ' ').trim();
+}
+const count = (arr, f) => arr.filter(f).length;
+
+/**
+ * The Leads page with LEAD_QUALIFY=on, on the fake DOM, its own scripts running.
+ * rows: the board's /api/leads answer (or `rows`, or a function of that answer). session / local: the browser's storage.
+ */
+async function leadsPage({ glance = false, close = false, r3 = false, owners = null, session = {}, local = {}, rows = null, signedOut = false } = {}) {
+  const env = { LEAD_QUALIFY: 'on', LEADS_GLANCE: glance ? 'on' : null, LEAD_CLOSE: close ? 'on' : null, LEAD_SHEET_OWNERS: owners };
+  const html = leadsHtml(env, r3);
+  const body = (await H.apiLeads({ LEAD_QUALIFY: 'on', LEADS_GLANCE: glance ? 'on' : null, LEAD_CLOSE: close ? 'on' : null })).body;
+  const dom = parseHtml(html);
+  const doc = dom.document;
+  Object.defineProperty(doc, 'activeElement', { configurable: true, get: () => FOCUS.el });
+  FOCUS.el = null; FOCUS.scrolled = []; MEDIA.length = 0;
+  const captured = [];   // document-level listeners (the delete binding is one, in the capture phase)
+  doc.addEventListener = (type, fn, cap) => { captured.push({ type, fn, cap: cap === true }); };
+  const ss = store(session), ls = store(local);
+  const nav = { href: '' };
+  const fetches = [];
+  const sb = { document: doc, sessionStorage: ss, localStorage: ls, console, location: nav, innerWidth: 1200, innerHeight: 800,
+    addEventListener() {}, setTimeout, clearTimeout, TDOT_DEL_SVG: '<svg/>', TDOT_SIGNED_OUT: signedOut || undefined,
+    matchMedia: (q) => { MEDIA.push(String(q)); return { matches: false }; },
+    getKey: () => 'k', fetch: (url, o) => { fetches.push({ url, body: o && o.body ? JSON.parse(o.body) : null }); return new Promise(() => {}); },
+    DELETES: [], tdotOpenDeleteModal: (what) => { sb.DELETES.push(what); } };
+  sb.window = sb;
+  vm.createContext(sb);
+  const js = scriptsOf(html);
+  assert.equal(js.length, glance ? 4 : 3, 'the page scripts');
+  const main = js[0];
+  const a = main.indexOf("var SHOWN=[], SHOWN_TAB='';"), b = main.indexOf('function load(){');
+  assert.ok(a > 0 && b > a, 'the rows piece');
+  // the page's own helpers, its rows piece, Export and the delete binding — as the page carries them
+  vm.runInContext('var ALLROWS=[];\n' + ['escHtml', 'qpill', 'statusPill', 'createdOf', 'stDay', 'statusCell', 'invitePill'].map((n) => pickFn(main, n)).join('\n') + '\n' + main.slice(a, b), sb);
+  vm.runInContext(pickFn(main, 'exportMsg') + '\n' + pickFn(main, 'exportLeads') + '\n' + pickFn(main, 'tdotBindDelete') + '\ntdotBindDelete(function(){});', sb);
+  vm.runInContext("lqlToday = function () { return '2026-12-07'; };", sb);   // the board's clock (Mon 7 Dec 2026)
+  vm.runInContext('var DRAWS=0; (function(){ var r=lqlRenderRows; lqlRenderRows=function(a,b,c,d){ DRAWS++; return r(a,b,c,d); }; })();', sb);
+  for (const s of js.slice(1)) vm.runInContext(s, sb);   // the list engine, the glance strip (if on), the start
+  const list = typeof rows === 'function' ? rows(body.leads) : (rows || body.leads);
+  const load = (r) => { sb.ALLROWS = r; vm.runInContext('ALLROWS = this.ALLROWS;', sb); sb.LeadsTable.setRows(r); };
+  load(list);
+  if (glance && sb.LeadsGlance) sb.LeadsGlance.setData(body.glance);
+  const $ = (id) => doc.getElementById(id);
+  /** A click the way a browser delivers it: the document's capture listeners first, then onclick from the target up — until something stops it. */
+  const click = (el) => {
+    let stopped = false;
+    const ev = { type: 'click', target: el, stopPropagation() { stopped = true; }, preventDefault() {} };
+    for (const l of captured) { if (l.type === 'click' && l.cap && !stopped) l.fn(ev); }
+    for (let n = el; n && !stopped; n = n.parentElement) { if (typeof n.onclick === 'function') n.onclick(ev); }
+  };
+  const tabs = () => $('q-cat').querySelectorAll('button[data-quick]');
+  const tab = (id) => tabs().find((x) => x.getAttribute('data-quick') === id);
+  const tabN = (id) => Number(tab(id).querySelector('.lt-tab-n').textContent);
+  const curTab = () => tabs().find((x) => x.classList.contains('active')).getAttribute('data-quick');
+  const heads = () => $('qbody').querySelectorAll('tr.lql-grp');
+  const head = (k) => heads().find((x) => x.getAttribute('data-gk') === k);
+  const headBtn = (k) => head(k).querySelector('.lql-grp-b');
+  const headN = (k) => Number(head(k).querySelector('.lql-grp-n').textContent);
+  const state = () => Object.fromEntries(heads().map((h) => [h.getAttribute('data-gk'), h.classList.contains('open') ? 'open' : h.classList.contains('zero') ? 'zero' : 'shut']));
+  const openKeys = () => Object.entries(state()).filter(([, v]) => v === 'open').map(([k]) => k);
+  const withLeads = () => Object.entries(state()).filter(([, v]) => v !== 'zero').map(([k]) => k);
+  const shownIds = () => $('qbody').querySelectorAll('tr.row').map((tr) => tr.getAttribute('data-id'));
+  /** the lead rows under each heading, as drawn */
+  const drawn = () => { const out = {}; let cur = null; for (const tr of $('qbody').querySelectorAll('tr')) { if (tr.classList.contains('lql-grp')) { cur = tr.getAttribute('data-gk'); out[cur] = []; } else if (tr.classList.contains('row')) out[cur].push(tr.getAttribute('data-id')); } return out; };
+  const strip = () => $('q-stage').querySelectorAll('button');
+  const stripBtn = (k) => strip().find((x) => x.getAttribute('data-go') === k);
+  const stripAll = () => strip().find((x) => x.getAttribute('data-all') === '1');
+  const st = () => sb.LeadsTable.state();
+  const apply = (why) => sb.LeadsTable.apply(why || 'filter');
+  const set = (f) => { f(st()); apply(); };
+  const search = (q) => { $('q-search').value = q; st().q = q; apply(); };
+  const clear = () => sb.LeadsTable.clearFilters();
+  const kept = () => (ss.m.tdot_list_leads_groups === undefined ? undefined : JSON.parse(ss.m.tdot_list_leads_groups));
+  const byHome = (h) => list.filter((r) => r.home === h);
+  const SHOWN = () => JSON.parse(vm.runInContext('JSON.stringify(SHOWN.map(function (r) { return String(r.id); }))', sb));
+  const SHOWN_TAB = () => vm.runInContext('SHOWN_TAB', sb);
+  const draws = () => vm.runInContext('DRAWS', sb);
+  const heading = () => $('q-headrow').querySelectorAll('th');
+  const headText = () => heading().map((th) => th.textContent.replace(/[▲▼]/g, '').trim() || 'Actions');
+  const line = (id) => ($(id).hidden ? '' : words($(id)));
+  const attached = (el) => !!el && doc.body.contains(el);
+  const table = () => $('qbody').parentNode;
+  return { html, sb, doc, $, ss, ls, body, list, load, click, tabs, tab, tabN, curTab, heads, head, headBtn, headN, state, openKeys, withLeads, shownIds, drawn, strip, stripBtn, stripAll,
+    st, apply, set, search, clear, kept, byHome, SHOWN, SHOWN_TAB, draws, heading, headText, line, attached, table, nav, fetches, LQL: () => vm.runInContext('LQL', sb) };
+}
+
+const STAGES = ['new', 'invite', 'reminder1', 'reminder2', 'expired'];
+const TITLES = { new: 'New', invite: 'Invite sent', reminder1: '1st reminder', reminder2: '2nd reminder', reminder3: '3rd reminder', expired: 'Expired' };
+const label = (k) => TITLES[k] || k;
+const SAY = LQL.LQL_SAY;
+const rowsOf = (counts) => Object.entries(counts).flatMap(([ph, n]) => Array.from({ length: n }, (_, i) => ({ id: ph + i, phase: ph })));
+const G = (counts, order = STAGES) => LQL.lqlGroups(rowsOf(counts), order, label, SAY);
+const openIds = (m) => Object.keys(m).filter((k) => m[k]);
+const CORE = (o) => LF.leadsTableCore({ lq: true, glance: true, close: false, words: LF.LEADS_PLAN_WORDS, ...o });
+const CARD_IDS = ['urgent-ready', 'urgent-unclear', 'standard-ready', 'future', 'no-fit'];
+const TAB_IDS = CARD_IDS.concat(['none', 'getting-info']);
+
+// ══ The page functions as text ════════════════════════════════════════════════════════════════════════════════
+
+test('page-script rules: no backtick, no dollar-brace, no backslash in any page function; each parses alone; the list is complete', () => {
+  const all = LQL.LQL_ROW_FUNCTIONS.concat([LQL.lqlStart]);
+  for (const f of all) {
+    const src = f.toString();
+    assert.ok(!/[`\\]/.test(src), f.name + ': backtick or backslash');
+    assert.ok(!src.includes('${'), f.name + ': dollar-brace');
+    assert.doesNotThrow(() => new vm.Script('(' + src + ')'), f.name + ' parses alone');
+  }
+  // they survive the trip through a template literal unchanged (what the page does)
+  const text = all.map((f) => f.toString()).join('\n');
+  // eslint-disable-next-line no-eval
+  assert.equal(eval('`' + text + '`'), text);
+  // every lql function this file exports is on the page (none forgotten), each once
+  const exported = Object.keys(LQL).filter((k) => /^lql[A-Z]/.test(k) && typeof LQL[k] === 'function').sort();
+  assert.deepEqual(all.map((f) => f.name).filter((n) => n !== 'lqLaneClass').sort(), exported);
+  assert.equal(new Set(all.map((f) => f.name)).size, all.length);
+  // every function a page function calls by an lql name is on the page
+  const names = new Set(all.map((f) => f.name));
+  for (const m of text.matchAll(/\b(lql[A-Z][A-Za-z]*)\(/g)) assert.ok(names.has(m[1]), m[1] + ' is called and must be on the page');
+  // the old sheet row and its helpers are gone
+  for (const gone of ['lqlTabKind', 'lqlSheetOk', 'lqlInSheet', 'lqlSheetCounts', 'lqlSheetsHtml', 'lqlShownTab', 'lqlSetSheet', 'lqlDrawSheets', 'lqlDrawChrome', 'SHEETS_HTML', 'ALLCOLS_BTN_HTML']) {
+    assert.equal(LQL[gone], undefined, gone);
+    assert.ok(!LQL.leadsPlanRowsJs({}).includes(gone), gone + ' is not on the page');
+  }
+  // the words and the settings that go into the page script are plain text
+  for (const cfg of [{}, { close: true, glance: true, r3: 'Dec 15, 2026', owners: { 'no-fit': ['Zoë O’Neil'] } }]) {
+    const json = LQL.cfgJson(cfg);
+    assert.ok(!/[<\\`]|\$\{/.test(json));
+    assert.doesNotThrow(() => JSON.parse(json));
+  }
+  assert.deepEqual(JSON.parse(LQL.cfgJson({ owners: { 'no-fit': ['<script>'] } })).owners, {}, 'a name that is not plain text drops the owner lines, never the page');
+});
+
+// ══ The pure rules ════════════════════════════════════════════════════════════════════════════════════════════
+
+test('lqlGroups: one group per stage of the engine order (empty ones too), stable inside a group, an unknown stage in ONE last group, never dropped', () => {
+  const rows = [{ id: 1, phase: 'expired' }, { id: 2, phase: 'new' }, { id: 3, phase: 'expired' }, { id: 4, phase: 'reminder3' }, { id: 5, phase: '' }, { id: 6, phase: 'new' },
+    { id: 7, phase: 'constructor' }, { id: 8 }, { id: 9, phase: ' invite ' }];
+  const g = LQL.lqlGroups(rows, STAGES, label, SAY);
+  assert.deepEqual(g.map((x) => [x.key, x.title, x.rows.map((r) => r.id)]), [
+    ['new', 'New', [2, 6]], ['invite', 'Invite sent', [9]], ['reminder1', '1st reminder', []], ['reminder2', '2nd reminder', []], ['expired', 'Expired', [1, 3]],
+    ['~other', 'Other stage', [4, 5, 7, 8]]]);
+  assert.equal(g.reduce((n, x) => n + x.rows.length, 0), rows.length, 'every row is in exactly one group');
+  assert.deepEqual(g.map((x) => x.known), [true, true, true, true, true, false]);
+  // 3rd reminder live = it is in the engine order → its own group between 2nd reminder and Expired; no "Other stage"
+  const g3 = LQL.lqlGroups(rows.slice(0, 4), ['new', 'invite', 'reminder1', 'reminder2', 'reminder3', 'expired'], label, SAY);
+  assert.deepEqual(g3.map((x) => x.key), ['new', 'invite', 'reminder1', 'reminder2', 'reminder3', 'expired']);
+  assert.deepEqual(g3[4].rows.map((r) => r.id), [4]);
+  // no rows: the five empty groups, no "Other stage"
+  assert.deepEqual(LQL.lqlGroups([], STAGES, label, SAY).map((x) => [x.key, x.rows.length]), STAGES.map((k) => [k, 0]));
+  // the engine order IS the stage order: 5 stages; 6 with the 3rd reminder live
+  assert.deepEqual(CORE().FACETS.phase.order, STAGES);
+  assert.deepEqual(CORE({ r3: { from: 'Dec 15, 2026' } }).FACETS.phase.order, ['new', 'invite', 'reminder1', 'reminder2', 'reminder3', 'expired']);
+});
+
+test('which groups start open (the owner\'s Q6 = A) on the day-one numbers: All and Not classified yet open only New; every other tab opens every stage with leads', () => {
+  const day1 = {
+    '': { new: 637, invite: 24, reminder2: 2, expired: 459 },
+    none: { new: 403, invite: 18, reminder2: 2, expired: 369 },
+    'urgent-unclear': { new: 193, invite: 6, expired: 90 },
+    future: { new: 40 },
+    'getting-info': { new: 1 },
+    'urgent-ready': {}, 'standard-ready': {}, 'no-fit': {},
+  };
+  const want = { '': ['new'], none: ['new'], 'urgent-unclear': ['new', 'invite', 'expired'], future: ['new'], 'getting-info': ['new'], 'urgent-ready': [], 'standard-ready': [], 'no-fit': [] };
+  for (const tab of Object.keys(day1)) {
+    assert.deepEqual(LQL.lqlDefaultOpen(tab, G(day1[tab])), want[tab], 'default of ' + (tab || 'All'));
+    assert.deepEqual(openIds(LQL.lqlOpenMap(tab, G(day1[tab]), {})), want[tab], 'open map of ' + (tab || 'All'));
+  }
+  // New is empty → the first stage that has leads (All and Not classified yet only)
+  assert.deepEqual(LQL.lqlDefaultOpen('', G({ invite: 3, expired: 9 })), ['invite']);
+  assert.deepEqual(LQL.lqlDefaultOpen('none', G({ expired: 9 })), ['expired']);
+  assert.deepEqual(LQL.lqlDefaultOpen('', G({})), []);
+  assert.deepEqual(LQL.lqlDefaultOpen('', G({ reminder3: 2 })), ['~other'], 'only an unknown stage has leads: it opens');
+  // the Closed tab is "every other tab"
+  assert.deepEqual(LQL.lqlDefaultOpen('closed', G({ new: 1, expired: 2 })), ['new', 'expired']);
+  assert.equal(LQL.lqlTabKey(''), 'all');
+  assert.equal(LQL.lqlTabKey('future'), 'future');
+  assert.equal(LQL.lqlTabOf({ sel: { home: ['future'] } }), 'future');
+  assert.equal(LQL.lqlTabOf({ sel: {} }), '');
+});
+
+test('lqlOpenMap: kept choices per group win over the default; a filter opens every group with a match; closes made under it are temporary; an empty stage is never open', () => {
+  const g = G({ new: 5, invite: 2, expired: 7 });
+  assert.deepEqual(openIds(LQL.lqlOpenMap('', g, {})), ['new']);
+  assert.deepEqual(openIds(LQL.lqlOpenMap('', g, { kept: { new: false, expired: true } })), ['expired']);
+  assert.deepEqual(openIds(LQL.lqlOpenMap('', g, { kept: { reminder1: true } })), ['new'], 'a kept "open" on an empty stage does not open it');
+  assert.deepEqual(openIds(LQL.lqlOpenMap('urgent-unclear', g, {})), ['new', 'invite', 'expired']);
+  assert.deepEqual(openIds(LQL.lqlOpenMap('urgent-unclear', g, { kept: { invite: false } })), ['new', 'expired']);
+  // filtered: every group with a match is open whatever was kept; only this search's own closes apply
+  assert.deepEqual(openIds(LQL.lqlOpenMap('', g, { filtered: true, kept: { new: false, invite: false, expired: false } })), ['new', 'invite', 'expired']);
+  assert.deepEqual(openIds(LQL.lqlOpenMap('', g, { filtered: true, kept: { expired: false }, temp: { invite: false } })), ['new', 'expired']);
+  // junk in the kept map is ignored
+  assert.deepEqual(openIds(LQL.lqlOpenMap('', g, { kept: { new: 'no', invite: 1, expired: null } })), ['new']);
+  // every group on screen has an answer
+  assert.deepEqual(Object.keys(LQL.lqlOpenMap('', g, {})), STAGES);
+});
+
+test('parity with Client Master (the pinned clientMasterUi openMap / setOpen / normalizeKept): the same answers on every kept × temp × filtered case', () => {
+  const three = G({ new: 5, invite: 2, expired: 7 }, ['new', 'invite', 'expired']);   // every group has rows, as Client Master's always do
+  const cmGroups = three.map((g) => ({ key: g.key, title: g.title, rows: g.rows }));
+  const VIEW = { key: 'v', label: 'V', by: 'stage' };                                 // a view tab: every group open by default
+  const tri = [undefined, true, false];
+  let n = 0;
+  for (const a of tri) for (const b of tri) for (const c of tri) for (const d of tri) for (const e of tri) for (const f of tri) for (const filtered of [false, true]) {
+    const mk = (x, y, z) => { const m = {}; if (x !== undefined) m.new = x; if (y !== undefined) m.invite = y; if (z !== undefined) m.expired = z; return m; };
+    const o = { kept: mk(a, b, c), temp: mk(d, e, f), filtered, today: '2026-12-10' };
+    assert.deepEqual(LQL.lqlOpenMap('urgent-unclear', three, o), CMU.openMap(VIEW, cmGroups, o), 'category tab ' + JSON.stringify(o));
+    // All: Client Master's "newest month" falls back to the FIRST group when no title is a month — New, when New has leads
+    assert.deepEqual(LQL.lqlOpenMap('', three, o), CMU.openMap(CMU.ALL_VIEW, cmGroups, o), 'All ' + JSON.stringify(o));
+    n += 2;
+  }
+  assert.equal(n, 2916);
+  const maps = [undefined, null, {}, { new: true }, { new: false, invite: true, x: 'junk', y: 1 }];
+  for (const m of maps) for (const ids of [[], ['new'], ['invite', 'expired'], [3, null]]) for (const open of [true, false, undefined, 1]) {
+    assert.deepEqual(LQL.lqlSetOpen(m, ids, open), CMU.setOpen(m, ids, open));
+  }
+  const junk = [undefined, null, 'x', 5, [], [1], {}, { all: { new: true, invite: 'x' }, none: null, x: [1], y: 'z', 'urgent-unclear': { expired: false } }];
+  for (const j of junk) assert.deepEqual(LQL.lqlNormKept(j), CMU.normalizeKept(j));
+  // the ONE deliberate difference: a stage heading with no lead exists on Leads (Client Master has no empty groups) and is never open
+  const withEmpty = G({ new: 5, expired: 7 });
+  assert.deepEqual(openIds(LQL.lqlOpenMap('urgent-unclear', withEmpty, { filtered: true })), ['new', 'expired']);
+  assert.deepEqual(openIds(CMU.openMap(VIEW, withEmpty, { filtered: true })), STAGES, 'Client Master would call the empty ones open');
+});
+
+test('lqlHasFilter = any chip of the list (search, a flag, the dates, a column filter, the Stage chip) — never the tab; lqlFilterSig changes with each, not with the sort or letter case', () => {
+  const LT = CORE({ now: () => Date.parse('2026-12-07T15:30:00Z') });
+  const cases = [
+    ['nothing', (s) => s, false],
+    ['the tab alone', (s) => { s.sel.home = ['urgent-unclear']; return s; }, false],
+    ['a search', (s) => { s.q = 'ann'; return s; }, true],
+    ['a column filter', (s) => { s.sel.source = ['Website']; return s; }, true],
+    ['the Stage chip', (s) => { s.sel.phase = ['new']; return s; }, true],
+    ['Urgent only', (s) => { s.urgent = true; return s; }, true],
+    ['Due today', (s) => { s.dueToday = true; return s; }, true],
+    ['Plan not finished', (s) => { s.unfinished = true; return s; }, true],
+    ['Review needed only', (s) => { s.review = true; return s; }, true],
+    ['a Received range', (s) => { s.from = '2026-12-01'; s.to = '2026-12-07'; return s; }, true],
+    ['a sort only', (s) => { s.sort = { key: 'name', dir: 'asc' }; return s; }, false],
+  ];
+  for (const [name, make, want] of cases) assert.equal(LQL.lqlHasFilter(LT, make(LT.emptyState())), want, name);
+  assert.equal(LQL.lqlHasFilter(null, LT.emptyState()), false);
+  const base = LT.emptyState(); base.q = 'Ann';
+  const sig = (s, tab) => LQL.lqlFilterSig(LT, s, tab);
+  const copy = (f) => { const s = JSON.parse(JSON.stringify(base)); f(s); return s; };
+  const a = sig(base, '');
+  assert.equal(sig(copy((s) => { s.q = 'ann'; }), ''), a, 'letter case');
+  assert.equal(sig(copy((s) => { s.sort = { key: 'name', dir: 'asc' }; }), ''), a, 'the sort');
+  assert.notEqual(sig(copy((s) => { s.q = 'anna'; }), ''), a, 'one more letter');
+  assert.notEqual(sig(base, 'future'), a, 'the tab');
+  assert.notEqual(sig(copy((s) => { s.urgent = true; }), ''), a, 'a flag');
+  assert.notEqual(sig(copy((s) => { s.from = '2026-12-01'; }), ''), a, 'a date');
+  assert.notEqual(sig(copy((s) => { s.sel.phase = ['new']; }), ''), a, 'the Stage chip');
+  assert.notEqual(sig(copy((s) => { s.sel.source = ['Website']; }), ''), sig(copy((s) => { s.sel.source = ['Referral']; }), ''), 'another choice of one filter');
+});
+
+test('a heading row: never tr.row; the chevron button with aria-expanded and the spoken name; the count; the hint; the stage colour; an empty stage is greyed and cannot open', () => {
+  const stage = LQL.stageCfg('');
+  const g = G({ new: 403, invite: 1 });
+  const open = LQL.lqlGroupHead(g[0], true, 7, stage, false, SAY), shut = LQL.lqlGroupHead(g[1], false, 7, stage, false, SAY), zero = LQL.lqlGroupHead(g[2], false, 7, stage, false, SAY);
+  assert.match(open, /^<tr class="lql-grp open tone-blue" data-gk="new"><td colspan="7"><span class="lql-grp-t">/);
+  assert.ok(!/class="[^"]*\brow\b/.test(open + shut + zero), 'no heading is class row');
+  assert.match(open, /<button type="button" class="lql-grp-b" data-gk="new" aria-expanded="true" aria-label="New, 403 leads, open — press to close">/);
+  assert.match(open, /<span class="lql-chev" aria-hidden="true"><\/span><span><b>New<\/b> · <span class="lql-grp-n">403<\/span>/);
+  assert.match(open, /<span class="lql-grp-h">No booking invite sent yet \(or it did not go out\)<\/span>/);
+  assert.match(shut, /class="lql-grp shut tone-blue"/);
+  assert.match(shut, /aria-expanded="false" aria-label="Invite sent, 1 lead, closed — press to open"/);
+  assert.match(zero, /class="lql-grp zero tone-amber"/);
+  assert.match(zero, /class="lql-grp-b" data-gk="reminder1" disabled aria-label="1st reminder, no leads"/);
+  assert.ok(!zero.includes('aria-expanded'), 'an empty stage: nothing to open');
+  // while a search or filter is on, an empty stage says "no match" (its leads are only filtered out)
+  assert.match(LQL.lqlGroupHead(g[2], false, 7, stage, true, SAY), /aria-label="1st reminder, no match"/);
+  assert.equal(LQL.lqlGroupLabel('New', 1, true, false, SAY), 'New, 1 lead, open — press to close');
+  assert.equal(LQL.lqlGroupLabel('New', 2, false, true, SAY), 'New, 2 leads, closed — press to open');
+  assert.equal(LQL.lqlGroupLabel('Expired', 0, false, false, SAY), 'Expired, no leads');
+  assert.equal(LQL.lqlGroupLabel('Expired', 0, false, true, SAY), 'Expired, no match');
+  // the colours: blue New / Invite sent, amber reminders, red Expired; the 3rd reminder amber when live; unknown grey + the refresh words
+  assert.deepEqual(STAGES.map((k) => LQL.lqlStageTone(k, stage)), ['blue', 'blue', 'amber', 'amber', 'red']);
+  assert.deepEqual(Object.keys(stage.tones), STAGES);
+  assert.equal(LQL.lqlStageTone('reminder3', stage), 'grey', 'not live: a stage the page does not know');
+  assert.equal(LQL.lqlStageTone('new', { tones: { new: 'url(x)' } }), 'grey', 'only a known colour name reaches a class');
+  const s3 = LQL.stageCfg('Dec 15, 2026');
+  assert.equal(LQL.lqlStageTone('reminder3', s3), 'amber');
+  assert.equal(s3.hints.expired, 'No booking 7 days after the first invite (9 days for invites first sent on or after Dec 15, 2026)');
+  assert.equal(s3.hints.reminder3, 'The third reminder went out (7 days after the invite)');
+  assert.equal(stage.hints.expired, 'No booking 7 days after the first invite');
+  // the hints are the list's own (the stage tabs' hover hints of the old page), never typed again
+  assert.deepEqual(stage.hints, Object.fromEntries(STAGES.map((k) => [k, LF.leadsTableOpts().quick.hints[k]])));
+  const other = LQL.lqlGroups([{ id: 1, phase: 'reminder3' }], STAGES, label, SAY).pop();
+  assert.match(LQL.lqlGroupHead(other, true, 7, stage, false, SAY), /class="lql-grp open tone-grey" data-gk="~other".*<span class="lql-grp-h">This page has changed\. Refresh it\.<\/span>/);
+  // a hostile title cannot break out of the heading
+  assert.ok(!LQL.lqlGroupHead({ key: 'x"><img>', title: '<b>&"', rows: [{}], known: true }, true, 7, stage, false, SAY).includes('<img>'));
+});
+
+test('the stage buttons: one per stage with its number, zeros disabled, ending in "All stages" (the tab\'s number); no "Close all"', () => {
+  const stage = LQL.stageCfg('');
+  const g = G({ new: 403, invite: 18, reminder2: 2, expired: 369 });
+  const html = LQL.lqlStripHtml(g, 792, stage, false, SAY);
+  const btns = [...html.matchAll(/<button type="button" class="([^"]*)"( data-go="([^"]*)")?( data-all="(\d)")?( disabled)? title="([^"]*)">([^<]*)<b>(\d+)<\/b><\/button>/g)];
+  assert.equal(btns.map((m) => m[0]).join(''), html, 'nothing but these buttons');
+  assert.deepEqual(btns.map((m) => m[8].trim() + ' ' + m[9] + (m[6] ? ' (disabled)' : '')),
+    ['New 403', 'Invite sent 18', '1st reminder 0 (disabled)', '2nd reminder 2', 'Expired 369', 'All stages 792']);
+  assert.deepEqual(btns.map((m) => m[7]), ['Go to this group in the list (opens it if it is closed)', 'Go to this group in the list (opens it if it is closed)', 'No leads at this stage',
+    'Go to this group in the list (opens it if it is closed)', 'Go to this group in the list (opens it if it is closed)', 'Open every group in the list']);
+  assert.equal(btns[5][5], '1');
+  assert.ok(!/Close all/i.test(html) && !html.includes('data-all="0"'), 'no "Close all" (not in the approved look)');
+  assert.equal(g.reduce((n, x) => n + x.rows.length, 0), 792, 'the stage numbers add up to the tab number');
+  assert.match(LQL.lqlStripHtml(g, 792, stage, true, SAY), /data-go="reminder1" disabled title="No match at this stage"/);
+  assert.match(html, /class="lql-st tone-red" data-go="expired"/);
+  assert.match(html, /class="lql-st tone-amber zero" data-go="reminder1"/);
+});
+
+test('the words of a list with no rows: each case of the table, word for word', () => {
+  const how = R.HOME_HOW['urgent-ready'];
+  const E = (i) => LQL.lqlEmptyWords(i, SAY);
+  const none = { go: '', goText: '' };
+  assert.deepEqual(E({ any: false }), { text: 'No leads awaiting booking — new intake submissions land here.', ...none });
+  // All, and no open lead
+  assert.deepEqual(E({ any: true, tab: '', tabTotal: 0, inClosed: 0 }), { text: 'No open leads on this list.', ...none });
+  assert.deepEqual(E({ any: true, tab: '', tabTotal: 0, inClosed: 3 }), { text: 'No open leads on this list. 3 closed leads are under Closed.', ...none });
+  assert.deepEqual(E({ any: true, tab: '', tabTotal: 0, inClosed: 1 }), { text: 'No open leads on this list. 1 closed lead is under Closed.', ...none });
+  // Not classified yet, empty
+  assert.deepEqual(E({ any: true, tab: 'none', tabTotal: 0, none: 0 }), { text: 'No leads here: every lead on this list has a category.', ...none });
+  // any other tab with no lead
+  assert.deepEqual(E({ any: true, tab: 'urgent-ready', tabTotal: 0, how, none: 792, inAll: 0, inClosed: 0 }),
+    { text: 'No leads here yet. A lead comes here when someone saves its Lead plan as Urgent and Ready now. 792 leads are not classified yet.', go: 'none', goText: 'Go to Not classified yet' });
+  assert.deepEqual(E({ any: true, tab: 'urgent-ready', tabTotal: 0, how, none: 1 }),
+    { text: 'No leads here yet. A lead comes here when someone saves its Lead plan as Urgent and Ready now. 1 lead is not classified yet.', go: 'none', goText: 'Go to Not classified yet' });
+  assert.deepEqual(E({ any: true, tab: 'urgent-ready', tabTotal: 0, how, none: 0 }), { text: 'No leads here yet. ' + how, ...none }, 'nothing to go to: no sentence, no button');
+  assert.deepEqual(E({ any: true, tab: 'closed', tabTotal: 0, how: R.HOME_HOW.closed, none: 792, inAll: 0, inClosed: 0 }),
+    { text: 'No leads here yet. A lead comes here when someone closes it in its Lead plan.', ...none }, 'never on Closed');
+  // the tab has leads, none match, All would show some
+  assert.deepEqual(E({ any: true, tab: 'future', tabTotal: 40, inAll: 2, inClosed: 0 }), { text: 'No match in this category — 2 elsewhere on the list.', go: 'all', goText: 'Show them in All' });
+  assert.deepEqual(E({ any: true, tab: 'future', tabTotal: 40, inAll: 1, inClosed: 5 }), { text: 'No match in this category — 1 elsewhere on the list.', go: 'all', goText: 'Show it in All' });
+  assert.equal(E({ any: true, tab: 'closed', tabTotal: 3, inAll: 1, inClosed: 0 }).goText, 'Show it in All', 'on Closed, a match elsewhere');
+  // a category, none match, All would show none, closed leads match
+  assert.deepEqual(E({ any: true, tab: 'future', tabTotal: 40, inAll: 0, inClosed: 1 }), { text: 'No match in this category. 1 match under Closed.', go: 'closed', goText: 'Show Closed' });
+  assert.deepEqual(E({ any: true, tab: 'future', tabTotal: 40, inAll: 0, inClosed: 2 }), { text: 'No match in this category. 2 matches under Closed.', go: 'closed', goText: 'Show Closed' });
+  // All, none match, closed leads match
+  assert.deepEqual(E({ any: true, tab: '', tabTotal: 1122, inAll: 0, inClosed: 1 }), { text: 'No leads match your filters. 1 more match under Closed.', go: 'closed', goText: 'Show Closed' });
+  assert.deepEqual(E({ any: true, tab: '', tabTotal: 1122, inAll: 0, inClosed: 2 }), { text: 'No leads match your filters. 2 more matches under Closed.', go: 'closed', goText: 'Show Closed' });
+  // anything else
+  assert.deepEqual(E({ any: true, tab: 'future', tabTotal: 40, inAll: 0, inClosed: 0 }), { text: 'No leads match your filters.', ...none });
+  assert.deepEqual(E({ any: true, tab: 'closed', tabTotal: 3, inAll: 0, inClosed: 2 }), { text: 'No leads match your filters.', ...none }, 'on Closed the closed matches are this tab\'s own');
+});
+
+test('the lines\' words: where the leads came from, the closed pointer, the grey line, the owner line, the consent line; every sentence fills in from ONE place', () => {
+  const FROM = ' (a deadline date, a removal order, a CBSA or IRCC letter, or Priority Critical).';
+  assert.equal(LQL.lqlFromLine([{ review: true }], SAY), 'An automatic review is open on 1 of the 1 lead listed here' + FROM);
+  assert.equal(LQL.lqlFromLine([{ review: true }, { review: false }, {}, { review: 'yes' }], SAY), 'An automatic review is open on 1 of the 4 leads listed here' + FROM, 'a hand-placed lead is in the M, not the N');
+  assert.equal(LQL.lqlFromLine([{ review: true }, { review: true }], SAY), 'An automatic review is open on 2 of the 2 leads listed here' + FROM);
+  assert.equal(LQL.lqlFromLine([], SAY), '');
+  assert.equal(LQL.lqlClosedLine(0, SAY), '');
+  assert.equal(LQL.lqlClosedLine(1, SAY), '1 lead was closed as not eligible or not viable — see Closed');
+  assert.equal(LQL.lqlClosedLine(3, SAY), '3 leads were closed as not eligible or not viable — see Closed');
+  const MORE = '<span class="lql-sum-more"> All shows every category together. Numbers count records; one person can have more than one record.</span>';
+  assert.equal(LQL.lqlSumLine(0, false, SAY), 'Each lead has one place on this list.' + MORE);
+  assert.equal(LQL.lqlSumLine(1, false, SAY), 'Each lead has one place on this list.' + MORE + ' 1 Not Wanted lead is only under All.');
+  assert.equal(LQL.lqlSumLine(3, true, SAY), 'Each lead has one place on this list.' + MORE + ' 3 Not Wanted leads are only under All. Closed leads are not in All.');
+  assert.equal(LQL.lqlSumLine(0, true, SAY), 'Each lead has one place on this list.' + MORE + ' Closed leads are not in All.');
+  assert.equal(LQL.lqlNoteHtml('no-fit'), LQL.NOFIT_NOTE);
+  assert.equal(LQL.NOFIT_NOTE, 'No marketing consent is collected yet. Check before adding anyone to a newsletter.');
+  for (const t of ['', 'none', 'future', 'closed']) assert.equal(LQL.lqlNoteHtml(t), '');
+  assert.equal(LQL.lqlOwnerLine('urgent-ready', { 'urgent-ready': ['A<b>', 'O"N'] }), 'Owner: A&lt;b&gt;, O&quot;N');
+  assert.equal(LQL.lqlOwnerLine('', { '': ['X'] }), '', 'never on All');
+  assert.equal(LQL.lqlOwnerLine('future', { future: [] }), '');
+  assert.equal(LQL.lqlOwnerLine('toString', {}), '');
+  // lqlFill: every {key}, more than once, nothing else touched
+  assert.equal(LQL.lqlFill('{n} of {m}, {n} again, {x}', { n: 2, m: 5 }), '2 of 5, 2 again, {x}');
+  assert.equal(LQL.lqlFill(undefined, { n: 1 }), '');
+  // ONE place: every sentence the page functions print is in LQL_SAY (they carry no sentence of their own) …
+  const src = LQL.LQL_ROW_FUNCTIONS.concat([LQL.lqlStart]).map((f) => f.toString()).join('\n');
+  for (const [k, v] of Object.entries(SAY)) {
+    assert.equal(typeof v, 'string', k);
+    assert.ok(!/[<>"\\`]|\$\{/.test(v), k + ': plain words');
+    if (v.length >= 12) assert.ok(!src.includes(v.replace(/\{[a-z]+\}/g, '').trim().slice(0, 24)), k + ' is not typed again inside a function');
+    assert.ok(src.includes('.' + k), k + ' is used');
+  }
+  // … and it reaches the page inside the page's words
+  assert.equal(LQL.LQL_WORDS.say, SAY);
+  assert.deepEqual(JSON.parse(LQL.cfgJson({})).words.say, SAY);
+  assert.equal(LQL.LQL_WORDS.homes, R.HOME_WORDS, 'the tab words are the rules\' own, never copied');
+  // the words of this file, word for word (DRAFTS until the owner approves them — a change here is one edit and this list)
+  assert.deepEqual(LQL.LQL_PAGE_WORDS, {
+    caption: 'Leads by category',
+    stages: 'Stages in this category: press a stage to go to its group',
+    sentence: ' The cards at the top sort the leads by category, from each lead’s Lead plan and Outcome.',
+    stageWord: 'groups',
+  });
+  assert.deepEqual([SAY.otherStage, SAY.changed, SAY.stAll, SAY.stAllTip, SAY.stGo, SAY.goNone, SAY.showClosed],
+    ['Other stage', 'This page has changed. Refresh it.', 'All stages', 'Open every group in the list', 'Go to this group in the list (opens it if it is closed)', 'Go to Not classified yet', 'Show Closed']);
+});
+
+// ══ The page ══════════════════════════════════════════════════════════════════════════════════════════════════
+
+test('opens on All with only New open; every heading is there; the numbers count every matching lead, open or closed; the stage buttons carry the same numbers', async () => {
+  const p = await leadsPage();
+  assert.equal(p.curTab(), '', 'the All tab');
+  assert.deepEqual(Object.keys(p.state()), STAGES);
+  assert.deepEqual(p.openKeys(), ['new']);
+  const inAll = p.list;   // closing is off: no lead is kept apart
+  for (const k of STAGES) assert.equal(p.headN(k), count(inAll, (r) => r.phase === k), 'heading number of ' + k);
+  assert.equal(p.shownIds().length, count(inAll, (r) => r.phase === 'new'), 'only the rows of the open group are drawn');
+  assert.equal(STAGES.reduce((n, k) => n + p.headN(k), 0), p.tabN(''), 'the group numbers add up to the tab number');
+  assert.equal(words(p.$('q-count')), '(' + inAll.length + ')', 'the count beside "Awaiting booking": every lead of the tab');
+  assert.equal(p.kept(), undefined, 'nothing is written by just looking');
+  // each lead is under one tab; Not Wanted leads are under All only, in their stage group
+  const notWanted = p.byHome('not-wanted');
+  assert.ok(notWanted.length >= 1);
+  assert.equal(TAB_IDS.reduce((n, id) => n + p.tabN(id), 0) + notWanted.length, p.tabN(''));
+  assert.deepEqual(p.tabs().map((b) => b.getAttribute('data-quick')), TAB_IDS.concat(['']));
+  assert.ok(notWanted.filter((r) => r.phase === 'new').every((r) => p.shownIds().includes(String(r.id))), 'a Not Wanted lead is in its stage group under All');
+  // the stage row above the table: the same numbers, zeros disabled, ending in All stages = the tab number
+  assert.deepEqual(p.strip().map((b) => words(b) + (b.hasAttribute('disabled') ? ' (disabled)' : '')),
+    STAGES.map((k) => TITLES[k] + ' ' + p.headN(k) + (p.headN(k) ? '' : ' (disabled)')).concat(['All stages ' + p.tabN('')]));
+  assert.equal(p.$('q-stage').hidden, false);
+  assert.equal(p.$('q-stage').getAttribute('role'), 'group');
+  assert.equal(p.$('q-stage').getAttribute('aria-label'), 'Stages in this category: press a stage to go to its group');
+  assert.equal(p.$('q-cat').getAttribute('aria-label'), 'Leads by category');
+  assert.equal(p.$('q-cat').getAttribute('role'), 'tablist');
+  // the old stage tab row's box is still in the page, empty (and hidden by the page's CSS)
+  assert.equal(p.$('q-phase').querySelectorAll('button').length, 0);
+  assert.ok(p.html.includes('#q-phase { display:none; }'));
+  // Export's list: every matching lead of the category on view — the closed groups too — named by the category
+  assert.deepEqual(p.SHOWN().slice().sort(), inAll.map((r) => String(r.id)).sort());
+  assert.ok(p.SHOWN().length > p.shownIds().length, 'more than what is drawn');
+  assert.equal(p.SHOWN_TAB(), 'All');
+  p.tab('future').click();
+  assert.deepEqual(p.SHOWN().slice().sort(), p.byHome('future').map((r) => String(r.id)).sort());
+  assert.equal(p.SHOWN_TAB(), 'Future potential');
+});
+
+test('every tab: its default (Q6 = A); the group numbers add up to the tab number; an empty stage is greyed and cannot open; an empty tab has no headings', async () => {
+  const p = await leadsPage();
+  for (const b of p.tabs().map((x) => x.getAttribute('data-quick'))) {
+    p.tab(b).click();
+    const mine = b === '' ? p.list : p.byHome(b);
+    assert.equal(p.tabN(b), mine.length, b);
+    if (!mine.length) { assert.equal(p.heads().length, 0, b + ': an empty tab has no headings'); continue; }
+    const st = p.state(), withLeads = p.withLeads();
+    const want = (b === '' || b === 'none') ? [withLeads.includes('new') ? 'new' : withLeads[0]] : withLeads;
+    assert.deepEqual(p.openKeys(), want, 'default open of ' + (b || 'All'));
+    assert.equal(Object.keys(st).reduce((n, k) => n + p.headN(k), 0), p.tabN(b), 'adds up: ' + (b || 'All'));
+    assert.equal(words(p.$('q-count')), '(' + mine.length + ')');
+    for (const k of Object.keys(st).filter((x) => st[x] === 'zero')) {
+      assert.equal(p.headN(k), 0);
+      assert.ok(p.headBtn(k).hasAttribute('disabled') && !p.headBtn(k).hasAttribute('aria-expanded'));
+      p.click(p.head(k));   // a press on the line (a disabled button takes no click)
+      assert.equal(p.state()[k], 'zero', 'a press on an empty heading does nothing');
+      assert.ok(p.stripBtn(k).hasAttribute('disabled'));
+      p.stripBtn(k).onclick();   // even if something calls it
+      assert.equal(p.state()[k], 'zero');
+    }
+    assert.equal(p.kept(), undefined, 'defaults are never written');
+  }
+  // the fixture has tabs of both kinds with leads in two stages
+  p.tab('standard-ready').click();
+  assert.deepEqual(p.openKeys(), ['new', 'reminder1']);
+  p.tab('none').click();
+  assert.deepEqual([p.openKeys(), p.withLeads()], [['new'], ['new', 'expired']]);
+});
+
+test('New is empty on All / Not classified yet: the first stage that has leads opens', async () => {
+  const p = await leadsPage({ rows: (all) => all.filter((r) => r.phase !== 'new') });
+  assert.deepEqual([p.curTab(), p.withLeads(), p.openKeys()], ['', ['reminder1', 'expired'], ['reminder1']]);
+  p.tab('none').click();
+  assert.deepEqual([p.withLeads(), p.openKeys()], [['expired'], ['expired']]);
+  p.tab('future').click();
+  assert.deepEqual(p.openKeys(), ['expired']);
+});
+
+test('a heading opens and closes its group (the whole line, and Enter / Space on its button); kept per tab; a reload and another tab keep it; a new session = the defaults', async () => {
+  const p = await leadsPage();
+  const total = p.tabN('');
+  p.click(p.headBtn('expired'));                      // the button: the click reaches the heading line (Enter / Space arrive the same way)
+  assert.deepEqual(p.openKeys(), ['new', 'expired']);
+  assert.equal(p.headBtn('expired').getAttribute('aria-expanded'), 'true');
+  assert.match(p.headBtn('expired').getAttribute('aria-label'), /^Expired, \d+ leads?, open — press to close$/);
+  assert.equal(p.doc.activeElement, null, 'nothing had the focus: none is given');
+  assert.deepEqual(p.kept(), { all: { expired: true } });
+  p.click(p.head('new').querySelector('td'));         // anywhere on the line
+  assert.deepEqual(p.openKeys(), ['expired']);
+  assert.equal(p.headBtn('new').getAttribute('aria-expanded'), 'false');
+  assert.match(p.headBtn('new').getAttribute('aria-label'), /^New, \d+ leads, closed — press to open$/);
+  assert.deepEqual(p.kept(), { all: { expired: true, new: false } });
+  assert.equal(words(p.$('q-count')), '(' + total + ')', 'closing a group changes no number');
+  assert.equal(p.tabN(''), total);
+  assert.equal(p.nav.href, '', 'a heading is not a lead: no page change');
+  // another tab has its own choices; coming back finds All as it was left
+  p.tab('future').click();
+  assert.deepEqual(p.openKeys(), ['new', 'expired']);
+  p.click(p.head('new'));
+  assert.deepEqual(p.kept(), { all: { expired: true, new: false }, future: { new: false } });
+  p.tab('').click();
+  assert.deepEqual(p.openKeys(), ['expired']);
+  // a reload (same browser tab): the kept choices and the kept tab come back
+  const again = await leadsPage({ session: { ...p.ss.m } });
+  assert.equal(again.curTab(), '');
+  assert.deepEqual(again.openKeys(), ['expired']);
+  again.tab('future').click();
+  assert.deepEqual(again.openKeys(), ['expired']);
+  const onFuture = await leadsPage({ session: { ...again.ss.m } });
+  assert.deepEqual([onFuture.curTab(), onFuture.openKeys()], ['future', ['expired']], 'the kept tab and its own choices');
+  // a new browser tab (empty session): the defaults
+  assert.deepEqual((await leadsPage()).openKeys(), ['new']);
+  // keys: everything this page keeps for the session carries the Sign Out prefix; the old page's keys are never written
+  assert.deepEqual(Object.keys(p.ss.m).sort(), ['tdot_list_leads_cat', 'tdot_list_leads_groups', 'tdot_list_leads_plan_v1']);
+  for (const k of Object.keys(p.ss.m)) assert.ok(k.startsWith(LIST_STATE_KEYS_PREFIX), k);
+  assert.deepEqual(Object.keys(p.ls.m), [], 'nothing per computer until "All columns" is pressed');
+  const src = LQL.LQL_ROW_FUNCTIONS.concat([LQL.lqlStart]).map((f) => f.toString()).join('\n');
+  assert.ok(!src.includes('tdot_list_leads_sheet') && !p.html.includes('tdot_list_leads_sheet'), 'the old sheet keys are not on the page');
+  assert.ok(src.includes("'tdot_leads_allcols'") && !'tdot_leads_allcols'.startsWith(LIST_STATE_KEYS_PREFIX), 'the column choice holds no client data: kept per computer');
+});
+
+test('the focus over a redraw: on a heading button it stays there — after open / close with the keyboard and after the rows are set again — and the focused node is in the document', async () => {
+  const p = await leadsPage();
+  const b = p.headBtn('expired');
+  b.focus();
+  p.click(b);                                          // Enter / Space on the button
+  assert.deepEqual(p.openKeys(), ['new', 'expired']);
+  assert.notEqual(p.doc.activeElement, b, 'the old button is gone with the old rows');
+  assert.equal(p.doc.activeElement, p.headBtn('expired'), 'the focus is on the heading button that is in the page now');
+  assert.ok(p.attached(p.doc.activeElement));
+  p.click(p.doc.activeElement);
+  assert.deepEqual(p.openKeys(), ['new']);
+  assert.equal(p.doc.activeElement, p.headBtn('expired'));
+  assert.ok(p.attached(p.doc.activeElement));
+  // new data (the page reads the list again)
+  p.load(p.list.slice());
+  assert.equal(p.doc.activeElement, p.headBtn('expired'));
+  assert.ok(p.attached(p.doc.activeElement));
+  // a filter redraw through the engine
+  p.search('Person');
+  assert.equal(p.doc.activeElement, p.headBtn('expired'));
+  assert.ok(p.attached(p.doc.activeElement));
+  // the focus is never taken from somewhere else: with it on the search box a redraw leaves it there
+  p.$('q-search').focus();
+  p.click(p.head('new'));
+  assert.equal(p.doc.activeElement, p.$('q-search'));
+});
+
+test('signed out: open / close still works on screen, nothing is written; junk in the kept key never breaks the page', async () => {
+  const p = await leadsPage({ signedOut: true });
+  p.click(p.head('expired'));
+  assert.deepEqual(p.openKeys(), ['new', 'expired']);
+  p.stripAll().onclick();
+  assert.deepEqual(p.openKeys(), p.withLeads());
+  p.$('btn-allcols').click();
+  assert.equal(p.heading().length, 13, 'All columns works on screen');
+  assert.deepEqual(p.ss.m, {}, 'no session key at all');
+  assert.deepEqual(p.ls.m, {}, 'no key per computer');
+  const j = await leadsPage({ session: { tdot_list_leads_groups: '{"all":{"new":"x","expired":true},"none":[1],"x":5' } });
+  assert.deepEqual(j.openKeys(), ['new'], 'not JSON: the defaults');
+  const j2 = await leadsPage({ session: { tdot_list_leads_groups: '{"all":{"new":"x","expired":true},"none":[1],"x":5}' } });
+  assert.deepEqual(j2.openKeys(), ['new', 'expired'], 'only the true / false choices are read');
+  j2.tab('none').click();
+  assert.deepEqual(j2.openKeys(), ['new']);
+});
+
+test('a search or any filter: every group with a match is open; a close made then is only for that search; a sort does not reset it; clearing brings the kept choices back', async () => {
+  const p = await leadsPage();
+  p.click(p.head('new'));                                   // kept: New closed on All
+  assert.deepEqual(p.openKeys(), []);
+  const keptBefore = JSON.stringify(p.kept());
+  p.search('Person');
+  const hit = p.withLeads();
+  assert.ok(hit.length >= 2, 'the search finds leads in several stages');
+  assert.deepEqual(p.openKeys(), hit, 'every group with a match is open — the kept close does not hide a match');
+  assert.equal(p.shownIds().length, p.tabN(''), 'every match is on screen');
+  p.click(p.head(hit[0]));                                  // closed under this search
+  assert.deepEqual(p.openKeys(), hit.slice(1));
+  assert.equal(JSON.stringify(p.kept()), keptBefore, 'a choice under a search is not kept');
+  p.st().sort = { key: 'name', dir: 'asc' }; p.apply('sort');
+  assert.deepEqual(p.openKeys(), hit.slice(1), 'a sort is not another search');
+  p.search('Person 5');
+  assert.deepEqual(p.openKeys(), p.withLeads(), 'another search: the temporary close is forgotten');
+  p.search('');
+  assert.deepEqual(p.openKeys(), [], 'cleared: the kept choices are back');
+  // a flag, a column filter, the Stage chip: each is "a filter"
+  p.set((s) => { s.sel.phase = ['expired']; });
+  assert.equal(words(p.$('q-chips')).replace(/×/g, '').replace(/\s+/g, ' ').trim(), 'Stage: Expired Clear filters');
+  assert.deepEqual(p.openKeys(), ['expired'], 'the Stage chip: Expired opens by itself although All starts on New only');
+  assert.equal(p.shownIds().length, p.tabN(''), 'the list length equals the number');
+  p.$('q-chips').querySelector('[data-clearall]').onclick();
+  assert.deepEqual(p.openKeys(), [], 'Clear filters: the Stage chip is gone and the kept choices are back');
+  assert.equal(p.st().sel.phase, undefined);
+  for (const flag of ['urgent', 'review', 'dueToday', 'unfinished']) {
+    p.set((s) => { s[flag] = true; });
+    assert.ok(p.withLeads().length >= 1, flag);
+    assert.deepEqual(p.openKeys(), p.withLeads(), flag + ': a flag opens the groups with a match');
+    p.clear();
+  }
+  p.set((s) => { s.sel.lane = ['blue']; });
+  assert.deepEqual(p.openKeys(), p.withLeads(), 'a column filter');
+});
+
+test('the stage buttons (Q5 = A): a press opens that group, goes to its heading and focuses it — never closes another; "All stages" opens every group; the focus is kept; hidden over an empty list', async () => {
+  const p = await leadsPage();
+  assert.deepEqual(p.openKeys(), ['new']);
+  p.stripBtn('expired').onclick();
+  assert.deepEqual(p.openKeys(), ['new', 'expired'], 'New stays open');
+  assert.equal(p.doc.activeElement, p.headBtn('expired'), 'the focus is on the heading button');
+  assert.equal(p.doc.activeElement.className, 'lql-grp-b');
+  assert.ok(p.attached(p.doc.activeElement));
+  p.stripBtn('expired').onclick();
+  assert.deepEqual(p.openKeys(), ['new', 'expired'], 'a second press does not close it');
+  p.stripBtn('reminder1').onclick();
+  assert.deepEqual(p.openKeys(), ['new', 'reminder1', 'expired']);
+  assert.equal(p.doc.activeElement, p.headBtn('reminder1'));
+  assert.deepEqual(FOCUS.scrolled, [['expired', 'center'], ['expired', 'center'], ['reminder1', 'center']], 'each press brings the heading into view');
+  // the heading keeps the focus when it is closed with the keyboard
+  p.click(p.headBtn('reminder1'));
+  assert.deepEqual(p.openKeys(), ['new', 'expired']);
+  assert.equal(p.doc.activeElement, p.headBtn('reminder1'), 'the heading keeps the focus after it closed');
+  // All stages: every group that has leads; the button keeps the focus through the redraw
+  p.click(p.head('new'));
+  assert.deepEqual(p.openKeys(), ['expired']);
+  p.stripAll().focus(); p.stripAll().onclick();
+  assert.deepEqual(p.openKeys(), p.withLeads(), 'All stages opens every group that has leads');
+  assert.equal(p.shownIds().length, p.tabN(''), 'the whole tab is on screen');
+  assert.equal(new Set(p.shownIds()).size, p.shownIds().length, 'each lead once (there is no "All" group)');
+  assert.equal(p.doc.activeElement, p.stripAll());
+  assert.ok(p.attached(p.doc.activeElement));
+  assert.deepEqual(p.kept().all, { new: true, invite: true, reminder1: true, reminder2: true, expired: true }, 'kept for every stage, the empty ones too: a lead that arrives there later is on screen');
+  // a stage button keeps the focus through a redraw too
+  p.stripBtn('new').focus();
+  p.load(p.list.slice());
+  assert.equal(p.doc.activeElement, p.stripBtn('new'));
+  assert.ok(p.attached(p.doc.activeElement));
+  // the row ends in "All stages"; there is no "Close all"
+  const last = p.strip()[p.strip().length - 1];
+  assert.match(words(last), /^All stages \d+$/);
+  assert.ok(!p.strip().some((b) => /Close all/i.test(words(b)) || b.getAttribute('data-all') === '0'));
+  assert.ok(!/Close all/i.test(p.html), 'no "Close all" anywhere on the page');
+  // hidden over an empty list
+  p.search('zzzz-nobody');
+  assert.equal(p.$('q-stage').hidden, true);
+  assert.equal(p.strip().length, 0);
+  p.search('');
+  assert.equal(p.$('q-stage').hidden, false);
+});
+
+test('the words of a stage with no lead: "No leads at this stage" / "…, no leads" with no filter; "No match at this stage" / "…, no match" with a Stage chip, a search or a flag', async () => {
+  const p = await leadsPage();
+  const zeroBtn = () => p.strip().filter((b) => b.classList.contains('zero'));
+  const zeroHead = () => p.heads().filter((h) => h.classList.contains('zero')).map((h) => h.querySelector('.lql-grp-b').getAttribute('aria-label'));
+  assert.deepEqual(zeroBtn().map((b) => [b.getAttribute('data-go'), b.getAttribute('title')]), [['invite', 'No leads at this stage'], ['reminder2', 'No leads at this stage']]);
+  assert.deepEqual(zeroHead(), ['Invite sent, no leads', '2nd reminder, no leads']);
+  p.set((s) => { s.sel.phase = ['new']; });
+  assert.equal(zeroBtn().length, 4);
+  assert.ok(zeroBtn().every((b) => b.getAttribute('title') === 'No match at this stage'));
+  assert.deepEqual(zeroHead(), ['Invite sent, no match', '1st reminder, no match', '2nd reminder, no match', 'Expired, no match']);
+  p.clear();
+  p.search('Person 503');
+  assert.ok(zeroBtn().length === 4 && zeroBtn().every((b) => b.getAttribute('title') === 'No match at this stage'), 'a search');
+  p.clear();
+  p.set((s) => { s.urgent = true; });
+  assert.ok(zeroBtn().length >= 2 && zeroBtn().every((b) => b.getAttribute('title') === 'No match at this stage'), 'a flag');
+  assert.ok(zeroHead().every((t) => /, no match$/.test(t)));
+  p.clear();
+  assert.deepEqual(zeroHead(), ['Invite sent, no leads', '2nd reminder, no leads']);
+});
+
+test('inside a group the list\'s order is kept (a stable split): urgent leads first with the glance switch; the action order only while Due today or Plan not finished is on; a picked sort wins', async () => {
+  const p = await leadsPage({ glance: true });
+  p.stripAll().onclick();
+  const byId = (id) => p.list.find((r) => String(r.id) === id);
+  const d = p.drawn();
+  for (const k of Object.keys(d)) {
+    const mine = p.list.filter((r) => r.phase === k);
+    assert.deepEqual(d[k].slice().sort(), mine.map((r) => String(r.id)).sort(), k + ': the same leads');
+    const urgentFlags = d[k].map((id) => !!byId(id).urgent);
+    assert.deepEqual(urgentFlags, urgentFlags.slice().sort((x, y) => Number(y) - Number(x)), k + ': urgent first');
+    for (const u of [true, false]) {
+      const dates = d[k].filter((id) => !!byId(id).urgent === u).map((id) => String(byId(id).createdAt));
+      assert.deepEqual(dates, dates.slice().sort().reverse(), k + ': then newest first');
+    }
+  }
+  assert.ok(d.new.some((id) => byId(id).urgent) && !byId(d.new[d.new.length - 1]).urgent, 'the fixture has urgent and other leads under New');
+  // without the glance switch: newest first, urgent or not
+  const q = await leadsPage();
+  const dq = q.drawn().new.map((id) => String(q.list.find((r) => String(r.id) === id).createdAt));
+  assert.deepEqual(dq, dq.slice().sort().reverse());
+  // the action order while a flag is on (no sort picked): inside each group, the order of lqlActionSort
+  for (const flag of ['dueToday', 'unfinished']) {
+    p.clear();
+    p.set((s) => { s[flag] = true; });
+    const g = p.drawn();
+    let seen = 0;
+    for (const k of Object.keys(g)) {
+      const want = LQL.lqlActionSort(p.list.filter((r) => g[k].includes(String(r.id)))).map((r) => String(r.id));
+      assert.deepEqual(g[k], want, flag + ' / ' + k + ': the action order');
+      seen += g[k].length;
+    }
+    assert.ok(seen >= 3 && seen === p.tabN(''), flag + ': every match is on screen');
+  }
+  // existing clients first while Plan not finished is on (521: Existing Client)
+  assert.equal(p.drawn().new[0], '521');
+  // a picked sort wins over the action order
+  p.st().sort = { key: 'name', dir: 'asc' }; p.apply('sort');
+  for (const [k, ids] of Object.entries(p.drawn())) {
+    const names = ids.map((id) => String(byId(id).name).toLowerCase());
+    assert.deepEqual(names, names.slice().sort(), k + ': A → Z inside the group');
+  }
+  // … and over urgent first
+  p.clear();
+  p.st().sort = { key: 'name', dir: 'asc' }; p.apply('sort');
+  p.stripAll().onclick();
+  for (const [k, ids] of Object.entries(p.drawn())) {
+    const names = ids.map((id) => String(byId(id).name).toLowerCase());
+    assert.deepEqual(names, names.slice().sort(), k + ': A → Z');
+  }
+  // the pure sort: stable, actionKey, then newest, then the higher id
+  const rows = [{ id: '1', actionKey: '1|1|1|2', createdAt: '2026-12-01' }, { id: '2', actionKey: '0|1|1|2', createdAt: '2026-12-01' },
+    { id: '3', actionKey: '1|1|1|2', createdAt: '2026-12-03' }, { id: '10', actionKey: '1|1|1|2', createdAt: '2026-12-01' }];
+  assert.deepEqual(LQL.lqlActionSort(rows).map((r) => r.id), ['2', '3', '10', '1']);
+});
+
+test('rows and headings together in the table: a lead row still opens the lead, the delete button still deletes, a heading does neither; the cells agree', async () => {
+  const p = await leadsPage();
+  p.stripAll().onclick();
+  const trs = p.$('qbody').querySelectorAll('tr');
+  const rows = trs.filter((t) => t.classList.contains('row')), heads = trs.filter((t) => t.classList.contains('lql-grp'));
+  assert.equal(heads.length, 5);
+  assert.equal(rows.length + heads.length, trs.length);
+  assert.ok(heads.every((h) => !h.classList.contains('row') && !h.hasAttribute('data-id')), 'no heading is tr.row');
+  assert.equal(p.doc.querySelectorAll('tr.row').length, rows.length, 'tr.row finds the lead rows only');
+  assert.equal(p.$('qbody').querySelectorAll('.del-btn').length, rows.length, 'one delete button per lead row, none on a heading');
+  assert.ok(rows.every((r) => r.classList.contains('lql-in')), 'each lead row carries its group class');
+  // delete: the document-level capture handler takes the click; the row's own click (open the lead) never runs
+  const del = rows[0].querySelector('.del-btn');
+  p.click(del);
+  assert.deepEqual(plain(p.sb.DELETES), [{ leadId: rows[0].getAttribute('data-id'), recordOnly: false }]);
+  assert.equal(p.nav.href, '', 'the delete click did not open the lead');
+  // a heading: neither
+  p.click(heads[0].querySelector('td'));
+  assert.equal(p.nav.href, '');
+  assert.equal(plain(p.sb.DELETES).length, 1);
+  p.stripAll().onclick();
+  // a cell: opens the lead
+  const row = p.$('qbody').querySelectorAll('tr.row')[1];
+  p.click(row.querySelector('td'));
+  assert.equal(p.nav.href, '/admin/lead/' + row.getAttribute('data-id'));
+  // the last row of each open group closes the block; each row carries its stage's colour
+  const d = p.drawn(), now = p.$('qbody').querySelectorAll('tr.row');
+  const last = now.filter((r) => r.classList.contains('lql-last')).map((r) => r.getAttribute('data-id'));
+  assert.deepEqual(last, Object.keys(d).filter((k) => d[k].length).map((k) => d[k][d[k].length - 1]));
+  assert.ok(now.filter((r) => d.expired.includes(r.getAttribute('data-id'))).every((r) => r.classList.contains('tone-red')));
+  assert.ok(now.filter((r) => d.new.includes(r.getAttribute('data-id'))).every((r) => r.classList.contains('tone-blue')));
+  // the header and every row agree on the number of cells; the heading spans them all
+  const cols = p.heading().length;
+  assert.ok(now.every((r) => r.querySelectorAll('td').length === cols));
+  assert.ok(p.heads().every((h) => h.querySelector('td').getAttribute('colspan') === String(cols)));
+});
+
+test('a stage the page does not know: its rows sit in one last group "Other stage", never dropped; with the 3rd reminder live it is a group of its own between 2nd reminder and Expired, never a tab', async () => {
+  const swap = (all) => all.map((r, i) => (i === 0 ? { ...r, phase: 'reminder3' } : r));
+  const p = await leadsPage({ rows: swap });
+  assert.deepEqual(Object.keys(p.state()), ['new', 'invite', 'reminder1', 'reminder2', 'expired', '~other']);
+  assert.equal(p.headN('~other'), 1);
+  assert.equal(words(p.head('~other')), 'Other stage · 1 This page has changed. Refresh it.');
+  assert.ok(p.head('~other').classList.contains('tone-grey'));
+  assert.equal(Object.keys(p.state()).reduce((n, k) => n + p.headN(k), 0), p.tabN(''), 'still adds up');
+  p.stripBtn('~other').onclick();
+  assert.deepEqual(p.drawn()['~other'], [String(p.list[0].id)]);
+  assert.deepEqual(p.strip().map((b) => words(b).replace(/ \d+$/, '')), ['New', 'Invite sent', '1st reminder', '2nd reminder', 'Expired', 'Other stage', 'All stages']);
+  // live: the engine order has it → a 6th heading in its place, amber, with its hint; the category tabs are unchanged
+  const live = await leadsPage({ rows: swap, r3: true });
+  assert.deepEqual(Object.keys(live.state()), ['new', 'invite', 'reminder1', 'reminder2', 'reminder3', 'expired']);
+  assert.ok(live.head('reminder3').classList.contains('tone-amber'));
+  assert.equal(live.headN('reminder3'), 1);
+  // on All only New starts open: the hint is in the heading whether open or closed (a phone hides it on a closed one, by CSS)
+  assert.equal(words(live.head('reminder3')), '3rd reminder · 1 The third reminder went out (7 days after the invite)');
+  assert.equal(words(live.head('expired').querySelector('.lql-grp-h')), 'No booking 7 days after the first invite (9 days for invites first sent on or after Dec 15, 2026)');
+  assert.deepEqual(live.tabs().map((b) => b.getAttribute('data-quick')), TAB_IDS.concat(['']), 'no reminder3 among the category tabs');
+  assert.deepEqual(live.strip().map((b) => words(b).replace(/ \d+$/, '')), ['New', 'Invite sent', '1st reminder', '2nd reminder', '3rd reminder', 'Expired', 'All stages']);
+  assert.ok(live.stripBtn('reminder3').classList.contains('tone-amber'));
+  live.stripBtn('reminder3').onclick();
+  assert.deepEqual(live.drawn().reminder3, [String(live.list[0].id)]);
+  // not live: the words of the old page's stage hints
+  assert.equal(words(p.head('expired').querySelector('.lql-grp-h')), 'No booking 7 days after the first invite');
+  assert.equal(words(p.head('new').querySelector('.lql-grp-h')), 'No booking invite sent yet (or it did not go out)');
+});
+
+test('start: a kept stage this page no longer knows (the 3rd reminder switched off) is taken out of the Stage filter; a known one comes back as its chip', async () => {
+  const kept = (phase) => ({ tdot_list_leads_plan_v1: JSON.stringify({ q: '', sel: { phase }, sort: { key: 'received', dir: 'desc' } }) });
+  const a = await leadsPage({ session: kept(['reminder3']) });
+  assert.equal(a.st().sel.phase, undefined);
+  assert.equal(words(a.$('q-chips')), '', 'no chip');
+  assert.equal(a.tabN(''), a.list.length, 'nothing is filtered out');
+  const b = await leadsPage({ session: kept(['reminder3', 'expired']) });
+  assert.deepEqual(plain(b.st().sel.phase), ['expired']);
+  assert.deepEqual(b.openKeys(), ['expired']);
+  const c = await leadsPage({ session: kept(['reminder3']), r3: true });
+  assert.deepEqual(plain(c.st().sel.phase), ['reminder3'], 'live: the stage is known and stays');
+});
+
+test('closing on: Closed is a tab after All with the same stage groups and the Closed column; a closed lead is never in All; closed then Not Wanted is under All', async () => {
+  const p = await leadsPage({ close: true });
+  const closed = p.byHome('closed');
+  assert.deepEqual(closed.map((r) => r.id), ['513'], 'the fixture has one closed lead');
+  assert.equal(p.LQL().close, true, 'the page was built with closing on');
+  assert.deepEqual(p.tabs().map((b) => b.getAttribute('data-quick')), TAB_IDS.concat(['', 'closed']));
+  assert.equal(p.tabN(''), p.list.length - closed.length);
+  assert.equal(TAB_IDS.reduce((n, id) => n + p.tabN(id), 0) + p.byHome('not-wanted').length, p.tabN(''), 'Closed is not part of All');
+  p.stripAll().onclick();
+  assert.ok(!p.shownIds().includes('513'), 'a closed lead is never in All');
+  assert.ok(p.shownIds().includes('514'), 'closed then Not Wanted: under All, in its stage group');
+  assert.ok(!p.headText().includes('Closed'));
+  for (const id of TAB_IDS) { p.tab(id).click(); assert.ok(!p.shownIds().includes('513') && !p.SHOWN().includes('513'), id); }
+  p.tab('closed').click();
+  assert.deepEqual(Object.keys(p.state()), STAGES, 'the same stage groups');
+  assert.deepEqual(p.openKeys(), p.withLeads(), 'Closed starts with every stage that has leads open');
+  assert.deepEqual(p.shownIds(), ['513']);
+  assert.equal(words(p.$('q-count')), '(1)');
+  assert.deepEqual(p.headText(), ['Lead', 'Received', 'Source / Reference', 'Priority', 'Lead plan', 'Closed', 'Current status', 'Actions']);
+  assert.equal(words(p.$('qbody').querySelector('td.lql-closed')), 'Other · Melanie · Dec 5');
+  assert.ok(!words(p.$('qbody')).includes('SECRET CLOSE TEXT'), 'never the typed text');
+  assert.equal(p.SHOWN_TAB(), 'Closed');
+  assert.equal(p.line('q-cat-owner'), '', 'no owner line on Closed');
+  // on All, a search that matches only a closed lead says where it is
+  p.tab('').click();
+  p.search(closed[0].name);
+  assert.equal(p.tabN(''), 0, 'the search matches a closed lead only');
+  assert.equal(words(p.$('qbody')), 'No leads match your filters. 1 more match under Closed. Show Closed');
+  assert.equal(words(p.$('q-count')), '(0 of ' + (p.list.length - 1) + ')');
+  const go = p.$('qbody').querySelector('.lql-none-b');
+  go.focus(); p.click(go);
+  assert.equal(p.curTab(), 'closed');
+  assert.deepEqual(p.shownIds(), ['513'], 'the closed match is on screen, its group open');
+  assert.equal(p.doc.activeElement, p.tab('closed'), 'the focus is on the tab that is in the page now');
+  assert.ok(p.attached(p.doc.activeElement));
+  // from a card: the only match is closed
+  p.tab('urgent-unclear').click();
+  assert.equal(words(p.$('qbody')), 'No match in this category. 1 match under Closed. Show Closed');
+  p.click(p.$('qbody').querySelector('.lql-none-b'));
+  assert.equal(p.curTab(), 'closed');
+  // an empty Closed tab: its words, no "not classified" sentence, no button
+  const q = await leadsPage({ close: true, rows: (all) => all.filter((r) => r.home !== 'closed') });
+  q.tab('closed').click();
+  assert.equal(words(q.$('qbody')), 'No leads here yet. A lead comes here when someone closes it in its Lead plan.');
+  assert.equal(q.$('qbody').querySelector('.lql-none-b'), null);
+  // closing off at page build: no Closed tab, the lead with a closure on record is open again (under its own category)
+  const off = await leadsPage();
+  assert.ok(!off.tab('closed'));
+  assert.equal(off.list.find((r) => r.id === '513').home, 'standard-ready');
+  assert.equal(off.LQL().close, false);
+});
+
+test('a list with no rows: an empty card and "Go to Not classified yet"; no match here and the way to All; the focus lands on the chosen tab, in the document; the count text', async () => {
+  const p = await leadsPage({ rows: (all) => all.filter((r) => r.home !== 'standard-ready') });
+  p.tab('standard-ready').click();
+  assert.equal(p.tabN('standard-ready'), 0);
+  assert.equal(p.heads().length, 0);
+  assert.equal(p.$('q-stage').hidden, true, 'no stage buttons over an empty list');
+  const none = p.byHome('none').length;
+  assert.equal(words(p.$('qbody')), 'No leads here yet. A lead comes here when someone saves its Lead plan as Standard and Ready now. ' + none + ' leads are not classified yet. Go to Not classified yet');
+  assert.equal(words(p.$('q-count')), '(0)');
+  const tr = p.$('qbody').querySelectorAll('tr');
+  assert.equal(tr.length, 1);
+  assert.equal(tr[0].getAttribute('class'), 'lql-none', 'one table row, never a heading, never tr.row');
+  assert.equal(tr[0].querySelector('td').getAttribute('colspan'), String(p.heading().length));
+  let go = p.$('qbody').querySelector('.lql-none-b');
+  go.focus(); p.click(go);
+  assert.equal(p.curTab(), 'none');
+  assert.equal(p.ss.m.tdot_list_leads_cat, 'none', 'the engine kept the tab, as for a press on the tab itself');
+  assert.ok(p.shownIds().length > 0);
+  assert.equal(p.doc.activeElement, p.tab('none'), 'the focus is on the tab that is in the page now');
+  assert.ok(p.attached(p.doc.activeElement));
+  assert.equal(p.nav.href, '', 'the row of words is not a lead');
+  // a search that matches only elsewhere
+  const one = p.byHome('urgent-unclear')[0];
+  p.tab('future').click();
+  p.search(one.name);
+  assert.equal(p.tabN('future'), 0);
+  const inAll = p.tabN('');
+  assert.equal(inAll, 1);
+  assert.equal(words(p.$('qbody')), 'No match in this category — 1 elsewhere on the list. Show it in All');
+  assert.equal(words(p.$('q-count')), '(0 of ' + p.byHome('future').length + ')', 'matching in this tab of all in this tab');
+  go = p.$('qbody').querySelector('.lql-none-b');
+  go.focus(); p.click(go);
+  assert.equal(p.curTab(), '');
+  assert.equal(p.st().q, one.name, 'the search is kept');
+  assert.deepEqual(p.shownIds(), [String(one.id)], 'and the match is on screen (its group opened by itself)');
+  assert.equal(p.doc.activeElement, p.tab(''));
+  assert.ok(p.attached(p.doc.activeElement));
+  // several elsewhere, Not Wanted leads included
+  p.tab('no-fit').click();
+  p.search('Person 51');
+  const many = p.tabN('');
+  assert.ok(many >= 2 && p.tabN('no-fit') === 0);
+  assert.equal(words(p.$('qbody')), 'No match in this category — ' + many + ' elsewhere on the list. Show them in All');
+  // no match anywhere
+  p.search('zzzz-nobody');
+  assert.equal(words(p.$('qbody')), 'No leads match your filters.');
+  assert.equal(p.$('qbody').querySelector('.lql-none-b'), null);
+  p.tab('').click();
+  assert.equal(words(p.$('qbody')), 'No leads match your filters.');
+  // Not classified yet, empty
+  p.search('');
+  p.load(p.list.filter((r) => r.home !== 'none'));
+  p.tab('none').click();
+  assert.equal(words(p.$('qbody')), 'No leads here: every lead on this list has a category.');
+  p.tab('standard-ready').click();
+  assert.equal(words(p.$('qbody')), 'No leads here yet. A lead comes here when someone saves its Lead plan as Standard and Ready now.', 'nobody is waiting to be classified: no sentence, no button');
+  // no leads at all
+  p.load([]);
+  for (const id of ['', 'none', 'future']) { p.tab(id).click(); assert.equal(words(p.$('qbody')), 'No leads awaiting booking — new intake submissions land here.', id); }
+  assert.equal(words(p.$('q-count')), '(0)');
+});
+
+test('the markup: the panel, the stage buttons right under it, then the lines; all of it filled by the page, nothing typed twice', () => {
+  const ids = ['q-cat', 'q-stage', 'q-cat-stale', 'q-cat-owner', 'q-cat-from', 'q-cat-note', 'q-cat-closed', 'q-cat-sum'];
+  const pos = ids.map((id) => LQL.CAT_HTML.indexOf('id="' + id + '"'));
+  assert.ok(pos.every((v, i) => v >= 0 && (i === 0 || v > pos[i - 1])), JSON.stringify(pos));
+  assert.equal(LQL.CAT_HTML, '<div class="lt-tabs" id="q-cat" role="tablist" aria-label="Leads by category"></div>\n'
+    + '    <div class="lql-strip" id="q-stage" role="group" aria-label="Stages in this category: press a stage to go to its group" hidden></div>\n'
+    + '    <div id="q-cat-stale" class="lql-note" role="note" hidden></div>\n'
+    + '    <div id="q-cat-owner" class="lql-owner" hidden></div>\n'
+    + '    <div id="q-cat-from" class="lql-owner" hidden></div>\n'
+    + '    <div id="q-cat-note" class="lql-note" role="note" hidden></div>\n'
+    + '    <div id="q-cat-closed" class="lql-owner" hidden></div>\n'
+    + '    <p id="q-cat-sum" class="lql-sum"></p>\n    ');
+  const html = leadsHtml({ LEAD_QUALIFY: 'on' });
+  assert.ok(html.includes(LQL.CAT_HTML + '<div class="lt-tabs" id="q-phase" role="tablist" aria-label="Leads by stage"></div>'), 'right before the old stage row\'s box');
+  for (const id of ids) assert.equal(html.split('id="' + id + '"').length, 2, id + ' once');
+  assert.ok(!html.includes('q-sheet'), 'the old sheet row is gone');
+  assert.ok(html.includes('</button>' + LQL.TOOLS_HTML), 'All columns right after Export');
+  assert.equal(LQL.TOOLS_HTML, '<button class="btn" id="btn-allcols" type="button" aria-pressed="false" title="Show every column: Service, Referred By, Tier, Booking, Invite, Webinar">All columns</button>');
+});
+
+test('the lines under the panel: the owner line, where the leads came from (Urgent + unclear), the consent line (No current service fit), the grey line, the stale-page line', async () => {
+  const p = await leadsPage({ owners: OWNERS });
+  const all5 = () => ['q-cat-stale', 'q-cat-owner', 'q-cat-from', 'q-cat-note', 'q-cat-closed'].map((id) => p.line(id));
+  assert.deepEqual(all5(), ['', '', '', '', ''], 'on All: no owner, no where-from, no consent, no closed pointer, no stale');
+  // the owner line: only on a tab that has owners; never All or Not classified yet
+  for (const [t, want] of [['urgent-ready', 'Owner: Melanie'], ['standard-ready', 'Owner: Melanie'], ['urgent-unclear', 'Owner: Melanie, Arpit'], ['future', 'Owner: Arpit, Zoë'],
+    ['no-fit', 'Owner: Prajawal'], ['getting-info', ''], ['none', ''], ['', '']]) {
+    p.tab(t).click();
+    assert.equal(p.line('q-cat-owner'), want, t || 'All');
+    assert.equal(p.$('q-cat-owner').hidden, !want);
+    assert.equal(p.line('q-cat-note'), t === 'no-fit' ? 'No marketing consent is collected yet. Check before adding anyone to a newsletter.' : '', t);
+    assert.equal(p.line('q-cat-from') !== '', t === 'urgent-unclear', t);
+    assert.equal(p.line('q-cat-closed'), '', 'no closed pointer while closing is off');
+  }
+  assert.equal(p.$('q-cat-note').getAttribute('role'), 'note');
+  // unset: no owner line anywhere
+  const q = await leadsPage();
+  for (const t of TAB_IDS.concat([''])) { q.tab(t).click(); assert.equal(q.$('q-cat-owner').hidden, true, t); }
+  // where the leads came from: N of M, M = the card's number — under a search too; a hand-placed lead is in the M, not the N
+  p.tab('urgent-unclear').click();
+  const uu = p.byHome('urgent-unclear'), rev = uu.filter((r) => r.review === true).length;
+  const FROM = ' (a deadline date, a removal order, a CBSA or IRCC letter, or Priority Critical).';
+  assert.equal(uu.length, p.tabN('urgent-unclear'));
+  assert.equal(p.line('q-cat-from'), 'An automatic review is open on ' + rev + ' of the ' + uu.length + ' leads listed here' + FROM);
+  p.search(uu[0].name);
+  assert.equal(p.tabN('urgent-unclear'), 1);
+  assert.equal(p.line('q-cat-from'), 'An automatic review is open on 1 of the 1 lead listed here' + FROM);
+  p.search('zzzz-nobody');
+  assert.equal(p.line('q-cat-from'), '', 'an empty list: no line');
+  p.search('');
+  const hand = { ...uu[0], id: '9100', name: 'Hand Placed', review: false };
+  p.load(p.list.concat([hand]));
+  assert.equal(p.line('q-cat-from'), 'An automatic review is open on ' + rev + ' of the ' + (uu.length + 1) + ' leads listed here' + FROM, 'a mixed card');
+  p.load(p.list);
+  // the grey line: always; the Not Wanted sentence is OUTSIDE the span hidden on a phone, its number follows a search
+  p.tab('').click();
+  const nw = p.byHome('not-wanted');
+  assert.equal(nw.length, 2);
+  assert.equal(words(p.$('q-cat-sum')), 'Each lead has one place on this list. All shows every category together. Numbers count records; one person can have more than one record. 2 Not Wanted leads are only under All.');
+  const more = p.$('q-cat-sum').querySelector('.lql-sum-more');
+  assert.equal(words(more), 'All shows every category together. Numbers count records; one person can have more than one record.');
+  assert.ok(!words(more).includes('Not Wanted'));
+  assert.ok(p.html.includes('@media (max-width:760px) { .lql-sum-more { display:none; } }'));
+  p.search(nw[0].name);
+  assert.ok(words(p.$('q-cat-sum')).endsWith(' 1 Not Wanted lead is only under All.'));
+  assert.equal(TAB_IDS.reduce((n, id) => n + p.tabN(id), 0) + 1, p.tabN(''), 'the tabs + that number = All, under the search too');
+  p.search('Person 502');
+  assert.ok(words(p.$('q-cat-sum')).endsWith('more than one record.'), 'no Not Wanted lead matches: no sentence');
+  p.search('');
+  assert.ok(!words(p.$('q-cat-sum')).includes('Closed leads'), 'closing off');
+  for (const t of TAB_IDS) { p.tab(t).click(); assert.ok(words(p.$('q-cat-sum')).startsWith('Each lead has one place on this list.'), t); }
+  // the stale-page line: a row with no home, a row with a home this page does not know; gone again with good rows
+  p.tab('').click();
+  p.load(p.list.concat([{ ...p.list[0], id: '9001', home: undefined }]));
+  assert.equal(p.line('q-cat-stale'), 'This page has changed. Refresh it.');
+  assert.equal(p.$('q-cat-stale').getAttribute('role'), 'note');
+  assert.equal(p.tabN('none'), p.byHome('none').length + 1, 'the row is under Not classified yet, never dropped');
+  p.load(p.list);
+  assert.equal(p.line('q-cat-stale'), '');
+  p.load(p.list.concat([{ ...p.list[0], id: '9002', home: 'closed' }]));
+  assert.equal(p.line('q-cat-stale'), 'This page has changed. Refresh it.', 'closed on a page built with closing off');
+  p.load(p.list.concat([{ ...p.list[0], id: '9003', home: 'today' }]));
+  assert.equal(p.line('q-cat-stale'), 'This page has changed. Refresh it.');
+  p.load(p.list);
+  assert.equal(p.line('q-cat-stale'), '');
+  assert.deepEqual(plain(p.LQL().homes), R.HOME_ORDER.concat(['not-wanted']));
+  // an owner's name is escaped on the page (the setting cleans it first; the page escapes again)
+  const odd = await leadsPage({ owners: 'future=O’Neil & Sons' });
+  odd.tab('future').click();
+  assert.equal(odd.$('q-cat-owner').innerHTML, 'Owner: ' + LQL.lqlEsc(plain(odd.LQL().owners).future[0]));
+});
+
+test('the closed pointer (plan Q7 = A): closing on, No current service fit — none with 0, the owner\'s words with 2, "1 lead was closed…" under a search; not on another card; the grey line says Closed leads are not in All', async () => {
+  const p = await leadsPage({ close: true, owners: 'no-fit=Praj' });
+  assert.ok(words(p.$('q-cat-sum')).endsWith(' 2 Not Wanted leads are only under All. Closed leads are not in All.'));
+  assert.ok(!words(p.$('q-cat-sum').querySelector('.lql-sum-more')).includes('Closed leads'), 'outside the span hidden on a phone');
+  assert.deepEqual(plain(p.LQL().homes), R.HOME_ORDER.concat(['closed', 'not-wanted']));
+  p.tab('no-fit').click();
+  assert.equal(p.line('q-cat-closed'), '', 'the closed lead\'s reason is "other": no pointer line');
+  assert.equal(p.line('q-cat-owner'), 'Owner: Praj');
+  const cl = p.byHome('closed')[0];
+  const made = p.list.map((r) => (r.id === cl.id ? { ...r, closeReason: 'not-viable' } : r))
+    .concat([{ ...cl, id: '9003', name: 'Made Up Closed', closeReason: 'not-viable' }, { ...cl, id: '9004', name: 'Another Closed', closeReason: 'other' },
+      { ...cl, id: '9005', name: 'Open Again', home: 'none', closeReason: 'not-viable' }]);   // a closure not in force is not counted
+  p.load(made);
+  assert.equal(p.line('q-cat-closed'), '2 leads were closed as not eligible or not viable — see Closed');
+  p.search('Made Up Closed');
+  assert.equal(p.line('q-cat-closed'), '1 lead was closed as not eligible or not viable — see Closed', 'the number follows the search');
+  p.search('zzzz-nobody');
+  assert.equal(p.line('q-cat-closed'), '');
+  p.clear();
+  for (const t of ['future', 'urgent-unclear', 'none', '', 'closed']) { p.tab(t).click(); assert.equal(p.line('q-cat-closed'), '', t || 'All'); }
+  assert.equal(p.line('q-cat-stale'), '', 'closed is a home this page knows');
+  // closing off: never, whatever the rows say
+  const off = await leadsPage();
+  off.load(made);
+  off.tab('no-fit').click();
+  assert.equal(off.line('q-cat-closed'), '');
+});
+
+test('the slim table and "All columns": lql-slim by default, lql-wide after the button — after every kind of draw; kept per computer', async () => {
+  const p = await leadsPage();
+  const cls = () => [p.table().classList.contains('lql-slim'), p.table().classList.contains('lql-wide')];
+  assert.deepEqual(p.headText(), ['Lead', 'Received', 'Source / Reference', 'Priority', 'Lead plan', 'Current status', 'Actions']);
+  assert.deepEqual(cls(), [true, false]);
+  const everyDraw = (want, name) => {
+    const steps = [
+      ['a category', () => p.tab('future').click()], ['a search', () => p.search('Person')], ['a sort', () => { p.st().sort = { key: 'name', dir: 'asc' }; p.apply('sort'); }],
+      ['open / close', () => p.click(p.heads().find((h) => !h.classList.contains('zero')))], ['All stages', () => p.stripAll().onclick()], ['Clear filters', () => p.clear()],
+      ['an empty list', () => p.search('zzzz-nobody')], ['back', () => p.search('')], ['new data', () => p.load(p.list.slice())], ['All', () => p.tab('').click()],
+    ];
+    for (const [what, f] of steps) { f(); assert.deepEqual(cls(), want, name + ' after ' + what); }
+  };
+  everyDraw([true, false], 'slim');
+  const btn = p.$('btn-allcols');
+  assert.equal(btn.getAttribute('aria-pressed'), 'false');
+  const before = p.draws();
+  btn.click();
+  assert.equal(p.draws(), before + 1, 'one draw');
+  assert.equal(btn.getAttribute('aria-pressed'), 'true');
+  assert.equal(p.ls.m.tdot_leads_allcols, '1');
+  assert.deepEqual(p.headText(), ['Lead', 'Service', 'Source / Reference', 'Referred By', 'Received', 'Tier', 'Priority', 'Lead plan', 'Booking', 'Invite', 'Current status', 'Webinar', 'Actions']);
+  assert.deepEqual(cls(), [false, true]);
+  everyDraw([false, true], 'wide');
+  const q = await leadsPage({ local: { ...p.ls.m } });
+  assert.equal(q.LQL().all, true, 'kept per computer (localStorage)');
+  assert.equal(q.$('btn-allcols').getAttribute('aria-pressed'), 'true');
+  assert.equal(q.heading().length, 13);
+  assert.ok(q.table().classList.contains('lql-wide') && !q.table().classList.contains('lql-slim'));
+  q.$('btn-allcols').click();
+  assert.equal(q.ls.m.tdot_leads_allcols, '0');
+  assert.equal(q.heading().length, 7);
+  assert.ok(q.table().classList.contains('lql-slim') && !q.table().classList.contains('lql-wide'));
+  assert.ok(p.html.includes('.tbl-wrap table.lql-slim { min-width:900px; }') && p.html.includes('.tbl-wrap table.lql-wide { min-width:1420px; }'));
+});
+
+test('the columns agree: the header count, every heading\'s colspan, the empty row\'s colspan and every row\'s cells — for every tab × All columns; Closed only on the Closed tab', async () => {
+  const p = await leadsPage({ close: true });
+  const none = await leadsPage({ close: true, rows: [] });
+  for (const all of [false, true]) {
+    for (const page of [p, none]) if (page.LQL().all !== all) page.$('btn-allcols').click();
+    for (const t of TAB_IDS.concat(['', 'closed'])) {
+      p.tab(t).click();
+      if (p.stripAll()) p.stripAll().onclick();
+      const ids = LQL.lqlColIds(t, all, p.st());
+      assert.equal(p.heading().length, ids.length, `${t} / ${all}: never the 16-column fallback`);
+      assert.equal(p.headText().includes('Closed'), t === 'closed', t);
+      assert.ok(!p.headText().includes('Due') && !p.headText().includes('Missing'), t);
+      if (t === 'closed') assert.equal(p.headText()[p.headText().indexOf('Lead plan') + 1], 'Closed');
+      assert.ok(p.$('qbody').querySelectorAll('tr.row').length === p.tabN(t), t);
+      for (const tr of p.$('qbody').querySelectorAll('tr.row')) assert.equal(tr.querySelectorAll('td').length, ids.length, `${t}: cells under each header`);
+      for (const h of p.heads()) assert.equal(h.querySelector('td').getAttribute('colspan'), String(ids.length), `${t}: the heading spans the table`);
+      none.tab(t).click();
+      assert.equal(none.$('qbody').querySelector('td').getAttribute('colspan'), String(none.heading().length), `${t} / ${all}: the empty row`);
+      assert.equal(none.heading().length, ids.length);
+    }
+  }
+  // the pure list
+  assert.deepEqual(LQL.lqlColIds('', false), ['lead', 'received', 'source', 'priority', 'leadPlan', 'status', 'del']);
+  assert.deepEqual(LQL.lqlColIds('closed', false), ['lead', 'received', 'source', 'priority', 'leadPlan', 'closed', 'status', 'del']);
+  assert.equal(LQL.lqlColIds('', true).length, 13);
+  assert.equal(LQL.lqlColIds('closed', true).length, 14);
+  assert.deepEqual(LQL.lqlColIds('future', false, { dueToday: false }), LQL.lqlColIds('', false));
+  for (const t of ['', 'closed']) for (const all of [false, true]) for (const id of LQL.lqlColIds(t, all)) assert.ok(LQL.LQL_COL_IDS.includes(id), id);
+  // lqlPickCols looks the columns up by id in the engine's list, in lqlColIds order, and reads the state fresh
+  const cols = LF.leadsPlanOpts(LF.leadsTableOpts(), { words: LF.LEADS_PLAN_WORDS }).cols;
+  const ctx = { LQL: { all: true }, window: {} };
+  vm.createContext(ctx); vm.runInContext(LQL.lqlColIds.toString() + LQL.lqlPickCols.toString(), ctx);
+  assert.deepEqual(plain(ctx.lqlPickCols(cols, 'closed', cols).map((c) => c.id)), LQL.lqlColIds('closed', true));
+  assert.deepEqual(plain(ctx.lqlPickCols(null, null, cols).map((c) => c.id)), LQL.lqlColIds('', true));
+});
+
+test('no phone column order and no media listener: the only media query a page function reads is "reduce motion", once, in the stage buttons\' scroll', async () => {
+  const src = LQL.LQL_ROW_FUNCTIONS.concat([LQL.lqlStart]).map((f) => [f.name, f.toString()]);
+  const users = src.filter(([, s]) => s.includes('matchMedia')).map(([n]) => n);
+  assert.deepEqual(users, ['lqlGo']);
+  assert.equal(LQL.lqlGo.toString().split('matchMedia').length, 2, 'once');
+  assert.ok(LQL.lqlGo.toString().includes("window.matchMedia('(prefers-reduced-motion: reduce)').matches"));
+  for (const [n, s] of src) assert.ok(!/addListener|addEventListener\(['"]change|innerWidth|max-width/.test(s), n + ': no width test in a page function');
+  const p = await leadsPage({ glance: true });
+  assert.deepEqual(MEDIA, [], 'building and drawing the page reads no media query');
+  p.tab('future').click(); p.search('Person'); p.clear(); p.$('btn-allcols').click();
+  assert.deepEqual(MEDIA, []);
+  p.stripBtn('expired').onclick();
+  assert.deepEqual(MEDIA, ['(prefers-reduced-motion: reduce)']);
+  // no matchMedia in a browser: the scroll still happens (not animated), the focus still lands
+  delete p.sb.matchMedia;
+  FOCUS.scrolled = [];
+  p.stripBtn('new').onclick();
+  assert.deepEqual(FOCUS.scrolled, [['new', 'center']]);
+  assert.equal(p.doc.activeElement, p.headBtn('new'));
+});
+
+test('the cells (moved code, the same output): the Lead plan pill and its second line, URGENT / No email, the lead owner under the source, the Webinar day lines', async () => {
+  const p = await leadsPage();
+  p.stripAll().onclick();
+  const rowOf = (id) => p.$('qbody').querySelectorAll('tr.row').find((tr) => tr.getAttribute('data-id') === id);
+  const cellText = (id, col) => { const ids = LQL.lqlColIds(p.curTab(), p.LQL().all, p.st()); return words(rowOf(id).querySelectorAll('td')[ids.indexOf(col)]); };
+  assert.equal(cellText('502', 'leadPlan'), 'Urgent + ready Consultation · due Dec 9');
+  assert.ok(rowOf('502').querySelectorAll('td')[4].querySelector('.pill.red'));
+  assert.equal(rowOf('502').querySelectorAll('td')[4].getAttribute('class'), 'lql-lp');
+  assert.match(cellText('503', 'leadPlan'), /^Standard \+ ready Consultation · due Dec 4 Overdue$/);
+  assert.match(cellText('506', 'leadPlan'), /^Urgent \+ unclear Review needed: /);
+  assert.equal(cellText('507', 'leadPlan'), '?');
+  assert.equal(cellText('501', 'leadPlan'), 'Not classified');
+  assert.equal(cellText('521', 'leadPlan'), 'Not classified Existing client');
+  assert.match(cellText('506', 'lead'), /URGENT/);
+  assert.match(cellText('527', 'lead'), /No email/);
+  assert.equal(cellText('502', 'source'), 'Website Owner: Melanie');
+  assert.equal(cellText('502', 'received'), p.list.find((r) => r.id === '502').createdDay);
+  // All columns: the six more, the Webinar cell with its day lines
+  p.$('btn-allcols').click();
+  const w = p.list.find((r) => r.webinar && r.webinarDay), nw = p.list.find((r) => !r.webinar);
+  assert.ok(w && nw);
+  assert.match(cellText(String(w.id), 'webinar'), /^Webinar \S+/);
+  assert.equal(cellText(String(nw.id), 'webinar'), '—');
+  assert.equal(cellText('502', 'booking'), 'Not Yet');
+  assert.equal(cellText('502', 'service'), '—');
+  assert.equal(rowOf('502').querySelectorAll('td').length, 13);
+  // the same row html as the old page's row, cell for cell, for the twelve columns both pages have
+  const oldJs = scriptsOf(leadsHtml({ LEAD_QUALIFY: 'panel' }))[0];
+  const a = oldJs.indexOf("var SHOWN=[], SHOWN_TAB='';"), b = oldJs.indexOf('function load(){');
+  const sb = { document: { getElementById: (id) => (id === 'qbody' ? sb.TB : null), querySelectorAll: () => [] }, TB: { innerHTML: '' }, TDOT_DEL_SVG: '<svg/>' };
+  sb.window = sb; vm.createContext(sb);
+  vm.runInContext('var ALLROWS=[];\n' + ['escHtml', 'qpill', 'statusPill', 'createdOf', 'stDay', 'statusCell', 'invitePill'].map((n) => pickFn(oldJs, n)).join('\n') + '\n' + oldJs.slice(a, b), sb);
+  const cellsOf = (tr) => [...tr.matchAll(/<td[\s\S]*?(?=<td|<\/tr>)/g)].map((m) => m[0]);
+  const ids = LQL.lqlColIds('', true);
+  for (const r of p.list) {
+    vm.runInContext('renderRows(' + JSON.stringify([r]) + ');', sb);
+    const was = cellsOf(sb.TB.innerHTML);
+    const now = cellsOf(vm.runInContext('lqlRowHtml(' + JSON.stringify(r) + ', ' + JSON.stringify(ids) + ', LQL.words, "2026-12-07", "")', p.sb));
+    assert.equal(was.length, 12, 'the old row');
+    assert.equal(now.length, 13);
+    assert.deepEqual(now.filter((_, i) => ids[i] !== 'leadPlan'), was, 'lead ' + r.id + ': every cell but the Lead plan is the old page\'s');
+  }
+  // the pure cells
+  assert.equal(LQL.lqlTabCell({ due: '2026-12-04', overdue: true }, 'due', LQL.LQL_WORDS, '2026-12-07'), 'Dec 4<div class="lql-od">Overdue 3 days</div>');
+  assert.equal(LQL.lqlTabCell({ due: '2026-12-06', overdue: true }, 'due', LQL.LQL_WORDS, '2026-12-07'), 'Dec 6<div class="lql-od">Overdue 1 day</div>');
+  assert.equal(LQL.lqlTabCell({}, 'due', LQL.LQL_WORDS, '2026-12-07'), '<span class="muted">—</span>');
+  assert.equal(LQL.lqlTabCell({ missing: ['urgency'], basics: ['Phone'] }, 'missing', LQL.LQL_WORDS), '<span class="lql-tag">urgency</span> <span class="lql-tag lql-amber">phone</span>');
+  assert.equal(LQL.lqlTabCell({ planState: 'unread' }, 'missing', LQL.LQL_WORDS), '<span class="lql-tag">Plan could not be read — open the lead</span>');
+  assert.equal(LQL.lqlTabCell({ closed: true, closeReason: 'not-viable', closedBy: 'Melanie', closedAt: '2026-12-05' }, 'closed', LQL.LQL_WORDS), 'Not eligible or not viable at this time · Melanie · Dec 5');
+  assert.equal(LQL.lqlTabCell({ closed: true, closeReason: 'other', closedBy: 'A<b>' }, 'closed', LQL.LQL_WORDS), 'Other · A&lt;b&gt;', 'never the typed text');
+  assert.equal(LQL.lqlLaneCell({ lane: 'orange', urgency: 'review', planState: 'ok' }, LQL.LQL_WORDS), '<span class="pill amber">Urgent + unclear</span><div class="lql-sub">Human review required</div>');
+  assert.equal(LQL.lqlLaneCell({ lane: 'green', nextStep: 'close', closed: false, planState: 'ok' }, LQL.LQL_WORDS), '<span class="pill green">Standard + ready</span>', 'a Close step not in force: no second line');
+  assert.equal(LQL.lqlLaneCell({ lane: '', planState: 'ok', client: 'previous' }, LQL.LQL_WORDS), '<span class="lql-nc">Not classified</span><div><span class="lql-tag lql-client">Previous client</span></div>');
+  assert.equal(LQL.lqlShortDay('2026-12-15'), 'Dec 15');
+});
+
+test('the Lead plan column\'s panel on the page: the Lead plan filter, the Next step filter, "Review needed only", both sorts (the header shows the sort)', async () => {
+  const p = await leadsPage();
+  p.stripAll().onclick();
+  const th = p.heading()[4];
+  assert.equal(th.getAttribute('title'), 'The Lead plan: urgency and readiness, then the next step and its date');
+  th.querySelector('.th-f').onclick({ stopPropagation() {} });
+  const pop = p.$('q-pop');
+  const t = pop.textContent.replace(/\s+/g, ' ');
+  for (const w of ['Lead plan', 'Next step', 'Review needed only', 'Plan not finished', 'Most urgent first', 'Least urgent first', 'Urgent + ready', 'Urgent + unclear', 'Not classified', 'Could not read', 'No next step', 'Consultation'])
+    assert.ok(t.includes(w), w);
+  assert.deepEqual(pop.querySelectorAll('input[data-f="lane"]').map((i) => i.getAttribute('value')), ['red', 'orange', 'green', 'blue', 'info', 'unread', '__none__'], 'the Lead plan filter order; Closed only with closing');
+  assert.equal(pop.querySelectorAll('input[data-f="home"]').length + pop.querySelectorAll('input[data-f="phase"]').length, 0, 'no panel lists the category or the stage');
+  // Review needed only keeps the forced and the hand-picked reviews; every group with a match opens
+  const flag = pop.querySelector('input[data-flag="review"]');
+  flag.checked = true; flag.onchange();
+  assert.deepEqual(p.shownIds().sort(), p.list.filter((r) => r.urgency === 'review').map((r) => r.id).sort());
+  assert.ok(p.$('q-chips').textContent.includes('Review needed only'));
+  p.st().review = false;
+  pop.querySelector('button[data-sort="asc"]').onclick();
+  assert.deepEqual(plain(p.st().sort), { key: 'lane', dir: 'asc' });
+  assert.equal(p.heading()[4].getAttribute('aria-sort'), 'ascending');
+  assert.equal(p.$('q-pop').querySelector('button[data-sort="asc"]').getAttribute('aria-pressed'), 'true', 'Most urgent first is on');
+  // the sort holds inside every group
+  for (const ids of Object.values(p.drawn())) {
+    const order = ids.map((id) => { const r = p.list.find((x) => x.id === id); return R.LANE_ORDER.indexOf(r.planState === 'unread' ? '' : r.lane); });
+    assert.deepEqual(order, order.slice().sort((a, b) => a - b));
+  }
+});
+
+test('the glance strip on the category page: drawn from the list\'s own state on every draw — under a category tab no box is pressed', async () => {
+  const p = await leadsPage({ glance: true });
+  const boxes = () => p.$('lg-strip').querySelectorAll('button[data-lg]');
+  assert.ok(boxes().length >= 3, 'the strip is drawn');
+  const pressed = () => boxes().filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.getAttribute('data-lg'));
+  assert.deepEqual(pressed(), []);
+  for (const t of TAB_IDS) { p.tab(t).click(); assert.deepEqual(pressed(), [], t); }
+  p.tab('').click();
+  for (const flag of ['review', 'dueToday', 'unfinished']) { p.set((s) => { s[flag] = true; }); assert.deepEqual(pressed(), [], flag); p.clear(); }
+  assert.equal(p.LQL().glance, true);
+  assert.equal((await leadsPage()).$('lg-strip'), null, 'no strip while the glance switch is off');
+});
+
+test('size: the day-one list (1,122 made-up leads) — the first screen is the 637 New leads; All with every group open is one draw, every lead once', async () => {
+  const base = (await leadsPage()).list;
+  const mk = (n, phase, home) => Array.from({ length: n }, (_, i) => ({ ...base[i % base.length], id: phase + '-' + home + '-' + i, name: 'Lead ' + phase + ' ' + i, phase, home }));
+  const rows = [].concat(mk(193, 'new', 'urgent-unclear'), mk(6, 'invite', 'urgent-unclear'), mk(90, 'expired', 'urgent-unclear'), mk(40, 'new', 'future'), mk(1, 'new', 'getting-info'),
+    mk(403, 'new', 'none'), mk(18, 'invite', 'none'), mk(2, 'reminder2', 'none'), mk(369, 'expired', 'none'));
+  assert.equal(rows.length, 1122);
+  const p = await leadsPage({ rows });
+  assert.deepEqual(Object.fromEntries(p.tabs().map((b) => [b.getAttribute('data-quick') || 'all', Number(b.querySelector('.lt-tab-n').textContent)])),
+    { 'urgent-ready': 0, 'urgent-unclear': 289, 'standard-ready': 0, future: 40, 'no-fit': 0, none: 792, 'getting-info': 1, all: 1122 });
+  assert.deepEqual(STAGES.map((k) => p.headN(k)), [637, 24, 0, 2, 459]);
+  assert.equal(p.shownIds().length, 637, 'first screen: the 637 New leads, as today');
+  const before = p.draws();
+  let sets = 0;
+  const tb = p.$('qbody'), desc = Object.getOwnPropertyDescriptor(El.prototype, 'innerHTML');
+  Object.defineProperty(tb, 'innerHTML', { configurable: true, get() { return desc.get.call(this); }, set(v) { sets++; desc.set.call(this, v); } });
+  p.stripAll().onclick();
+  assert.equal(p.draws(), before, 'open / close never goes back through the list engine');
+  assert.equal(sets, 1, 'the table body is written once');
+  assert.equal(p.shownIds().length, 1122);
+  assert.equal(new Set(p.shownIds()).size, 1122, 'every lead once');
+  p.tab('urgent-unclear').click();
+  assert.deepEqual(p.openKeys(), ['new', 'invite', 'expired']);
+  assert.deepEqual(['new', 'invite', 'expired'].map((k) => p.headN(k)), [193, 6, 90]);
+  assert.equal(p.line('q-cat-from'), 'An automatic review is open on ' + rows.filter((r) => r.home === 'urgent-unclear' && r.review === true).length + ' of the 289 leads listed here (a deadline date, a removal order, a CBSA or IRCC letter, or Priority Critical).');
+  p.tab('none').click();
+  assert.deepEqual(p.openKeys(), ['new']);
+  assert.deepEqual(STAGES.map((k) => p.headN(k)), [403, 18, 0, 2, 369]);
+  p.tab('urgent-ready').click();
+  assert.equal(words(p.$('qbody')), 'No leads here yet. A lead comes here when someone saves its Lead plan as Urgent and Ready now. 792 leads are not classified yet. Go to Not classified yet');
+});
+
+// ══ The look (CSS only) and the page as a whole ═══════════════════════════════════════════════════════════════
+
+test('the cards CSS: generated from one table — the five cards are the first five category tabs, each chart line is the rules\' own, each icon is its hue\'s own colour; a 3px gold edge; five in a row; no backtick, backslash or dollar-brace', () => {
+  const css = LQL.leadsCardsCss();
+  for (const [name, text] of [['cards', css], ['groups', LQL.GROUPS_CSS], ['page', LQL.LEADS_PLAN_LIST_CSS], ['phone toolbar', LQL.TOOLS_PHONE_CSS], ['CAT_HTML', LQL.CAT_HTML], ['TOOLS_HTML', LQL.TOOLS_HTML]]) {
+    assert.ok(!/[`\\]|\$\{/.test(text), name + ': no backtick, backslash or dollar-brace');
+  }
+  assert.ok(LQL.LEADS_PLAN_LIST_CSS.includes(css) && LQL.LEADS_PLAN_LIST_CSS.includes(LQL.GROUPS_CSS) && LQL.LEADS_PLAN_LIST_CSS.includes(LQL.TOOLS_PHONE_CSS));
+  // the five cards = the first five of HOME_ORDER, in the chart's order
+  assert.deepEqual(LQL.CARDS.map((c) => c.id), R.HOME_ORDER.slice(0, 5));
+  assert.deepEqual(LQL.CARDS.map((c) => c.id), CARD_IDS);
+  assert.deepEqual(Object.keys(LQL.CARD_LOOK), CARD_IDS);
+  assert.deepEqual(Object.keys(R.HOME_HINTS), CARD_IDS);
+  const perCard = [...css.matchAll(/#q-cat \.lt-tab\[data-quick="([^"]+)"\] \{ --lqc-tint:var\(--st-([a-z]+)-bg\); --lqc-ic:url\("data:image\/svg\+xml,([^"]+)"\); --lqc-say:"([^"]*)"; \}/g)];
+  assert.deepEqual(perCard.map((m) => m[1]), CARD_IDS);
+  assert.deepEqual(perCard.map((m) => m[2]), ['red', 'amber', 'green', 'blue', 'grey']);
+  // each chart line = HOME_HINTS (never typed again)
+  assert.deepEqual(perCard.map((m) => m[4]), CARD_IDS.map((id) => R.HOME_HINTS[id]));
+  assert.deepEqual(LQL.CARDS.map((c) => c.line), CARD_IDS.map((id) => R.HOME_HINTS[id]));
+  // each icon's colour = the matching --st-*-fg of the app's colour table; the SVG is escaped for a data URI
+  for (const [i, c] of LQL.CARDS.entries()) {
+    const m = STATUS_COLOUR_VARS.match(new RegExp('--st-' + c.tone + '-fg:\\s*(#[0-9a-fA-F]{6});'));
+    assert.ok(m, c.tone);
+    assert.equal(c.fg.toLowerCase(), m[1].toLowerCase(), c.id + ': the icon colour is the hue\'s -fg');
+    const svg = perCard[i][3];
+    assert.ok(!/[<>#]/.test(svg), c.id + ': escaped');
+    assert.ok(svg.includes('%23' + c.fg.slice(1)) && !svg.includes('FG'), c.id + ': the colour is in');
+    assert.equal(decodeURIComponent(svg), "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'>" + c.icon.replace(/FG/g, c.fg) + '</svg>');
+  }
+  // the card selector lists exactly the five: a tab the page does not know as a card can never become a sixth big card
+  assert.ok(css.includes('#q-cat .lt-tab:is(' + CARD_IDS.map((id) => '[data-quick="' + id + '"]').join(', ') + ') { order:0;'));
+  assert.ok(!css.includes('data-quick="none"') && !css.includes('data-quick="getting-info"') && !css.includes('data-quick="closed"') && !css.includes('data-quick=""'));
+  // the chosen tab: a 3px gold edge = the 1px border + a 2px inset shadow
+  assert.ok(css.includes('#q-cat .lt-tab.active { background:var(--navy); border-color:var(--lqc-gold); box-shadow:inset 0 0 0 2px var(--lqc-gold); }'));
+  assert.equal(css.split('box-shadow:inset').length, 2, 'one inset shadow');
+  // five in a row down to 761px; two to a row at 760px and under; no rule in between (three-then-two is not built)
+  assert.ok(!css.includes('max-width:1000px') && !LQL.LEADS_PLAN_LIST_CSS.includes('max-width:1000px'));
+  assert.deepEqual([...css.matchAll(/@media \(([^)]*)\)/g)].map((m) => m[1]), ['prefers-reduced-motion: no-preference', 'forced-colors: active', 'max-width:760px']);
+  assert.ok(css.includes('flex:1 1 0; min-width:0; min-height:132px;'), 'five equal cards in one row');
+  assert.ok(css.includes('flex:1 1 calc(50% - 4px); min-height:124px;'), 'two to a row on a phone');
+  // the caption: the word "category", once in the words table, shown in capitals by CSS, silent to a screen reader
+  assert.ok(css.includes('#q-cat::before { content:"Leads by category"; content:"Leads by category" / ""; order:-3;'));
+  assert.ok(css.includes('text-transform:uppercase;'));
+  assert.ok(css.includes('#q-cat .lt-tab:focus-visible { outline:2px solid #fff; outline-offset:2px; }'));
+  assert.ok(css.includes('@media (forced-colors: active) { #q-cat .lt-tab.active { border-color:Highlight; border-width:3px; } }'));
+  // generated: another table gives another sheet; hostile words are refused
+  assert.ok(LQL.leadsCardsCss(LQL.CARDS.slice(0, 2), 'Leads').includes('content:"Leads"'));
+  assert.throws(() => LQL.leadsCardsCss(LQL.CARDS, 'a"b'), /plain words/);
+  assert.throws(() => LQL.leadsCardsCss([{ ...LQL.CARDS[0], line: 'x<y' }]), /plain words/);
+  // the stage groups: no "Close all" rule; a heading is never styled through tr.row
+  assert.ok(!LQL.GROUPS_CSS.includes('lql-st-close'));
+  assert.ok(LQL.GROUPS_CSS.includes('.lql-grp-t { position:sticky; left:14px;'));
+  assert.ok(LQL.GROUPS_CSS.includes('tr.lql-grp.zero .lql-grp-h { display:none; }'), 'an empty stage shows no hint');
+  assert.ok(LQL.GROUPS_CSS.includes('@media print { .lql-strip, .lql-grp-x, .lql-chev { display:none !important; } .lql-grp-t { position:static; } }'));
+  // the colour names the page gives a stage each have a rule
+  for (const t of new Set(Object.values(LQL.STAGE_TONES).concat(['grey', 'green']))) assert.ok(LQL.GROUPS_CSS.includes('.lql-st.tone-' + t + ' { --grp:var(--st-' + t + '-solid); }'), t);
+  // the old sheet row's rules are gone
+  for (const gone of ['.lql-sheets', '#q-sheet', 'q-sheet-owner']) assert.ok(!LQL.LEADS_PLAN_LIST_CSS.includes(gone), gone);
+});
+
+test('the phone toolbar rule is in the category page\'s CSS and not in the off / panel page; neither is anything else of this page', () => {
+  assert.equal(LQL.TOOLS_PHONE_CSS, '@media (max-width:760px) { .q-toolbar .q-tools { flex-wrap:wrap; } .q-toolbar .q-tools .q-search { flex:1 1 100%; } }');
+  for (const g of [null, 'on']) {
+    const on = leadsHtml({ LEAD_QUALIFY: 'on', LEADS_GLANCE: g });
+    assert.equal(on.split(LQL.TOOLS_PHONE_CSS).length, 2, 'once');
+    for (const lq of [null, 'off', 'panel']) {
+      const off = leadsHtml({ LEAD_QUALIFY: lq, LEADS_GLANCE: g, LEAD_CLOSE: 'on', LEAD_SHEET_OWNERS: OWNERS });
+      for (const piece of [LQL.TOOLS_PHONE_CSS, '.q-tools .q-search { flex:1 1 100%', 'q-cat', 'lql-', 'lqc-', 'q-stage', 'btn-allcols', 'Leads by category', 'lqlRenderRows', 'in groups by how far', LQL.PAGE_SENTENCE.trim()]) {
+        assert.ok(!off.includes(piece), `${lq} / ${g}: ${piece}`);
+      }
+      assert.ok(off.includes('in tabs by how far the booking invite has gone.'));
+    }
+  }
+});
+
+test('on: the page is the panel page plus only these pieces — the CSS, the page sentence, the word "groups", the panel markup, the All columns button, the rows script, the list script, the strip script, the start script', () => {
+  for (const g of [null, 'on']) for (const close of [null, 'on']) for (const r3 of [false, true]) {
+    const panel = leadsHtml({ LEAD_QUALIFY: 'panel', LEADS_GLANCE: g }, r3);
+    const on = leadsHtml({ LEAD_QUALIFY: 'on', LEADS_GLANCE: g, LEAD_CLOSE: close, LEAD_SHEET_OWNERS: OWNERS }, r3);
+    const r3Words = r3 ? 'Dec 15, 2026' : '', r3Short = r3 ? 'Dec 15' : '';
+    const cfg = { owners: require('../src/services/leadSheetOwners').parse(OWNERS).owners, close: !!close, glance: !!g, r3: r3Words };
+    let x = on;
+    const cut = (piece, what) => { assert.equal(x.split(piece).length, 2, 'exactly once: ' + what); x = x.replace(piece, () => ''); };
+    const swap = (a, b, what) => { assert.equal(x.split(a).length, 2, 'exactly once: ' + what); x = x.replace(a, () => b); };
+    cut(LQL.LEADS_PLAN_LIST_CSS, 'CSS');
+    cut(LQL.PAGE_SENTENCE, 'page sentence');
+    swap('in groups by how far the booking invite has gone.', 'in tabs by how far the booking invite has gone.', 'the word for the stages');
+    cut(LQL.CAT_HTML, 'the panel markup');
+    cut(LQL.TOOLS_HTML, 'All columns button');
+    cut('\n<script>' + LQL.leadsPlanListScript() + '</script>', 'the start script');
+    const offRows = panel.slice(panel.indexOf("var SHOWN=[], SHOWN_TAB='';"), panel.indexOf('function load(){') - 1);
+    swap(LQL.leadsPlanRowsJs(cfg), offRows, 'the rows script');
+    swap(LF.leadsTableScript({ glance: !!g, lq: true, close: !!close, r3: r3Words }), LF.leadsTableScript({ glance: !!g, r3: r3Words }), 'the list script');
+    if (g) swap(GUI.leadsGlanceScript({ lq: true, close: !!close, r3: r3Short }), GUI.leadsGlanceScript({ r3: r3Short }), 'the strip script');
+    assert.equal(x, panel, `nothing else differs (glance ${g}, closing ${close}, 3rd reminder ${r3})`);
+  }
+});
+
+test('every page script parses: at a glance on / off × closing on / off × the 3rd reminder live / not × odd owner names; no switch name on the page; the page sentence', () => {
+  const odd = 'urgent-ready=<script>`x${y}\\z</script>; no-fit=Zoë O’Neil; future=it\'s "me"';
+  for (const g of [null, 'on']) for (const close of [null, 'on']) for (const r3 of [false, true]) for (const ow of [null, OWNERS, odd]) {
+    const html = leadsHtml({ LEAD_QUALIFY: 'on', LEADS_GLANCE: g, LEAD_CLOSE: close, LEAD_SHEET_OWNERS: ow }, r3);
+    const js = scriptsOf(html);
+    assert.equal(js.length, g ? 4 : 3);
+    for (const s of js) assert.doesNotThrow(() => new vm.Script(s), `${g} / ${close} / ${r3} / ${ow}`);
+    for (const w of ['LEAD_QUALIFY', 'LEAD_CLOSE', 'LEAD_SHEET_OWNERS', 'LEADS_GLANCE', 'BOOKING_REMINDER_3', 'switched on', 'switched off']) assert.ok(!html.includes(w), w);
+    assert.equal(html.split("var SHOWN=[], SHOWN_TAB='';").length, 2, 'the Export globals line once');
+    assert.equal(html.split('function renderRows(rows,why,st,h){ return lqlRenderRows(rows,why,st,h); }').length, 2);
+    assert.ok(!html.includes('<td colspan="12"'), 'the old 12-column empty row is not on the category page');
+    assert.ok(html.includes('"close":' + (close ? 'true' : 'false') + ',"glance":' + (g ? 'true' : 'false') + ','));
+    assert.equal(html.includes('"reminder3":"amber"'), r3, 'the 3rd reminder\'s group colour only while it is live');
+    assert.ok(html.includes(' The cards at the top sort the leads by category, from each lead’s Lead plan and Outcome.</p>'), 'the page sentence ends with the new words');
+    assert.ok(html.includes((g ? 'urgent leads first, then newest first' : 'newest first') + ', in groups by how far the booking invite has gone. Once a consultation is booked, the lead moves to Consultations.'));
+  }
+});

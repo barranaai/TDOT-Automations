@@ -1,52 +1,140 @@
 'use strict';
 
 /**
- * The Leads list as Lead plan sheets (Round 2 Part B, 2026-12-09 — only while LEAD_QUALIFY=on; Faran's answers
- * PB4-Q1 = A, PB4-Q3 = A, PB4-Q4 = A, PB4-Q8 = A, PB4-Q13 = B and ideas 4, 9–17).
+ * The Leads list by category (2026-12-10 — only while LEAD_QUALIFY=on; Faran: the five chart categories are the
+ * top-level tabs, the booking stages are groups under each. Build spec leads-category-tabs-build-spec-v1, steps 3 + 4).
  *
  * What it puts on the Leads page (nothing at all while LEAD_QUALIFY is off or panel — the page is then the old page):
- *   #q-sheet        a row of sheets ABOVE the stage tabs: Today · Needs triage · Urgent + ready · Standard + ready ·
- *                   Urgent + unclear · Getting information · Future potential · No service fit · All (· Closed, after All,
- *                   only while closing is on). Each sheet's number counts every stage (idea 9); the stage tabs underneath
- *                   count INSIDE the chosen sheet. A new browser tab opens on All · New. No service fit has no stage tabs
- *                   (idea 14) and an amber line about marketing consent (idea 15).
- *   #q-sheet-owner  "Owner: …" under a lane sheet, from the setting LEAD_SHEET_OWNERS (display only, PB4-Q4).
- *   the table       slim by default — Lead · Received · Source / Reference (the lead owner underneath) · Priority ·
- *                   Lead plan · Current status — and "All columns" brings back the other six (kept per computer).
- *                   Due on Today, Missing on Needs triage, Closed on Closed.
- * The sheet row is built OUTSIDE the shared list engine (listFilters.js is not changed): it uses the engine's own hooks
- * — o.countable (lqlInSheet: the stage tabs, the filter panels and the empty-list words count inside the sheet), o.pickCols
- * (lqlPickCols: the columns to draw) and o.render (renderRows) — and the list's api (state, apply, core).
+ *   #q-cat          the list engine's OWN tab row (leadsTableFilters.leadsPlanOpts: the facet "home"), drawn by CSS only as
+ *                   a navy panel of five cards — Urgent + ready · Urgent + unclear · Standard + ready · Future potential ·
+ *                   No current service fit — with the small buttons Not classified yet · Getting information · All (· Closed,
+ *                   after All, only while closing is on) on the panel's top line. A new browser tab opens on All.
+ *   #q-stage        directly under the panel: one button per booking stage with its number, ending in "All stages".
+ *                   A press opens that group and goes to it; it never closes another.
+ *   the lines       the stale-page line, "Owner: …" (LEAD_SHEET_OWNERS, display only), where the leads came from (on
+ *                   Urgent + unclear), the amber consent line and the "closed as not viable" pointer (on No current service
+ *                   fit), and the grey line "Each lead has one place on this list."
+ *   the table       ONE table; the booking stages are GROUPS that open and close: a heading row per stage (never tr.row),
+ *                   the lead rows of the open groups only. All and Not classified yet open on New only (or the first stage
+ *                   with leads); every other tab opens every stage with leads; a person's open / close is kept per tab
+ *                   (sessionStorage tdot_list_leads_groups); with a search or filter on every group with a match is open.
+ *                   Slim by default — Lead · Received · Source / Reference · Priority · Lead plan · Current status — and
+ *                   "All columns" brings back the other six (kept per computer). Closed on the Closed tab.
+ * The shared list engine (listFilters.js) is not changed: this uses its hooks — o.render (renderRows) and o.pickCols
+ * (lqlPickCols) — and the list's api (state, apply, core). Nothing is saved or changed on any lead from the list.
  *
  * The functions below are real functions: the page gets their source (fn.toString()) and the tests run the very same
  * code. They sit in a page script inside a Node template literal, so inside them: no backtick, no dollar-brace, no
- * backslash (test/leadsSheetsUi.test.js checks).
+ * backslash (test/leadsTabsUi.test.js and test/inlineScripts.test.js check).
+ *
+ * HOOKS LEFT FOR THE NEXT BUILD STEPS (build spec §11.2 steps 5 and 6 — each is marked "HOOK step 5" where it goes):
+ *   step 5  "Due today": the button (TOOLS_HTML), lqlDueToggle, its wiring in lqlStart, its pressed state and number in
+ *           lqlRenderRows, the #btn-due CSS; the Due and Missing columns (lqlColIds); Export in group order with the stage
+ *           in the name (lqlRenderRows), and each heading's own Export (lqlGroupHead, lqlDrawGroups, lqlExportGroup,
+ *           lqlGrpExport).
+ *   step 6  the "at a glance" boxes' click (leadsGlanceUi.js, lqlGlanceShow): nothing in this file.
  */
 
 const rules = require('../services/leadPlanRules');
 const { lqLaneClass } = require('./leadPlanUi');
+const { leadsTableOpts, leadsR3Opts } = require('./leadsTableFilters');
 
-/** The words the page needs (one place: leadPlanRules). */
+// ══ THE WORDS ═══════════════════════════════════════════════════════════════════════════════════════════════════
+// Every NEW or CHANGED sentence this file puts on screen is in the two objects below — one place, so a change is one
+// edit. They are DRAFTS until Faran approves them (build spec §13 A6 / A7); the switch stays off until then.
+// (The tab labels, their hover hints, the chart lines on the cards and the "a lead comes here when" sentences are
+// leadPlanRules' HOME_WORDS / HOME_TIPS / HOME_HINTS / HOME_HOW. The amber consent line is NOFIT_NOTE, unchanged.)
+
+/** Words the page is BUILT with (Node side: markup, CSS, the page sentence). Plain words: no quote marks, no < or >. */
+const LQL_PAGE_WORDS = {
+  caption: 'Leads by category',   // the tab row's name for a screen reader AND the caption on the panel (CSS shows it in capitals)
+  stages: 'Stages in this category: press a stage to go to its group',   // the stage button row's name for a screen reader
+  // the page sentence's extra words (never the switch's name)
+  sentence: ' The cards at the top sort the leads by category, from each lead’s Lead plan and Outcome.',
+  // the page sentence says "in groups by how far the booking invite has gone" (the old page: "in tabs by …")
+  stageWord: 'groups',
+};
+
+/** Words the page FUNCTIONS put on screen (they reach the page as LQL.words.say). {n}, {m}, {title}, {count} are filled in. */
+const LQL_SAY = {
+  // ── a stage group's heading ──
+  otherStage: 'Other stage',                          // the one last group for a stage this page does not know
+  changed: 'This page has changed. Refresh it.',      // that group's hint, and the stale-page line
+  count1: '1 lead',
+  countN: '{n} leads',
+  grpOpen: '{title}, {count}, open — press to close',     // the heading button's spoken name
+  grpShut: '{title}, {count}, closed — press to open',
+  grpNoLeads: '{title}, no leads',
+  grpNoMatch: '{title}, no match',                    // while a search or filter is on: the leads are only filtered out
+  // ── the stage buttons under the panel ──
+  stGo: 'Go to this group in the list (opens it if it is closed)',
+  stNoLeads: 'No leads at this stage',
+  stNoMatch: 'No match at this stage',
+  stAll: 'All stages',
+  stAllTip: 'Open every group in the list',
+  // ── a list with no rows ──
+  emptyList: 'No leads awaiting booking — new intake submissions land here.',   // today's words
+  emptyAll: 'No open leads on this list.',
+  emptyAllClosed1: ' 1 closed lead is under Closed.',
+  emptyAllClosedN: ' {n} closed leads are under Closed.',
+  emptyNone: 'No leads here: every lead on this list has a category.',
+  emptyYet: 'No leads here yet.',                     // then the tab's HOME_HOW sentence, then:
+  emptyYetNone1: ' 1 lead is not classified yet.',
+  emptyYetNoneN: ' {n} leads are not classified yet.',
+  goNone: 'Go to Not classified yet',
+  noMatchElsewhere: 'No match in this category — {n} elsewhere on the list.',
+  showAll1: 'Show it in All',
+  showAllN: 'Show them in All',
+  noMatchClosed1: 'No match in this category. 1 match under Closed.',
+  noMatchClosedN: 'No match in this category. {n} matches under Closed.',
+  noMatchAllClosed1: 'No leads match your filters. 1 more match under Closed.',
+  noMatchAllClosedN: 'No leads match your filters. {n} more matches under Closed.',
+  showClosed: 'Show Closed',
+  noMatch: 'No leads match your filters.',
+  // ── the lines under the stage buttons ──
+  from1: 'An automatic review is open on {n} of the 1 lead listed here (a deadline date, a removal order, a CBSA or IRCC letter, or Priority Critical).',
+  fromN: 'An automatic review is open on {n} of the {m} leads listed here (a deadline date, a removal order, a CBSA or IRCC letter, or Priority Critical).',
+  closed1: '1 lead was closed as not eligible or not viable — see Closed',        // plan Q7 = A: the owner's own words
+  closedN: '{n} leads were closed as not eligible or not viable — see Closed',
+  sum: 'Each lead has one place on this list.',
+  sumMore: ' All shows every category together. Numbers count records; one person can have more than one record.',   // not shown on a phone
+  sumNotWanted1: ' 1 Not Wanted lead is only under All.',
+  sumNotWantedN: ' {n} Not Wanted leads are only under All.',
+  sumClosed: ' Closed leads are not in All.',
+};
+
+/** The words the page needs (the Lead plan's own: leadPlanRules, never copied; this page's new ones: LQL_SAY). */
 const LQL_WORDS = {
-  sheets: rules.SHEET_WORDS,
-  order: rules.SHEET_ORDER,
+  homes: rules.HOME_WORDS,
   lanes: rules.LANES,
   unread: rules.LANE_UNREAD,
   next: rules.NEXT,
   reasons: rules.REASONS,
+  say: LQL_SAY,
 };
 
 /** Every column with the Lead plan, in table order (= the list options' columns; a test pins it). */
 const LQL_COL_IDS = ['lead', 'service', 'source', 'referred', 'received', 'tier', 'priority', 'leadPlan', 'due', 'missing', 'closed', 'booking', 'invite', 'status', 'webinar', 'del'];
 
-/** The amber line on the No service fit sheet (idea 15 — Faran's exact words). */
+/** The amber line on the No current service fit tab (idea 15 — Faran's exact words). */
 const NOFIT_NOTE = 'No marketing consent is collected yet. Check before adding anyone to a newsletter.';
 
-/* eslint-disable no-var */
-// ── The page functions (their source goes on the page; the tests run them as they are) ──
+/* eslint-disable no-var, no-undef */
+// ══ THE PAGE FUNCTIONS (their source goes on the page; the tests run them as they are) ════════════════════════════
+
+// ── Pure (no DOM, no page globals) ──────────────────────────────────────────────────────────────────────────────
 
 function lqlEsc(v) {
   return String(v == null ? '' : v).split('&').join('&amp;').split('<').join('&lt;').split('>').join('&gt;').split('"').join('&quot;');
+}
+
+function lqlHas(o, k) { return !!o && Object.prototype.hasOwnProperty.call(o, k); }
+
+/** A sentence with its numbers and names put in: every {key} of o. */
+function lqlFill(text, o) {
+  var out = String(text == null ? '' : text), k;
+  for (k in (o || {})) if (lqlHas(o, k)) out = out.split('{' + k + '}').join(String(o[k]));
+  return out;
 }
 
 /** "Dec 15" — a Toronto day (YYYY-MM-DD) in short words (noon UTC, so never the day before). */
@@ -69,11 +157,6 @@ function lqlToday() {
   try { return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Toronto' }); } catch (e) { return ''; }
 }
 
-/** The extra column of a sheet: Due on Today, Missing on Needs triage, Closed on Closed; '' on the others. */
-function lqlTabKind(sheet) {
-  return sheet === 'today' ? 'due' : sheet === 'triage' ? 'missing' : sheet === 'closed' ? 'closed' : '';
-}
-
 /** The "Lead plan" cell: the lane pill, a second line (the review, or the next step and its date), the client tag (idea 4). */
 function lqlLaneCell(c, words) {
   var w = words || {}, lanes = w.lanes || {}, next = w.next || {}, out;
@@ -92,7 +175,7 @@ function lqlLaneCell(c, words) {
   return out;
 }
 
-/** The sheet's own column: Due (the day, "Overdue N days"), Missing (the gaps, then the basics), Closed (reason · who · day —
+/** An extra column's cell: Due (the day, "Overdue N days"), Missing (the gaps, then the basics), Closed (reason · who · day —
     never the typed "Other" text: it is not on the row; the lead page shows it). */
 function lqlTabCell(c, kind, words, today) {
   var w = words || {}, none = '<span class="muted">—</span>';
@@ -116,8 +199,8 @@ function lqlTabCell(c, kind, words, today) {
   return '';
 }
 
-/** The action order of Today and Needs triage (no column sort picked): the row's actionKey (existing and previous clients,
-    reviews, overdue oldest first, lane), then newest, then the higher id. Stable. */
+/** The action order while "Due today" or "Plan not finished" is on (no column sort picked): the row's actionKey (existing
+    and previous clients, reviews, overdue oldest first, lane), then newest, then the higher id. Stable. */
 function lqlActionSort(rows) {
   return (rows || []).map(function (r, i) { return { r: r, i: i }; }).sort(function (a, b) {
     var ka = String(a.r.actionKey || ''), kb = String(b.r.actionKey || '');
@@ -133,153 +216,399 @@ function lqlActionSort(rows) {
 }
 
 /** The columns to draw, in this order. Slim (PB4-Q8 = A): Lead, Received, Source, Priority, Lead plan, Current status;
-    "All columns": every column in table order. Due / Missing / Closed right after Lead plan on their sheet. */
-function lqlColIds(sheet, all) {
+    "All columns": every column in table order. Closed right after Lead plan on the Closed tab.
+    tab = the category tab on view ('' = All); st = the list's state. */
+function lqlColIds(tab, all, st) {
   var base = all ? ['lead', 'service', 'source', 'referred', 'received', 'tier', 'priority', 'leadPlan', 'booking', 'invite', 'status', 'webinar', 'del']
     : ['lead', 'received', 'source', 'priority', 'leadPlan', 'status', 'del'];
-  var k = lqlTabKind(sheet);
-  if (!k) return base;
+  var extra = [];
+  /* HOOK step 5 (the Due and Missing columns — not built yet): right here, before Closed, the build spec 6.3 adds
+     Due while st.dueToday is on and Missing while st.unfinished is on. The cells are ready (lqlTabCell, lqlRowHtml). */
+  if (tab === 'closed') extra.push('closed');
+  if (!extra.length) return base;
   var i = base.indexOf('leadPlan');
-  return base.slice(0, i + 1).concat([k]).concat(base.slice(i + 1));
+  return base.slice(0, i + 1).concat(extra).concat(base.slice(i + 1));
 }
 
-/** Is the sheet one this page has? ('' = All; Closed only while closing is on.) */
-function lqlSheetOk(id, close, words) {
-  var order = (words && words.order) || [];
-  return id === '' || order.indexOf(id) >= 0 || (id === 'closed' && !!close);
-}
-
-/** The list engine's o.countable: is the row on the sheet on view? All = every row not closed. */
-function lqlInSheet(r) {
-  var sh = (r && r.sheets) || [], cur = LQL.sheet;
-  if (cur === '') return sh[0] !== 'closed';
-  return sh.indexOf(cur) >= 0;
-}
-
-/** The list engine's o.pickCols: the columns of lqlColIds, looked up by id in the engine's column list (it draws them in this order). */
-function lqlPickCols(tabCols, tab, allCols) {
-  var list = allCols || tabCols || [];
-  return lqlColIds(LQL.sheet, LQL.all).map(function (id) {
-    for (var i = 0; i < list.length; i++) if (list[i] && list[i].id === id) return list[i];
-    return null;
-  }).filter(Boolean);
-}
-
-/** The sheet numbers: rows that pass every filter except the stage tab, counted on each sheet they are on (idea 9). */
-function lqlSheetCounts(rows, LT, st, order) {
-  var c = { '': 0, closed: 0 };
-  (order || []).forEach(function (k) { c[k] = 0; });
-  (rows || []).forEach(function (r) {
-    if (!LT.passes(r, st, 'phase')) return;
-    var sh = r.sheets || [];
-    if (sh[0] !== 'closed') c['']++;
-    sh.forEach(function (k) { if (Object.prototype.hasOwnProperty.call(c, k)) c[k]++; });
-  });
-  return c;
-}
-
-/** The sheet row's buttons (the stage tabs' own look): the sheets in order, then All, then Closed only while closing is on. */
-function lqlSheetsHtml(counts, cur, close, words) {
-  var w = words || {}, ids = (w.order || []).concat(['']).concat(close ? ['closed'] : []);
-  return ids.map(function (id) {
-    var on = id === cur, n = (counts && counts[id]) || 0;
-    return '<button type="button" role="tab" class="lt-tab' + (on ? ' active' : '') + (n ? '' : ' zero') + '" data-sheet="' + lqlEsc(id) + '" aria-selected="' + (on ? 'true' : 'false') + '" tabindex="' + (on ? '0' : '-1') + '">'
-      + lqlEsc((w.sheets || {})[id]) + ' <span class="lt-tab-n">' + n + '</span></button>';
-  }).join('');
-}
-
-/** "Owner: Melanie, Arpit" under a lane sheet (LEAD_SHEET_OWNERS; display only); '' when none. */
+/** "Owner: Melanie, Arpit" under the panel on a tab that has owners (LEAD_SHEET_OWNERS; display only); '' when none. */
 function lqlOwnerLine(sheet, owners) {
   var names = (owners && sheet && Object.prototype.hasOwnProperty.call(owners, sheet)) ? owners[sheet] : null;
   if (!names || !names.length) return '';
   return 'Owner: ' + names.map(lqlEsc).join(', ');
 }
 
-/** The amber line on the No service fit sheet (idea 15); '' on the others. */
+/** The amber line on the No current service fit tab (idea 15); '' on the others. */
 function lqlNoteHtml(sheet) {
   return sheet === 'no-fit' ? 'No marketing consent is collected yet. Check before adding anyone to a newsletter.' : '';
 }
 
-/** What Export calls the list (idea 11): "Urgent + ready - New"; "No service fit" (no stage tabs); on All the stage alone. */
-function lqlShownTab(sheet, stepLabel, words) {
-  var sw = (words && words.sheets) || {};
-  if (sheet === 'no-fit') return sw['no-fit'];
-  return (sheet ? sw[sheet] + ' - ' : '') + (stepLabel || 'All');
+/** The tab on view: the category chosen in the list engine's own tab row ('' = All). */
+function lqlTabOf(st) { var l = st && st.sel && st.sel.home; return (l && l.length) ? String(l[0]) : ''; }
+
+/** The key a tab's open / closed choices are kept under ('all' for the All tab). */
+function lqlTabKey(tab) { return tab ? String(tab) : 'all'; }
+
+/**
+ * The rows split into stage groups: [{ key, title, rows, known }] — a STABLE split (each group keeps the rows' order).
+ * One group for EVERY stage of the engine's own order (also with no rows: an empty heading), in that order; a row whose
+ * stage is not in the order goes to one last group (say.otherStage), never dropped.
+ */
+function lqlGroups(rows, order, labelOf, say) {
+  var groups = [], by = {}, other = null;
+  (order || []).forEach(function (k) {
+    var id = String(k), g = { key: id, title: labelOf ? String(labelOf(id)) : id, rows: [], known: true };
+    by['s:' + id] = g; groups.push(g);
+  });
+  (rows || []).forEach(function (r) {
+    var k = String(r && r.phase != null ? r.phase : '').trim(), g = by['s:' + k];
+    if (!g) { if (!other) other = { key: '~other', title: String((say || {}).otherStage || ''), rows: [], known: false }; g = other; }
+    g.rows.push(r);
+  });
+  if (other) groups.push(other);
+  return groups;
 }
+
+/**
+ * The groups that start open on a tab nobody has touched (Faran's Q6 = A).
+ * All ('') and Not classified yet ('none'): only New — or, when New has no lead, the first stage that has one.
+ * Every other tab: every stage that has leads. newOnly (optional): the tabs of the first kind.
+ */
+function lqlDefaultOpen(tab, groups, newOnly) {
+  var list = (groups || []).filter(function (g) { return g.rows.length > 0; });
+  var one = (newOnly || ['', 'none']).indexOf(tab == null ? '' : String(tab)) >= 0;
+  if (!one) return list.map(function (g) { return String(g.key); });
+  for (var i = 0; i < list.length; i++) if (String(list[i].key) === 'new') return ['new'];
+  return list.length ? [String(list[0].key)] : [];
+}
+
+/**
+ * Which groups are open: { stage: true | false } for every group on screen.
+ * o: { kept: this tab's kept choices, filtered: is a search or filter on, temp: the choices made under this very search }.
+ * Not filtered: a kept choice, else the tab's default. Filtered: OPEN, unless the person closed it under this search.
+ * A stage with no lead is never open (its heading is greyed and cannot open).
+ */
+function lqlOpenMap(tab, groups, o) {
+  o = o || {};
+  var out = {}, def = {}, pick = (o.filtered ? o.temp : o.kept) || {};
+  if (!o.filtered) lqlDefaultOpen(tab, groups, o.newOnly).forEach(function (id) { def[id] = true; });
+  (groups || []).forEach(function (g) {
+    var id = String(g.key);
+    if (!g.rows.length) { out[id] = false; return; }
+    out[id] = lqlHas(pick, id) && typeof pick[id] === 'boolean' ? pick[id] : (o.filtered ? true : def[id] === true);
+  });
+  return out;
+}
+
+/** A copy of a choices map with these stages set open or closed. */
+function lqlSetOpen(map, ids, open) {
+  var out = {}, k;
+  for (k in (map || {})) if (lqlHas(map, k) && typeof map[k] === 'boolean') out[k] = map[k];
+  (ids || []).forEach(function (id) { out[String(id == null ? '' : id)] = open === true; });
+  return out;
+}
+
+/** What was kept, made safe: { tab: { stage: true | false } } — anything else in it is dropped. */
+function lqlNormKept(v) {
+  var out = {}, t, k;
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+  for (t in v) {
+    if (!lqlHas(v, t) || !v[t] || typeof v[t] !== 'object' || Array.isArray(v[t])) continue;
+    out[t] = {};
+    for (k in v[t]) if (lqlHas(v[t], k) && typeof v[t][k] === 'boolean') out[t][k] = v[t][k];
+  }
+  return out;
+}
+
+/** Is any search or filter on — anything the list shows as a chip (search, a flag, the dates, a column filter, the Stage chip)? The tab is not one. */
+function lqlHasFilter(LT, st) { return !!(LT && st && LT.chips(st).length); }
+
+/** The search and filters in words a change can be seen in (the tab too): the choices made under one are forgotten at the next. */
+function lqlFilterSig(LT, st, tab) {
+  return JSON.stringify([String(tab || ''), LT.chips(st).map(function (c) { return [c.key, String(c.text).toLowerCase()]; })]);
+}
+
+/** The heading button's spoken name: "New, 403 leads, open — press to close". An empty stage: "…, no leads"; while a
+    search or filter is on: "…, no match" (the leads are only filtered out). */
+function lqlGroupLabel(title, n, open, filtered, say) {
+  var w = say || {};
+  if (!n) return lqlFill(filtered ? w.grpNoMatch : w.grpNoLeads, { title: title });
+  return lqlFill(open ? w.grpOpen : w.grpShut, { count: lqlFill(n === 1 ? w.count1 : w.countN, { n: n }), title: title });
+}
+
+/** A stage's colour name (the look only): blue New / Invite sent, amber the reminders, red Expired; grey for a stage the page does not know. */
+function lqlStageTone(key, stage) {
+  var t = stage && stage.tones && lqlHas(stage.tones, key) ? String(stage.tones[key]) : 'grey';
+  return ['blue', 'amber', 'red', 'green', 'grey'].indexOf(t) >= 0 ? t : 'grey';
+}
+
+/**
+ * A group's heading row. NEVER class "row" (the lead rows' click and hover are bound to tr.row).
+ * The whole line opens and closes it; the button carries aria-expanded and the spoken name; the words stay in view when
+ * the table scrolls sideways (.lql-grp-t is sticky-left). An empty stage: greyed, a disabled button.
+ * filtered: a search or filter is on (only the zero words change).
+ */
+function lqlGroupHead(g, open, span, stage, filtered, say) {
+  var id = String(g.key), n = g.rows.length, tone = lqlStageTone(id, stage);
+  var hint = g.known === false ? String((say || {}).changed || '') : ((stage && stage.hints && lqlHas(stage.hints, id)) ? stage.hints[id] : '');
+  var cls = 'lql-grp ' + (n ? (open ? 'open' : 'shut') : 'zero') + ' tone-' + tone;
+  /* HOOK step 5 (each heading's own Export — not built yet): its button (class lql-grp-x, data-gx) goes after the hint,
+     only when the group has leads — build spec 5.2 and Appendix F, lqlGroupHead. The CSS for .lql-grp-x is in. */
+  return '<tr class="' + cls + '" data-gk="' + lqlEsc(id) + '"><td colspan="' + span + '"><span class="lql-grp-t">'
+    + '<button type="button" class="lql-grp-b" data-gk="' + lqlEsc(id) + '"' + (n ? ' aria-expanded="' + (open ? 'true' : 'false') + '"' : ' disabled')
+    + ' aria-label="' + lqlEsc(lqlGroupLabel(g.title, n, open, filtered, say)) + '">'
+    + '<span class="lql-chev" aria-hidden="true"></span><span><b>' + lqlEsc(g.title) + '</b> · <span class="lql-grp-n">' + n + '</span></span></button>'
+    + (hint ? '<span class="lql-grp-h">' + lqlEsc(hint) + '</span>' : '')
+    + '</span></td></tr>';
+}
+
+/** The stage buttons (Faran's Q5 = A): one per stage with its number, ENDING in "All stages". A stage with no lead: greyed
+    and disabled — "No match at this stage" while a search or filter is on, "No leads at this stage" otherwise.
+    A press never closes a group. (No "Close all": not in the approved look — build spec §13 A3.) */
+function lqlStripHtml(groups, total, stage, filtered, say) {
+  var w = say || {};
+  var h = (groups || []).map(function (g) {
+    var id = String(g.key), n = g.rows.length;
+    return '<button type="button" class="lql-st tone-' + lqlStageTone(id, stage) + (n ? '' : ' zero') + '" data-go="' + lqlEsc(id) + '"' + (n ? '' : ' disabled')
+      + ' title="' + lqlEsc(n ? w.stGo : (filtered ? w.stNoMatch : w.stNoLeads)) + '">' + lqlEsc(g.title) + ' <b>' + n + '</b></button>';
+  }).join('');
+  h += '<button type="button" class="lql-st lql-st-all" data-all="1" title="' + lqlEsc(w.stAllTip) + '">' + lqlEsc(w.stAll) + ' <b>' + total + '</b></button>';
+  return h;
+}
+
+/**
+ * The words of a list with no rows (one table row; never a heading).
+ * i: { any: are there leads at all, tab, tabTotal: leads in this category with no filter, how: when a lead comes to this
+ *      tab, none: leads not classified yet (no filter), inAll: matches All would show, inClosed: matches under Closed }.
+ * Answers { text, go: '' | a tab id the button opens ('all' = All), goText }.
+ */
+function lqlEmptyWords(i, say) {
+  var w = say || {}, m;
+  if (!i.any) return { text: w.emptyList, go: '', goText: '' };
+  if (!i.tabTotal && i.tab === '') return { text: w.emptyAll + (i.inClosed ? lqlFill(i.inClosed === 1 ? w.emptyAllClosed1 : w.emptyAllClosedN, { n: i.inClosed }) : ''), go: '', goText: '' };
+  if (!i.tabTotal && i.tab === 'none') return { text: w.emptyNone, go: '', goText: '' };
+  if (!i.tabTotal) {
+    m = (i.none && i.tab !== 'closed') ? i.none : 0;
+    return { text: w.emptyYet + (i.how ? ' ' + i.how : '') + (m ? lqlFill(m === 1 ? w.emptyYetNone1 : w.emptyYetNoneN, { n: m }) : ''),
+      go: m ? 'none' : '', goText: m ? w.goNone : '' };
+  }
+  if (i.tab !== '' && i.inAll) return { text: lqlFill(w.noMatchElsewhere, { n: i.inAll }), go: 'all', goText: i.inAll === 1 ? w.showAll1 : w.showAllN };
+  if (i.tab !== 'closed' && i.inClosed) {
+    if (i.tab === '') return { text: lqlFill(i.inClosed === 1 ? w.noMatchAllClosed1 : w.noMatchAllClosedN, { n: i.inClosed }), go: 'closed', goText: w.showClosed };
+    return { text: lqlFill(i.inClosed === 1 ? w.noMatchClosed1 : w.noMatchClosedN, { n: i.inClosed }), go: 'closed', goText: w.showClosed };
+  }
+  return { text: w.noMatch, go: '', goText: '' };
+}
+
+/** The line on Urgent + unclear: how many of the leads listed (with the search and filters) have an automatic review open. '' for an empty list. */
+function lqlFromLine(rows, say) {
+  var w = say || {}, m = (rows || []).length, n = 0;
+  (rows || []).forEach(function (r) { if (r && r.review === true) n++; });
+  if (!m) return '';
+  return lqlFill(m === 1 ? w.from1 : w.fromN, { n: n, m: m });
+}
+
+/** The owner's line on the fifth card while closing is on (plan Q7 = A, his words). '' when there is none. */
+function lqlClosedLine(n, say) {
+  var w = say || {};
+  if (!n) return '';
+  return lqlFill(n === 1 ? w.closed1 : w.closedN, { n: n });
+}
+
+/** The grey line (HTML: the words escaped, numbers only). The Not Wanted and Closed sentences are never hidden, on a phone
+    too: they are why the categories do not add up to All / why All is not every lead. */
+function lqlSumLine(notWanted, close, say) {
+  var w = say || {};
+  return lqlEsc(w.sum)
+    + '<span class="lql-sum-more">' + lqlEsc(w.sumMore) + '</span>'
+    + (notWanted ? lqlEsc(lqlFill(notWanted === 1 ? w.sumNotWanted1 : w.sumNotWantedN, { n: notWanted })) : '')
+    + (close ? lqlEsc(w.sumClosed) : '');
+}
+
+// ── On the page (reads the page's globals: LQL, ALLROWS, SHOWN, SHOWN_TAB, LeadsTable, LeadsGlance, the cell helpers) ──
 
 /** Storage that never fails, and never writes after Sign Out (like the list engine's own save). */
 function lqlGet(store, k) { try { return window[store].getItem(k); } catch (e) { return null; } }
 function lqlPut(store, k, v) { if (window.TDOT_SIGNED_OUT) return; try { window[store].setItem(k, v); } catch (e) { /* not kept — fine */ } }
 
-/** The page's sheet state: a new browser tab opens on All (the stage tabs open on New: All · New). A kept sheet this page
-    does not have (Closed while closing is off) is All. "All columns" is kept per computer. */
+/** The page's state: what the groups and the lines need. cfg.homes = every home id this page knows. "All columns" is kept
+    per computer. (The category tab on view is the list engine's own: lqlTabOf(state).) */
 function lqlState(cfg) {
-  var c = cfg || {}, L = { sheet: '', all: false, owners: c.owners || {}, close: !!c.close, glance: !!c.glance, words: c.words || {} };
-  var s = lqlGet('sessionStorage', 'tdot_list_leads_sheet');
-  if (s && lqlSheetOk(s, L.close, L.words)) L.sheet = s;
+  var c = cfg || {}, L = { all: false, close: !!c.close, glance: !!c.glance, owners: c.owners || {}, words: c.words || {}, stage: c.stage || {}, how: c.how || {},
+    homes: c.homes || [], kept: null, temp: { sig: null, map: {} }, last: null };
   L.all = lqlGet('localStorage', 'tdot_leads_allcols') === '1';
   return L;
 }
 
-/** Pick a sheet. Into No service fit: the stage tab on view is remembered and taken off, the stage tabs hidden (idea 14);
-    out of it: the remembered stage comes back. quiet: no redraw (the glance box redraws itself). */
-function lqlSetSheet(id, quiet) {
-  id = id == null ? '' : String(id);
-  if (!lqlSheetOk(id, LQL.close, LQL.words)) id = '';
-  var prev = LQL.sheet, api = window.LeadsTable, st = api ? api.state() : null, ph = document.getElementById('q-phase');
-  if (id !== prev) {
-    if (id === 'no-fit') {
-      var cur = (st && st.sel && st.sel.phase && st.sel.phase.length) ? String(st.sel.phase[0]) : '';
-      lqlPut('sessionStorage', 'tdot_list_leads_sheet_step', cur);
-      if (st && st.sel) delete st.sel.phase;
-      if (ph) ph.hidden = true;
-    } else if (prev === 'no-fit') {
-      var m = lqlGet('sessionStorage', 'tdot_list_leads_sheet_step');
-      var vals = (api && api.core && api.core.FACETS && api.core.FACETS.phase && api.core.FACETS.phase.order) || [];
-      if (st && st.sel && m && vals.indexOf(m) >= 0) st.sel.phase = [m];
-      if (ph) ph.hidden = false;
-    }
-    LQL.sheet = id;
-    lqlPut('sessionStorage', 'tdot_list_leads_sheet', id);
-  }
-  if (!quiet && api) api.apply('filter');
+/** The kept open / closed choices, { tab: { stage: true | false } }: read once per page, for this browser tab. */
+function lqlKept() {
+  if (LQL.kept) return LQL.kept;
+  var raw = null;
+  try { raw = JSON.parse(lqlGet('sessionStorage', 'tdot_list_leads_groups') || 'null'); } catch (e) { raw = null; }
+  LQL.kept = lqlNormKept(raw);
+  return LQL.kept;
+}
+/** Nothing is written after Sign Out (lqlPut); Sign Out clears the key by its tdot_list_ prefix. */
+function lqlKeptSave() { lqlPut('sessionStorage', 'tdot_list_leads_groups', JSON.stringify(LQL.kept || {})); }
+
+/** Open / closed for the groups on view. Another search or filter (or none): the temporary choices go. */
+function lqlGroupState(tab, groups, st) {
+  var api = window.LeadsTable, LT = api && api.core;
+  var filtered = lqlHasFilter(LT, st);
+  var sig = filtered ? lqlFilterSig(LT, st, tab) : null;
+  if (LQL.temp.sig !== sig) LQL.temp = { sig: sig, map: {} };
+  return { filtered: filtered, open: lqlOpenMap(tab, groups, { kept: lqlKept()[lqlTabKey(tab)], filtered: filtered, temp: LQL.temp.map }) };
 }
 
-/** Draw the sheet row (arrows / Home / End move like the stage tabs; the newly picked sheet keeps the focus after the redraw). */
-function lqlDrawSheets(counts) {
-  var box = document.getElementById('q-sheet');
+/** Open or close these groups: under a search or filter only for that search; otherwise kept for the tab. Then the table
+    again — from the last hand-over (LQL.last), never through the list engine. */
+function lqlSetGroups(ids, open) {
+  var L = LQL.last;
+  if (!L) return;
+  if (L.filtered) LQL.temp.map = lqlSetOpen(LQL.temp.map, ids, open);
+  else { var k = lqlKept(), t = lqlTabKey(L.tab); k[t] = lqlSetOpen(k[t], ids, open); lqlKeptSave(); }
+  lqlDrawGroups();
+}
+function lqlToggle(id) { var L = LQL.last; id = String(id); if (L && L.count[id]) lqlSetGroups([id], L.open[id] !== true); }
+function lqlAllGroups(open) { var L = LQL.last; if (L) lqlSetGroups(L.ids, open === true); }
+
+function lqlGrpButton(id) {
+  var list = document.querySelectorAll('#qbody .lql-grp-b');
+  for (var i = 0; i < list.length; i++) if (list[i].getAttribute('data-gk') === String(id)) return list[i];
+  return null;
+}
+
+/** A stage button above the table: open that group if it is closed, bring its heading into view, put the focus on it.
+    Never closes another. (The one media query read here is "reduce motion": the scroll is then not animated.) */
+function lqlGo(id) {
+  var L = LQL.last;
+  id = String(id);
+  if (!L || !L.count[id]) return;
+  if (L.open[id] !== true) lqlSetGroups([id], true);
+  var b = lqlGrpButton(id);
+  if (!b) return;
+  var calm = false;
+  try { calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { calm = true; }
+  try { b.focus({ preventScroll: true }); } catch (e) { b.focus(); }
+  try { b.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'center' }); } catch (e) { try { b.scrollIntoView(); } catch (e2) { /* nothing to scroll */ } }
+}
+
+/** The list engine's o.pickCols: the columns of lqlColIds, looked up by id in the engine's column list (it draws them in
+    this order). The state is read fresh on every call: "Clear filters" replaces the state object. */
+function lqlPickCols(tabCols, tab, allCols) {
+  var list = allCols || tabCols || [], st = window.LeadsTable ? LeadsTable.state() : null;
+  return lqlColIds(tab == null ? '' : String(tab), LQL.all, st).map(function (id) {
+    for (var i = 0; i < list.length; i++) if (list[i] && list[i].id === id) return list[i];
+    return null;
+  }).filter(Boolean);
+}
+
+/** One lead's row (the cells the page drew before, moved as they are); ids = the column ids on view; cls = the group's classes for the row. */
+function lqlRowHtml(c, ids, words, today, cls) {
+  var urgent = c.urgent ? (' ' + qpill('red', 'URGENT')) : '';
+  var wants = (c.wantsTo && c.wantsTo !== 'Book consultation') ? (' ' + qpill('amber', c.wantsTo)) : '';
+  var noEmail = (c.hasEmail === false) ? ' <span class="pill amber" title="No email address — the booking invite and the retainer agreement cannot be emailed until one is added">No email</span>' : '';
+  var cell = function (id) {
+    if (id === 'lead') return '<td style="font-weight:600;color:var(--navy)">' + escHtml(c.name) + urgent + wants + noEmail + '</td>';
+    if (id === 'service') return '<td style="color:var(--muted)">' + escHtml(c.service || '—') + '</td>';
+    if (id === 'source') return '<td>' + escHtml(c.source || '—') + (c.owner ? '<div class="muted" style="font-size:11.5px">Owner: ' + escHtml(c.owner) + '</div>' : '') + '</td>';
+    if (id === 'referred') return '<td class="ref-by">' + (c.referredBy ? escHtml(c.referredBy) : '<span class="muted">—</span>') + '</td>';
+    if (id === 'received') return '<td>' + escHtml(createdOf(c) || '—') + '</td>';
+    if (id === 'tier') return '<td class="tier">' + escHtml(c.tier || '—') + '</td>';
+    if (id === 'priority') return '<td>' + (c.priority ? qpill(c.priority === 'Critical' ? 'red' : c.priority === 'High' ? 'amber' : 'grey', c.priority) : '<span class="pill grey">—</span>') + '</td>';
+    if (id === 'leadPlan') return '<td class="lql-lp">' + lqlLaneCell(c, words) + '</td>';
+    if (id === 'due' || id === 'missing' || id === 'closed') return '<td class="lql-' + id + '">' + lqlTabCell(c, id, words, today) + '</td>';
+    if (id === 'booking') return '<td>' + statusPill(c.bookingStatus) + '</td>';
+    if (id === 'invite') return '<td>' + invitePill(c) + '</td>';
+    if (id === 'status') return '<td>' + statusCell(c.status) + '</td>';
+    if (id === 'webinar') return '<td>' + (c.webinar ? qpill('blue', 'Webinar') + (c.webinarDay ? '<div class="muted" style="font-size:11.5px;margin-top:2px">' + escHtml(stDay(Date.parse(c.webinarDay + 'T12:00:00Z'))) + '</div>' : '') + (c.webinarEmailDay ? '<div class="muted" style="font-size:11.5px;margin-top:2px">Email sent ' + escHtml(stDay(Date.parse(c.webinarEmailDay + 'T12:00:00Z'))) + '</div>' : '') : '<span class="muted">—</span>') + '</td>';
+    if (id === 'del') return '<td><button class="del-btn" type="button" data-del-lead="' + escHtml(c.id) + '" title="Delete this lead (careful — removes its Monday row and OneDrive folder)">' + TDOT_DEL_SVG + '</button></td>';
+    return '<td></td>';
+  };
+  return '<tr class="row' + (cls ? ' ' + cls : '') + '" data-id="' + escHtml(c.id) + '">' + ids.map(cell).join('') + '</tr>';
+}
+
+/** The stage buttons, drawn again with the numbers of the rows on view; a button that had the focus keeps it. */
+function lqlDrawStrip(show) {
+  var box = document.getElementById('q-stage'), L = LQL.last;
   if (!box) return;
-  var act = document.activeElement, focusV = act && box.contains(act) ? act.getAttribute('data-sheet') : null;
-  box.innerHTML = lqlSheetsHtml(counts, LQL.sheet, LQL.close, LQL.words);
-  var btns = box.querySelectorAll('button[data-sheet]');
-  Array.prototype.forEach.call(btns, function (b, idx) {
-    b.onclick = function () { lqlSetSheet(b.getAttribute('data-sheet')); };
-    b.onkeydown = function (e) {
-      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;   /* Alt/Cmd + arrow = the browser's Back: left alone */
-      var to = e.key === 'ArrowRight' ? idx + 1 : e.key === 'ArrowLeft' ? idx - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? btns.length - 1 : null;
-      if (to === null) return;
-      if (e.preventDefault) e.preventDefault();
-      to = (to + btns.length) % btns.length;
-      box.setAttribute('data-focus', String(to));
-      btns[to].click();
-    };
-    if (focusV !== null && b.getAttribute('data-sheet') === focusV) b.focus();
+  if (!show || !L) { box.innerHTML = ''; box.hidden = true; return; }
+  var act = document.activeElement, on = (act && box.contains(act)) ? (act.getAttribute('data-go') !== null ? 'go:' + act.getAttribute('data-go') : 'all:' + act.getAttribute('data-all')) : null;
+  box.hidden = false;
+  box.innerHTML = lqlStripHtml(L.groups, L.rows.length, LQL.stage, L.filtered, LQL.words.say);
+  Array.prototype.forEach.call(box.querySelectorAll('button'), function (b) {
+    var go = b.getAttribute('data-go'), all = b.getAttribute('data-all');
+    b.onclick = go !== null ? function () { lqlGo(go); } : function () { lqlAllGroups(all === '1'); };
+    if (on !== null && on === (go !== null ? 'go:' + go : 'all:' + all)) b.focus();
   });
-  var ft = box.getAttribute('data-focus');
-  if (ft !== null) { box.removeAttribute('data-focus'); var nb = box.querySelectorAll('button[data-sheet]')[Number(ft)]; if (nb) nb.focus(); }
 }
 
-/** Everything around the table that follows the sheet: the sheet row and its numbers, the owner line, the amber line, the
-    stage tabs hidden on No service fit, the table's width (slim / all columns). */
-function lqlDrawChrome(st) {
-  var api = window.LeadsTable;
-  if (api && api.core) lqlDrawSheets(lqlSheetCounts(ALLROWS, api.core, st, LQL.words.order));
-  var ow = document.getElementById('q-sheet-owner');
-  if (ow) { var t = lqlOwnerLine(LQL.sheet, LQL.owners); ow.innerHTML = t; ow.hidden = !t; }
-  var nt = document.getElementById('q-sheet-note');
-  if (nt) { var n = lqlNoteHtml(LQL.sheet); nt.innerHTML = n; nt.hidden = !n; }
-  var ph = document.getElementById('q-phase');
-  if (ph) ph.hidden = LQL.sheet === 'no-fit';
+/** The table body from the last hand-over (LQL.last): every heading, the rows of the OPEN groups only. Also after open / close. */
+function lqlDrawGroups() {
+  var L = LQL.last, tb = document.getElementById('qbody');
+  if (!L || !tb) return;
+  var gs = lqlGroupState(L.tab, L.groups, L.st);
+  L.filtered = gs.filtered; L.open = gs.open;
+  /* a redraw must not take the focus off a heading's button (open / close with the keyboard, new data) */
+  var act = document.activeElement, cls = (act && act.getAttribute) ? String(act.className || '') : '', back = null;
+  if (cls === 'lql-grp-b') back = act.getAttribute('data-gk');
+  /* HOOK step 5 (each heading's own Export — not built yet): the focus is also kept on a heading's Export over a redraw,
+     the heading line's click leaves the Export's own click alone, and the Export is bound below — build spec Appendix F,
+     lqlDrawGroups, with lqlExportGroup (Appendix B) and lqlGrpExport. */
+  var span = L.cols.length, html = [];
+  L.groups.forEach(function (g) {
+    var id = String(g.key), open = gs.open[id] === true, n = g.rows.length, tone = lqlStageTone(id, LQL.stage);
+    html.push(lqlGroupHead(g, open, span, LQL.stage, gs.filtered, LQL.words.say));
+    if (!open) return;
+    g.rows.forEach(function (c, i) { html.push(lqlRowHtml(c, L.cols, LQL.words, L.today, 'lql-in tone-' + tone + (i === n - 1 ? ' lql-last' : ''))); });
+  });
+  tb.innerHTML = html.join('');
+  Array.prototype.forEach.call(tb.querySelectorAll('tr.row'), function (tr) {
+    tr.onclick = function () { window.location.href = '/admin/lead/' + encodeURIComponent(tr.getAttribute('data-id')); };
+  });
+  Array.prototype.forEach.call(tb.querySelectorAll('tr.lql-grp'), function (tr) {
+    /* the whole heading line; Enter / Space on its button arrive here as a click too */
+    tr.onclick = function () { lqlToggle(tr.getAttribute('data-gk')); };
+  });
+  lqlDrawStrip(true);
+  if (back !== null) { var nb = lqlGrpButton(back); if (nb) { try { nb.focus({ preventScroll: true }); } catch (e) { nb.focus(); } } }
+}
+
+/** Open a tab of the engine's own tab row ('all' = All). The focus goes on the tab BEFORE the press: the engine then carries
+    it over its own redraw (it keeps the focus only when it was inside the tab row). Afterwards the button that is in the
+    page NOW is focused again — never the old, detached one. */
+function lqlOpenTab(id) {
+  var want = id === 'all' ? '' : String(id), list = document.querySelectorAll('#q-cat button'), i, j, now;
+  for (i = 0; i < list.length; i++) {
+    if (list[i].getAttribute('data-quick') !== want) continue;
+    try { list[i].focus(); } catch (e) { /* fine */ }
+    list[i].click();
+    now = document.querySelectorAll('#q-cat button');
+    for (j = 0; j < now.length; j++) if (now[j].getAttribute('data-quick') === want) { try { now[j].focus(); } catch (e2) { /* fine */ } break; }
+    return true;
+  }
+  return false;
+}
+
+/** The lines under the stage buttons, for the category on view, and the table's width class. Every number is on the same
+    footing as the numbers on the cards: with the search and every filter. rows = the matching leads of the category. */
+function lqlDrawLines(st, tab, rows) {
+  var api = window.LeadsTable, LT = api && api.core, known = LQL.homes || [], say = LQL.words.say || {}, stale = false, nw = 0, nv = 0;
+  var set = function (id, html) { var el = document.getElementById(id); if (el) { el.innerHTML = html; el.hidden = !html; } };
+  ALLROWS.forEach(function (r) {
+    var h = String(r && r.home != null ? r.home : '');
+    if (known.indexOf(h) < 0) stale = true;   /* no home, or one this page does not know (built before a switch changed) */
+    if (!LT || !LT.passes(r, st, 'home')) return;
+    if (h === 'not-wanted') nw++;
+    if (h === 'closed' && r.closeReason === 'not-viable') nv++;
+  });
+  set('q-cat-stale', stale ? lqlEsc(say.changed) : '');
+  set('q-cat-owner', lqlOwnerLine(tab, LQL.owners));
+  set('q-cat-from', tab === 'urgent-unclear' ? lqlEsc(lqlFromLine(rows, say)) : '');
+  set('q-cat-note', lqlNoteHtml(tab));
+  set('q-cat-closed', (LQL.close && tab === 'no-fit') ? lqlEsc(lqlClosedLine(nv, say)) : '');
+  var sum = document.getElementById('q-cat-sum');
+  if (sum) sum.innerHTML = lqlSumLine(nw, LQL.close, say);
+  /* the table's width: slim / all columns (the only place that sets it — it runs on every draw) */
   var tb = document.getElementById('qbody'), tbl = tb && tb.parentNode;
   if (tbl && tbl.classList) { tbl.classList.toggle('lql-slim', !LQL.all); tbl.classList.toggle('lql-wide', !!LQL.all); }
 }
@@ -293,104 +622,119 @@ function lqlToggleAll() {
   if (window.LeadsTable) LeadsTable.apply('filter');
 }
 
-/** The table (the list engine's o.render) with the sheets: the rows of the sheet, in the action order on Today / Needs triage,
-    the cells of the columns drawn. Answers { shown, total } (total = the rows on the sheet). */
+/** The table (the list engine's o.render): the rows it filtered and sorted (the category, the search, every filter), split
+    by stage. Answers { shown: the matching leads of the category (open and closed groups), total: every lead of the
+    category with no search or filter }. It never reads the tab row or the header (the engine draws them afterwards). */
 function lqlRenderRows(rows, why, st, h) {
-  var tb = document.getElementById('qbody'), sheet = LQL.sheet, words = LQL.words;
-  rows = (rows || []).filter(lqlInSheet);
-  var sheetTotal = ALLROWS.filter(lqlInSheet).length;
-  if (h && h.defaultSort && (sheet === 'today' || sheet === 'triage')) rows = lqlActionSort(rows);
+  var tb = document.getElementById('qbody'), api = window.LeadsTable, LT = api && api.core, tab = lqlTabOf(st), say = LQL.words.say || {};
+  rows = rows || [];
+  if (!tb || !LT) return { shown: rows.length, total: ALLROWS.length };
+  if (h && h.defaultSort && st && (st.dueToday || st.unfinished)) rows = lqlActionSort(rows);
   else if (window.LeadsGlance) rows = LeadsGlance.order(rows, h);   /* urgent leads first under the normal order */
-  if (window.LeadsGlance) LeadsGlance.render(sheet === '' ? st : null);   /* a box shows pressed only on All */
+  if (window.LeadsGlance) LeadsGlance.render(st);   /* always the list's own state: a box is pressed only on All by its own test */
+  var ph = (LT.FACETS && LT.FACETS.phase) || null, order = (ph && ph.order) || [];
+  var groups = lqlGroups(rows, order, function (k) { return LT.labelOf('phase', k); }, say);
+  /* this category with no search and no filter: the engine's own rules (a tab kept apart is never in All) */
+  var e0 = LT.emptyState(); if (tab) e0.sel.home = [tab];
+  var tabTotal = LT.filterRows(ALLROWS, e0).length;
+  var cols = lqlColIds(tab, LQL.all, st), count = {};
+  groups.forEach(function (g) { count[String(g.key)] = g.rows.length; });
+  var tabName = tab ? LT.labelOf('home', tab) : ((LQL.words.homes || {})[''] || 'All');
+  LQL.last = { tab: tab, tabName: tabName, st: st, h: h, rows: rows, groups: groups, count: count, ids: groups.map(function (g) { return String(g.key); }),
+    cols: cols, today: lqlToday(), tabTotal: tabTotal, filtered: false, open: {} };
+  /* HOOK step 5 (Export — not built yet): the build spec 7.4 sends the groups' rows joined in stage order and adds the
+     stage to the name when exactly one Stage chip is on. Until then Export sends every matching lead of the category on
+     view (open and closed groups) in the list's own order, named by the category alone. */
   SHOWN = rows;
-  var ph = (st && st.sel && st.sel.phase && st.sel.phase.length) ? st.sel.phase[0] : '';
-  var tl = (ph && window.LeadsTable) ? LeadsTable.label('phase', ph) : '';
-  SHOWN_TAB = lqlShownTab(sheet, tl, words);
-  lqlDrawChrome(st);
-  var ids = lqlColIds(sheet, LQL.all), kind = lqlTabKind(sheet);
+  SHOWN_TAB = tabName;
+  lqlDrawLines(st, tab, rows);
+  /* HOOK step 5 (the "Due today" button — not built yet): its pressed state and its number are set here on every draw —
+     build spec 6.1 and Appendix F, lqlRenderRows. */
   if (!rows.length) {
-    var msg = 'No leads match your filters.';
-    if (!ALLROWS.length) msg = 'No leads awaiting booking — new intake submissions land here.';
-    else {
-      var name = sheet ? (words.sheets[sheet] + (tl ? ' · ' + tl : '')) : tl;
-      /* "right now" vs "match your filters": the rows of this sheet with every filter but the stage tab, against the sheet's own total */
-      if (name && h) msg = (h.without('phase') === sheetTotal) ? ('No leads in “' + name + '” right now.') : ('No leads in “' + name + '” match your filters.');
-    }
-    tb.innerHTML = '<tr><td colspan="' + ids.length + '" class="empty">' + escHtml(msg) + '</td></tr>';
-    return { shown: 0, total: sheetTotal };
+    var noneState = LT.emptyState(); noneState.sel.home = ['none'];
+    var inAll = 0, inClosed = 0;
+    ALLROWS.forEach(function (r) { if (!LT.passes(r, st, 'home')) return; if (LT.apartOf('home', r)) inClosed++; else inAll++; });
+    var w = lqlEmptyWords({ any: ALLROWS.length > 0, tab: tab, tabTotal: tabTotal, how: (LQL.how || {})[tab] || '',
+      none: LT.filterRows(ALLROWS, noneState).length, inAll: inAll, inClosed: inClosed }, say);
+    tb.innerHTML = '<tr class="lql-none"><td colspan="' + cols.length + '" class="empty"><span class="lql-none-t">' + lqlEsc(w.text)
+      + (w.go ? ' <button type="button" class="btn lql-none-b" data-open="' + lqlEsc(w.go) + '">' + lqlEsc(w.goText) + '</button>' : '') + '</span></td></tr>';
+    var nb = tb.querySelector('.lql-none-b');
+    if (nb) nb.onclick = function () { lqlOpenTab(nb.getAttribute('data-open')); };
+    lqlDrawStrip(false);
+    return { shown: 0, total: tabTotal };
   }
-  var today = lqlToday();
-  tb.innerHTML = rows.map(function (c) {
-    var urgent = c.urgent ? (' ' + qpill('red', 'URGENT')) : '';
-    var wants = (c.wantsTo && c.wantsTo !== 'Book consultation') ? (' ' + qpill('amber', c.wantsTo)) : '';
-    var noEmail = (c.hasEmail === false) ? ' <span class="pill amber" title="No email address — the booking invite and the retainer agreement cannot be emailed until one is added">No email</span>' : '';
-    var cell = function (id) {
-      if (id === 'lead') return '<td style="font-weight:600;color:var(--navy)">' + escHtml(c.name) + urgent + wants + noEmail + '</td>';
-      if (id === 'service') return '<td style="color:var(--muted)">' + escHtml(c.service || '—') + '</td>';
-      if (id === 'source') return '<td>' + escHtml(c.source || '—') + (c.owner ? '<div class="muted" style="font-size:11.5px">Owner: ' + escHtml(c.owner) + '</div>' : '') + '</td>';
-      if (id === 'referred') return '<td class="ref-by">' + (c.referredBy ? escHtml(c.referredBy) : '<span class="muted">—</span>') + '</td>';
-      if (id === 'received') return '<td>' + escHtml(createdOf(c) || '—') + '</td>';
-      if (id === 'tier') return '<td class="tier">' + escHtml(c.tier || '—') + '</td>';
-      if (id === 'priority') return '<td>' + (c.priority ? qpill(c.priority === 'Critical' ? 'red' : c.priority === 'High' ? 'amber' : 'grey', c.priority) : '<span class="pill grey">—</span>') + '</td>';
-      if (id === 'leadPlan') return '<td class="lql-lp">' + lqlLaneCell(c, words) + '</td>';
-      if (id === kind) return '<td class="lql-' + kind + '">' + lqlTabCell(c, kind, words, today) + '</td>';
-      if (id === 'booking') return '<td>' + statusPill(c.bookingStatus) + '</td>';
-      if (id === 'invite') return '<td>' + invitePill(c) + '</td>';
-      if (id === 'status') return '<td>' + statusCell(c.status) + '</td>';
-      if (id === 'webinar') return '<td>' + (c.webinar ? qpill('blue', 'Webinar') + (c.webinarDay ? '<div class="muted" style="font-size:11.5px;margin-top:2px">' + escHtml(stDay(Date.parse(c.webinarDay + 'T12:00:00Z'))) + '</div>' : '') + (c.webinarEmailDay ? '<div class="muted" style="font-size:11.5px;margin-top:2px">Email sent ' + escHtml(stDay(Date.parse(c.webinarEmailDay + 'T12:00:00Z'))) + '</div>' : '') : '<span class="muted">—</span>') + '</td>';
-      if (id === 'del') return '<td><button class="del-btn" type="button" data-del-lead="' + escHtml(c.id) + '" title="Delete this lead (careful — removes its Monday row and OneDrive folder)">' + TDOT_DEL_SVG + '</button></td>';
-      return '<td></td>';
-    };
-    return '<tr class="row" data-id="' + escHtml(c.id) + '">' + ids.map(cell).join('') + '</tr>';
-  }).join('');
-  Array.prototype.forEach.call(document.querySelectorAll('tr.row'), function (tr) {
-    tr.onclick = function () { window.location.href = '/admin/lead/' + encodeURIComponent(tr.getAttribute('data-id')); };
-  });
-  return { shown: rows.length, total: sheetTotal };
+  lqlDrawGroups();
+  return { shown: rows.length, total: tabTotal };
 }
 
-/** After the list and the strip are on the page: a reload on No service fit hides the stage tabs again (it never writes the
-    remembered stage), "All columns" is wired, and a glance box's click first puts the sheet back to All (idea 10). */
+/** After the list (and the strip) are on the page, before the first rows arrive: "All columns" is wired, and a kept stage
+    this page no longer knows (the 3rd reminder switched off) is taken out of the Stage filter. */
 function lqlStart() {
   var api = window.LeadsTable;
-  if (LQL.sheet === 'no-fit') {
-    var st = api ? api.state() : null;
-    if (st && st.sel) delete st.sel.phase;
-    var ph = document.getElementById('q-phase');
-    if (ph) ph.hidden = true;
-  }
   var b = document.getElementById('btn-allcols');
   if (b) { b.setAttribute('aria-pressed', LQL.all ? 'true' : 'false'); b.onclick = lqlToggleAll; }
-  if (LQL.glance && window.LeadsGlance) {
-    var gShow = LeadsGlance.show;
-    LeadsGlance.show = function (v) { lqlSetSheet('', true); return gShow(v); };
+  /* HOOK step 5 (the "Due today" button — not built yet): wired here — build spec 8.3. */
+  if (!api || !api.core) return;
+  var st = api.state(), ph = api.core.FACETS && api.core.FACETS.phase, order = (ph && ph.order) || [];
+  if (st && st.sel && st.sel.phase) {
+    var keep = st.sel.phase.filter(function (v) { return order.indexOf(v) >= 0; });
+    if (keep.length) st.sel.phase = keep; else delete st.sel.phase;
   }
 }
 
 const NL = '\n';
 /** In the first page script, in place of the old renderRows block (it starts with the same globals line Export reads). */
-const LQL_ROW_FUNCTIONS = [lqlEsc, lqLaneClass, lqlShortDay, lqlDaysBetween, lqlToday, lqlTabKind, lqlLaneCell, lqlTabCell, lqlActionSort,
-  lqlColIds, lqlSheetOk, lqlInSheet, lqlPickCols, lqlSheetCounts, lqlSheetsHtml, lqlOwnerLine, lqlNoteHtml, lqlShownTab, lqlGet, lqlPut,
-  lqlState, lqlSetSheet, lqlDrawSheets, lqlDrawChrome, lqlToggleAll, lqlRenderRows];
+const LQL_ROW_FUNCTIONS = [
+  // pure
+  lqlEsc, lqlHas, lqlFill, lqLaneClass, lqlShortDay, lqlDaysBetween, lqlToday, lqlLaneCell, lqlTabCell, lqlActionSort, lqlColIds, lqlOwnerLine, lqlNoteHtml,
+  lqlTabOf, lqlTabKey, lqlGroups, lqlDefaultOpen, lqlOpenMap, lqlSetOpen, lqlNormKept, lqlHasFilter, lqlFilterSig, lqlGroupLabel, lqlStageTone, lqlGroupHead,
+  lqlStripHtml, lqlEmptyWords, lqlFromLine, lqlClosedLine, lqlSumLine,
+  // on the page
+  lqlGet, lqlPut, lqlState, lqlKept, lqlKeptSave, lqlGroupState, lqlSetGroups, lqlToggle, lqlAllGroups, lqlGrpButton, lqlGo, lqlPickCols, lqlRowHtml,
+  lqlDrawStrip, lqlDrawGroups, lqlOpenTab, lqlDrawLines, lqlToggleAll, lqlRenderRows,
+];
 
-const WORDS_JSON = JSON.stringify(LQL_WORDS);
+// ══ NODE SIDE: the page's settings, markup and CSS ════════════════════════════════════════════════════════════════
+
 const UNSAFE = /[<\\`]|\$\{/;
+const WORDS_JSON = JSON.stringify(LQL_WORDS);
 // The words go into a page script: plain text only — checked here, once.
-if (UNSAFE.test(WORDS_JSON)) throw new Error('leadsPlanListUi: the sheet words must be plain text');
+if (UNSAFE.test(WORDS_JSON)) throw new Error('leadsPlanListUi: the page words must be plain text');
+if (/["<>\\`]|\$\{/.test(Object.keys(LQL_PAGE_WORDS).map((k) => LQL_PAGE_WORDS[k]).join(''))) throw new Error('leadsPlanListUi: the page-build words must be plain words');
 
-/** The page's settings as page-script JSON. The owners' names are already cleaned (leadSheetOwners); a name that still is
-    not plain text (it never is) drops the owner lines rather than the page. */
+/** A stage's colour name (the look only): the same hues as the Current status pills. */
+const STAGE_TONES = { new: 'blue', invite: 'blue', reminder1: 'amber', reminder2: 'amber', reminder3: 'amber', expired: 'red' };
+
+/** The stage words the group headings need, taken from the list's own options (never copied): the hover hints the stage
+    tabs carry on the old page — with the 3rd reminder live (r3 = its start day in words) the two changed hints — and each
+    stage's colour. */
+function stageCfg(r3) {
+  const q = r3 ? leadsR3Opts(leadsTableOpts(), { r3: { from: String(r3) } }).quick : leadsTableOpts().quick;
+  const hints = {}, tones = {};
+  for (const k of q.values) {
+    if (q.hints[k]) hints[k] = q.hints[k];
+    tones[k] = STAGE_TONES[k] || 'grey';
+  }
+  return { hints, tones };
+}
+
+/** The page's settings as page-script JSON. cfg: { owners, close, glance, r3 }. The owners' names are already cleaned
+    (leadSheetOwners); a name that still is not plain text (it never is) drops the owner lines rather than the page.
+    homes = every home id this page knows (the stale-page line reads it). */
 function cfgJson(cfg) {
   const c = cfg || {};
   let owners = JSON.stringify((c.owners && typeof c.owners === 'object') ? c.owners : {});
   if (UNSAFE.test(owners)) owners = '{}';
-  return '{"owners":' + owners + ',"close":' + !!c.close + ',"glance":' + !!c.glance + ',"words":' + WORDS_JSON + '}';
+  const rest = '"stage":' + JSON.stringify(stageCfg(c.r3)) + ',"how":' + JSON.stringify(rules.HOME_HOW)
+    + ',"homes":' + JSON.stringify(rules.HOME_ORDER.concat(c.close ? ['closed'] : [], ['not-wanted']));
+  if (UNSAFE.test(rest)) throw new Error('leadsPlanListUi: the stage words and the category words must be plain text');
+  return '{"owners":' + owners + ',"close":' + !!c.close + ',"glance":' + !!c.glance + ',"words":' + WORDS_JSON + ',' + rest + '}';
 }
 
 /** The first script's piece (replaces the old renderRows block): the same globals line, the functions, the state, renderRows. */
 function leadsPlanRowsJs(cfg) {
   return "var SHOWN=[], SHOWN_TAB='';   /* what the table is showing right now — what Export sends */" + NL
-    + '/* ── The Lead plan sheets (leadsPlanListUi.js) ── */' + NL
+    + '/* ── The Leads list by category (leadsPlanListUi.js) ── */' + NL
     + LQL_ROW_FUNCTIONS.map(function (f) { return f.toString(); }).join(NL) + NL
     + 'var LQL = lqlState(' + cfgJson(cfg) + ');' + NL
     + 'function renderRows(rows,why,st,h){ return lqlRenderRows(rows,why,st,h); }';
@@ -401,27 +745,198 @@ function leadsPlanListScript() {
   return lqlStart.toString() + NL + 'lqlStart();';
 }
 
-const SHEETS_HTML = `<div class="lt-tabs lql-sheets" id="q-sheet" role="tablist" aria-label="Lead plan sheets"></div>
-    <div id="q-sheet-owner" class="lql-owner" hidden></div>
-    <div id="q-sheet-note" class="lql-note" role="note" hidden></div>
-    `;
+/** Above the toolbar: the list engine's own tab box, then — directly under the panel, as in the approved look — the stage
+    buttons, then the lines. All of it is filled by the page functions; the box #q-cat by the engine itself. */
+const CAT_HTML = '<div class="lt-tabs" id="q-cat" role="tablist" aria-label="' + LQL_PAGE_WORDS.caption + '"></div>\n'
+  + '    <div class="lql-strip" id="q-stage" role="group" aria-label="' + LQL_PAGE_WORDS.stages + '" hidden></div>\n'
+  + '    <div id="q-cat-stale" class="lql-note" role="note" hidden></div>\n'
+  + '    <div id="q-cat-owner" class="lql-owner" hidden></div>\n'
+  + '    <div id="q-cat-from" class="lql-owner" hidden></div>\n'
+  + '    <div id="q-cat-note" class="lql-note" role="note" hidden></div>\n'
+  + '    <div id="q-cat-closed" class="lql-owner" hidden></div>\n'
+  + '    <p id="q-cat-sum" class="lql-sum"></p>\n    ';
 
-const ALLCOLS_BTN_HTML = '<button class="btn" id="btn-allcols" type="button" aria-pressed="false" title="Show every column: Service, Referred By, Tier, Booking, Invite, Webinar">All columns</button>';
+/** After the Export button. HOOK step 5 (the "Due today" button — not built yet): it comes FIRST here, before "All columns"
+    — build spec §6.1 and Appendix F, TOOLS_HTML. */
+const TOOLS_HTML = '<button class="btn" id="btn-allcols" type="button" aria-pressed="false" title="Show every column: Service, Referred By, Tier, Booking, Invite, Webinar">All columns</button>';
 
-/** The page sentence's extra words (never the switch's name). */
-const PAGE_SENTENCE = ' The sheets above the tabs come from each lead’s Lead plan and Outcome.';
+/** The page sentence's extra words, and the word for the stages in it ("in groups by how far …"; the old page: "in tabs"). */
+const PAGE_SENTENCE = LQL_PAGE_WORDS.sentence;
+const PAGE_STAGE_WORD = LQL_PAGE_WORDS.stageWord;
+
+// ── The cards (Q-look = A): CSS only, generated from one table ─────────────────────────────────────────────────────
+
+/** The look of each of the five cards: tone = one of the app's --st-* hues; fg = that hue's -fg hex (a data URI cannot
+    read a CSS variable — a test pins each hex to STATUS_COLOUR_VARS); icon = an SVG shape with FG where the colour goes. */
+const CARD_LOOK = {
+  // a lightning bolt
+  'urgent-ready': { tone: 'red', fg: '#991b1b', icon: "<path fill='FG' d='M11.6 1.5 4 11.2h4.6l-1.2 7.3L15.9 8.3h-4.9z'/>" },
+  // a question mark
+  'urgent-unclear': { tone: 'amber', fg: '#92400e', icon: "<path fill='none' stroke='FG' stroke-width='2.2' stroke-linecap='round' d='M6.9 7.2a3.2 3.2 0 1 1 5 2.6c-1.1.8-1.9 1.4-1.9 2.9'/><circle cx='10' cy='16.2' r='1.4' fill='FG'/>" },
+  // a tick
+  'standard-ready': { tone: 'green', fg: '#166534', icon: "<path fill='none' stroke='FG' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round' d='M4.2 10.6l3.7 3.7 7.9-8.4'/>" },
+  // a clock
+  future: { tone: 'blue', fg: '#1e40af', icon: "<circle cx='10' cy='10' r='7.2' fill='none' stroke='FG' stroke-width='2'/><path fill='none' stroke='FG' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M10 5.9v4.3l2.9 1.8'/>" },
+  // a circle with a bar through it
+  'no-fit': { tone: 'grey', fg: '#334155', icon: "<circle cx='10' cy='10' r='7.2' fill='none' stroke='FG' stroke-width='2'/><path stroke='FG' stroke-width='2' stroke-linecap='round' d='M5 5l10 10'/>" },
+};
+
+/** The five cards, in the chart's order: the first five category tabs (leadPlanRules.HOME_ORDER), each with the chart's own
+    subtitle (HOME_HINTS) — never typed again here. */
+const CARDS = rules.HOME_ORDER.slice(0, 5).map((id) => {
+  if (!CARD_LOOK[id] || !rules.HOME_HINTS[id]) throw new Error('leadsPlanListUi: no card look or chart line for ' + id);
+  return { id, tone: CARD_LOOK[id].tone, fg: CARD_LOOK[id].fg, icon: CARD_LOOK[id].icon, line: rules.HOME_HINTS[id] };
+});
+
+/** An icon as a data-URI SVG (no network, no icon font). */
+function iconUrl(c) {
+  const svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'>" + c.icon.replace(/FG/g, c.fg) + '</svg>';
+  return 'url("data:image/svg+xml,' + svg.replace(/</g, '%3C').replace(/>/g, '%3E').replace(/#/g, '%23') + '")';
+}
+
+/** The CSS that draws the engine's own tab row (#q-cat, its markup untouched) as the approved navy panel of cards.
+    The chosen tab has a 3px gold edge (the 1px border + a 2px inset shadow); five cards in one row down to 761px, two to
+    a row at 760px and under. (Three cards then two on a narrow window is NOT built — build spec §13 A4.) */
+function leadsCardsCss(cards, caption) {
+  cards = cards || CARDS;
+  caption = caption == null ? LQL_PAGE_WORDS.caption : String(caption);
+  if (/["<>]/.test(caption)) throw new Error('leadsPlanListUi: the caption must be plain words');
+  const CARD = '#q-cat .lt-tab:is(' + cards.map((c) => '[data-quick="' + c.id + '"]').join(', ') + ')';
+  const per = cards.map((c) => {
+    if (/["<>]/.test(c.line)) throw new Error('leadsPlanListUi: a chart line must be plain words');
+    return '  #q-cat .lt-tab[data-quick="' + c.id + '"] { --lqc-tint:var(--st-' + c.tone + '-bg); --lqc-ic:' + iconUrl(c) + '; --lqc-say:"' + c.line + '"; }';
+  }).join('\n');
+  const css = `
+  /* ── Leads by category (Q-look = A): the engine's own tab row, #q-cat, drawn as a navy panel of cards. CSS only:
+        the markup is the shared engine's (listFilters.js renderQuick), not touched. Every tab that is not one of the
+        five cards is a small button on the panel's top line (Not classified yet, Getting information, All, Closed). ── */
+  #q-cat { --lqc-gold:#C9A84C; --lqc-soft:#cbd5e1; --lqc-quiet:#a8b8cf; --lqc-line:#5f7fb5;
+    display:flex; flex-wrap:wrap; align-items:stretch; column-gap:10px; row-gap:0; background:var(--navy-dark); border:0; border-radius:14px; padding:12px 16px 16px; margin:0 0 12px; }
+  /* the caption: the tab row's own name (its aria-label says the same words, so this copy is silent to a screen reader) */
+  #q-cat::before { content:"${caption}"; content:"${caption}" / ""; order:-3; flex:1 1 auto; align-self:center; margin:0 0 6px; color:var(--lqc-gold);
+    font-size:11.5px; font-weight:800; letter-spacing:.12em; text-transform:uppercase; line-height:1.3; }
+  /* a line break between the top line (caption + small buttons) and the cards */
+  #q-cat::after { content:""; order:-1; flex:0 0 100%; height:0; }
+
+  /* a small button (the default: a tab the page does not know as a card can never become a sixth big card) */
+  #q-cat .lt-tab { order:-2; display:inline-flex; align-items:center; flex:0 0 auto; min-height:34px; margin:0 0 6px; padding:5px 13px; border:1px solid var(--lqc-line); border-radius:999px;
+    background:transparent; color:#fff; font-size:12.5px; font-weight:600; line-height:1.2; white-space:nowrap; }
+  #q-cat .lt-tab .lt-tab-n { display:inline; min-width:0; margin:0; padding:0; border-radius:0; background:none; color:inherit; font-size:inherit; font-weight:800; }
+  #q-cat .lt-tab .lt-tab-n::before { content:"·"; content:"·" / ""; margin:0 6px; color:var(--lqc-quiet); }
+  #q-cat .lt-tab:hover { background:var(--navy); color:#fff; border-radius:999px; }
+  /* a 3px gold edge: the chosen tab differs from the others by THICKNESS (their 1px outline), not by hue alone */
+  #q-cat .lt-tab.active { background:var(--navy); border-color:var(--lqc-gold); box-shadow:inset 0 0 0 2px var(--lqc-gold); }
+  #q-cat .lt-tab.zero { color:var(--lqc-soft); font-weight:600; }
+  #q-cat .lt-tab.zero .lt-tab-n { color:var(--lqc-quiet); }
+  /* keyboard focus on navy: a white ring, 2px clear of the button (the app's blue ring is 2.4:1 on a card) */
+  #q-cat .lt-tab:focus-visible { outline:2px solid #fff; outline-offset:2px; }
+
+  /* the five cards */
+${per}
+  ${CARD} { order:0; position:relative; display:flex; flex-direction:column; justify-content:flex-start; align-items:stretch; flex:1 1 0; min-width:0; min-height:132px;
+    margin:10px 0 0; padding:62px 14px 14px; border-radius:12px; background:var(--navy); text-align:left; white-space:normal; overflow-wrap:anywhere;
+    font-size:14.5px; font-weight:700; line-height:1.25; }
+  ${CARD}::before { content:""; position:absolute; left:14px; top:14px; width:36px; height:36px; border-radius:9px; background:var(--lqc-ic) center / 20px 20px no-repeat, var(--lqc-tint); }
+  ${CARD}::after { content:var(--lqc-say); display:block; margin-top:5px; font-size:12px; font-weight:500; line-height:1.35; color:var(--lqc-soft); }
+  ${CARD} .lt-tab-n { position:absolute; right:14px; top:12px; font-size:32px; line-height:40px; font-weight:800; letter-spacing:-.02em; color:#fff; font-variant-numeric:tabular-nums; }
+  ${CARD} .lt-tab-n::before { content:none; }
+  ${CARD}:hover { background:var(--navy-light); border-radius:12px; }
+  ${CARD}.active { background:var(--navy-light); }
+  /* an empty card: quieter, never fainter than 4.5:1 */
+  ${CARD}.zero { color:var(--lqc-soft); font-weight:600; }
+  ${CARD}.zero .lt-tab-n, ${CARD}.zero::after { color:var(--lqc-quiet); }
+  ${CARD}.zero::before { opacity:.6; }
+  @media (prefers-reduced-motion: no-preference) { #q-cat .lt-tab { transition:background-color .12s, border-color .12s; } }
+  /* Windows high-contrast colours: the gold edge and the fills are replaced by system colours, so the chosen tab takes the system's own mark */
+  @media (forced-colors: active) { #q-cat .lt-tab.active { border-color:Highlight; border-width:3px; } }
+  /* a phone: the caption on its own line, the small buttons wrap under it (finger-sized), two cards to a row */
+  @media (max-width:760px) {
+    #q-cat { padding:12px; column-gap:8px; }
+    #q-cat::before { flex-basis:100%; margin-bottom:8px; }
+    #q-cat .lt-tab { min-height:44px; margin-bottom:8px; padding:5px 15px; font-size:13px; }
+    ${CARD} { flex:1 1 calc(50% - 4px); min-height:124px; margin:8px 0 0; padding:58px 12px 12px; }
+    ${CARD}::before { left:12px; top:12px; }
+    ${CARD} .lt-tab-n { right:12px; top:10px; font-size:28px; }
+  }
+`;
+  if (/[`\\]|\$\{/.test(css)) throw new Error('leadsPlanListUi: the cards CSS must carry no backtick, backslash or dollar-brace');
+  return css;
+}
+
+/** The stage groups' look: Client Master's group rules under lql- names (that page's files are pinned and not loaded here). */
+const GROUPS_CSS = `
+  /* Stage groups that open and close (Client Master's pattern). A heading is never tr.row: no hand cursor rule, no row hover, no lead link. */
+  #q-stage[hidden] { display:none; }
+  .lql-strip { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:0 0 10px; }
+  .lql-st { display:inline-flex; align-items:center; gap:6px; border:1px solid #e2e8f0; background:#fff; color:var(--navy); border-radius:999px; padding:5px 11px; font:inherit; font-size:12.5px; font-weight:600; cursor:pointer; min-height:30px; }
+  .lql-st b { font-variant-numeric:tabular-nums; }
+  .lql-st[class*=tone-]::before { content:''; display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--grp); }
+  .lql-st:hover:not(:disabled) { border-color:var(--navy); background:var(--head-bg); }
+  .lql-st.zero, .lql-st:disabled { color:#64748b; font-weight:500; cursor:default; background:#f8fafc; }
+  .lql-st.zero::before { background:#cbd5e1; }
+  .lql-st-all { border-color:var(--navy); }
+  .lql-grp.tone-blue, .lql-in.tone-blue, .lql-st.tone-blue { --grp:var(--st-blue-solid); } .lql-grp.tone-amber, .lql-in.tone-amber, .lql-st.tone-amber { --grp:var(--st-amber-solid); }
+  .lql-grp.tone-red, .lql-in.tone-red, .lql-st.tone-red { --grp:var(--st-red-solid); } .lql-grp.tone-green, .lql-in.tone-green, .lql-st.tone-green { --grp:var(--st-green-solid); }
+  .lql-grp.tone-grey, .lql-in.tone-grey, .lql-st.tone-grey { --grp:var(--st-grey-solid); }
+  tr.lql-grp td { background:#f8fafc; padding:7px 14px; font-size:12px; color:#334155; border-top:1px solid #e2e8f0; border-bottom:1px solid #e2e8f0; box-shadow:inset 4px 0 0 var(--grp, var(--navy)); cursor:pointer; }
+  tr.lql-grp.open td { background:#e2e8f0; border-top:2px solid var(--navy); border-bottom:1px solid var(--navy); color:var(--navy); }
+  tr.lql-grp:hover td { background:#f1f5f9; }
+  tr.lql-grp.open:hover td { background:#e2e8f0; }
+  tr.lql-grp.zero td { cursor:default; color:#64748b; background:#fbfcfd; padding-top:3px; padding-bottom:3px; box-shadow:inset 4px 0 0 #cbd5e1; }
+  tr.lql-grp.zero:hover td { background:#fbfcfd; }
+  tr.lql-in td:first-child { box-shadow:inset 4px 0 0 var(--grp, var(--navy)); }
+  tr.row.lql-in:hover td:first-child { box-shadow:inset 4px 0 0 var(--grp, var(--navy)), inset 7px 0 0 var(--st-blue-solid); }
+  tr.lql-in.lql-last td { border-bottom:2px solid var(--navy); }
+  /* the heading's words stay in view when the table is scrolled sideways (sticky on the td itself does nothing: it is as wide as the table) */
+  .lql-grp-t { position:sticky; left:14px; display:inline-flex; align-items:center; gap:10px; white-space:nowrap; }
+  .lql-grp-b { display:inline-flex; align-items:center; gap:8px; border:0; background:none; color:inherit; font:inherit; padding:3px 8px 3px 2px; margin:-3px 0; border-radius:6px; cursor:pointer; white-space:nowrap; }
+  .lql-grp-b:disabled { cursor:default; }
+  .lql-grp-b b { color:var(--navy); }
+  tr.lql-grp.zero .lql-grp-b b { color:#64748b; font-weight:600; }
+  tr.lql-grp:not(.zero):hover .lql-grp-b b, .lql-grp-b:not(:disabled):hover b { text-decoration:underline; }
+  .lql-chev { display:inline-block; width:0; height:0; border-top:5px solid transparent; border-bottom:5px solid transparent; border-left:7px solid #64748b; transition:transform .15s; }
+  tr.lql-grp.open .lql-chev { transform:rotate(90deg); border-left-color:var(--navy); }
+  tr.lql-grp.zero .lql-chev { border-left-color:#cbd5e1; }
+  @media (prefers-reduced-motion: reduce) { .lql-chev { transition:none; } }
+  .lql-grp-h { color:#475569; font-weight:500; }
+  tr.lql-grp.zero .lql-grp-h { display:none; }
+  .lql-grp-x { border:0; background:none; color:var(--st-blue-fg); font:inherit; font-size:11.5px; font-weight:700; text-decoration:underline; cursor:pointer; padding:3px 6px; border-radius:6px; }
+  .lql-grp-x:hover { background:#fff; }
+  tr.lql-none td { cursor:default; }
+  .lql-none-t { position:sticky; left:14px; display:inline-block; max-width:calc(100vw - 60px); }
+  .lql-none-b { margin-left:8px; }
+  @media (max-width:760px) {
+    /* a phone: the stage buttons stay on ONE line that scrolls sideways (wrapped they take four lines before the first lead) */
+    .lql-strip { flex-wrap:nowrap; overflow-x:auto; -webkit-overflow-scrolling:touch; padding-bottom:2px; max-width:calc(100vw - 28px); }
+    .lql-st { min-height:44px; padding:8px 13px; font-size:14px; flex:none; white-space:nowrap; }
+    tr.lql-grp td { padding-top:0; padding-bottom:0; }
+    .lql-grp-t { flex-wrap:wrap; gap:0 10px; white-space:normal; max-width:calc(100vw - 62px); }
+    .lql-grp-b { min-height:44px; margin:0; padding:6px 8px 6px 2px; }
+    /* the hint goes under the name, and only on an OPEN group: a closed heading stays one finger-high line */
+    .lql-grp-h { flex-basis:100%; order:3; white-space:normal; font-size:11.5px; padding:0 0 8px 17px; }
+    tr.lql-grp.shut .lql-grp-h { display:none; }
+    .lql-grp-x { min-height:44px; padding:6px 10px; }
+    tr.lql-grp.zero .lql-grp-b { min-height:32px; }
+    /* the words of an empty list start at the left edge: centred in the wide table they are off the screen on a phone */
+    tr.lql-none td.empty { text-align:left; padding:22px 14px; }
+    .lql-none-t { max-width:calc(100vw - 62px); }
+    .lql-none-b { display:flex; margin:10px 0 0; min-height:44px; }
+  }
+  @media print { .lql-strip, .lql-grp-x, .lql-chev { display:none !important; } .lql-grp-t { position:static; } }
+`;
+
+/** A phone, this page only: the search box on its own line at full width, the buttons under it. (The page's own rule
+    keeps the toolbar on one line; with more buttons beside Export it squeezes the search box to nothing.) */
+const TOOLS_PHONE_CSS = '@media (max-width:760px) { .q-toolbar .q-tools { flex-wrap:wrap; } .q-toolbar .q-tools .q-search { flex:1 1 100%; } }';
 
 const LEADS_PLAN_LIST_CSS = `
-  /* The Lead plan sheets (Round 2 Part B) */
-  .lql-sheets { margin-bottom:6px; }
-  #q-phase[hidden], .lql-sheets[hidden], .lql-owner[hidden], .lql-note[hidden] { display:none; }   /* .lt-tabs is display:flex: [hidden] must win */
-  #q-sheet .lt-tab[data-sheet="today"], #q-sheet .lt-tab[data-sheet="urgent-ready"] { --tn-bg:var(--st-red-bg); --tn-fg:var(--st-red-fg); --tn-solid:var(--st-red-solid); }
-  #q-sheet .lt-tab[data-sheet="triage"], #q-sheet .lt-tab[data-sheet="urgent-unclear"] { --tn-bg:var(--st-amber-bg); --tn-fg:var(--st-amber-fg); --tn-solid:var(--st-amber-solid); }
-  #q-sheet .lt-tab[data-sheet="standard-ready"] { --tn-bg:var(--st-green-bg); --tn-fg:var(--st-green-fg); --tn-solid:var(--st-green-solid); }
-  #q-sheet .lt-tab[data-sheet="future"] { --tn-bg:var(--st-blue-bg); --tn-fg:var(--st-blue-fg); --tn-solid:var(--st-blue-solid); }
-  #q-sheet .lt-tab[data-sheet="getting-info"], #q-sheet .lt-tab[data-sheet="no-fit"], #q-sheet .lt-tab[data-sheet="closed"] { --tn-bg:var(--st-grey-bg); --tn-fg:var(--st-grey-fg); --tn-solid:var(--st-grey-solid); }
+  /* The Leads list by category (2026-12-10) */
+  #q-phase { display:none; }   /* the old stage tab row's box stays in the page, empty: the stages are groups in the table now */
+  .lql-owner[hidden], .lql-note[hidden] { display:none; }
+${leadsCardsCss()}${GROUPS_CSS}
   .lql-owner { font-size:12.5px; color:#64748b; margin:0 0 8px; }
   .lql-note { background:var(--st-amber-bg); color:var(--st-amber-fg); border-radius:8px; padding:8px 12px; margin:0 0 10px; font-size:13px; }
+  .lql-sum { font-size:12px; color:#64748b; margin:0 0 10px; }
   .lql-nc { color:#64748b; font-size:12px; }
   .lql-sub { font-size:11.5px; color:#64748b; margin-top:3px; }
   .lql-rev { color:var(--st-red-fg); font-weight:600; }
@@ -433,17 +948,18 @@ const LEADS_PLAN_LIST_CSS = `
   #btn-allcols[aria-pressed="true"] { background:var(--head-bg); border-color:var(--navy); }
   .tbl-wrap table.lql-slim { min-width:900px; }
   .tbl-wrap table.lql-wide { min-width:1420px; }
-  @media (max-width:760px) {
-    .lql-sheets { border-bottom:0; gap:6px; }
-    .lql-sheets .lt-tab { border:1px solid #e2e8f0; border-radius:999px; padding:6px 11px; margin-bottom:0; font-size:12.5px; }
-    .lql-sheets .lt-tab.active { border-color:var(--navy); background:var(--head-bg); }
-  }
+  @media (max-width:760px) { .lql-sum-more { display:none; } }
+  ${TOOLS_PHONE_CSS}
 `;
+if (/[`\\]|\$\{/.test(LEADS_PLAN_LIST_CSS)) throw new Error('leadsPlanListUi: the page CSS must carry no backtick, backslash or dollar-brace');
 
 module.exports = {
-  LQL_WORDS, LQL_COL_IDS, NOFIT_NOTE, LQL_ROW_FUNCTIONS, LEADS_PLAN_LIST_CSS, SHEETS_HTML, ALLCOLS_BTN_HTML, PAGE_SENTENCE,
-  leadsPlanRowsJs, leadsPlanListScript, cfgJson,
-  lqlEsc, lqlShortDay, lqlDaysBetween, lqlToday, lqlTabKind, lqlLaneCell, lqlTabCell, lqlActionSort, lqlColIds, lqlSheetOk, lqlInSheet,
-  lqlPickCols, lqlSheetCounts, lqlSheetsHtml, lqlOwnerLine, lqlNoteHtml, lqlShownTab, lqlGet, lqlPut, lqlState, lqlSetSheet,
-  lqlDrawSheets, lqlDrawChrome, lqlToggleAll, lqlRenderRows, lqlStart,
+  LQL_PAGE_WORDS, LQL_SAY, LQL_WORDS, LQL_COL_IDS, NOFIT_NOTE, LQL_ROW_FUNCTIONS, STAGE_TONES, CARD_LOOK, CARDS, GROUPS_CSS, TOOLS_PHONE_CSS, LEADS_PLAN_LIST_CSS,
+  CAT_HTML, TOOLS_HTML, PAGE_SENTENCE, PAGE_STAGE_WORD,
+  stageCfg, cfgJson, iconUrl, leadsCardsCss, leadsPlanRowsJs, leadsPlanListScript,
+  lqlEsc, lqlHas, lqlFill, lqlShortDay, lqlDaysBetween, lqlToday, lqlLaneCell, lqlTabCell, lqlActionSort, lqlColIds, lqlOwnerLine, lqlNoteHtml,
+  lqlTabOf, lqlTabKey, lqlGroups, lqlDefaultOpen, lqlOpenMap, lqlSetOpen, lqlNormKept, lqlHasFilter, lqlFilterSig, lqlGroupLabel, lqlStageTone, lqlGroupHead,
+  lqlStripHtml, lqlEmptyWords, lqlFromLine, lqlClosedLine, lqlSumLine,
+  lqlGet, lqlPut, lqlState, lqlKept, lqlKeptSave, lqlGroupState, lqlSetGroups, lqlToggle, lqlAllGroups, lqlGrpButton, lqlGo, lqlPickCols, lqlRowHtml,
+  lqlDrawStrip, lqlDrawGroups, lqlOpenTab, lqlDrawLines, lqlToggleAll, lqlRenderRows, lqlStart,
 };

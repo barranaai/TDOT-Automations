@@ -52,8 +52,9 @@ function buildLeadsQueueHTML() {
   // The "at a glance" strip and urgent leads first (2026-12-08): only while the switch LEADS_GLANCE is on (read on every
   // page build). Off = the page is the old page: no strip, newest first, no box filters.
   const lgOn = require('../../config/features').leadsGlanceOn();
-  // The Lead plan sheets, the slim table and the Lead plan column (Round 2 Part B, 2026-12-09): only while LEAD_QUALIFY=on
-  // and the Lead plan column is made (read on every page build). panel / off = the page is exactly the old page.
+  // The Leads list by category — the cards, the stage groups, the slim table and the Lead plan column (Round 2 Part B,
+  // 2026-12-09; the category tabs 2026-12-10): only while LEAD_QUALIFY=on and the Lead plan column is made (read on every
+  // page build). panel / off = the page is exactly the old page.
   const gate = require('../services/leadPlanGate');
   const lqOn = gate.partB();
   const closeOn = lqOn && gate.closeOn();
@@ -63,6 +64,7 @@ function buildLeadsQueueHTML() {
   // build). Not live = '' = the page is exactly the old page.
   const BR3 = require('../services/bookingRemindersService');
   const r3 = BR3.r3StartWords(true), r3Short = r3 ? BR3.r3StartWords(false) : '';
+  if (lqCfg) lqCfg.r3 = r3;   // the stage groups' hints follow the 3rd reminder (the group headings carry the old stage tabs' hints)
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TDOT — Leads</title><style>
@@ -136,7 +138,7 @@ ${buildNavHeader('leads')}
       <h1 class="page-h" style="margin-bottom:0">Leads</h1>
       <span style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">${REPORTING_LINK_HTML}<button class="btn primary" id="btn-add-lead" type="button" title="Phone-in / walk-in caller — add them as a lead with the basics; send the booking invite from their page">＋ Add lead</button></span>
     </div>
-    <p class="page-sub">Intake submissions awaiting a consultation booking — ${lgOn ? 'urgent leads first, then newest first' : 'newest first'}, in tabs by how far the booking invite has gone. Once a consultation is booked, the lead moves to Consultations.${lqOn ? LQL.PAGE_SENTENCE : ''}</p>${lgOn ? '\n' + leadsGlanceHtml() : ''}
+    <p class="page-sub">Intake submissions awaiting a consultation booking — ${lgOn ? 'urgent leads first, then newest first' : 'newest first'}, in ${lqOn ? LQL.PAGE_STAGE_WORD : 'tabs'} by how far the booking invite has gone. Once a consultation is booked, the lead moves to Consultations.${lqOn ? LQL.PAGE_SENTENCE : ''}</p>${lgOn ? '\n' + leadsGlanceHtml() : ''}
 
     <div id="al-overlay" class="tdlg-ov" hidden>
       <div id="al-modal" class="tdlg" role="dialog" aria-modal="true" aria-labelledby="al-title">
@@ -172,11 +174,11 @@ ${buildNavHeader('leads')}
       </div>
     </div>
 
-    ${lqOn ? LQL.SHEETS_HTML : ''}<div class="lt-tabs" id="q-phase" role="tablist" aria-label="Leads by stage"></div>
+    ${lqOn ? LQL.CAT_HTML : ''}<div class="lt-tabs" id="q-phase" role="tablist" aria-label="Leads by stage"></div>
     <div class="q-toolbar">
       <h2 class="sec-h">Awaiting booking <span id="q-count" class="muted" style="font-weight:500" aria-live="polite"></span></h2>
       <div class="q-tools"><div class="q-search"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M7 2a5 5 0 0 1 3.96 8.05l3 3-.92.92-3-3A5 5 0 1 1 7 2zm0 1.3a3.7 3.7 0 1 0 0 7.4 3.7 3.7 0 0 0 0-7.4z"/></svg><input id="q-search" type="search" placeholder="Search by name, phone or email…" aria-label="Search leads by name, phone or email" autocomplete="off"></div>
-        <button class="btn" id="btn-export" type="button" title="Download the leads shown below (this tab, with your search and filters) as an Excel file: name, email, contact number, service, source / reference, referred by, current status"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8.65 1.5v7.03l2.4-2.4.92.92L8 11.02 4.03 7.05l.92-.92 2.4 2.4V1.5h1.3zM2.5 12.2h11v1.3h-11z"/></svg>Export</button>${lqOn ? LQL.ALLCOLS_BTN_HTML : ''}</div>
+        <button class="btn" id="btn-export" type="button" title="Download the leads shown below (this tab, with your search and filters) as an Excel file: name, email, contact number, service, source / reference, referred by, current status"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8.65 1.5v7.03l2.4-2.4.92.92L8 11.02 4.03 7.05l.92-.92 2.4 2.4V1.5h1.3zM2.5 12.2h11v1.3h-11z"/></svg>Export</button>${lqOn ? LQL.TOOLS_HTML : ''}</div>
       <div id="q-export-msg" class="q-export-msg" role="status" aria-live="polite"></div>
     </div>
     <div id="q-chips" class="q-chips" style="display:none" aria-live="polite"></div>
