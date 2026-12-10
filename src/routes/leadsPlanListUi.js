@@ -1022,6 +1022,7 @@ ${leadsCardsCss()}${GROUPS_CSS}
   .lql-sub { font-size:11.5px; color:#64748b; margin-top:3px; }
   .lql-rev { color:var(--st-red-fg); font-weight:600; }
   .lql-od { color:var(--st-red-fg); font-weight:700; }
+  td.lql-due { white-space:nowrap; }   /* the words of the Due cell (a day, the overdue line, the review words) each stay on one line */
   td.lql-due .lql-od { font-size:11.5px; margin-top:2px; }
   .lql-tag { display:inline-block; font-size:10.5px; font-weight:700; padding:1px 7px; border-radius:10px; background:var(--st-grey-bg); color:var(--st-grey-fg); margin:2px 2px 0 0; }
   .lql-tag.lql-amber { background:var(--st-amber-bg); color:var(--st-amber-fg); }
