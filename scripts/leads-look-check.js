@@ -19,6 +19,9 @@
  *      shows the same page in two phone-wide frames (390 and 320).
  *   4. When a local Chrome is found (and --no-measure is not given): opens the pages from file:// with every host
  *      unresolvable, measures them at 1440, 1024, 761, 390 and 320 wide and writes look-check-result.json.
+ *      Colours are measured on the cards AND under the panel (the stage buttons, the lines, the group headings, the
+ *      words of an empty list — on every tab and with a search that matches nothing), and a stage button's keyboard
+ *      ring is checked to be whole (added after the review of 2026-12-10).
  *
  * What it never does: it never reaches the network (http, https, sockets, DNS and fetch are refused in this process,
  * and the browser is started with every host unresolvable), never reads a .env file (dotenv is replaced by a stand-in
@@ -296,6 +299,41 @@ function probe(want) {
         });
       }
       colours('All chosen');
+      /* the words UNDER the panel — the stage buttons, the lines, the group headings, the words of an empty list: each
+         element's own words against what is behind them, 4.5 to 1 (added after review 2026-12-10: the empty-list words
+         were 2.56 to 1 and the lines under the stage buttons 4.34 to 1, and nothing here looked outside #q-cat) */
+      var UNDER = '#q-stage, #q-cat-stale, #q-cat-owner, #q-cat-from, #q-cat-note, #q-cat-closed, #q-cat-sum, #qbody tr.lql-grp, #qbody tr.lql-none';
+      var measuredWords = {};
+      function onScreen(el) { return el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'; }
+      function ownWords(el) { return Array.prototype.some.call(el.childNodes, function (n) { return n.nodeType === 3 && !!n.textContent.trim(); }); }
+      function nameOf(el) { return el.id ? '#' + el.id : el.tagName.toLowerCase() + (typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).join('.') : ''); }
+      function wordsUnder(state) {
+        $$(UNDER).forEach(function (root) {
+          [root].concat($$('*').filter(function (x) { return root !== x && root.contains(x); })).forEach(function (el) {
+            if (!onScreen(el) || !ownWords(el)) return;
+            var kind = root.id && root.id !== 'q-stage' ? '#' + root.id : nameOf(el).replace(/tone-[a-z]+/, 'tone');
+            measuredWords[kind] = (measuredWords[kind] || 0) + 1;
+            pair(state + ': ' + nameOf(el) + ' “' + txt(el).slice(0, 36) + '”', getComputedStyle(el).color, bgOf(el), 4.5);
+          });
+        });
+      }
+      wordsUnder('All chosen');
+      /* keyboard focus on a stage button: the whole ring shows. At 760px and under the row scrolls sideways, and a box
+         that scrolls cuts off what is drawn outside it — a ring outside the button was cut off at the top and the left */
+      var sb0 = $$('#q-stage button').filter(function (b) { return !b.disabled; })[0];
+      if (sb0) {
+        sb0.focus(); await wait(30);
+        var fcs = getComputedStyle(sb0), fvis = sb0.matches(':focus-visible'), strip = $('#q-stage'), scs = getComputedStyle(strip);
+        var reach = fvis && fcs.outlineStyle !== 'none' ? parseFloat(fcs.outlineWidth) + parseFloat(fcs.outlineOffset) : null;
+        var fb = sb0.getBoundingClientRect(), fs0 = strip.getBoundingClientRect(), cuts = scs.overflowX !== 'visible' || scs.overflowY !== 'visible';
+        R.notes.stageFocusRing = { focusVisible: fvis, outline: fcs.outlineStyle + ' ' + fcs.outlineWidth + ' ' + fcs.outlineColor + ', offset ' + fcs.outlineOffset, rowCutsOff: cuts,
+          room: { top: Math.round((fb.top - fs0.top) * 10) / 10, left: Math.round((fb.left - fs0.left) * 10) / 10, bottom: Math.round((fs0.bottom - fb.bottom) * 10) / 10 }, ringReachesOut: reach };
+        check('keyboard focus on a stage button: the whole ring shows (the row does not cut it off)',
+          reach != null && parseFloat(fcs.outlineWidth) >= 2 && (!cuts || (fb.top - fs0.top >= reach - 0.5 && fb.left - fs0.left >= reach - 0.5 && fs0.bottom - fb.bottom >= reach - 0.5)), R.notes.stageFocusRing);
+        var ring = rgb(fcs.outlineColor);
+        if (fvis && ring) { var fbg = bgOf(sb0); if (ratio(over(ring, fbg), fbg) < 3) low.push({ what: 'the focus ring on a stage button against the button', ratio: Math.round(ratio(over(ring, fbg), fbg) * 100) / 100, need: 3 }); }
+        sb0.blur();
+      }
       /* the toolbar */
       var se = rect($('.q-search')), ex = rect($('#btn-export')), du = rect($('#btn-due')), al = rect($('#btn-allcols'));
       R.notes.toolbar = { search: se, exportBtn: ex, due: du, allColumns: al };
@@ -333,6 +371,18 @@ function probe(want) {
       check('a heading\'s Export sends that group only and does not open or close it', !!window.LOOK_EXPORT && window.LOOK_EXPORT.ids.length === lastN && /^All - /.test(window.LOOK_EXPORT.tab) && again.classList.contains('open') === wasOpen,
         window.LOOK_EXPORT && [window.LOOK_EXPORT.ids.length, lastN, window.LOOK_EXPORT.tab]);
       await wait(200);
+      /* every tab once (the cards, the small buttons, Closed when it is there): the words under the panel on each — the
+         lines differ from tab to tab, and an empty card shows its words; then a search that matches nothing */
+      var everyTab = $$('#q-cat button').map(function (b) { return b.getAttribute('data-quick') || ''; });
+      for (var ti = 0; ti < everyTab.length; ti++) { tab(everyTab[ti]).click(); await wait(60); wordsUnder((everyTab[ti] || 'All') + ' chosen'); }
+      window.LeadsTable.state().q = 'zzzz no such lead'; window.LeadsTable.apply('filter'); await wait(60);
+      check('a search that matches nothing: the words say so', !!$('.lql-none-t') && $$('#qbody tr.row').length === 0, txt($('#qbody')));
+      wordsUnder('a search with no match');
+      window.LeadsTable.clearFilters(); await wait(60);
+      tab('').click(); await wait(60);
+      R.notes.wordsMeasuredUnderThePanel = measuredWords;
+      check('the words under the panel were measured: stage buttons, the grey line, group headings and the words of an empty list',
+        measuredWords['#q-cat-sum'] > 0 && measuredWords['span.lql-none-t'] > 0 && Object.keys(measuredWords).some(function (k) { return /^button\.lql-st/.test(k); }) && Object.keys(measuredWords).some(function (k) { return /^(b|span\.lql-grp-h)$/.test(k); }), measuredWords);
       /* a card with leads: the chosen edge; an empty card: its words and the way on */
       var withLeads = CARDS.filter(function (q) { return tabN(q) > 0; }), empty = CARDS.filter(function (q) { return tabN(q) === 0; });
       if (withLeads.length) {
@@ -367,7 +417,7 @@ function probe(want) {
         check('at a glance, box ' + id + ': a second press clears it and stays on All', tab('').classList.contains('active') && !txt($('#q-chips')) && tabN('') === want.all, txt($('#q-chips')));
       }
       R.notes.boxC = boxes().filter(function (b) { return b.getAttribute('data-lg') === 'C'; }).map(txt)[0] || '';
-      check('no colour pair is under its need (4.5 to 1 for words, 3 to 1 for the chosen edge)', low.length === 0, low);
+      check('no colour pair is under its need (4.5 to 1 for words — on the cards and under the panel — 3 to 1 for the chosen edge and the focus ring)', low.length === 0, low);
       check('the page did not scroll sideways at any point', document.documentElement.scrollWidth <= window.innerWidth, [document.documentElement.scrollWidth, window.innerWidth]);
       check('no script error on the page', window.LOOK_ERRORS.length === 0, window.LOOK_ERRORS);
     } catch (e) { check('the measurements ran to the end', false, String((e && e.stack) || e)); }

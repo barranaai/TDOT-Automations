@@ -969,6 +969,9 @@ const GROUPS_CSS = `
   .lql-grp-x { border:0; background:none; color:var(--st-blue-fg); font:inherit; font-size:11.5px; font-weight:700; text-decoration:underline; cursor:pointer; padding:3px 6px; border-radius:6px; }
   .lql-grp-x:hover { background:#fff; }
   tr.lql-none td { cursor:default; }
+  /* the words of an empty list in a colour that can be read: the page's own .empty grey, #94a3b8, is 2.56 to 1 on white
+     (the need is 4.5 to 1); #475569 is 7.58 to 1. Only here: the page's .empty rule is not touched */
+  tr.lql-none td.empty { color:#475569; }
   /* the words of an empty list are never wider than the window: the table can be wider than the window (the slim table
      under about 930px, "All columns" under about 1450px), and words centred in the whole table were cut off there */
   .lql-none-t { position:sticky; left:14px; display:block; width:min(100%, calc(100vw - 110px)); }
@@ -977,6 +980,9 @@ const GROUPS_CSS = `
     /* a phone: the stage buttons stay on ONE line that scrolls sideways (wrapped they take four lines before the first lead) */
     .lql-strip { flex-wrap:nowrap; overflow-x:auto; -webkit-overflow-scrolling:touch; padding-bottom:2px; max-width:calc(100vw - 28px); }
     .lql-st { min-height:44px; padding:8px 13px; font-size:14px; flex:none; white-space:nowrap; }
+    /* keyboard focus: the ring is drawn INSIDE the button here. The row scrolls sideways, and a box that scrolls cuts
+       off what is drawn outside it: the app's ring, 2px clear of the button, lost its top and its left side */
+    .lql-st:focus-visible { outline-offset:-2px; }
     tr.lql-grp td { padding-top:0; padding-bottom:0; }
     .lql-grp-t { flex-wrap:wrap; gap:0 10px; white-space:normal; max-width:calc(100vw - 62px); }
     .lql-grp-b { min-height:44px; margin:0; padding:6px 8px 6px 2px; }
@@ -1002,9 +1008,10 @@ const LEADS_PLAN_LIST_CSS = `
   #q-phase { display:none; }   /* the old stage tab row's box stays in the page, empty: the stages are groups in the table now */
   .lql-owner[hidden], .lql-note[hidden] { display:none; }
 ${leadsCardsCss()}${GROUPS_CSS}
-  .lql-owner { font-size:12.5px; color:#64748b; margin:0 0 8px; }
+  /* the lines under the stage buttons sit on the page's own background, #f1f5f9: #475569 is 6.92 to 1 there (#64748b was 4.34 to 1; the need is 4.5 to 1) */
+  .lql-owner { font-size:12.5px; color:#475569; margin:0 0 8px; }
   .lql-note { background:var(--st-amber-bg); color:var(--st-amber-fg); border-radius:8px; padding:8px 12px; margin:0 0 10px; font-size:13px; }
-  .lql-sum { font-size:12px; color:#64748b; margin:0 0 10px; }
+  .lql-sum { font-size:12px; color:#475569; margin:0 0 10px; }
   .lql-nc { color:#64748b; font-size:12px; }
   .lql-sub { font-size:11.5px; color:#64748b; margin-top:3px; }
   .lql-rev { color:var(--st-red-fg); font-weight:600; }

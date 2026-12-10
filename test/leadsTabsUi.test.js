@@ -1954,6 +1954,74 @@ test('the words of an empty list are never wider than the window (the table can 
   assert.equal(LQL.GROUPS_CSS.split('.lql-none-t {').length, 3);
 });
 
+// Review 2026-12-10 (what staff see): the words of an empty card were #94a3b8 on white (2.56 to 1 — the page's own .empty
+// grey), the lines under the stage buttons #64748b on the page's #f1f5f9 (4.34 to 1), and on a phone the keyboard ring of
+// a stage button was cut off by the row that scrolls sideways. The numbers below are worked out here with the WCAG
+// formula from the colours in the CSS itself; the real screen is measured by scripts/leads-look-check.js.
+test('words under the panel can be read (4.5 to 1 or better): the words of an empty list, and the lines under the stage buttons; a stage button\'s keyboard ring is whole on a phone', () => {
+  const lum = (hex) => {
+    const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4)));
+    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+  };
+  const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+  /** The colour of the ONE rule with exactly this selector in the page's CSS. */
+  const colourOf = (css, selector) => {
+    const found = [...css.matchAll(/(?:^|[;{}\/])\s*([^{}\/;]+?)\s*\{([^{}]*)\}/g)].filter((m) => m[1].trim() === selector && /(?:^|;)\s*color:/.test(m[2]));
+    assert.equal(found.length, 1, 'one rule gives ' + selector + ' its colour');
+    const hex = /(?:^|;)\s*color:(#[0-9a-f]{6})\b/.exec(found[0][2]);
+    assert.ok(hex, selector + ': a six-figure colour');
+    return hex[1];
+  };
+  const on = leadsHtml({ LEAD_QUALIFY: 'on' }), css = LQL.LEADS_PLAN_LIST_CSS;
+  assert.ok(on.includes(css), 'the page carries this CSS');
+  // what is behind the words: the list's cells are white, the page is #f1f5f9 (the Leads page's own rules, not changed)
+  assert.ok(on.includes('body { background:#f1f5f9; }') && on.includes('.empty { padding:40px; text-align:center; color:#94a3b8; }'));
+  const PAGE = '#f1f5f9', CELL = '#ffffff';
+  assert.ok(ratio('#94a3b8', CELL) < 4.5 && ratio('#64748b', PAGE) < 4.5, 'the two colours the review found are too faint (the formula here agrees: 2.56 and 4.34)');
+  assert.equal(ratio('#94a3b8', CELL).toFixed(2), '2.56');
+  assert.equal(ratio('#64748b', PAGE).toFixed(2), '4.34');
+
+  // 1. the words of an empty list ("No leads here yet. …", "No match in this category …", "No leads match your filters.")
+  const empty = colourOf(css, 'tr.lql-none td.empty');
+  assert.ok(ratio(empty, CELL) >= 4.5, 'the words of an empty list: ' + ratio(empty, CELL).toFixed(2) + ' to 1 on white');
+  assert.ok(LQL.GROUPS_CSS.includes('tr.lql-none td.empty { color:' + empty + '; }'), 'in the groups CSS, on the row this page draws');
+  // …it beats the page's .empty rule (a class against two classes and two elements) and comes after it in the page
+  assert.ok(on.indexOf('tr.lql-none td.empty { color:') > on.indexOf('.empty { padding:40px; text-align:center; color:#94a3b8; }'));
+  // …and the words' own span sets no colour of its own: it takes the cell's
+  assert.ok(![...css.matchAll(/\.lql-none-t\s*\{([^{}]*)\}/g)].some((m) => /color:/.test(m[1])));
+
+  // 2. the lines under the stage buttons: Owner, "An automatic review is open on …", "… were closed as …", the grey line
+  for (const sel of ['.lql-owner', '.lql-sum']) {
+    const c = colourOf(css, sel);
+    assert.ok(ratio(c, PAGE) >= 4.5, sel + ': ' + ratio(c, PAGE).toFixed(2) + ' to 1 on the page');
+  }
+  for (const id of ['q-cat-owner', 'q-cat-from', 'q-cat-closed']) assert.ok(LQL.CAT_HTML.includes('<div id="' + id + '" class="lql-owner" hidden></div>'), id + ' is drawn with .lql-owner');
+  assert.ok(LQL.CAT_HTML.includes('<p id="q-cat-sum" class="lql-sum"></p>'));
+  // the amber lines are the app's own amber pair, as before
+  assert.ok(css.includes('.lql-note { background:var(--st-amber-bg); color:var(--st-amber-fg);'));
+
+  // 3. a phone: the stage row scrolls sideways and cuts off what is drawn outside it, so the ring is drawn INSIDE the
+  //    button there — and only there (on a desk the app's own ring, 2px clear of the button, stays)
+  const RING = '.lql-st:focus-visible { outline-offset:-2px; }';
+  assert.equal(LQL.GROUPS_CSS.split(RING).length, 2, 'once');
+  assert.equal(LQL.GROUPS_CSS.split('.lql-st:focus-visible').length, 2, 'no other focus rule for a stage button');
+  const phoneAt = LQL.GROUPS_CSS.indexOf('@media (max-width:760px) {'), printAt = LQL.GROUPS_CSS.indexOf('@media print');
+  assert.ok(phoneAt > 0 && printAt > phoneAt);
+  const phone = LQL.GROUPS_CSS.slice(phoneAt, printAt);
+  assert.ok(phone.includes(RING) && phone.includes('.lql-strip { flex-wrap:nowrap; overflow-x:auto;'), 'in the phone block, with the rule that makes the row scroll');
+  assert.ok(phone.indexOf(RING) > phone.indexOf('.lql-st { min-height:44px;'));
+  // the ring itself is still the app's own (2px, the focus blue: 5.17 to 1 on the white button — the need is 3 to 1)
+  assert.ok(on.includes(':focus-visible { outline: 2px solid var(--st-focus); outline-offset: 2px; }') && on.includes('--st-focus:     #2563eb;'));
+  assert.ok(ratio('#2563eb', CELL) >= 3);
+
+  // none of it is on the page with the switch off or on panel
+  for (const mode of [null, 'off', 'panel']) {
+    const off = leadsHtml({ LEAD_QUALIFY: mode });
+    for (const piece of ['tr.lql-none', '.lql-owner', '.lql-sum', '.lql-st:focus-visible']) assert.ok(!off.includes(piece), String(mode) + ': ' + piece);
+    assert.ok(off.includes('.empty { padding:40px; text-align:center; color:#94a3b8; }'), 'the page\'s own rule, as it was');
+  }
+});
+
 // ══ The look (CSS only) and the page as a whole ═══════════════════════════════════════════════════════════════
 
 test('the cards CSS: generated from one table — the five cards are the first five category tabs, each chart line is the rules\' own, each icon is its hue\'s own colour; a 3px gold edge; five in a row; no backtick, backslash or dollar-brace', () => {
