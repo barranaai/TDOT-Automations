@@ -276,16 +276,46 @@ function leadsGlanceHtml() {
   return '<section id="lg-strip" class="lg" aria-labelledby="lg-h" hidden></section>';
 }
 
-/** With the Lead plan sheets (LEAD_QUALIFY=on, Round 2 Part B): a box is drawn pressed only while the sheet is All (the page
-    gives render() null on any other sheet), so a click must test what is DRAWN — the state render() was last given — never
-    the live list state: on another sheet whose filters equal a box's, a click shows the box's list (and the page puts the
-    sheet back to All first) instead of taking the filters off. ONE literal of the strip's source is swapped (only with lq). */
+/** With the Leads list by category (LEAD_QUALIFY=on): a click tests what is DRAWN — the state render() was last given —
+    never a state read afresh, so a box that is not shown pressed is never treated as pressed. (A box is pressed only on All:
+    the core's own test fails while a category is chosen, so under a category whose filters equal a box's a click shows the
+    box's list on All instead of taking the filters off.) ONE literal of the strip's source is swapped (only with lq). */
 const PRESSED_LIVE = 'C.pressed(st, G) === id';
 const PRESSED_DRAWN = 'C.pressed(LAST, G) === id';
 
+/** With the Leads list by category (LEAD_QUALIFY=on) the stages are groups, not tabs: box C's second line names the group.
+    ONE literal of the core is replaced (only with lq); the number is the same number. */
+const EXPIRED_TAB_LIVE = "' with no outcome yet on the Expired tab'";
+const EXPIRED_TAB_LQ = "' with no outcome yet in the Expired group, under All'";
+
+/**
+ * A box's click on the Leads list by category (LEAD_QUALIFY=on only): the strip's "show", in place of the plain listShow.
+ * The box's `tab` is a STAGE there ('new' / 'expired'), and the list's tab row holds the categories. So: the category
+ * always goes to All, and the stage goes on as the Stage chip just before the ONE draw listShow makes — through a small
+ * stand-in for the list's api. The stage is set only when the box sends a filter that is on (boxes B and C) — never by a
+ * second press (its flags are {}), never by box A (its tab is ''). One stage or none: never two.
+ * listFilters.js is not changed. Injected with toString beside `listShow` (a local of the strip's script).
+ */
+function lqlGlanceShow(api, v, search) {
+  v = v || {};
+  var LT = api.core, ph = LT.FACETS.phase, stage = v.tab == null ? '' : String(v.tab), on = false, k, w = {};
+  for (k in (v.flags || {})) { if (Object.prototype.hasOwnProperty.call(v.flags, k) && v.flags[k] === true) on = true; }
+  for (k in v) { if (Object.prototype.hasOwnProperty.call(v, k)) w[k] = v[k]; }
+  w.tab = '';
+  var standIn = { core: LT, state: function () { return api.state(); }, close: function () { api.close(); },
+    apply: function (why) {
+      var live = api.state();
+      if (on && stage && ph && (ph.order || []).indexOf(stage) >= 0) live.sel.phase = [stage];
+      api.apply(why);
+    } };
+  return listShow(standIn, w, search);
+}
+
 /** The browser script: the pure core, then the strip wired to the page (window.LeadsGlance), with the list's listShow.
-    opts.lq (LEAD_QUALIFY=on): "Review needed only" counts as one of the box filters (a box is pressed only with it off),
-    and the click tests the drawn box (above). Without it the script is exactly what it was. */
+    opts.lq (LEAD_QUALIFY=on, the Leads list by category): "Review needed only", "Due today" and "Plan not finished" count
+    as box filters (a box is pressed only with all three off; a box click takes them off), the click tests the drawn box,
+    a click goes through lqlGlanceShow (All + the Stage chip in one draw), and box C's second line names the Expired group
+    (all above). Without it the script is exactly what it was. */
 /** Box A's "still" words with closing on (B-close): only when the numbers say closed leads were left out. */
 const STILL_LIVE = "' still on the Leads list'";
 const STILL_CLOSE = "(g.closedOut === true ? ' still open on the Leads list' : ' still on the Leads list')";
@@ -300,7 +330,9 @@ function leadsGlanceScript(opts) {
     if (core.split(STILL_LIVE).length !== 3) throw new Error('leadsGlanceCore: the "still on the Leads list" words must occur exactly twice');
     core = core.split(STILL_LIVE).join(STILL_CLOSE);
   }
-  return `(function(){ var C=(${core})(); C.FLAG_KEYS.push("review"); (${ui.replace(PRESSED_LIVE, () => PRESSED_DRAWN)})(C, window, (${listShow.toString()})); })();`;
+  if (core.split(EXPIRED_TAB_LIVE).length !== 2) throw new Error('leadsGlanceCore: the box C "Expired tab" words must occur exactly once');
+  core = core.split(EXPIRED_TAB_LIVE).join(EXPIRED_TAB_LQ);
+  return `(function(){ var listShow=(${listShow.toString()}); var C=(${core})(); C.FLAG_KEYS.push("review"); C.FLAG_KEYS.push("dueToday"); C.FLAG_KEYS.push("unfinished"); (${ui.replace(PRESSED_LIVE, () => PRESSED_DRAWN)})(C, window, (${lqlGlanceShow.toString()})); })();`;
 }
 
 // The 3rd booking reminder (PB4-Q7 = B, only while it is live): box C's first line names the 9 days of the rounds that
@@ -323,4 +355,4 @@ function leadsGlanceR3Script(opts) {
 }
 
 module.exports = { leadsGlanceCore, leadsGlanceUi, leadsGlanceHtml, leadsGlanceScript, LEADS_GLANCE_CSS, PRESSED_LIVE, PRESSED_DRAWN, STILL_LIVE, STILL_CLOSE,
-  EXPIRED_LINE_LIVE, expiredLineR3 };
+  EXPIRED_LINE_LIVE, expiredLineR3, EXPIRED_TAB_LIVE, EXPIRED_TAB_LQ, lqlGlanceShow };

@@ -31,6 +31,7 @@ const ALIASES = {
   'getting-info': 'getting-info', 'getting-information': 'getting-info', info: 'getting-info',
   future: 'future', 'future-potential': 'future',
   'no-fit': 'no-fit', 'no-service-fit': 'no-fit', nofit: 'no-fit',
+  'no-current-service-fit': 'no-fit',   // the name on the card (the Leads list by category, 2026-12-10)
 };
 
 const MAX_NAME_CHARS = 40;

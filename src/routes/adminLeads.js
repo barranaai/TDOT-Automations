@@ -178,7 +178,7 @@ ${buildNavHeader('leads')}
     <div class="q-toolbar">
       <h2 class="sec-h">Awaiting booking <span id="q-count" class="muted" style="font-weight:500" aria-live="polite"></span></h2>
       <div class="q-tools"><div class="q-search"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M7 2a5 5 0 0 1 3.96 8.05l3 3-.92.92-3-3A5 5 0 1 1 7 2zm0 1.3a3.7 3.7 0 1 0 0 7.4 3.7 3.7 0 0 0 0-7.4z"/></svg><input id="q-search" type="search" placeholder="Search by name, phone or email…" aria-label="Search leads by name, phone or email" autocomplete="off"></div>
-        <button class="btn" id="btn-export" type="button" title="Download the leads shown below (this tab, with your search and filters) as an Excel file: name, email, contact number, service, source / reference, referred by, current status"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8.65 1.5v7.03l2.4-2.4.92.92L8 11.02 4.03 7.05l.92-.92 2.4 2.4V1.5h1.3zM2.5 12.2h11v1.3h-11z"/></svg>Export</button>${lqOn ? LQL.TOOLS_HTML : ''}</div>
+        <button class="btn" id="btn-export" type="button" title="${lqOn ? LQL.EXPORT_TIP : 'Download the leads shown below (this tab, with your search and filters)'} as an Excel file: name, email, contact number, service, source / reference, referred by, current status"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8.65 1.5v7.03l2.4-2.4.92.92L8 11.02 4.03 7.05l.92-.92 2.4 2.4V1.5h1.3zM2.5 12.2h11v1.3h-11z"/></svg>Export</button>${lqOn ? LQL.TOOLS_HTML : ''}</div>
       <div id="q-export-msg" class="q-export-msg" role="status" aria-live="polite"></div>
     </div>
     <div id="q-chips" class="q-chips" style="display:none" aria-live="polite"></div>
@@ -287,7 +287,7 @@ function exportLeads(){
   if(btn.getAttribute('data-busy')) return;
   var ids=SHOWN.map(function(r){ return String(r.id); });
   if(!ids.length){ exportMsg('err','No leads to export — the list is empty.'); return; }
-  if(ids.length>5000){ exportMsg('err','Too many leads for one file ('+ids.length+') — narrow the list with a tab or a filter, 5000 at most.'); return; }
+  if(ids.length>5000){ exportMsg('err','Too many leads for one file ('+ids.length+') — narrow the list with ${lqOn ? LQL.EXPORT_NARROW : 'a tab or a filter'}, 5000 at most.'); return; }
   btn.setAttribute('data-busy','1'); btn.disabled=true; exportMsg('','Preparing the file…');
   var done=function(){ btn.removeAttribute('data-busy'); btn.disabled=false; };
   fetch('/api/leads/export',{method:'POST',headers:{'X-Api-Key':key,'Content-Type':'application/json'},body:JSON.stringify({ids:ids,tab:SHOWN_TAB})})

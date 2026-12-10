@@ -199,7 +199,8 @@ test('a closed lead: Reopen when signed in (with the reminders sentence), the si
   const a = P.rec.actions.pop();
   assert.equal(a.action, 'leadReopen');
   assert.deepEqual(a.value, { rev: 4 });
-  assert.equal(a.confirmText, 'Reopen this lead? It goes back on its sheet and stage tab. Booking reminders that are still due may go out again.');
+  // the words name the Leads list by category (2026-12-10; a DRAFT until the owner approves it). Only the Part B lead page carries them.
+  assert.equal(a.confirmText, 'Reopen this lead? It goes back to its category and stage on the Leads list. Booking reminders that are still due may go out again.');
   const reo = R.serialize(R.mergeReopen(R.parse(CLOSED('not-viable', '')).plan, 'Melanie', '2026-12-08T15:00:00Z'));
   await P.answer({ ok: true, j: { ok: true, message: 'Lead reopened. Choose a next step and a date.', leadPlan: blockFor(ON, BASE, reo), leadOwner: 'Arpit', noted: true, leadMovedOn: false } });
   assert.equal(P.rec.loads, 0);

@@ -35,7 +35,8 @@ test('keys are read loosely, with aliases; anything else is not understood', () 
   assert.deepEqual(one(' urgent__unclear '), ['urgent-unclear']);
   for (const k of ['getting-info', 'Getting information', 'info']) assert.deepEqual(one(k), ['getting-info'], k);
   for (const k of ['future', 'Future potential']) assert.deepEqual(one(k), ['future'], k);
-  for (const k of ['no-fit', 'No service fit', 'nofit', 'No-Fit']) assert.deepEqual(one(k), ['no-fit'], k);
+  // 'No current service fit' is the name on the category card (the Leads list by category, 2026-12-10)
+  for (const k of ['no-fit', 'No service fit', 'nofit', 'No-Fit', 'No current service fit', 'no-current-service-fit']) assert.deepEqual(one(k), ['no-fit'], k);
   assert.deepEqual(O.parse('xyz=Ann; Urgent=Bo; xyz=Cy').ignored, ['xyz', 'urgent']);
   assert.deepEqual(O.parse('<script>=Ann').ignored, ['script'], 'a not-understood key keeps only a–z, 0–9 and -');
 });

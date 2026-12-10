@@ -135,10 +135,11 @@ const LQ_LINE_END = '</div>';
 const LQ_WORDS = {
   panel: 'Lead plan: switched on (LEAD_QUALIFY=panel). Each open lead page shows the Lead plan box; a lead that has moved on shows it only if a plan was saved before. The Leads list is not changed.',
   on: 'Lead plan: switched on (LEAD_QUALIFY=on). Each open lead page shows the Lead plan box; a lead that has moved on shows it only if a plan was saved before.',
-  // only with LEAD_QUALIFY=on (Round 2 Part B, 2026-12-09): what the Leads list shows, then the sheet owners
-  onList: ' The Leads list shows the Lead plan sheets above the stage tabs (Today, Needs triage and one sheet for each lane), the Lead plan column, and a slimmer table with an All columns button.',
-  ownersNone: ' No sheet owners are set (LEAD_SHEET_OWNERS).',
-  ownersStart: ' Sheet owners (LEAD_SHEET_OWNERS): ',
+  // only with LEAD_QUALIFY=on (Round 2 Part B, 2026-12-09; the Leads list by category 2026-12-10): what the Leads list
+  // shows, then the category owners. DRAFT words until Faran approves them (the switch stays off until then).
+  onList: ' The Leads list shows the leads by category in cards at the top (with Not classified yet, Getting information and All beside them), the booking stages as groups that open and close, the Lead plan column, and a slimmer table with an All columns button.',
+  ownersNone: ' No category owners are set (LEAD_SHEET_OWNERS).',
+  ownersStart: ' Category owners (LEAD_SHEET_OWNERS): ',
   closeOn: ' Closing leads is on (LEAD_CLOSE).',
   closeOff: ' Closing leads is off (LEAD_CLOSE).',
   // the column not made yet: ONE line instead of the words above, so it never says the box shows and does not show
@@ -147,11 +148,12 @@ const LQ_WORDS = {
     on: 'Lead plan: switched on (LEAD_QUALIFY=on), but the Lead plan column is not made on the Lead Board yet, so no lead page shows it.',
   },
 };
-/** The sheet owners sentence (LEAD_SHEET_OWNERS, display only — PB4-Q4 = A): who looks after each sheet, and any key not
-    understood. Names and keys are escaped (they are cleaned already: letters, spaces, . ' - only). */
+/** The category owners sentence (LEAD_SHEET_OWNERS, display only — PB4-Q4 = A): who looks after each category, by the
+    name on its card (leadPlanRules.HOME_WORDS), and any key not understood. Names and keys are escaped (they are cleaned
+    already: letters, spaces, . ' - only). Only ever shown with LEAD_QUALIFY=on. */
 function sheetOwnersSentence() {
   const { owners, ignored } = require('../services/leadSheetOwners').fromEnv();
-  const words = require('../services/leadPlanRules').SHEET_WORDS;
+  const words = require('../services/leadPlanRules').HOME_WORDS;
   const esc = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const keys = Object.keys(owners);
   let t = keys.length ? LQ_WORDS.ownersStart + keys.map((k) => esc(words[k]) + ': ' + owners[k].map(esc).join(', ')).join(' · ') + '.' : LQ_WORDS.ownersNone;

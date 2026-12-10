@@ -610,7 +610,7 @@ test('Engine Controls: the Lead plan line only while LEAD_QUALIFY is not off; of
   assert.equal(onNoCol.replace(LQ_LINE_START + LQ_WORDS.noColumn.on + LQ_LINE_END, ''), offPages[0]);
   withColumn('long_text_test1', () => {
     // Closing is built (Round 2 Part B step 8): with LEAD_QUALIFY=on the line says what the Leads list shows, the
-    // sheet owners, then whether closing is ON or OFF (LEAD_CLOSE).
+    // category owners, then whether closing is ON or OFF (LEAD_CLOSE).
     for (const [close, words] of [['on', LQ_WORDS.closeOn], [null, LQ_WORDS.closeOff], ['off', LQ_WORDS.closeOff]]) {
       const line = LQ_LINE_START + LQ_WORDS.on + LQ_WORDS.onList + LQ_WORDS.ownersNone + words + LQ_LINE_END;
       const onPage = withEnv({ LEAD_QUALIFY: 'on', LEAD_CLOSE: close, LEAD_SHEET_OWNERS: null }, () => page.buildEnginesHTML());
@@ -624,19 +624,24 @@ test('Engine Controls: the Lead plan line only while LEAD_QUALIFY is not off; of
     // panel never speaks of the sheets or their owners, with the owners set too
     const p3 = withEnv({ LEAD_QUALIFY: 'panel', LEAD_SHEET_OWNERS: 'urgent-ready=Melanie; no-fit=Prajawal' }, () => page.buildEnginesHTML());
     assert.equal(p3, p2, 'panel: the owners setting changes nothing');
-    assert.doesNotMatch(p3, /LEAD_SHEET_OWNERS|Sheet owners|sheets above/);
+    assert.doesNotMatch(p3, /LEAD_SHEET_OWNERS|Sheet owners|sheets above|Category owners|by category/);
   });
-  // the owners sentence (LEAD_SHEET_OWNERS, display only): the names per sheet in the sheet row's order, keys not understood, escaped
+  // what the Leads list shows, word for word (the Leads list by category, 2026-12-10 — a DRAFT until the owner approves it)
+  assert.equal(LQ_WORDS.onList, ' The Leads list shows the leads by category in cards at the top (with Not classified yet, Getting information and All beside them), the booking stages as groups that open and close, the Lead plan column, and a slimmer table with an All columns button.');
+  assert.doesNotMatch(LQ_WORDS.onList + LQ_WORDS.ownersNone + LQ_WORDS.ownersStart, /\bsheets?\b|Sheet owners|Needs triage|Today|stage tab/, 'no word of the old sheets (the setting keeps its name)');
+  // the owners sentence (LEAD_SHEET_OWNERS, display only): the names per category by the name on its card, in the cards' order, keys not understood, escaped
   const { sheetOwnersSentence } = page._leadPlanParts;
-  assert.equal(withEnv({ LEAD_SHEET_OWNERS: null }, sheetOwnersSentence), ' No sheet owners are set (LEAD_SHEET_OWNERS).');
+  assert.equal(withEnv({ LEAD_SHEET_OWNERS: null }, sheetOwnersSentence), ' No category owners are set (LEAD_SHEET_OWNERS).');
   assert.equal(withEnv({ LEAD_SHEET_OWNERS: 'no-fit=Prajawal; urgent-ready=Melanie; standard-ready=Melanie' }, sheetOwnersSentence),
-    ' Sheet owners (LEAD_SHEET_OWNERS): Urgent + ready: Melanie · Standard + ready: Melanie · No service fit: Prajawal.');
+    ' Category owners (LEAD_SHEET_OWNERS): Urgent + ready: Melanie · Standard + ready: Melanie · No current service fit: Prajawal.');
+  assert.equal(withEnv({ LEAD_SHEET_OWNERS: 'No current service fit=Prajawal' }, sheetOwnersSentence),
+    ' Category owners (LEAD_SHEET_OWNERS): No current service fit: Prajawal.', 'the name on the card is understood as a key');
   assert.equal(withEnv({ LEAD_SHEET_OWNERS: 'future=Arpit/Prajawal; <b>x=Y; xyz=Q' }, sheetOwnersSentence),
-    ' Sheet owners (LEAD_SHEET_OWNERS): Future potential: Arpit, Prajawal. Not understood: b-x, xyz.');
-  assert.equal(withEnv({ LEAD_SHEET_OWNERS: 'xyz=Q' }, sheetOwnersSentence), ' No sheet owners are set (LEAD_SHEET_OWNERS). Not understood: xyz.');
+    ' Category owners (LEAD_SHEET_OWNERS): Future potential: Arpit, Prajawal. Not understood: b-x, xyz.');
+  assert.equal(withEnv({ LEAD_SHEET_OWNERS: 'xyz=Q' }, sheetOwnersSentence), ' No category owners are set (LEAD_SHEET_OWNERS). Not understood: xyz.');
   withColumn('long_text_test1', () => {
     const html = withEnv({ LEAD_QUALIFY: 'on', LEAD_SHEET_OWNERS: 'urgent-ready=Mel<script>anie' }, () => page.buildEnginesHTML());
-    assert.ok(html.includes(LQ_WORDS.onList + ' Sheet owners (LEAD_SHEET_OWNERS): Urgent + ready: Melscriptanie.'), 'a name never carries a tag');
+    assert.ok(html.includes(LQ_WORDS.onList + ' Category owners (LEAD_SHEET_OWNERS): Urgent + ready: Melscriptanie.'), 'a name never carries a tag');
   });
   for (const w of [LQ_LINE_START, LQ_LINE_END, ...Object.values(LQ_WORDS).flatMap((x) => (typeof x === 'string' ? [x] : Object.values(x)))]) assert.doesNotMatch(w, /[`\\]|\$\{/, 'it sits in a template literal');
 });

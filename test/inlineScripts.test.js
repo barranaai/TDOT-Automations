@@ -312,11 +312,13 @@ test('table cells wrap on BOTH engines: text inputs → auto-growing textareas; 
 
 // Round 2 Part B step 3 (2026-12-09): the Leads list with the Lead plan (LEAD_QUALIFY=on), glance on / off, odd owner names.
 // Since 2026-12-10 it is the list by category (the cards, the stage groups): closing on / off too, and every page
-// function of leadsPlanListUi.js (LQL_ROW_FUNCTIONS + lqlStart) inside the inline-JS rules, each parsing alone.
+// function of leadsPlanListUi.js (LQL_ROW_FUNCTIONS + lqlStart) inside the inline-JS rules, each parsing alone — with the
+// "Due today" toggle, each group heading's own Export, and the "at a glance" boxes' click (leadsGlanceUi.js lqlGlanceShow).
 test('adminLeads list with LEAD_QUALIFY=on: every script parses, no mangled regex, the page pieces inside the inline-JS rules', () => {
   const board = require('../src/data/newLeadsBoard.json');
   const LQL = require('../src/routes/leadsPlanListUi');
   const LF = require('../src/routes/leadsTableFilters');
+  const GUI = require('../src/routes/leadsGlanceUi');
   const keys = ['LEAD_QUALIFY', 'LEADS_GLANCE', 'LEAD_SHEET_OWNERS', 'LEAD_CLOSE'];
   const keep = keys.map((k) => [k, Object.prototype.hasOwnProperty.call(process.env, k), process.env[k]]);
   const keepCol = board.columns.leadPlan;
@@ -332,9 +334,14 @@ test('adminLeads list with LEAD_QUALIFY=on: every script parses, no mangled rege
       assert.ok(html.includes('id="q-cat"') && html.includes('"close":' + (cl ? 'true' : 'false') + ','), `${what}: the category page, built with closing ${cl || 'off'}`);
       assertScriptsParse(html, what, { min: g ? 4 : 3 });
       assertNoMangledRegexes(html, what);
+      // each new page function is on the page as written (the trip through the template literal changed nothing)
+      for (const f of [LQL.lqlDueToggle, LQL.lqlExportGroup, LQL.lqlGrpExport]) assert.equal(html.split(f.toString()).length, 2, `${what}: ${f.name} once, unchanged`);
+      assert.equal(html.split(GUI.lqlGlanceShow.toString()).length, g ? 2 : 1, `${what}: the glance boxes' click only with the strip`);
+      assert.ok(html.includes('id="btn-due"'), `${what}: the Due today button`);
     }
     assert.ok(LQL.LQL_ROW_FUNCTIONS.length >= 40 && LQL.LQL_ROW_FUNCTIONS.includes(LQL.lqlRenderRows) && LQL.LQL_ROW_FUNCTIONS.includes(LQL.lqlDrawGroups), 'the page functions of the category list');
-    for (const f of LQL.LQL_ROW_FUNCTIONS.concat([LQL.lqlStart, LF.leadsPlanAddOn, LF.leadsPlanOpts])) {
+    for (const f of [LQL.lqlDueToggle, LQL.lqlExportGroup, LQL.lqlGrpExport]) assert.ok(LQL.LQL_ROW_FUNCTIONS.includes(f), `${f.name} is one of the page functions`);
+    for (const f of LQL.LQL_ROW_FUNCTIONS.concat([LQL.lqlStart, LF.leadsPlanAddOn, LF.leadsPlanOpts, GUI.lqlGlanceShow])) {
       const s = f.toString();
       assert.ok(!s.includes('`') && !s.includes('${') && !s.includes('\\'), `${f.name}: inside the inline-JS rules`);
       assert.doesNotThrow(() => new vm.Script('(' + s + ')'), `${f.name}: parses alone`);

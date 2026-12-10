@@ -27,12 +27,16 @@
  * code. They sit in a page script inside a Node template literal, so inside them: no backtick, no dollar-brace, no
  * backslash (test/leadsTabsUi.test.js and test/inlineScripts.test.js check).
  *
- * HOOKS LEFT FOR THE NEXT BUILD STEPS (build spec §11.2 steps 5 and 6 — each is marked "HOOK step 5" where it goes):
- *   step 5  "Due today": the button (TOOLS_HTML), lqlDueToggle, its wiring in lqlStart, its pressed state and number in
- *           lqlRenderRows, the #btn-due CSS; the Due and Missing columns (lqlColIds); Export in group order with the stage
- *           in the name (lqlRenderRows), and each heading's own Export (lqlGroupHead, lqlDrawGroups, lqlExportGroup,
- *           lqlGrpExport).
- *   step 6  the "at a glance" boxes' click (leadsGlanceUi.js, lqlGlanceShow): nothing in this file.
+ * Also here (build spec §11.2 step 5 — Faran's Q3 = A and his Export answer A):
+ *   "Due today"     a toggle button beside the search box, after Export: the list flag dueToday (leadsTableFilters) on /
+ *                   off in ONE draw, inside any category; its number = the leads due in the category on view. While it is
+ *                   on the table gains the Due column; while "Plan not finished" (a tick box in the Lead plan column) is
+ *                   on, the Missing column; with either on and no column sort picked, the action order.
+ *   Export          the page's Export button sends EVERY matching lead of the category on view — open and closed groups —
+ *                   in group order, named after the category (and the stage, when ONE Stage chip is on). Each group
+ *                   heading has its own small "Export" for that group only: the page's two Export globals are swapped
+ *                   around the page's own exportLeads() and put back straight after. leadExport.js is not changed.
+ * The "at a glance" boxes' click with the categories is in leadsGlanceUi.js (lqlGlanceShow): nothing of it is here.
  */
 
 const rules = require('../services/leadPlanRules');
@@ -53,6 +57,15 @@ const LQL_PAGE_WORDS = {
   sentence: ' The cards at the top sort the leads by category, from each lead’s Lead plan and Outcome.',
   // the page sentence says "in groups by how far the booking invite has gone" (the old page: "in tabs by …")
   stageWord: 'groups',
+  // the "Due today" button beside the search box, and its hover words
+  dueBtn: 'Due today',
+  dueTip: 'Show only the leads with something due today, in the category on view. Press again to show every lead.',
+  // the Export button's hover words up to " as an Excel file: name, email, …" (the old page: "Download the leads shown
+  // below (this tab, with your search and filters)")
+  exportTip: 'Download the leads of the category on view (every stage group, open or closed, with your search and filters)',
+  // Export's "Too many leads for one file (N) — narrow the list with …, 5000 at most." (the old page: "a tab or a filter").
+  // It sits inside a quoted page-script sentence: no straight quote mark (' or ").
+  exportNarrow: 'a category, a search or a filter',
 };
 
 /** Words the page FUNCTIONS put on screen (they reach the page as LQL.words.say). {n}, {m}, {title}, {count} are filled in. */
@@ -66,6 +79,9 @@ const LQL_SAY = {
   grpShut: '{title}, {count}, closed — press to open',
   grpNoLeads: '{title}, no leads',
   grpNoMatch: '{title}, no match',                    // while a search or filter is on: the leads are only filtered out
+  grpExport: 'Export',                                // a heading's own small Export (that group only)
+  grpExportTip: 'Download this group only (with your search and filters) as an Excel file',
+  grpExportName: 'Export {title}, {count}',           // its spoken name: "Export New, 403 leads"
   // ── the stage buttons under the panel ──
   stGo: 'Go to this group in the list (opens it if it is closed)',
   stNoLeads: 'No leads at this stage',
@@ -216,14 +232,15 @@ function lqlActionSort(rows) {
 }
 
 /** The columns to draw, in this order. Slim (PB4-Q8 = A): Lead, Received, Source, Priority, Lead plan, Current status;
-    "All columns": every column in table order. Closed right after Lead plan on the Closed tab.
+    "All columns": every column in table order. Right after Lead plan: Due while "Due today" is on, Missing while "Plan not
+    finished" is on (both on = Due, then Missing), Closed on the Closed tab.
     tab = the category tab on view ('' = All); st = the list's state. */
 function lqlColIds(tab, all, st) {
   var base = all ? ['lead', 'service', 'source', 'referred', 'received', 'tier', 'priority', 'leadPlan', 'booking', 'invite', 'status', 'webinar', 'del']
     : ['lead', 'received', 'source', 'priority', 'leadPlan', 'status', 'del'];
   var extra = [];
-  /* HOOK step 5 (the Due and Missing columns — not built yet): right here, before Closed, the build spec 6.3 adds
-     Due while st.dueToday is on and Missing while st.unfinished is on. The cells are ready (lqlTabCell, lqlRowHtml). */
+  if (st && st.dueToday) extra.push('due');
+  if (st && st.unfinished) extra.push('missing');
   if (tab === 'closed') extra.push('closed');
   if (!extra.length) return base;
   var i = base.indexOf('leadPlan');
@@ -344,20 +361,21 @@ function lqlStageTone(key, stage) {
 /**
  * A group's heading row. NEVER class "row" (the lead rows' click and hover are bound to tr.row).
  * The whole line opens and closes it; the button carries aria-expanded and the spoken name; the words stay in view when
- * the table scrolls sideways (.lql-grp-t is sticky-left). An empty stage: greyed, a disabled button.
+ * the table scrolls sideways (.lql-grp-t is sticky-left). An empty stage: greyed, a disabled button, no Export.
+ * A group with leads also carries its own small Export (class lql-grp-x): that group only; it never opens or closes it.
  * filtered: a search or filter is on (only the zero words change).
  */
 function lqlGroupHead(g, open, span, stage, filtered, say) {
-  var id = String(g.key), n = g.rows.length, tone = lqlStageTone(id, stage);
-  var hint = g.known === false ? String((say || {}).changed || '') : ((stage && stage.hints && lqlHas(stage.hints, id)) ? stage.hints[id] : '');
+  var id = String(g.key), n = g.rows.length, tone = lqlStageTone(id, stage), w = say || {};
+  var hint = g.known === false ? String(w.changed || '') : ((stage && stage.hints && lqlHas(stage.hints, id)) ? stage.hints[id] : '');
   var cls = 'lql-grp ' + (n ? (open ? 'open' : 'shut') : 'zero') + ' tone-' + tone;
-  /* HOOK step 5 (each heading's own Export — not built yet): its button (class lql-grp-x, data-gx) goes after the hint,
-     only when the group has leads — build spec 5.2 and Appendix F, lqlGroupHead. The CSS for .lql-grp-x is in. */
   return '<tr class="' + cls + '" data-gk="' + lqlEsc(id) + '"><td colspan="' + span + '"><span class="lql-grp-t">'
     + '<button type="button" class="lql-grp-b" data-gk="' + lqlEsc(id) + '"' + (n ? ' aria-expanded="' + (open ? 'true' : 'false') + '"' : ' disabled')
     + ' aria-label="' + lqlEsc(lqlGroupLabel(g.title, n, open, filtered, say)) + '">'
     + '<span class="lql-chev" aria-hidden="true"></span><span><b>' + lqlEsc(g.title) + '</b> · <span class="lql-grp-n">' + n + '</span></span></button>'
     + (hint ? '<span class="lql-grp-h">' + lqlEsc(hint) + '</span>' : '')
+    + (n ? '<button type="button" class="lql-grp-x" data-gx="' + lqlEsc(id) + '" title="' + lqlEsc(w.grpExportTip) + '" aria-label="'
+      + lqlEsc(lqlFill(w.grpExportName, { count: lqlFill(n === 1 ? w.count1 : w.countN, { n: n }), title: g.title })) + '">' + lqlEsc(w.grpExport) + '</button>' : '')
     + '</span></td></tr>';
 }
 
@@ -476,6 +494,27 @@ function lqlGrpButton(id) {
   for (var i = 0; i < list.length; i++) if (list[i].getAttribute('data-gk') === String(id)) return list[i];
   return null;
 }
+/** A group heading's own Export button, as it is in the page now (null when the group has no leads). */
+function lqlGrpExport(id) {
+  var list = document.querySelectorAll('#qbody .lql-grp-x');
+  for (var i = 0; i < list.length; i++) if (list[i].getAttribute('data-gx') === String(id)) return list[i];
+  return null;
+}
+
+/** A group heading's own Export: that group only (every matching lead of it, open or closed), named "<category> - <stage>".
+    The page's own exportLeads() reads SHOWN and SHOWN_TAB at once when it is called, so the two are swapped for the call
+    and put back straight after — also when it throws. (While one export runs, a second press is ignored by the page's own
+    guard on the Export button.) Nothing else of the page's state is touched. */
+function lqlExportGroup(id) {
+  var L = LQL.last, g = null;
+  if (!L) return;
+  L.groups.forEach(function (x) { if (String(x.key) === String(id)) g = x; });
+  if (!g || !g.rows.length) return;
+  var keepRows = SHOWN, keepName = SHOWN_TAB;
+  SHOWN = g.rows;
+  SHOWN_TAB = L.tabName + ' - ' + g.title;
+  try { exportLeads(); } finally { SHOWN = keepRows; SHOWN_TAB = keepName; }
+}
 
 /** A stage button above the table: open that group if it is closed, bring its heading into view, put the focus on it.
     Never closes another. (The one media query read here is "reduce motion": the scroll is then not animated.) */
@@ -548,12 +587,11 @@ function lqlDrawGroups() {
   if (!L || !tb) return;
   var gs = lqlGroupState(L.tab, L.groups, L.st);
   L.filtered = gs.filtered; L.open = gs.open;
-  /* a redraw must not take the focus off a heading's button (open / close with the keyboard, new data) */
+  /* a redraw must not take the focus off a heading's button OR its Export (open / close with the keyboard; the list read
+     again after an export) */
   var act = document.activeElement, cls = (act && act.getAttribute) ? String(act.className || '') : '', back = null;
-  if (cls === 'lql-grp-b') back = act.getAttribute('data-gk');
-  /* HOOK step 5 (each heading's own Export — not built yet): the focus is also kept on a heading's Export over a redraw,
-     the heading line's click leaves the Export's own click alone, and the Export is bound below — build spec Appendix F,
-     lqlDrawGroups, with lqlExportGroup (Appendix B) and lqlGrpExport. */
+  if (cls === 'lql-grp-b') back = ['b', act.getAttribute('data-gk')];
+  else if (cls === 'lql-grp-x') back = ['x', act.getAttribute('data-gx')];
   var span = L.cols.length, html = [];
   L.groups.forEach(function (g) {
     var id = String(g.key), open = gs.open[id] === true, n = g.rows.length, tone = lqlStageTone(id, LQL.stage);
@@ -566,11 +604,17 @@ function lqlDrawGroups() {
     tr.onclick = function () { window.location.href = '/admin/lead/' + encodeURIComponent(tr.getAttribute('data-id')); };
   });
   Array.prototype.forEach.call(tb.querySelectorAll('tr.lql-grp'), function (tr) {
-    /* the whole heading line; Enter / Space on its button arrive here as a click too */
-    tr.onclick = function () { lqlToggle(tr.getAttribute('data-gk')); };
+    /* the whole heading line; Enter / Space on its button arrive here as a click too — never a press on its Export */
+    tr.onclick = function (e) { var t = e && e.target; if (t && t.closest && t.closest('.lql-grp-x')) return; lqlToggle(tr.getAttribute('data-gk')); };
+  });
+  Array.prototype.forEach.call(tb.querySelectorAll('.lql-grp-x'), function (b) {
+    b.onclick = function (e) { if (e && e.stopPropagation) e.stopPropagation(); lqlExportGroup(b.getAttribute('data-gx')); };
   });
   lqlDrawStrip(true);
-  if (back !== null) { var nb = lqlGrpButton(back); if (nb) { try { nb.focus({ preventScroll: true }); } catch (e) { nb.focus(); } } }
+  if (back) {
+    var nb = back[0] === 'b' ? lqlGrpButton(back[1]) : (lqlGrpExport(back[1]) || lqlGrpButton(back[1]));   /* the Export is gone when the group emptied: its heading takes the focus */
+    if (nb) { try { nb.focus({ preventScroll: true }); } catch (e) { nb.focus(); } }
+  }
 }
 
 /** Open a tab of the engine's own tab row ('all' = All). The focus goes on the tab BEFORE the press: the engine then carries
@@ -622,6 +666,13 @@ function lqlToggleAll() {
   if (window.LeadsTable) LeadsTable.apply('filter');
 }
 
+/** The "Due today" button: the list flag on / off, ONE draw. The state is read fresh ("Clear filters" replaces the state
+    object). Nothing is kept by this button itself: the flag is part of the list's own kept filters. */
+function lqlDueToggle() {
+  var api = window.LeadsTable; if (!api) return;
+  var st = api.state(); st.dueToday = !st.dueToday; api.apply('filter');
+}
+
 /** The table (the list engine's o.render): the rows it filtered and sorted (the category, the search, every filter), split
     by stage. Answers { shown: the matching leads of the category (open and closed groups), total: every lead of the
     category with no search or filter }. It never reads the tab row or the header (the engine draws them afterwards). */
@@ -642,14 +693,21 @@ function lqlRenderRows(rows, why, st, h) {
   var tabName = tab ? LT.labelOf('home', tab) : ((LQL.words.homes || {})[''] || 'All');
   LQL.last = { tab: tab, tabName: tabName, st: st, h: h, rows: rows, groups: groups, count: count, ids: groups.map(function (g) { return String(g.key); }),
     cols: cols, today: lqlToday(), tabTotal: tabTotal, filtered: false, open: {} };
-  /* HOOK step 5 (Export — not built yet): the build spec 7.4 sends the groups' rows joined in stage order and adds the
-     stage to the name when exactly one Stage chip is on. Until then Export sends every matching lead of the category on
-     view (open and closed groups) in the list's own order, named by the category alone. */
-  SHOWN = rows;
-  SHOWN_TAB = tabName;
+  /* Export (Faran's answer A) sends every matching lead of the category on view — open AND closed groups — in group
+     order; the name is the category, then the stage when exactly ONE Stage chip is on ("All - Expired") */
+  var all = [];
+  groups.forEach(function (g) { all = all.concat(g.rows); });
+  SHOWN = all;
+  var one = (st && st.sel && st.sel.phase && st.sel.phase.length === 1) ? LT.labelOf('phase', st.sel.phase[0]) : '';
+  SHOWN_TAB = tabName + (one ? ' - ' + one : '');
   lqlDrawLines(st, tab, rows);
-  /* HOOK step 5 (the "Due today" button — not built yet): its pressed state and its number are set here on every draw —
-     build spec 6.1 and Appendix F, lqlRenderRows. */
+  /* the "Due today" button: pressed while its flag is on; its number = the leads due in the category on view, with the
+     search and every other filter (the same footing as the numbers on the cards) */
+  var db = document.getElementById('btn-due'), dn = document.getElementById('due-n');
+  if (db) {
+    db.setAttribute('aria-pressed', st && st.dueToday ? 'true' : 'false');
+    if (dn) dn.textContent = String(ALLROWS.filter(function (r) { return LT.FLAGS.dueToday.test(r) && LT.passes(r, st, 'dueToday'); }).length);
+  }
   if (!rows.length) {
     var noneState = LT.emptyState(); noneState.sel.home = ['none'];
     var inAll = 0, inClosed = 0;
@@ -667,13 +725,14 @@ function lqlRenderRows(rows, why, st, h) {
   return { shown: rows.length, total: tabTotal };
 }
 
-/** After the list (and the strip) are on the page, before the first rows arrive: "All columns" is wired, and a kept stage
-    this page no longer knows (the 3rd reminder switched off) is taken out of the Stage filter. */
+/** After the list (and the strip) are on the page, before the first rows arrive: "All columns" and "Due today" are wired,
+    and a kept stage this page no longer knows (the 3rd reminder switched off) is taken out of the Stage filter. */
 function lqlStart() {
   var api = window.LeadsTable;
   var b = document.getElementById('btn-allcols');
   if (b) { b.setAttribute('aria-pressed', LQL.all ? 'true' : 'false'); b.onclick = lqlToggleAll; }
-  /* HOOK step 5 (the "Due today" button — not built yet): wired here — build spec 8.3. */
+  var d = document.getElementById('btn-due');
+  if (d) d.onclick = lqlDueToggle;
   if (!api || !api.core) return;
   var st = api.state(), ph = api.core.FACETS && api.core.FACETS.phase, order = (ph && ph.order) || [];
   if (st && st.sel && st.sel.phase) {
@@ -690,8 +749,8 @@ const LQL_ROW_FUNCTIONS = [
   lqlTabOf, lqlTabKey, lqlGroups, lqlDefaultOpen, lqlOpenMap, lqlSetOpen, lqlNormKept, lqlHasFilter, lqlFilterSig, lqlGroupLabel, lqlStageTone, lqlGroupHead,
   lqlStripHtml, lqlEmptyWords, lqlFromLine, lqlClosedLine, lqlSumLine,
   // on the page
-  lqlGet, lqlPut, lqlState, lqlKept, lqlKeptSave, lqlGroupState, lqlSetGroups, lqlToggle, lqlAllGroups, lqlGrpButton, lqlGo, lqlPickCols, lqlRowHtml,
-  lqlDrawStrip, lqlDrawGroups, lqlOpenTab, lqlDrawLines, lqlToggleAll, lqlRenderRows,
+  lqlGet, lqlPut, lqlState, lqlKept, lqlKeptSave, lqlGroupState, lqlSetGroups, lqlToggle, lqlAllGroups, lqlGrpButton, lqlGrpExport, lqlExportGroup, lqlGo,
+  lqlPickCols, lqlRowHtml, lqlDrawStrip, lqlDrawGroups, lqlOpenTab, lqlDrawLines, lqlToggleAll, lqlDueToggle, lqlRenderRows,
 ];
 
 // ══ NODE SIDE: the page's settings, markup and CSS ════════════════════════════════════════════════════════════════
@@ -701,6 +760,8 @@ const WORDS_JSON = JSON.stringify(LQL_WORDS);
 // The words go into a page script: plain text only — checked here, once.
 if (UNSAFE.test(WORDS_JSON)) throw new Error('leadsPlanListUi: the page words must be plain text');
 if (/["<>\\`]|\$\{/.test(Object.keys(LQL_PAGE_WORDS).map((k) => LQL_PAGE_WORDS[k]).join(''))) throw new Error('leadsPlanListUi: the page-build words must be plain words');
+// …and the words that sit inside a quoted sentence of the page script: no straight quote mark, one line.
+if (/['"\n\r]/.test(LQL_PAGE_WORDS.exportNarrow)) throw new Error('leadsPlanListUi: the Export words must carry no straight quote mark');
 
 /** A stage's colour name (the look only): the same hues as the Current status pills. */
 const STAGE_TONES = { new: 'blue', invite: 'blue', reminder1: 'amber', reminder2: 'amber', reminder3: 'amber', expired: 'red' };
@@ -756,9 +817,14 @@ const CAT_HTML = '<div class="lt-tabs" id="q-cat" role="tablist" aria-label="' +
   + '    <div id="q-cat-closed" class="lql-owner" hidden></div>\n'
   + '    <p id="q-cat-sum" class="lql-sum"></p>\n    ';
 
-/** After the Export button. HOOK step 5 (the "Due today" button — not built yet): it comes FIRST here, before "All columns"
-    — build spec §6.1 and Appendix F, TOOLS_HTML. */
-const TOOLS_HTML = '<button class="btn" id="btn-allcols" type="button" aria-pressed="false" title="Show every column: Service, Referred By, Tier, Booking, Invite, Webinar">All columns</button>';
+/** After the Export button: "Due today" (a toggle; its number is filled in on every draw), then "All columns". */
+const TOOLS_HTML = '<button class="btn" id="btn-due" type="button" aria-pressed="false" title="' + LQL_PAGE_WORDS.dueTip + '">' + LQL_PAGE_WORDS.dueBtn + ' <b id="due-n"></b></button>'
+  + '<button class="btn" id="btn-allcols" type="button" aria-pressed="false" title="Show every column: Service, Referred By, Tier, Booking, Invite, Webinar">All columns</button>';
+
+/** The Export button's hover words up to " as an Excel file: …", and how its "too many for one file" message says to narrow
+    the list (the page builder, adminLeads.js, puts them in with the switch on; off / panel keeps its own words). */
+const EXPORT_TIP = LQL_PAGE_WORDS.exportTip;
+const EXPORT_NARROW = LQL_PAGE_WORDS.exportNarrow;
 
 /** The page sentence's extra words, and the word for the stages in it ("in groups by how far …"; the old page: "in tabs"). */
 const PAGE_SENTENCE = LQL_PAGE_WORDS.sentence;
@@ -903,7 +969,9 @@ const GROUPS_CSS = `
   .lql-grp-x { border:0; background:none; color:var(--st-blue-fg); font:inherit; font-size:11.5px; font-weight:700; text-decoration:underline; cursor:pointer; padding:3px 6px; border-radius:6px; }
   .lql-grp-x:hover { background:#fff; }
   tr.lql-none td { cursor:default; }
-  .lql-none-t { position:sticky; left:14px; display:inline-block; max-width:calc(100vw - 60px); }
+  /* the words of an empty list are never wider than the window: the table can be wider than the window (the slim table
+     under about 930px, "All columns" under about 1450px), and words centred in the whole table were cut off there */
+  .lql-none-t { position:sticky; left:14px; display:block; width:min(100%, calc(100vw - 110px)); }
   .lql-none-b { margin-left:8px; }
   @media (max-width:760px) {
     /* a phone: the stage buttons stay on ONE line that scrolls sideways (wrapped they take four lines before the first lead) */
@@ -919,7 +987,7 @@ const GROUPS_CSS = `
     tr.lql-grp.zero .lql-grp-b { min-height:32px; }
     /* the words of an empty list start at the left edge: centred in the wide table they are off the screen on a phone */
     tr.lql-none td.empty { text-align:left; padding:22px 14px; }
-    .lql-none-t { max-width:calc(100vw - 62px); }
+    .lql-none-t { width:auto; max-width:calc(100vw - 62px); }
     .lql-none-b { display:flex; margin:10px 0 0; min-height:44px; }
   }
   @media print { .lql-strip, .lql-grp-x, .lql-chev { display:none !important; } .lql-grp-t { position:static; } }
@@ -945,7 +1013,8 @@ ${leadsCardsCss()}${GROUPS_CSS}
   .lql-tag { display:inline-block; font-size:10.5px; font-weight:700; padding:1px 7px; border-radius:10px; background:var(--st-grey-bg); color:var(--st-grey-fg); margin:2px 2px 0 0; }
   .lql-tag.lql-amber { background:var(--st-amber-bg); color:var(--st-amber-fg); }
   .lql-tag.lql-client { background:var(--st-blue-bg); color:var(--st-blue-fg); }
-  #btn-allcols[aria-pressed="true"] { background:var(--head-bg); border-color:var(--navy); }
+  #btn-allcols[aria-pressed="true"], #btn-due[aria-pressed="true"] { background:var(--head-bg); border-color:var(--navy); }
+  #btn-due b { font-variant-numeric:tabular-nums; }
   .tbl-wrap table.lql-slim { min-width:900px; }
   .tbl-wrap table.lql-wide { min-width:1420px; }
   @media (max-width:760px) { .lql-sum-more { display:none; } }
@@ -955,11 +1024,11 @@ if (/[`\\]|\$\{/.test(LEADS_PLAN_LIST_CSS)) throw new Error('leadsPlanListUi: th
 
 module.exports = {
   LQL_PAGE_WORDS, LQL_SAY, LQL_WORDS, LQL_COL_IDS, NOFIT_NOTE, LQL_ROW_FUNCTIONS, STAGE_TONES, CARD_LOOK, CARDS, GROUPS_CSS, TOOLS_PHONE_CSS, LEADS_PLAN_LIST_CSS,
-  CAT_HTML, TOOLS_HTML, PAGE_SENTENCE, PAGE_STAGE_WORD,
+  CAT_HTML, TOOLS_HTML, PAGE_SENTENCE, PAGE_STAGE_WORD, EXPORT_TIP, EXPORT_NARROW,
   stageCfg, cfgJson, iconUrl, leadsCardsCss, leadsPlanRowsJs, leadsPlanListScript,
   lqlEsc, lqlHas, lqlFill, lqlShortDay, lqlDaysBetween, lqlToday, lqlLaneCell, lqlTabCell, lqlActionSort, lqlColIds, lqlOwnerLine, lqlNoteHtml,
   lqlTabOf, lqlTabKey, lqlGroups, lqlDefaultOpen, lqlOpenMap, lqlSetOpen, lqlNormKept, lqlHasFilter, lqlFilterSig, lqlGroupLabel, lqlStageTone, lqlGroupHead,
   lqlStripHtml, lqlEmptyWords, lqlFromLine, lqlClosedLine, lqlSumLine,
-  lqlGet, lqlPut, lqlState, lqlKept, lqlKeptSave, lqlGroupState, lqlSetGroups, lqlToggle, lqlAllGroups, lqlGrpButton, lqlGo, lqlPickCols, lqlRowHtml,
-  lqlDrawStrip, lqlDrawGroups, lqlOpenTab, lqlDrawLines, lqlToggleAll, lqlRenderRows, lqlStart,
+  lqlGet, lqlPut, lqlState, lqlKept, lqlKeptSave, lqlGroupState, lqlSetGroups, lqlToggle, lqlAllGroups, lqlGrpButton, lqlGrpExport, lqlExportGroup, lqlGo,
+  lqlPickCols, lqlRowHtml, lqlDrawStrip, lqlDrawGroups, lqlOpenTab, lqlDrawLines, lqlToggleAll, lqlDueToggle, lqlRenderRows, lqlStart,
 };

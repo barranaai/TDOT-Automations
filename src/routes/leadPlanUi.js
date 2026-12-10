@@ -593,7 +593,7 @@ function lqIsClosed() {
  */
 function lqcMake(x) {
   var o = x.o, S = x.S, APOS = String.fromCharCode(8217);
-  var REOPEN_ASK = 'Reopen this lead? It goes back on its sheet and stage tab. Booking reminders that are still due may go out again.';
+  var REOPEN_ASK = 'Reopen this lead? It goes back to its category and stage on the Leads list. Booking reminders that are still due may go out again.';
   function openClose() {
     if (x.mode() !== 'edit' || !LQC.close || !o.dialog) return null;
     var b = x.block(), d = o.dialog({ labelledBy: 'lq-cl-t', group: 'lq' }), reason = '';
