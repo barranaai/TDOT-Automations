@@ -124,6 +124,75 @@ test('the words: every new sentence of the list add-on is in ONE place (LEADS_PL
   assert.deepEqual([bare.quick.all, bare.quick.values, bare.quick.hints], ['All', [], {}]);
 });
 
+// Review 2026-12-10 (live safety): adminLeads requires leadsTableFilters when the app starts, whatever LEAD_QUALIFY says.
+// The plain-text check there once ran over ALL the words when the file loaded — the DRAFT sentences included — so one
+// straight double quote in a hover hint would have stopped the whole app with the switch off. Now: the words the page
+// carried before the category tabs are checked at load (as before); the new words only when the list script WITH the
+// Lead plan is built.
+test('a draft word that is not plain text never stops the app: the file still loads and the scripts without the Lead plan are 101eec0\'s — only the list script with the Lead plan refuses', () => {
+  const Module = require('node:module'), fs = require('node:fs'), path = require('node:path');
+  const file = require.resolve('../src/routes/leadsTableFilters'), source = fs.readFileSync(file, 'utf8');
+  /** A second copy of the file, loaded the way the app loads it — with one of its words changed in memory only. */
+  const load = (edit) => {
+    const m = new Module(file, module);
+    m.filename = file;
+    m.paths = Module._nodeModulePaths(path.dirname(file));
+    const src = edit ? edit(source) : source;
+    if (edit) assert.notEqual(src, source, 'the word to change was found');
+    m._compile(src, file);
+    return m.exports;
+  };
+  const offIsUnchanged = (L, what) => {
+    for (const g of [false, true]) assert.equal(sha(L.leadsTableScript({ glance: g })), BASE[g ? 'glance' : 'plain'], what + ': the script without the Lead plan, glance ' + g);
+    for (const g of [false, true]) assert.equal(L.leadsTableScript({ glance: g, r3: 'Dec 15, 2026' }), LF.leadsTableScript({ glance: g, r3: 'Dec 15, 2026' }), what + ': with the 3rd reminder, glance ' + g);
+  };
+  const onRefuses = (L, what) => {
+    for (const o of [{ lq: true }, { lq: true, glance: true, close: true }, { lq: true, r3: 'Dec 15, 2026' }]) {
+      assert.throws(() => L.leadsTableScript(o), /the Lead plan words must be plain text/, what + ' ' + JSON.stringify(o));
+    }
+    assert.throws(() => L.leadsPlanWordsJson(), /no straight double quote, no <, no backslash, no backtick/, what);
+  };
+  // the words as they are: both copies build the same scripts, with and without the Lead plan
+  const same = load();
+  offIsUnchanged(same, 'unchanged');
+  for (const o of [{ lq: true }, { lq: true, glance: true, close: true }, { lq: true, r3: 'Dec 15, 2026' }]) assert.equal(same.leadsTableScript(o), LF.leadsTableScript(o));
+  assert.equal(same.leadsPlanWordsJson(), JSON.stringify(LF.LEADS_PLAN_WORDS));
+
+  // 1. a word of leadPlanRules (shared by both copies): changed in memory, put back afterwards
+  const BAD = ['say "this"', 'a<b', 'a\\b', 'a`b', 'a${b}', 'two\nlines'];
+  for (const [obj, key] of [[R.HOME_TIPS, 'future'], [R.HOME_TIPS, ''], [R.HOME_WORDS, 'no-fit'], [R.HOME_WORDS, 'none']]) {
+    const was = obj[key];
+    for (const bad of BAD) {
+      try {
+        obj[key] = bad;
+        const L = load();   // the app's start: it must load
+        offIsUnchanged(L, key + ' = ' + bad);
+        onRefuses(L, key + ' = ' + bad);
+        onRefuses(LF, key + ' = ' + bad);   // the copy already loaded checks on every build too
+      } finally { obj[key] = was; }
+    }
+  }
+  // 2. a word of this file's own LEADS_PLAN_SAY: the file's text changed in memory, as the next word edit would
+  for (const [from, to] of [
+    ["dueToday: 'Due today',", "dueToday: 'Due \"today\"',"],
+    ["category: 'Category',", "category: 'Cat<b>egory',"],
+    ["start: 'While no other sort is picked: ',", "start: 'While no other sort is picked:\\n',"],
+    ['so a card and a line here with the same name can show different numbers.', 'so a card and a line here with the "same" name can show different numbers.'],
+  ]) {
+    const L = load((t) => t.split(from).join(to));
+    offIsUnchanged(L, to);
+    onRefuses(L, to);
+  }
+  // 3. the words the page carried before the category tabs are still checked when the file loads, as at 1bf4213
+  for (const [obj, key] of [[R.LANES, 'red'], [R.NEXT, 'consultation']]) {
+    const was = obj[key];
+    try { obj[key] = 'a<b'; assert.throws(() => load(), /the Lead plan words must be plain text/, key); } finally { obj[key] = was; }
+  }
+  // …and everything is as it was
+  assert.equal(load().leadsTableScript({ lq: true }), LF.leadsTableScript({ lq: true }));
+  assert.doesNotThrow(() => LF.leadsPlanWordsJson());
+});
+
 test('the core: the Lead plan filter (order, words, unread, not classified), the Next step filter, "Review needed only", the sort by lane; the category and the stage facets; the two new filters', () => {
   const LT = LF.leadsTableCore(CTX());
   const rows = [

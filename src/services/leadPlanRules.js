@@ -444,6 +444,9 @@ function sheetsOf(lead, d, ctx) {
 //
 // THE WORDS BELOW ARE DRAFTS until Faran approves them (build spec §13 A6 / A7): the labels, the hover hints and the
 // "a lead comes here when" sentences. They are all here, in one place, so a change is one edit.
+// WHEN CHANGING A WORD: no straight double quote ("), no < or >, no backslash, no backtick — the words go into a page
+// script and into CSS. Use the curly quotes “ ” instead. npm test checks it (test/leadPlanRules.test.js); a word that
+// breaks it stops only the Leads page with LEAD_QUALIFY=on, never the app (leadsTableFilters.leadsPlanWordsJson).
 
 /** The two tab labels that are not a lane word. */
 const HOME_NOFIT = 'No current service fit';   // the chart's own name (the sheets layer said "No service fit")

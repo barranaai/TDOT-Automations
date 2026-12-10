@@ -263,7 +263,10 @@ function leadsTableScript(opts) {
 /** The NEW words the list's own add-on puts on screen with the category tabs (2026-12-10) — every one of them, in this
     one place. DRAFTS until Faran approves them (build spec §13 A6 / A7); the switch stays off until then. They reach the
     page functions through ctx.words.say. (The tab labels, their hover hints and the "All" word are leadPlanRules'
-    HOME_WORDS / HOME_TIPS.) */
+    HOME_WORDS / HOME_TIPS.)
+    WHEN CHANGING A WORD here or in HOME_WORDS / HOME_TIPS: no straight double quote ("), no <, no backslash, no
+    backtick — the words go into a page script. Use the curly quotes “ ” instead. A word that breaks this stops only
+    the Leads page with LEAD_QUALIFY=on (leadsPlanWordsJson below) and fails npm test; it can never stop the app. */
 const LEADS_PLAN_SAY = {
   category: 'Category',                       // the tab row's name as a filter
   dueToday: 'Due today',                      // the chip of the "Due today" filter
@@ -278,17 +281,32 @@ const LEADS_PLAN_SAY = {
   planNote: 'These lines count what is saved in each Lead plan. The cards at the top also use open reviews and Outcomes, so a card and a line here with the same name can show different numbers.',
 };
 
-/** The Lead plan words the list needs (leadPlanRules, never copied; the list's own new words: LEADS_PLAN_SAY): checked
-    once to be plain text for a page script. homes / homeOrder / homeTips: the category tabs, their order (Closed is
-    appended by the add-on, only while closing is on) and their hover hints. */
+/** The Lead plan words the list needs (leadPlanRules, never copied; the list's own new words: LEADS_PLAN_SAY), plain
+    text for a page script. homes / homeOrder / homeTips: the category tabs, their order (Closed is appended by the
+    add-on, only while closing is on) and their hover hints. */
 const LEADS_PLAN_WORDS = (() => {
   const R = require('../services/leadPlanRules');
   return { lanes: R.LANES, unread: R.LANE_UNREAD, next: R.NEXT, laneOrder: R.LANE_ORDER,
     nextOrder: ['consultation', 'direct', 'nurture', 'assess', 'getinfo', 'close'].filter((k) => Object.prototype.hasOwnProperty.call(R.NEXT, k)),
     homes: R.HOME_WORDS, homeOrder: R.HOME_ORDER, homeTips: R.HOME_TIPS, say: LEADS_PLAN_SAY };
 })();
-const LEADS_PLAN_WORDS_JSON = JSON.stringify(LEADS_PLAN_WORDS);
-if (/[<\\`]|\$\{/.test(LEADS_PLAN_WORDS_JSON)) throw new Error('leadsTableFilters: the Lead plan words must be plain text');
+/** What words written into a page script as JSON may never carry: a tag, a backslash (JSON writes a straight double
+    quote and a line break with one), a backtick, a dollar-brace. */
+const NOT_PLAIN_TEXT = /[<\\`]|\$\{/;
+/** The keys of LEADS_PLAN_WORDS the page carried before the category tabs: the Lead plan's own fixed lane and next-step
+    words. Checked when this file loads, exactly as before (adminLeads requires this file at the app's start, whatever
+    LEAD_QUALIFY says). The NEW words — homes, homeTips, say: the DRAFT sentences Faran may still change — are NOT checked
+    here: a slip in one of them must never stop the app while the switch is off or on panel (review 2026-12-10). */
+const WORDS_BEFORE_TABS = ['lanes', 'unread', 'next', 'laneOrder', 'nextOrder'];
+if (NOT_PLAIN_TEXT.test(JSON.stringify(WORDS_BEFORE_TABS.map((k) => LEADS_PLAN_WORDS[k])))) throw new Error('leadsTableFilters: the Lead plan words must be plain text');
+/** ALL the words as the page script's JSON, checked to be plain text. Called only when the list script WITH the Lead
+    plan is built (leadsPlanParts: LEAD_QUALIFY=on), on every build — so a word that is not plain text stops that one
+    page, and only with the switch on. */
+function leadsPlanWordsJson() {
+  const json = JSON.stringify(LEADS_PLAN_WORDS);
+  if (NOT_PLAIN_TEXT.test(json)) throw new Error('leadsTableFilters: the Lead plan words must be plain text (no straight double quote, no <, no backslash, no backtick)');
+  return json;
+}
 
 /** The list script with the Lead plan (LEAD_QUALIFY=on), as page source text in the house pattern: the add-ons wrap the
     spec and the options the page carries now (with or without the "at a glance" filters). ONE ctx for both. */
@@ -301,7 +319,7 @@ function leadsPlanParts(opts) {
   const specSrc = '(function leadsTablePlanSpec(ctx) { return (' + leadsPlanAddOn.toString() + ')((' + (glance ? LEADS_GLANCE_SPEC_SRC : leadsTableSpec.toString()) + ')(ctx), ctx); })';
   const optsSrc = '(function leadsTablePlanOpts(ctx) { return (' + leadsPlanOpts.toString() + ')((' + (glance ? LEADS_GLANCE_OPTS_SRC : leadsTableOpts.toString()) + ')(ctx), ctx); })';
   const ctx = '{ ' + (glance ? 'glanceWindow: function () { return window.LeadsGlance && window.LeadsGlance.window ? window.LeadsGlance.window() : null; }, ' : '')
-    + 'glance: ' + glance + ', lq: true, close: ' + close + ', words: ' + LEADS_PLAN_WORDS_JSON + ' }';
+    + 'glance: ' + glance + ', lq: true, close: ' + close + ', words: ' + leadsPlanWordsJson() + ' }';
   return { spec: specSrc, opts: optsSrc, ctx };
 }
 
@@ -324,4 +342,4 @@ function leadsR3TableScript(opts) {
 }
 
 module.exports = { leadsTableCore, leadsTableSpec, leadsGlanceFlags, leadsGlanceOpts, LEADS_GLANCE_SPEC_SRC, LEADS_GLANCE_OPTS_SRC, LEADS_GLANCE_CTX, leadsTableOpts, leadsTableScript, LEADS_TABLE_CSS,
-  leadsPlanAddOn, leadsPlanOpts, leadsPlanTableScript, LEADS_PLAN_WORDS, LEADS_PLAN_SAY, leadsR3Spec, leadsR3Opts, leadsR3TableScript };
+  leadsPlanAddOn, leadsPlanOpts, leadsPlanTableScript, LEADS_PLAN_WORDS, LEADS_PLAN_SAY, leadsPlanWordsJson, leadsR3Spec, leadsR3Opts, leadsR3TableScript };
