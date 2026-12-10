@@ -117,6 +117,9 @@ const LQL_SAY = {
   sumNotWanted1: ' 1 Not Wanted lead is only under All.',
   sumNotWantedN: ' {n} Not Wanted leads are only under All.',
   sumClosed: ' Closed leads are not in All.',
+  // ── the Due column (it comes with "Due today") ──
+  // a lead with an open automatic review and no due date: these two words in place of the dash (Faran's answer B, 2026-12-10)
+  dueReview: 'Review open',
 };
 
 /** The words the page needs (the Lead plan's own: leadPlanRules, never copied; this page's new ones: LQL_SAY). */
@@ -191,12 +194,15 @@ function lqlLaneCell(c, words) {
   return out;
 }
 
-/** An extra column's cell: Due (the day, "Overdue N days"), Missing (the gaps, then the basics), Closed (reason · who · day —
-    never the typed "Other" text: it is not on the row; the lead page shows it). */
+/** An extra column's cell: Due (the day, "Overdue N days"; with no day, "Review open" while an automatic review is open on
+    the lead — the row's own review, the one the "Review needed" line and the Due today rule read — else the dash), Missing
+    (the gaps, then the basics), Closed (reason · who · day — never the typed "Other" text: it is not on the row; the lead
+    page shows it). A cell reads the row only: the same under any filter. */
 function lqlTabCell(c, kind, words, today) {
   var w = words || {}, none = '<span class="muted">—</span>';
   if (kind === 'due') {
-    if (!c.due) return none;
+    /* a day always wins (also while a review is open); the words come from LQL_SAY only — without them, the dash */
+    if (!c.due) { var rv = (w.say || {}).dueReview; return c.review && rv ? lqlEsc(rv) : none; }
     var t = lqlEsc(lqlShortDay(c.due));
     if (c.overdue) { var n = lqlDaysBetween(c.due, today); t += '<div class="lql-od">Overdue' + (n > 0 ? ' ' + n + (n === 1 ? ' day' : ' days') : '') + '</div>'; }
     return t;

@@ -1447,6 +1447,86 @@ test('"Due today" = today OR an open review under Urgent + unclear: a review wit
   assert.match(p.line('q-cat-from'), /^An automatic review is open on \d+ of the \d+ leads? listed here/);
 });
 
+test('the Due column says "Review open" for a lead that is due only because an automatic review is open (Faran\'s answer B, 2026-12-10): a day always wins, no day and no review keeps the dash; the cell reads the row only', async () => {
+  const W = LQL.LQL_WORDS, DASH = '<span class="muted">—</span>', T = '2026-12-07';
+  // the words: ONE place (LQL_SAY, with the page's other draft words) — two words, sentence case, plain text
+  assert.equal(LQL.LQL_SAY.dueReview, 'Review open');
+  assert.equal(require('node:fs').readFileSync(require.resolve('../src/routes/leadsPlanListUi'), 'utf8').split('Review open').length - 1, 2, 'typed once as the word (and once in the comment that explains the cell)');
+  // the pure cell
+  assert.equal(LQL.lqlTabCell({ review: true }, 'due', W, T), 'Review open', 'an open review, no day');
+  assert.equal(LQL.lqlTabCell({ review: true, reviewWhy: 'Deadline Dec 20', home: 'urgent-unclear', today: false }, 'due', W, T), 'Review open', 'row 38 / 41: an Outcome lead with an open review');
+  assert.equal(LQL.lqlTabCell({ review: true, due: '2026-12-20' }, 'due', W, T), 'Dec 20', 'a day wins while a review is open');
+  assert.equal(LQL.lqlTabCell({ review: true, due: '2026-12-04', overdue: true }, 'due', W, T), 'Dec 4<div class="lql-od">Overdue 3 days</div>', 'an overdue day, exactly as before');
+  assert.equal(LQL.lqlTabCell({ due: '2026-12-07' }, 'due', W, T), 'Dec 7');
+  assert.equal(LQL.lqlTabCell({}, 'due', W, T), DASH, 'no day, no review: the dash');
+  assert.equal(LQL.lqlTabCell({ review: false, today: true, nextStep: 'getinfo' }, 'due', W, T), DASH, 'getting information with no day: the dash');
+  assert.equal(LQL.lqlTabCell({ urgency: 'review' }, 'due', W, T), DASH, 'a hand-picked "Human review required" is not an open automatic review');
+  // the words are never typed in the cell's code: without them the cell is the dash; other words are escaped
+  assert.equal(LQL.lqlTabCell({ review: true }, 'due', {}, T), DASH);
+  assert.equal(LQL.lqlTabCell({ review: true }, 'due', { say: { dueReview: 'A<b>' } }, T), 'A&lt;b&gt;');
+  // the other two cells are as they were
+  assert.equal(LQL.lqlTabCell({ review: true }, 'missing', W, T), DASH);
+  assert.equal(LQL.lqlTabCell({ review: true }, 'closed', W, T), DASH);
+
+  // on the page: press "Due today" — every row on screen has the cell its own row gives it
+  const p = await leadsPage({ rows: (all) => {
+    const base = all.find((r) => String(r.id) === '511');
+    const mk = (id, more) => ({ ...base, id, name: 'Table row ' + id, today: false, triage: false, review: false, urgent: false, due: '', overdue: false, ...more });
+    return tableRows(all).concat([
+      mk('951', { home: 'urgent-unclear', review: true, today: true, nextStep: 'assess', due: '2026-12-20' }),      // a review AND a day: the day
+      mk('952', { home: 'getting-info', lane: 'info', today: true, nextStep: 'getinfo' }),                          // due, no day, no review: the dash
+    ]);
+  } });
+  const want = (r) => (r.due ? null : r.review ? 'Review open' : '—');
+  const dueCells = () => { const at = colNames(p).indexOf('Due'); return p.$('qbody').querySelectorAll('tr.row').map((tr) => ({ id: tr.getAttribute('data-id'), td: tr.querySelectorAll('td')[at] })); };
+  const check = (what) => {
+    const seen = { 'Review open': 0, '—': 0, day: 0 };
+    for (const c of dueCells()) {
+      const r = p.list.find((x) => String(x.id) === c.id), w = want(r), text = words(c.td);
+      if (w) { assert.equal(text, w, what + ': lead ' + c.id); seen[w]++; } else { assert.ok(text.indexOf('Dec ') === 0 && !/Review open|—/.test(text), what + ': lead ' + c.id + ' shows its day: ' + text); seen.day++; }
+      assert.equal(c.td.getAttribute('class'), 'lql-due');
+      assert.equal(c.td.getAttribute('title'), null, 'no hover words on the cell, as on a day');
+    }
+    return seen;
+  };
+  const n0 = Number(p.$('due-n').textContent);
+  p.$('btn-due').click(); p.stripAll().onclick();
+  const due = p.list.filter(isDue);
+  assert.deepEqual(p.shownIds().sort(), ids(due).sort());
+  const all = check('All');
+  assert.equal(all['Review open'], due.filter((r) => !r.due && r.review).length);
+  assert.ok(all['Review open'] >= 3 && all.day >= 2 && all['—'] >= 1, 'each kind is on the board: ' + JSON.stringify(all));
+  assert.equal(all['Review open'] + all.day + all['—'], due.length);
+  assert.equal(Number(p.$('due-n').textContent), n0, 'the Due today number is not changed by the words');
+  const cellOf = (id) => words(dueCells().find((c) => c.id === id).td);
+  assert.equal(cellOf('938'), 'Review open', 'row 38: Outcome Webinar + an open review');
+  assert.equal(cellOf('941'), 'Review open', 'row 41: Outcome Newsletter + an open review');
+  assert.equal(cellOf('951'), 'Dec 20', 'a review and a day: the day');
+  assert.equal(cellOf('952'), '—', 'no day, no review');
+  assert.match(cellOf('503'), /^Dec 4/, 'the dated lead keeps its day');
+  // the same cell with "Plan not finished" on as well (Due, then Missing), and inside a category
+  const before = Object.fromEntries(dueCells().map((c) => [c.id, c.td.innerHTML]));
+  p.set((s) => { s.unfinished = true; }); p.stripAll().onclick();
+  assert.deepEqual(colNames(p).slice(colNames(p).indexOf('Lead plan') + 1, colNames(p).indexOf('Lead plan') + 3), ['Due', 'Missing']);
+  check('with Plan not finished');
+  for (const c of dueCells()) assert.equal(c.td.innerHTML, before[c.id], 'lead ' + c.id + ': the same cell under both filters');
+  p.set((s) => { s.unfinished = false; }); p.tab('urgent-unclear').click(); p.stripAll().onclick();
+  const uu = check('Urgent + unclear');
+  assert.equal(uu['Review open'], p.byHome('urgent-unclear').filter((r) => isDue(r) && !r.due && r.review).length);
+  for (const c of dueCells()) assert.equal(c.td.innerHTML, before[c.id], 'lead ' + c.id + ': the same cell inside its category');
+  // the order is the action order as before (the Due column has no sort of its own): the rows as lqlActionSort gives them
+  p.tab('').click(); p.stripAll().onclick();
+  const groupOf = (r) => String(r.phase);
+  const drawn = p.drawn();
+  for (const k of Object.keys(drawn)) assert.deepEqual(drawn[k], ids(LQL.lqlActionSort(due).filter((r) => groupOf(r) === k)), 'group ' + k + ': the action order');
+  // Export still sends the same leads (the file has no Due column: leadExport.js, not edited)
+  assert.deepEqual(p.SHOWN().sort(), ids(due).sort());
+  assert.ok(!require('../src/services/leadExport').HEADERS.some((h) => /due|review/i.test(h)), 'the Excel file has no Due column');
+  // the words are on the category page only: never on the off / panel page
+  assert.ok(p.html.includes('"dueReview":"Review open"'));
+  for (const lq of [null, 'off', 'panel']) assert.ok(!leadsHtml({ LEAD_QUALIFY: lq, LEADS_GLANCE: 'on' }).includes('Review open'), String(lq));
+});
+
 test('"Plan not finished" (the old Needs triage rows): the rows with triage, no more — in the Lead plan column\'s panel with its count; the chip; Clear filters; an Outcome lead with an open review is left out (rows 38, 41)', async () => {
   const p = await leadsPage({ rows: tableRows });
   const triage = p.list.filter((r) => r.triage);
