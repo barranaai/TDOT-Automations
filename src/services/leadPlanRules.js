@@ -17,8 +17,9 @@
  * `rev` goes up by 1 on every write — the one staleness token. The person who does
  * the next step is NOT in the cell: it is the lead's Lead Owner column.
  *
- * PURE: no Monday, no clock, no switch. The caller passes today's Toronto day and
- * the LEAD_CLOSE answer (closeOn). The only requires are pure helpers.
+ * PURE: no Monday, no clock, no switch. The caller passes today's Toronto day, the
+ * LEAD_CLOSE answer (closeOn) and, for the lane, whether the Leads list by category
+ * is on (listOn = leadPlanGate.partB()). The only requires are pure helpers.
  */
 
 const { torontoDay } = require('../utils/torontoTime');
@@ -254,13 +255,23 @@ function allowedNext(urg, rdy) {
 
 // ── Lane ─────────────────────────────────────────────────────────────────────
 
-/** The chart lane (FQ6 = A): 'red' | 'orange' | 'green' | 'blue' | 'info' | 'grey' | '' (not classified). */
-function lane(lead, plan, closedNow) {
+/**
+ * The chart lane (FQ6 = A): 'red' | 'orange' | 'green' | 'blue' | 'info' | 'grey' | '' (not classified).
+ *
+ * Saved as Urgent with NO readiness saved (owner answer A1 = B, Faran 2026-12-10: "It stays under 'Urgent + unclear'
+ * until its plan is finished. A lead a person has just judged urgent should not fall into the biggest pile."):
+ *   listOn true  → 'orange' (Urgent + unclear) — on the Leads list by category and on the lead's own page alike
+ *   left out / false → '' (not classified), exactly as before the answer
+ * Nothing else moves: Standard with no readiness, only readiness saved and nothing saved all stay ''.
+ * @param {boolean} [listOn]  services/leadPlanGate.partB() (LEAD_QUALIFY=on), passed in by the caller — the rules never
+ *                            read a switch. Off or panel the caller passes false, so every answer is the old one.
+ */
+function lane(lead, plan, closedNow, listOn) {
   if (closedNow) return 'grey';
   const urg = effectiveUrgency(lead, plan || {});
   const rdy = (plan && plan.r && plan.r.val) || '';
   if (urg === 'review') return 'orange';
-  if (urg === 'urgent') return rdy === 'ready' ? 'red' : (rdy === 'info' || rdy === 'future') ? 'orange' : '';
+  if (urg === 'urgent') return rdy === 'ready' ? 'red' : (rdy === 'info' || rdy === 'future' || (!rdy && listOn === true)) ? 'orange' : '';
   if (urg === 'standard') return rdy === 'ready' ? 'green' : rdy === 'future' ? 'blue' : rdy === 'info' ? 'info' : '';
   return '';
 }
@@ -351,13 +362,16 @@ function closedInForce(lead, plan, closeOn) {
  * @param {object|null} plan  null = the cell could not be read
  * @param {string} today      today's Toronto day 'YYYY-MM-DD'
  * @param {boolean} closeOn
+ * @param {boolean} [listOn]  services/leadPlanGate.partB(), passed in by the caller — only the lane reads it (see lane():
+ *                            answer A1 = B). missing, today and triage never do: a lead saved as Urgent with no
+ *                            readiness still has the 'readiness' gap, so it is still "Plan not finished".
  * @returns {{open, closed, unread, lane, review, urgency, readiness, next, due, overdue, missing:string[],
  *            basics:string[], existing, today, triage}}
  *   missing — the classification gaps: 'urgency', 'readiness', 'next step', 'person', 'due date'
  *   today   — open and (a review, getting information whatever the date, or due today / earlier)
  *   triage  — open and any gap (every open lead, from day one: A-Q6)
  */
-function duty(lead, plan, today, closeOn) {
+function duty(lead, plan, today, closeOn, listOn) {
   const l = lead || {};
   const unread = plan == null;
   const p = plan || { v: 1, rev: 0 };
@@ -381,7 +395,7 @@ function duty(lead, plan, today, closeOn) {
   const overdue = !!due && !!t && due < t;
   return {
     open, closed, unread,
-    lane: lane(l, p, closed),
+    lane: lane(l, p, closed, listOn),
     review, urgency, readiness, next, due, overdue,
     missing,
     basics: missingBasics(l),
@@ -470,11 +484,11 @@ const HOME_HINTS = {
 /** The hover hint of each tab ('' = All). DRAFT words. */
 const HOME_TIPS = {
   'urgent-ready': 'Lead plan saved as Urgent and Ready now',
-  'urgent-unclear': 'An automatic review is open (deadline date, removal order, CBSA or IRCC letter, Priority Critical), or the Lead plan says Urgent but not ready, or Human review required',
+  'urgent-unclear': 'An automatic review is open (deadline date, removal order, CBSA or IRCC letter, Priority Critical), or the Lead plan says Urgent and readiness is not chosen yet or is not Ready now, or Human review required',
   'standard-ready': 'Lead plan saved as Standard and Ready now',
   future: 'Lead plan saved as Standard and Future opportunity, or the Outcome is Webinar',
   'no-fit': 'The Outcome is Newsletter',
-  none: 'No category yet: the Lead plan is not saved, not finished, or could not be read',
+  none: 'No category yet: the Lead plan is not saved, has no urgency yet, says Standard with no readiness yet, or could not be read',
   'getting-info': 'Lead plan saved as Standard and Information needed',
   '': 'Every card, Not classified yet and Getting information together, and Not Wanted leads',
   closed: 'Closed in the Lead plan. Not counted in All',
@@ -482,7 +496,7 @@ const HOME_TIPS = {
 /** When a lead comes to a tab — said on a tab that has no lead yet. DRAFT words. (None for Not classified yet and All.) */
 const HOME_HOW = {
   'urgent-ready': 'A lead comes here when someone saves its Lead plan as Urgent and Ready now.',
-  'urgent-unclear': 'A lead comes here when an automatic review is open on it (a deadline date, a removal order, a CBSA or IRCC letter, or Priority Critical), or its Lead plan is saved as Urgent but not ready yet.',
+  'urgent-unclear': 'A lead comes here when an automatic review is open on it (a deadline date, a removal order, a CBSA or IRCC letter, or Priority Critical), or its Lead plan is saved as Urgent and readiness is not chosen yet or is not Ready now.',
   'standard-ready': 'A lead comes here when someone saves its Lead plan as Standard and Ready now.',
   future: 'A lead comes here when its Lead plan is saved as Standard and Future opportunity, or its Outcome is Webinar.',
   'no-fit': 'A lead comes here when its Outcome is Newsletter.',
@@ -491,12 +505,14 @@ const HOME_HOW = {
 };
 
 /**
- * The ONE home of a row. d = duty(...) of the row; ok = the cell could be read. First match wins. Pure.
+ * The ONE home of a row. d = duty(..., listOn true) of the row, as listRow works it out; ok = the cell could be read.
+ * First match wins. Pure.
  * Answers one of: a HOME_ORDER id, 'closed' (the closure in force) or 'not-wanted' (no tab of its own: under All only).
  *
- * OPEN QUESTION A1 (build spec §13, not answered): a lead saved as Urgent with no readiness has no lane (lane()), so
- * it follows today's lane rule and answers 'none' — Not classified yet. No special rung is built for it until Faran
- * answers; nothing here may be read as his answer.
+ * ANSWER A1 = B (build spec §13; Faran, 2026-12-10, "go with B"): a lead saved as Urgent with no readiness stays under
+ * Urgent + unclear until its plan is finished. No rung of its own here: the rule is in lane() (the ONE place — the pill,
+ * the Lead plan filter, the sort and the lead's own page read the same lane), and rung 6 follows d.lane. So the rungs
+ * above still win: closed, Not Wanted, an open review, an Outcome (Newsletter / Webinar), a cell that could not be read.
  */
 function homeOf(lead, d, ok) {
   if (d.closed) return 'closed';                    // 1. the closure in force (only possible with closing on)
@@ -526,12 +542,16 @@ function actionKey(client, review, overdue, due, laneCode) {
  * @param {string} today    today's Toronto day
  * @param {boolean} closeOn leadPlanGate.closeOn()
  * @param {{phase?:string, createdDay?:string}} [ctx]  the row's stage tab and received day (for PB4-Q13)
+ *
+ * A list row exists only with LEAD_QUALIFY=on (its one caller, getLeadsQueue, is behind leadPlanGate.partB()), so the
+ * lane here is always the list's lane: listOn is true (answer A1 = B, see lane()). The row's lane, its action order,
+ * its sheets and its home all come from this one duty, so they cannot disagree.
  */
 function listRow(lead, parsed, today, closeOn, ctx) {
   const l = lead || {};
   const ok = !!(parsed && parsed.ok);
   const plan = ok ? parsed.plan : null;
-  const d = duty(l, plan, today, closeOn);
+  const d = duty(l, plan, today, closeOn, true);
   const cellEmpty = s(l.leadPlan) === '';
   const sheets = sheetsOf(l, d, { ...(ctx || {}), cellEmpty });
   const client = clientKind(l);
@@ -602,6 +622,8 @@ function suggestPerson(lead, plan, routedName, opts) {
       : s(k.matchHref) ? { href: s(k.matchHref), label: 'Possible match' } : null;
     return link ? { kind: 'previous', names: [], text: PREVIOUS_TEXT, link } : { kind: 'previous', names: [], text: PREVIOUS_TEXT };
   }
+  // The lane WITHOUT answer A1 (listOn left out), on purpose: who is suggested for a lead saved as Urgent with no
+  // readiness is as before — the owner's answer was about where the lead sits, not who should do the next step.
   const ln = lane(l, p, false);
   const next = (p.n && p.n.val) || '';
   if (ln === 'orange') {

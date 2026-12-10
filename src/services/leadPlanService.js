@@ -218,6 +218,9 @@ function planBlock(lead, parsed, opts) {
   const nowMs = o.now != null ? Number(o.now) : io.now();
   const today = rules.torontoToday(nowMs);
   const closeOn = gate.closeOn();
+  // The Leads list by category is on (LEAD_QUALIFY=on): the lane of a lead saved as Urgent with no readiness is then
+  // Urgent + unclear, here as on the list (answer A1 = B, 2026-12-10 — leadPlanRules.lane). Panel: false, as before.
+  const listOn = gate.partB();
   const roster = staffRoster();
   const routed = o.routedName !== undefined ? s(o.routedName) : routedNameFor(lead);
   const risk = rules.riskSignals(lead, today);
@@ -242,7 +245,7 @@ function planBlock(lead, parsed, opts) {
       ...base, rev: null, state: 'unread', plan: null, effectiveUrgency: null,
       review: { open: risk.codes.length > 0, why: risk.why, sig: risk.codes.join('|'), clearedBy: '', clearedAt: '' },
       prefill: { urgency: null, next: null },
-      lane: '', duty: rules.duty(lead, null, today, closeOn), suggested: null, lastSaved: null,
+      lane: '', duty: rules.duty(lead, null, today, closeOn, listOn), suggested: null, lastSaved: null,
     };
   }
   const plan = parsed.plan;
@@ -266,7 +269,7 @@ function planBlock(lead, parsed, opts) {
   const rdy = (plan.r && plan.r.val) || '';
   const h = plan.h || null;
   const last = lastStamp(plan);
-  const duty = rules.duty(lead, plan, today, closeOn);
+  const duty = rules.duty(lead, plan, today, closeOn, listOn);
   // B-close: the closure on record (sent under panel too, so the box can draw it read-only — spec v3 §5.3), the last
   // reopen, and NQ2's Follow-Up line (only while closing is on). Each key only when there is something to send, so a
   // plan with no closure answers exactly as before.

@@ -866,20 +866,22 @@ test('home words: the seven tabs in the look\'s order; labels from LANES (never 
   assert.deepEqual(Object.keys(R.HOME_TIPS).sort(), [...R.HOME_ORDER, 'closed', ''].sort());
   assert.deepEqual(Object.keys(R.HOME_HOW).sort(), [...R.HOME_ORDER.filter((k) => k !== 'none'), 'closed'].sort());
   // DRAFT words (build spec §3.1 / §5.6): pinned so a change is seen; they change only with Faran's word
+  // (2026-12-10: the Urgent + unclear and Not classified yet words follow answer A1 = B — a lead saved as Urgent with no
+  // readiness is under Urgent + unclear — so both stay true. Still drafts.)
   assert.deepEqual(R.HOME_TIPS, {
     'urgent-ready': 'Lead plan saved as Urgent and Ready now',
-    'urgent-unclear': 'An automatic review is open (deadline date, removal order, CBSA or IRCC letter, Priority Critical), or the Lead plan says Urgent but not ready, or Human review required',
+    'urgent-unclear': 'An automatic review is open (deadline date, removal order, CBSA or IRCC letter, Priority Critical), or the Lead plan says Urgent and readiness is not chosen yet or is not Ready now, or Human review required',
     'standard-ready': 'Lead plan saved as Standard and Ready now',
     future: 'Lead plan saved as Standard and Future opportunity, or the Outcome is Webinar',
     'no-fit': 'The Outcome is Newsletter',
-    none: 'No category yet: the Lead plan is not saved, not finished, or could not be read',
+    none: 'No category yet: the Lead plan is not saved, has no urgency yet, says Standard with no readiness yet, or could not be read',
     'getting-info': 'Lead plan saved as Standard and Information needed',
     '': 'Every card, Not classified yet and Getting information together, and Not Wanted leads',
     closed: 'Closed in the Lead plan. Not counted in All',
   });
   assert.deepEqual(R.HOME_HOW, {
     'urgent-ready': 'A lead comes here when someone saves its Lead plan as Urgent and Ready now.',
-    'urgent-unclear': 'A lead comes here when an automatic review is open on it (a deadline date, a removal order, a CBSA or IRCC letter, or Priority Critical), or its Lead plan is saved as Urgent but not ready yet.',
+    'urgent-unclear': 'A lead comes here when an automatic review is open on it (a deadline date, a removal order, a CBSA or IRCC letter, or Priority Critical), or its Lead plan is saved as Urgent and readiness is not chosen yet or is not Ready now.',
     'standard-ready': 'A lead comes here when someone saves its Lead plan as Standard and Ready now.',
     future: 'A lead comes here when its Lead plan is saved as Standard and Future opportunity, or its Outcome is Webinar.',
     'no-fit': 'A lead comes here when its Outcome is Newsletter.',
@@ -941,19 +943,20 @@ test('homeOf: the truth table (build spec §2.2) — one home per lead, first ma
     const parsed = R.parse(l.leadPlan);
     assert.equal(R.homeOf(l, R.duty(l, parsed.ok ? parsed.plan : null, TODAY, closeOn), parsed.ok), want, `row ${n}: homeOf`);
   }
-  // Row 27 ("only urgency saved") is written with Standard: the same half plan saved as Urgent is row 40 of the spec's
-  // table, which waits for the answer to open question A1 (see the next test) and is pinned nowhere.
+  // Row 27 ("only urgency saved") is written with Standard: it stays Not classified yet. The same half plan saved as
+  // Urgent is row 40 of the spec's table — Urgent + unclear, by answer A1 = B (Faran, 2026-12-10): the next test.
 });
 
-test('homeOf: the rows added after review (build spec §2.2, rows 34–39 and 41) — the home and the list\'s two filters, Due today and Plan not finished', () => {
-  // OPEN QUESTION A1 (build spec §13, NOT answered by Faran): where a lead sits that is saved as Urgent with no
-  // readiness — after "I have reviewed it" = Urgent with nothing else saved (row 33), or with only urgency saved as
-  // Urgent (row 40). Until he answers, such a lead follows today's lane rule; NO test here pins either answer, so
-  // rows 33 and 40 of the table are left out on purpose. Add them with his answer.
+test('homeOf: the rows added after review (build spec §2.2, rows 33–41; rows 33 and 40 by answer A1 = B) — the home and the list\'s two filters, Due today and Plan not finished', () => {
+  // ANSWER A1 = B (build spec §13; Faran, 2026-12-10, "go with B"): a lead saved as Urgent with no readiness — after
+  // "I have reviewed it" = Urgent with nothing else saved (row 33), or with only urgency saved as Urgent (row 40) —
+  // "stays under 'Urgent + unclear' until its plan is finished". It is still "Plan not finished" (readiness is missing)
+  // and not "Due today" (no review is open and nothing is due).
   const DL = DEADLINE;
   const later = addDays(TODAY, 3);
   // [row, the lead, its fields, its cell, closing on?, the home, Due today, Plan not finished]
   const TABLE = [
+    [33, 'no plan + a Deadline Date, then "I have reviewed it" = Urgent (nothing else saved)', DL, R.mergeClearReview({}, lead(DL), 'urgent', ...STAMP), false, 'urgent-unclear', false, true],
     [34, 'no plan + a Deadline Date, then "I have reviewed it" = Standard', DL, R.mergeClearReview({}, lead(DL), 'standard', ...STAMP), false, 'none', false, true],
     [35, 'plan Urgent + Information needed + a Deadline Date, then "I have reviewed it" = Urgent', DL,
       R.mergeClearReview(plan({ u: { val: 'urgent' }, r: { val: 'info' }, n: { val: 'assess', due: later } }), lead(DL), 'urgent', ...STAMP), false, 'urgent-unclear', false, false],
@@ -961,9 +964,10 @@ test('homeOf: the rows added after review (build spec §2.2, rows 34–39 and 41
     [37, '"Human review required" picked by hand, a full plan, the next step due later', {}, P.picked(), false, 'urgent-unclear', false, false],
     [38, 'Outcome Webinar + open deadline review, nothing saved', { ...DL, outcome: 'Webinar' }, null, false, 'urgent-unclear', true, false],
     [39, 'no plan + open deadline review, no outcome', DL, null, false, 'urgent-unclear', true, true],
+    [40, 'only urgency saved, as Urgent (no review ever)', {}, plan({ u: { val: 'urgent' } }), false, 'urgent-unclear', false, true],
     [41, 'Outcome Newsletter + open deadline review', { ...DL, outcome: 'Newsletter' }, null, false, 'urgent-unclear', true, false],
   ];
-  assert.deepEqual(TABLE.map((c) => c[0]), [34, 35, 36, 37, 38, 39, 41], 'rows 33 and 40 wait for the answer to A1');
+  assert.deepEqual(TABLE.map((c) => c[0]), [33, 34, 35, 36, 37, 38, 39, 40, 41], 'rows 33 to 41, each once');
   for (const [n, words, o, c, closeOn, home, due, unfinished] of TABLE) {
     const row = listRowOf(o, c, closeOn, { phase: 'new', createdDay: '2026-12-05' });
     assert.deepEqual([row.home, LIST_FLAGS.dueToday.test(row), LIST_FLAGS.unfinished.test(row)], [home, due, unfinished], `row ${n}: ${words}`);
@@ -977,6 +981,111 @@ test('homeOf: the rows added after review (build spec §2.2, rows 34–39 and 41
   // Plan not finished is the row's "triage", nothing more (PB4-Q13 unchanged: an old, never-invited lead with no plan is left out)
   const old = listRowOf({}, null, false, { phase: 'new', createdDay: '2026-11-20' });
   assert.deepEqual([old.home, old.triage, LIST_FLAGS.unfinished.test(old)], ['none', false, false]);
+});
+
+test('answer A1 = B (Faran, 2026-12-10): the lane of a lead saved as Urgent with no readiness is Urgent + unclear ONLY when the caller says the list is on; left out or false, every lane is the old one', () => {
+  const U = ['urgent', 'standard', 'review', null], RD = ['ready', 'future', 'info', null];
+  const extras = [{}, { removalOrder: 'Yes' }, { deadlineDate: '2026-01-01' }, { priority: 'Critical' }, { outcome: 'Newsletter' }, { outcome: 'Not Wanted' }];
+  const mk = (u, r) => plan({ ...(u ? { u: { val: u } } : {}), ...(r ? { r: { val: r } } : {}) });
+  let moved = 0;
+  for (const u of U) for (const r of RD) for (const x of extras) for (const closedNow of [false, true]) {
+    const l = lead(x), p = mk(u, r);
+    const was = R.lane(l, p, closedNow);
+    // false, and every value that is not exactly true, is the old rule (a caller that passes nothing changes nothing)
+    for (const off of [false, undefined, null, 0, '', 'on', 1]) assert.equal(R.lane(l, p, closedNow, off), was, JSON.stringify([u, r, x, off]));
+    const now = R.lane(l, p, closedNow, true);
+    const alone = !closedNow && R.effectiveUrgency(l, p) === 'urgent' && !r;
+    if (alone) { moved++; assert.deepEqual([was, now], ['', 'orange'], JSON.stringify([u, r, x])); } else assert.equal(now, was, JSON.stringify([u, r, x]));
+  }
+  assert.equal(moved, 3, 'only Urgent with no readiness and no review open: the three leads here with no risk signal (the lane never reads the Outcome — homeOf does, before the lane)');
+  // the cases named in the answer's brief, one by one
+  assert.equal(R.lane(lead({}), mk('urgent', null), false, true), 'orange', 'Urgent, no readiness: Urgent + unclear');
+  assert.equal(R.LANES[R.lane(lead({}), mk('urgent', null), false, true)], 'Urgent + unclear');
+  assert.equal(R.lane(lead({}), mk('standard', null), false, true), '', 'Standard, no readiness: Not classified');
+  assert.equal(R.lane(lead({}), mk(null, 'ready'), false, true), '', 'only readiness saved: Not classified');
+  assert.equal(R.lane(lead({}), mk(null, null), false, true), '', 'nothing saved: Not classified');
+  assert.equal(R.lane(lead({}), mk('urgent', 'ready'), false, true), 'red', 'finished as Ready now: Urgent + ready');
+  assert.equal(R.lane(lead({}), mk('urgent', null), true, true), 'grey', 'a closed lead stays Closed');
+  // after "I have reviewed it" = Urgent with nothing else saved (the review is cleared: the urgency in force is Urgent)
+  const DL = { deadlineDate: '2027-01-20' };
+  const reviewed = R.mergeClearReview({}, lead(DL), 'urgent', 'Melanie', '2026-12-06T15:00:00Z');
+  assert.deepEqual([R.lane(lead(DL), reviewed, false), R.lane(lead(DL), reviewed, false, true)], ['', 'orange']);
+  // a NEW risk signal after that reopens the review: orange either way, as before
+  assert.deepEqual([R.lane(lead({ ...DL, removalOrder: 'Yes' }), reviewed, false), R.lane(lead({ ...DL, removalOrder: 'Yes' }), reviewed, false, true)], ['orange', 'orange']);
+});
+
+test('answer A1 = B: duty with the list on moves ONLY the lane — the lead still has the readiness gap ("Plan not finished"), today and every other field are the same', () => {
+  const plans = [plan({ u: { val: 'urgent' } }), plan({ u: { val: 'urgent' }, n: { val: 'assess', due: TODAY } }), plan({ u: { val: 'urgent' }, n: { due: addDays(TODAY, -2) } }),
+    plan({ u: { val: 'standard' } }), plan({ r: { val: 'ready' } }), plan({}), null, P.red(), P.urgentInfo(), P.green(), P.picked(), P.closed()];
+  const leads = [{}, { leadOwner: 'Melanie' }, DEADLINE, { outcome: 'Newsletter' }, { outcome: 'Webinar' }, { outcome: 'Not Wanted' }, { bookingStatus: 'Booked' }];
+  let moved = 0;
+  for (const o of leads) for (const p of plans) for (const closeOn of [false, true]) {
+    const was = R.duty(lead(o), p, TODAY, closeOn), now = R.duty(lead(o), p, TODAY, closeOn, true);
+    assert.deepEqual({ ...now, lane: was.lane }, was, 'every field but the lane: ' + JSON.stringify([o, p && p.u, closeOn]));
+    assert.deepEqual(R.duty(lead(o), p, TODAY, closeOn, false), was, 'false = the old answer');
+    if (now.lane !== was.lane) {
+      moved++;
+      assert.deepEqual([was.lane, now.lane, now.urgency, now.readiness], ['', 'orange', 'urgent', null]);
+      assert.ok(now.missing.includes('readiness'), 'the readiness gap stays');
+      if (now.open) assert.equal(now.triage, true, 'still "Plan not finished"');
+    }
+  }
+  assert.ok(moved > 0);
+  // the exact gaps of the lead of the answer: reviewed as Urgent, nothing else saved, a person set
+  const d = R.duty(lead({ ...DEADLINE, leadOwner: 'Melanie' }), R.mergeClearReview({}, lead(DEADLINE), 'urgent', ...STAMP), TODAY, false, true);
+  assert.deepEqual([d.lane, d.review, d.urgency, d.triage, d.today, d.missing], ['orange', false, 'urgent', true, false, ['readiness', 'next step', 'due date']]);
+});
+
+test('answer A1 = B on the list row: the home, the pill\'s lane, the sort key, the action order and the sheets all say Urgent + unclear; "Plan not finished" stays; everything else in the brief is unchanged', () => {
+  const urgentOnly = plan({ u: { val: 'urgent' } });
+  const CTX = { phase: 'new', createdDay: '2026-12-05' };
+  const row = listRowOf({}, urgentOnly, false, CTX);
+  assert.deepEqual([row.home, row.lane, row.urgency, row.planState], ['urgent-unclear', 'orange', 'urgent', 'ok']);
+  assert.equal(R.HOME_WORDS[row.home], R.LANES[row.lane], 'the card and the pill carry the same words');
+  assert.equal(R.LANES[row.lane], 'Urgent + unclear');
+  assert.deepEqual([row.triage, LIST_FLAGS.unfinished.test(row), row.today, LIST_FLAGS.dueToday.test(row), row.review], [true, true, false, false, false]);
+  assert.deepEqual(row.missing, ['readiness', 'next step', 'due date'], 'every "Missing" word stays');
+  assert.deepEqual(row.sheets, ['triage', 'urgent-unclear'], 'the old sheets follow the same lane (no part of the row disagrees)');
+  // the order: with the orange lane (after Urgent + ready, before Standard + ready), not with Not classified
+  assert.equal(row.actionKey.split('|')[3], String(R.LANE_ORDER.indexOf('orange')));
+  assert.equal(row.actionKey, listRowOf({}, P.urgentInfo(), false, CTX).actionKey, 'the same action order as a lead saved Urgent + Information needed with nothing overdue');
+  // the list's own filter and sort read the row's lane (the real engine add-on, never a copy)
+  const LF = require('../src/routes/leadsTableFilters');
+  const spec = LF.leadsPlanAddOn(LF.leadsTableSpec(), { lq: true, words: LF.LEADS_PLAN_WORDS });
+  assert.equal(spec.facets.lane.get(row), 'orange');
+  assert.equal(spec.facets.lane.text(spec.facets.lane.get(row)), 'Urgent + unclear');
+  assert.equal(spec.facets.home.get(row), 'urgent-unclear');
+  assert.equal(spec.facets.home.text(spec.facets.home.get(row)), 'Urgent + unclear');
+  assert.equal(spec.sorts.lane(row), R.LANE_ORDER.indexOf('orange'));
+  // it stays there with a next step or a date saved, until readiness is saved
+  assert.equal(listRowOf({}, plan({ u: { val: 'urgent' }, n: { val: 'assess', due: addDays(TODAY, 3) } }), false, CTX).home, 'urgent-unclear');
+  assert.equal(listRowOf({}, plan({ u: { val: 'urgent' }, r: { val: 'ready' } }), false, CTX).home, 'urgent-ready', 'finished as Ready now: it moves to Urgent + ready');
+  assert.equal(listRowOf({}, plan({ u: { val: 'urgent' }, r: { val: 'info' } }), false, CTX).home, 'urgent-unclear');
+  // UNCHANGED — Standard with no readiness, only readiness, nothing saved, a cell that could not be read
+  for (const [words, p] of [['Standard, no readiness', plan({ u: { val: 'standard' } })], ['only readiness', plan({ r: { val: 'ready' } })], ['a saved cell with no part', plan({})], ['nothing saved', null], ['could not be read', '{not json']]) {
+    const r = listRowOf({}, p, false, CTX);
+    assert.deepEqual([r.home, r.lane], ['none', ''], words);
+  }
+  // UNCHANGED — the Outcome still wins over the lane (Newsletter, Webinar, the webinar mark), Not Wanted is under All only
+  assert.equal(listRowOf({ outcome: 'Newsletter' }, urgentOnly).home, 'no-fit');
+  assert.equal(listRowOf({ outcome: 'Webinar' }, urgentOnly).home, 'future');
+  assert.equal(listRowOf({ webinar: 'Yes' }, urgentOnly).home, 'future');
+  assert.equal(listRowOf({ outcome: 'Not Wanted' }, urgentOnly).home, 'not-wanted');
+  assert.equal(listRowOf({ outcome: 'Follow-Up' }, urgentOnly).home, 'urgent-unclear', 'Follow-Up has no home of its own: it follows the lane');
+  // UNCHANGED — a closed lead stays Closed (closing on); with closing off the closure is not in force and the lane is what was saved
+  const closedUrgent = plan({ u: { val: 'urgent' }, n: { val: 'close', by: 'Melanie', at: '2026-12-05T03:00:00Z' }, c: { reason: 'not-viable', by: 'Melanie', at: '2026-12-05T03:00:00Z' } });
+  assert.deepEqual([listRowOf({}, closedUrgent, true).home, listRowOf({}, closedUrgent, true).lane], ['closed', 'grey']);
+  assert.equal(listRowOf({}, closedUrgent, false).home, 'urgent-unclear');
+  // UNCHANGED — an unread cell with an open review is still under Urgent + unclear by the review, its lane still empty
+  const unread = listRowOf(DEADLINE, '{not json');
+  assert.deepEqual([unread.home, unread.lane, unread.planState], ['urgent-unclear', '', 'unread']);
+});
+
+test('answer A1 = B: who is suggested for the next step does not move (the answer is about where the lead sits) — a lead saved as Urgent with no readiness gets no "consultant first" suggestion', () => {
+  const opts = { roster: ROSTER };
+  assert.deepEqual(R.suggestPerson(lead({}), plan({ u: { val: 'urgent' } }), 'Shermin', opts), { kind: 'none', names: [], text: '' });
+  assert.equal(R.suggestPerson(lead({}), plan({ u: { val: 'urgent' }, n: { val: 'consultation' } }), 'Shermin', opts).text, 'Books the consultation');
+  assert.equal(R.suggestPerson(lead({}), plan({ u: { val: 'urgent' }, r: { val: 'info' } }), 'Shermin', opts).kind, 'routed', 'Urgent + Information needed: as before');
 });
 
 test('homeOf: every answer is one of the nine known ids; a lead not on the list\'s open side has no tab; listRow\'s other fields do not move', () => {
@@ -994,7 +1103,8 @@ test('homeOf: every answer is one of the nine known ids; a lead not on the list\
     if (row.closed) assert.equal(row.home, 'closed');
     else assert.notEqual(row.home, 'closed', 'closed only while the closure is in force');
     if (row.review && !row.closed && row.home !== 'not-wanted') assert.equal(row.home, 'urgent-unclear', 'an open review wins (Q2 = A)');
-    // (nothing here says where "saved as Urgent with no readiness" sits: open question A1)
+    // answer A1 = B (2026-12-10): a readable plan in force as Urgent is never under Not classified yet, whatever else is saved
+    if (row.planState === 'ok' && row.urgency === 'urgent') assert.notEqual(row.home, 'none', JSON.stringify([o, p]));
     // sheets / today / triage are exactly what they were (the sheets layer's own tests pin their values)
     assert.equal(row.today, row.sheets.includes('today'));
     assert.equal(row.triage, row.sheets.includes('triage'));

@@ -10,7 +10,9 @@
  * exactly as before.
  *
  *   partA() — LEAD_QUALIFY=panel or on: the Lead plan box on the lead page.
- *   partB() — LEAD_QUALIFY=on: the plan on the Leads list too.
+ *   partB() — LEAD_QUALIFY=on: the plan on the Leads list too. Pass it to
+ *             leadPlanRules.duty / lane as listOn (answer A1 = B, 2026-12-10: a lead
+ *             saved as Urgent with no readiness is Urgent + unclear, list and lead page).
  *   closeOn() — LEAD_CLOSE (only with LEAD_QUALIFY=on): closing a lead. Pass it to
  *               leadPlanRules.isClosed / isOpen / duty — the rules never read a switch.
  *

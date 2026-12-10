@@ -10,7 +10,9 @@
 // start. The rows are the made-up board's GET /api/leads answer (fixed clock, 0 Monday calls).
 // Off / panel = byte for byte the old page: test/leadsSheetsUi.test.js (the 101eec0 pins, not edited).
 //
-// No test here pins an answer for truth-table rows 33 and 40 (a lead saved Urgent with no readiness): open question A1.
+// Truth-table rows 33 and 40 (a lead saved as Urgent with no readiness): answer A1 = B (Faran, 2026-12-10) — it stays
+// under Urgent + unclear until its plan is finished. Pinned on the rules in test/leadPlanRules.test.js, on the lead's own
+// page in test/leadPlanUrgentUnclear.test.js, and on this page in the test "answer A1 = B on the page" below.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1352,7 +1354,8 @@ const colNames = (p) => p.heading().map((th) => { const l = th.querySelector('.t
 const isDue = (r) => !!r.today || (r.home === 'urgent-unclear' && !!r.review);
 /** Rows of the truth table (build spec 2.2) as the server sends them — the values are the ones test/leadPlanRules.test.js
     proves on the real rules: 37 a hand-picked "Human review required" with its step due later; 38 Outcome Webinar + an open
-    deadline review; 41 Outcome Newsletter + an open deadline review. (Rows 33 and 40 wait for open question A1: not here.) */
+    deadline review; 41 Outcome Newsletter + an open deadline review. (Rows 33 and 40 — answer A1 = B, 2026-12-10 — have their
+    own test below, on the server's own rows.) */
 const tableRows = (all) => {
   const base = all.find((r) => String(r.id) === '511');
   const mk = (id, more) => ({ ...base, id, name: 'Table row ' + id, today: false, triage: false, review: false, urgent: false, ...more });
@@ -1472,6 +1475,82 @@ test('"Plan not finished" (the old Needs triage rows): the rows with triage, no 
   assert.deepEqual(chipWords(p), []);
   assert.equal(!!p.st().unfinished, false);
   assert.equal(p.tabN(''), p.list.length);
+});
+
+test('answer A1 = B on the page (Faran, 2026-12-10; rows 33 and 40): a lead saved as Urgent with no readiness — the server\'s own rows — is on the card Urgent + unclear with the amber pill, on the Lead plan filter\'s "Urgent + unclear" line, sorted with it, and under "Plan not finished" with "readiness" in Missing; Standard with no readiness stays under Not classified yet', async () => {
+  const L = (id, o) => ({ id: String(id), fullName: `Person ${id}`, createdAt: new Date(H.NOW - 2 * H.DAY).toISOString(), bookingStatus: 'Not Yet', bookingInvite: '',
+    sourceChannel: 'Website', leadOwner: 'Melanie', hasEmail: true, hasPhone: true, priority: 'Medium', leadPlan: '', ...o });
+  const DL = { deadlineDate: '2027-01-20' };
+  const list = H.board().concat([
+    L(601, { ...DL, leadPlan: R.serialize(R.mergeClearReview({ v: 1, rev: 0 }, DL, 'urgent', 'Melanie', '2026-12-06T15:00:00.000Z')) }),   // row 33: "I have reviewed it" = Urgent, nothing else
+    L(602, { leadPlan: H.planCell({ u: { val: 'urgent' } }) }),                                 // row 40: only urgency saved, as Urgent
+    L(603, { leadPlan: H.planCell({ u: { val: 'standard' } }) }),                               // Standard with no readiness
+    L(604, { outcome: 'Newsletter', leadPlan: H.planCell({ u: { val: 'urgent' } }) }),          // the Outcome still wins
+  ]);
+  const rows = (await H.apiLeads({ LEAD_QUALIFY: 'on' }, { list })).body.leads;   // GET /api/leads through the route
+  const base = await leadsPage();
+  const p = await leadsPage({ rows });
+  assert.equal(p.list.length, base.list.length + 4);
+  // the cards: Urgent + unclear gains the two; Not classified yet only the Standard one; No current service fit the Newsletter one
+  const gain = Object.fromEntries(TAB_IDS.map((t) => [t, p.tabN(t) - base.tabN(t)]));
+  assert.deepEqual(gain, { 'urgent-ready': 0, 'urgent-unclear': 2, 'standard-ready': 0, future: 0, 'no-fit': 1, none: 1, 'getting-info': 0 });
+  const rowOf = (id) => p.$('qbody').querySelectorAll('tr.row').find((tr) => tr.getAttribute('data-id') === id);
+  const cell = (id, col) => rowOf(id).querySelectorAll('td')[LQL.lqlColIds(p.curTab(), p.LQL().all, p.st()).indexOf(col)];
+  // under the card: both leads, each with the amber pill that says the card's own words, and no second line (no review, no step)
+  p.tab('urgent-unclear').click();
+  p.stripAll().onclick();
+  for (const id of ['601', '602']) {
+    assert.ok(p.shownIds().includes(id), id + ' is under Urgent + unclear');
+    assert.equal(words(cell(id, 'leadPlan')), 'Urgent + unclear', id);
+    assert.ok(cell(id, 'leadPlan').querySelector('.pill.amber'), id + ': the amber pill');
+    assert.ok(words(p.tab('urgent-unclear')).startsWith(words(cell(id, 'leadPlan'))), id + ': the pill says the card\'s own name');
+  }
+  assert.ok(!p.shownIds().includes('603') && !p.shownIds().includes('604'));
+  // the line under the stage buttons counts open reviews only: these two are not reviews
+  assert.equal(p.line('q-cat-from'), 'An automatic review is open on ' + p.byHome('urgent-unclear').filter((r) => r.review === true).length + ' of the ' + p.tabN('urgent-unclear') + ' leads listed here (a deadline date, a removal order, a CBSA or IRCC letter, or Priority Critical).');
+  assert.ok(p.byHome('urgent-unclear').filter((r) => r.review === true).length === p.tabN('urgent-unclear') - 2);
+  // "Plan not finished": still there, with the gaps in the Missing column
+  p.set((st) => { st.unfinished = true; });
+  assert.ok(p.shownIds().includes('601') && p.shownIds().includes('602'), 'both are still "Plan not finished"');
+  const gaps = (id) => cell(id, 'missing').querySelectorAll('.lql-tag').filter((t) => !t.classList.contains('lql-amber')).map((t) => words(t));
+  assert.deepEqual(gaps('601'), ['readiness', 'next step', 'due date']);
+  assert.deepEqual(gaps('602'), ['readiness', 'next step', 'due date']);
+  // "Due today": not due (no review is open, nothing is due)
+  p.clear();
+  p.$('btn-due').click();
+  assert.ok(!p.shownIds().includes('601') && !p.shownIds().includes('602'));
+  p.clear();
+  // Not classified yet: the Standard one, never the two
+  p.tab('none').click();
+  p.stripAll().onclick();
+  assert.ok(p.shownIds().includes('603'));
+  assert.equal(words(cell('603', 'leadPlan')), 'Not classified');
+  assert.ok(!p.shownIds().includes('601') && !p.shownIds().includes('602'));
+  // No current service fit: the Outcome wins for the card; the pill still shows the plan's own lane (as for every Outcome lead)
+  p.tab('no-fit').click();
+  p.stripAll().onclick();
+  assert.ok(p.shownIds().includes('604'));
+  assert.equal(words(cell('604', 'leadPlan')), 'Urgent + unclear');
+  // the Lead plan column's filter: its "Urgent + unclear" line holds them (All: every lead whose saved lane is orange)
+  p.tab('').click();
+  p.set((st) => { st.sel.lane = ['orange']; });
+  assert.deepEqual(p.shownIds().length, p.tabN(''));
+  assert.deepEqual(p.SHOWN().sort(), p.list.filter((r) => r.planState !== 'unread' && r.lane === 'orange').map((r) => String(r.id)).sort());
+  for (const id of ['601', '602', '604']) assert.ok(p.SHOWN().includes(id), id);
+  assert.ok(!p.SHOWN().includes('603'));
+  p.set((st) => { st.sel.lane = ['__none__']; });
+  assert.ok(p.SHOWN().includes('603') && !p.SHOWN().includes('601') && !p.SHOWN().includes('602'), 'the "Not classified" line no longer holds them');
+  p.clear();
+  // the sort "Most urgent first": with the orange lane, before Standard + ready and Not classified
+  p.set((st) => { st.sort = { key: 'lane', dir: 'asc' }; });
+  p.stripAll().onclick();
+  for (const ids of Object.values(p.drawn())) {
+    const order = ids.map((id) => { const r = p.list.find((x) => String(x.id) === id); return R.LANE_ORDER.indexOf(r.planState === 'unread' ? '' : r.lane); });
+    assert.deepEqual(order, order.slice().sort((a, b) => a - b));
+  }
+  const newIds = p.drawn().new;
+  for (const id of ['501', '601', '602', '603']) assert.ok(newIds.includes(id), id + ' is in the New group');
+  assert.ok(newIds.indexOf('602') < newIds.indexOf('603') && newIds.indexOf('601') < newIds.indexOf('501'), 'before the Not classified leads of the same group');
 });
 
 test('the Due / Missing / Closed columns follow the filters: Due while "Due today" is on, Missing while "Plan not finished" is on (both: Due, then Missing), Closed on the Closed tab — and the header, every heading, the empty row and every row agree for every tab × flag × All columns', async () => {
