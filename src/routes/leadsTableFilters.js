@@ -261,7 +261,7 @@ function leadsTableScript(opts) {
 }
 
 /** The NEW words the list's own add-on puts on screen with the category tabs (2026-12-10) — every one of them, in this
-    one place. DRAFTS until Faran approves them (build spec §13 A6 / A7); the switch stays off until then. They reach the
+    one place. Approved by Faran on 2026-12-10 (build spec §13 A6 / A7). They reach the
     page functions through ctx.words.say. (The tab labels, their hover hints and the "All" word are leadPlanRules'
     HOME_WORDS / HOME_TIPS.)
     WHEN CHANGING A WORD here or in HOME_WORDS / HOME_TIPS: no straight double quote ("), no <, no backslash, no
@@ -295,7 +295,7 @@ const LEADS_PLAN_WORDS = (() => {
 const NOT_PLAIN_TEXT = /[<\\`]|\$\{/;
 /** The keys of LEADS_PLAN_WORDS the page carried before the category tabs: the Lead plan's own fixed lane and next-step
     words. Checked when this file loads, exactly as before (adminLeads requires this file at the app's start, whatever
-    LEAD_QUALIFY says). The NEW words — homes, homeTips, say: the DRAFT sentences Faran may still change — are NOT checked
+    LEAD_QUALIFY says). The NEW words — homes, homeTips, say: the sentences Faran may ask to change — are NOT checked
     here: a slip in one of them must never stop the app while the switch is off or on panel (review 2026-12-10). */
 const WORDS_BEFORE_TABS = ['lanes', 'unread', 'next', 'laneOrder', 'nextOrder'];
 if (NOT_PLAIN_TEXT.test(JSON.stringify(WORDS_BEFORE_TABS.map((k) => LEADS_PLAN_WORDS[k])))) throw new Error('leadsTableFilters: the Lead plan words must be plain text');

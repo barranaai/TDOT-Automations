@@ -136,7 +136,7 @@ const LQ_WORDS = {
   panel: 'Lead plan: switched on (LEAD_QUALIFY=panel). Each open lead page shows the Lead plan box; a lead that has moved on shows it only if a plan was saved before. The Leads list is not changed.',
   on: 'Lead plan: switched on (LEAD_QUALIFY=on). Each open lead page shows the Lead plan box; a lead that has moved on shows it only if a plan was saved before.',
   // only with LEAD_QUALIFY=on (Round 2 Part B, 2026-12-09; the Leads list by category 2026-12-10): what the Leads list
-  // shows, then the category owners. DRAFT words until Faran approves them (the switch stays off until then).
+  // shows, then the category owners. Words approved by Faran 2026-12-10.
   onList: ' The Leads list shows the leads by category in cards at the top (with Not classified yet, Getting information and All beside them), the booking stages as groups that open and close, the Lead plan column, and a slimmer table with an All columns button.',
   ownersNone: ' No category owners are set (LEAD_SHEET_OWNERS).',
   ownersStart: ' Category owners (LEAD_SHEET_OWNERS): ',

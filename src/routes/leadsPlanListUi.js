@@ -45,7 +45,7 @@ const { leadsTableOpts, leadsR3Opts } = require('./leadsTableFilters');
 
 // ══ THE WORDS ═══════════════════════════════════════════════════════════════════════════════════════════════════
 // Every NEW or CHANGED sentence this file puts on screen is in the two objects below — one place, so a change is one
-// edit. They are DRAFTS until Faran approves them (build spec §13 A6 / A7); the switch stays off until then.
+// edit. Approved by Faran on 2026-12-10 (build spec §13 A6 / A7).
 // (The tab labels, their hover hints, the chart lines on the cards and the "a lead comes here when" sentences are
 // leadPlanRules' HOME_WORDS / HOME_TIPS / HOME_HINTS / HOME_HOW. The amber consent line is NOFIT_NOTE, unchanged.)
 

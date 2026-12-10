@@ -460,7 +460,7 @@ function sheetsOf(lead, d, ctx) {
 // Faran's instruction: the five chart categories are the top-level tabs; the booking stages are groups under each.
 // Worked out when the list is read — nothing is saved, no Monday column. sheetsOf (above) stays as it is.
 //
-// THE WORDS BELOW ARE DRAFTS until Faran approves them (build spec §13 A6 / A7): the labels, the hover hints and the
+// THE WORDS BELOW WERE APPROVED BY FARAN on 2026-12-10 (build spec §13 A6 / A7): the labels, the hover hints and the
 // "a lead comes here when" sentences. They are all here, in one place, so a change is one edit.
 // WHEN CHANGING A WORD: no straight double quote ("), no < or >, no backslash, no backtick — the words go into a page
 // script and into CSS. Use the curly quotes “ ” instead. npm test checks it (test/leadPlanRules.test.js); a word that
@@ -485,7 +485,7 @@ const HOME_HINTS = {
   future: 'Not ready now, but may convert',
   'no-fit': 'Not eligible or not viable at this time',
 };
-/** The hover hint of each tab ('' = All). DRAFT words. */
+/** The hover hint of each tab ('' = All). Approved by Faran 2026-12-10. */
 const HOME_TIPS = {
   'urgent-ready': 'Lead plan saved as Urgent and Ready now',
   'urgent-unclear': 'An automatic review is open (deadline date, removal order, CBSA or IRCC letter, Priority Critical), or the Lead plan says Urgent and is not marked Ready now, or Human review required',
@@ -497,7 +497,7 @@ const HOME_TIPS = {
   '': 'Every card, Not classified yet and Getting information together, and Not Wanted leads',
   closed: 'Closed in the Lead plan. Not counted in All',
 };
-/** When a lead comes to a tab — said on a tab that has no lead yet. DRAFT words. (None for Not classified yet and All.) */
+/** When a lead comes to a tab — said on a tab that has no lead yet. Approved by Faran 2026-12-10. (None for Not classified yet and All.) */
 const HOME_HOW = {
   'urgent-ready': 'A lead comes here when someone saves its Lead plan as Urgent and Ready now.',
   'urgent-unclear': 'A lead comes here when an automatic review is open on it (a deadline date, a removal order, a CBSA or IRCC letter, or Priority Critical), or its Lead plan is saved as Urgent and not marked Ready now, or as Human review required.',
