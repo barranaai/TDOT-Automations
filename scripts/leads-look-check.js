@@ -22,6 +22,11 @@
  *      Colours are measured on the cards AND under the panel (the stage buttons, the lines, the group headings, the
  *      words of an empty list — on every tab and with a search that matches nothing), and a stage button's keyboard
  *      ring is checked to be whole (added after the review of 2026-12-10).
+ *      The "at a glance" boxes, quieter (answer A2 = B, 2026-12-10): each box's label and number on one line where
+ *      the label's longest word fits beside the number, the number's size, no overlap, nothing cut off, the box
+ *      heights, the keyboard ring and the pressed look whole, and the same with wide numbers put in. Each width is
+ *      also measured WITHOUT the quieter rules (the constant GLANCE_QUIET_CSS taken out of the page — the page as it
+ *      was at 482d643), and the script prints how many px shorter the strip is and how much higher the first lead sits.
  *
  * What it never does: it never reaches the network (http, https, sockets, DNS and fetch are refused in this process,
  * and the browser is started with every host unresolvable), never reads a .env file (dotenv is replaced by a stand-in
@@ -249,7 +254,7 @@ function framesPage(page, title, frames, probe) {
 // ── 6. The measurements (run inside the page, in a local headless Chrome with every host unresolvable) ─────────
 /* eslint-disable no-var */
 /** Runs INSIDE the page. Writes what it measured into the parent page as <pre id="look-result">. Plain old JavaScript. */
-function probe(want) {
+function probe(want, mode) {
   var R = { w: window.innerWidth, h: window.innerHeight, checks: [], notes: {} };
   function $(s) { return document.querySelector(s); }
   function $$(s) { return Array.prototype.slice.call(document.querySelectorAll(s)); }
@@ -265,9 +270,103 @@ function probe(want) {
   function ratio(f, b) { var a = lum(f), c = lum(b); return (Math.max(a, c) + 0.05) / (Math.min(a, c) + 0.05); }
   function bgOf(el) { var out = { r: 255, g: 255, b: 255, a: 1 }, chain = []; for (var e = el; e; e = e.parentElement) chain.unshift(e); chain.forEach(function (e) { var c = rgb(getComputedStyle(e).backgroundColor); if (c && c.a > 0) out = over(c, out); }); return out; }
   function done() { var pre = parent.document.createElement('pre'); pre.id = 'look-result'; pre.textContent = JSON.stringify(R); parent.document.body.appendChild(pre); }
+  function r1(v) { return Math.round(v * 10) / 10; }
+  /** The "at a glance" strip as it is drawn now: its height, each box's height, where the label and the number sit. */
+  function glanceLook() {
+    var strip = $('#lg-strip'), grid = $('#lg-strip .lg-grid');
+    if (!strip || strip.hidden || !grid) return null;
+    /* the strip's height as it is SEEN: from its top to the bottom of its lowest box. (The strip's own box is no measure:
+       without the quieter rules its grid ends 10px under the last row and takes them back with a margin of -10px.) */
+    var stop = strip.getBoundingClientRect().top, low = $$('#lg-strip .lg-box').reduce(function (m, b) { return Math.max(m, b.getBoundingClientRect().bottom); }, stop);
+    var out = { strip: r1(low - stop), boxes: [] };
+    $$('#lg-strip .lg-box').forEach(function (b) {
+      var l = b.querySelector('.lg-l'), n = b.querySelector('.lg-n'), br = b.getBoundingClientRect(), nr = n.getBoundingClientRect(), ncs = getComputedStyle(n), bcs = getComputedStyle(b);
+      var lr = document.createRange(); lr.selectNodeContents(l);
+      var words = Array.prototype.slice.call(lr.getClientRects()).filter(function (q) { return q.width > 0; });
+      var nrg = document.createRange(); nrg.selectNodeContents(n);
+      var numLines = Object.keys(Array.prototype.slice.call(nrg.getClientRects()).reduce(function (m, q) { m[Math.round(q.top)] = 1; return m; }, {})).length;
+      var first = words[0];
+      /* the narrowest the label can be: its longest word (a copy of the label, out of the flow, measured and taken away) */
+      var copy = l.cloneNode(true); copy.style.cssText = 'position:absolute; left:0; top:0; visibility:hidden; width:min-content;'; b.appendChild(copy);
+      var word = copy.getBoundingClientRect().width; b.removeChild(copy);
+      var room = b.clientWidth - parseFloat(bcs.paddingLeft) - parseFloat(bcs.paddingRight), gap = parseFloat(bcs.columnGap) || 0;
+      var kids = Array.prototype.slice.call(b.children).map(function (k) { return k.getBoundingClientRect(); });
+      out.boxes.push({ id: b.getAttribute('data-lg'), w: r1(br.width), h: r1(br.height), label: txt(l), number: txt(n),
+        labelLines: Object.keys(words.reduce(function (m, q) { m[Math.round(q.top)] = 1; return m; }, {})).length,
+        numberPx: ncs.fontSize, tabular: /tabular-nums/.test(ncs.fontVariantNumeric), numberLines: numLines, numberW: r1(nr.width),
+        /* one line: the number starts at or after the end of the label's first line, and the two share that line's height */
+        sameLine: !!first && nr.top < first.bottom && nr.bottom > first.top && nr.left >= first.right - 0.5,
+        fits: word + gap + nr.width <= room + 0.5, longestWord: r1(word), room: r1(room),
+        overlap: words.some(function (q) { return q.left < nr.right - 0.5 && q.right > nr.left + 0.5 && q.top < nr.bottom - 0.5 && q.bottom > nr.top + 0.5; }),
+        cut: b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1 || kids.some(function (q) { return q.left < br.left - 0.5 || q.right > br.right + 0.5 || q.top < br.top - 0.5 || q.bottom > br.bottom + 0.5; }),
+        pressed: b.classList.contains('on') });
+    });
+    var row = $('#qbody tr.row'), cat = $('#q-cat');
+    out.panelTop = cat ? Math.round(cat.getBoundingClientRect().top + window.scrollY) : null;
+    out.stripBottom = Math.round(low + window.scrollY);
+    out.firstLead = row ? Math.round(row.getBoundingClientRect().top + window.scrollY) : null;
+    out.sideways = [document.documentElement.scrollWidth, window.innerWidth];
+    return out;
+  }
   (async function () {
     try {
       for (var i = 0; i < 200 && !$$('#qbody tr.lql-grp').length; i++) await wait(50);
+      for (var gi = 0; gi < 40 && !$$('#lg-strip .lg-box').length; gi++) await wait(50);
+      /* at a glance — measured first, before anything is pressed. mode "strip": only this (the page without the quieter rules) */
+      var GL = glanceLook();
+      R.notes.glance = GL;
+      if (mode === 'strip') { check('the at-a-glance strip is on the page', !!GL && GL.boxes.length === 5, GL && GL.boxes.length); done(); return; }
+      check('at a glance: five boxes, above the panel', !!GL && GL.boxes.length === 5 && GL.stripBottom <= GL.panelTop, GL && [GL.boxes.length, GL.stripBottom, GL.panelTop]);
+      if (GL) {
+        var gbad = function (f) { return GL.boxes.filter(f).map(function (b) { return b.id + ' "' + b.number + '" ' + b.numberPx + ' lines ' + b.numberLines + ' label lines ' + b.labelLines + ' word ' + b.longestWord + ' + number ' + b.numberW + ' in ' + b.room; }); };
+        check('at a glance: every number is 17px, in tabular figures and on one line (never split)', gbad(function (b) { return b.numberPx !== '17px' || !b.tabular || b.numberLines !== 1; }).length === 0, GL.boxes.map(function (b) { return [b.id, b.number, b.numberPx, b.tabular, b.numberLines]; }));
+        check('at a glance: label and number share the first line wherever the label\'s longest word fits beside the number', gbad(function (b) { return b.fits && !b.sameLine; }).length === 0, gbad(function (b) { return b.fits && !b.sameLine; }));
+        R.notes.glanceNumberOnItsOwnLine = gbad(function (b) { return !b.sameLine; });
+        if (R.w >= 390) check('at a glance, 390 wide and more: every box has its label and its number on one line', R.notes.glanceNumberOnItsOwnLine.length === 0, R.notes.glanceNumberOnItsOwnLine);
+        check('at a glance: no label overlaps its number; nothing is cut off or outside its box', gbad(function (b) { return b.overlap || b.cut; }).length === 0, gbad(function (b) { return b.overlap || b.cut; }));
+        check('at a glance: every box is 44px tall or more', GL.boxes.every(function (b) { return b.h >= 44; }), GL.boxes.map(function (b) { return b.h; }));
+        /* the same with wide numbers put in for a moment (the made-up board's own numbers are three digits at most) */
+        var WIDE = { A: '1,234', B: '1,234', C: '1,234', D: '128', E: '23.9 hours' }, kept = {};
+        $$('#lg-strip .lg-box').forEach(function (b) { var id = b.getAttribute('data-lg'), n = b.querySelector('.lg-n'); kept[id] = n.textContent; n.textContent = WIDE[id] || n.textContent; });
+        await wait(30);
+        var GW = glanceLook();
+        $$('#lg-strip .lg-box').forEach(function (b) { b.querySelector('.lg-n').textContent = kept[b.getAttribute('data-lg')]; });
+        await wait(30);
+        R.notes.glanceWideNumbers = { strip: GW.strip, boxes: GW.boxes.map(function (b) { return { id: b.id, number: b.number, h: b.h, labelLines: b.labelLines, sameLine: b.sameLine, fits: b.fits, longestWord: b.longestWord, numberW: b.numberW, room: b.room }; }) };
+        check('at a glance with wide numbers put in ("1,234", "128", "23.9 hours"): the number never splits, nothing overlaps, nothing is cut off, the page does not scroll sideways, and label and number share a line wherever the longest word fits',
+          GW.boxes.every(function (b) { return b.numberLines === 1 && !b.overlap && !b.cut && (b.sameLine || !b.fits) && b.longestWord <= b.room + 0.5; }) && GW.sideways[0] <= GW.sideways[1], R.notes.glanceWideNumbers);
+        /* keyboard focus on each box that can be pressed: the whole ring shows — nothing that cuts off is nearer than the
+           ring reaches, the window's edge is not nearer, and the ring does not run into the next box */
+        var ringBad = [], ringSeen = [], gboxes = $$('#lg-strip .lg-box');
+        var gfocus = $$('#lg-strip button.lg-box, #lg-strip a.lg-box');
+        for (var fi = 0; fi < gfocus.length; fi++) {
+          var gb = gfocus[fi]; gb.focus(); await wait(20);
+          var gcs = getComputedStyle(gb), gv = gb.matches(':focus-visible'), reachG = gv && gcs.outlineStyle !== 'none' ? parseFloat(gcs.outlineWidth) + parseFloat(gcs.outlineOffset) : null;
+          var gr = gb.getBoundingClientRect(), gid = gb.getAttribute('data-lg'), why = [];
+          if (reachG == null || parseFloat(gcs.outlineWidth) < 2) why.push('no ring');
+          else {
+            for (var anc = gb.parentElement; anc && anc !== document.documentElement; anc = anc.parentElement) {
+              var acs = getComputedStyle(anc);
+              if (acs.overflowX === 'visible' && acs.overflowY === 'visible') continue;
+              var ar = anc.getBoundingClientRect();
+              if (gr.left - ar.left < reachG - 0.5 || ar.right - gr.right < reachG - 0.5 || gr.top - ar.top < reachG - 0.5 || ar.bottom - gr.bottom < reachG - 0.5) why.push('cut off by ' + nameOf(anc));
+            }
+            if (gr.left < reachG - 0.5 || window.innerWidth - gr.right < reachG - 0.5) why.push('cut off by the window\'s edge');
+            gboxes.forEach(function (o) {
+              if (o === gb) return;
+              var q = o.getBoundingClientRect(), dx = Math.max(q.left - gr.right, gr.left - q.right, 0), dy = Math.max(q.top - gr.bottom, gr.top - q.bottom, 0);
+              if (Math.max(dx, dy) < reachG - 0.5) why.push('runs into box ' + o.getAttribute('data-lg'));
+            });
+            var gring = rgb(gcs.outlineColor), gpage = bgOf(gb.parentElement);
+            if (gring && ratio(over(gring, gpage), gpage) < 3) why.push('ring colour ' + r1(ratio(over(gring, gpage), gpage)) + ' to 1 on the page');
+          }
+          ringSeen.push(gid + ': ' + gcs.outlineStyle + ' ' + gcs.outlineWidth + ', offset ' + gcs.outlineOffset + (why.length ? ' — ' + why.join(', ') : ''));
+          if (why.length) ringBad.push(gid + ': ' + why.join(', '));
+          gb.blur();
+        }
+        R.notes.glanceFocusRing = ringSeen;
+        check('at a glance: keyboard focus on a box shows the whole ring (2px, 2px clear of the box, not cut off, not run into the next box)', gfocus.length >= 1 && ringBad.length === 0, ringBad.length ? ringBad : ringSeen);
+      }
       var phone = R.w <= 760, CARDS = ['urgent-ready', 'urgent-unclear', 'standard-ready', 'future', 'no-fit'], SMALL = ['none', 'getting-info', ''];
       var cards = CARDS.map(tab), small = SMALL.map(tab), panel = rect($('#q-cat'));
       /* the numbers on the cards and the small buttons are the made-up board's own */
@@ -410,9 +509,18 @@ function probe(want) {
         var id = ['A', 'B', 'C'][bi], bx = boxes().filter(function (b) { return b.getAttribute('data-lg') === id; })[0];
         if (!bx || !(wantBox[id] > 0)) continue;
         tab('none').click(); await wait(40);
+        bx = boxes().filter(function (b) { return b.getAttribute('data-lg') === id; })[0];   /* the strip is drawn again on every list draw */
+        var hBefore = r1(bx.getBoundingClientRect().height);
         bx.click(); await wait(60);
         var listed = tabN(''), nowBox = boxes().filter(function (b) { return b.getAttribute('data-lg') === id; })[0];
         check('at a glance, box ' + id + ': one press from a category = its own list on All, pressed', tab('').classList.contains('active') && listed === wantBox[id] && nowBox.getAttribute('aria-pressed') === 'true', { list: listed, box: wantBox[id], chips: txt($('#q-chips')) });
+        /* the pressed look, whole: the tint, the edge in the box's colour all round (the border and the 1px inset line),
+           the same height as before the press, and label and number where they were */
+        var pcs = getComputedStyle(nowBox), pbg = rgb(pcs.backgroundColor), pGL = glanceLook(), pMe = pGL.boxes.filter(function (b) { return b.id === id; })[0], p0 = GL && GL.boxes.filter(function (b) { return b.id === id; })[0];
+        var pLook = { on: nowBox.classList.contains('on'), background: pcs.backgroundColor, shadow: pcs.boxShadow, borderTop: pcs.borderTopColor, borderLeft: pcs.borderLeftColor + ' ' + pcs.borderLeftWidth, h: [hBefore, pMe.h], sameLine: pMe.sameLine, cut: pMe.cut, overlap: pMe.overlap };
+        R.notes['glancePressed' + id] = pLook;
+        check('at a glance, box ' + id + ' pressed: the pressed look shows whole (tint, edge all round, inset line), the box keeps its height and its label and number stay put',
+          pLook.on && !!pbg && !(pbg.r === 255 && pbg.g === 255 && pbg.b === 255) && /inset/.test(pcs.boxShadow) && pcs.borderTopColor === pcs.borderLeftColor && pMe.h === hBefore && !pMe.cut && !pMe.overlap && (!p0 || pMe.sameLine === p0.sameLine), pLook);
         nowBox.click(); await wait(60);
         check('at a glance, box ' + id + ': a second press clears it and stays on All', tab('').classList.contains('active') && !txt($('#q-chips')) && tabN('') === want.all, txt($('#q-chips')));
       }
@@ -442,10 +550,10 @@ function findChrome() {
 }
 
 /** Measure one page at one width: the page in a frame of exactly that width, in a headless Chrome that can resolve no host. */
-function measure(chrome, page, want, w, h) {
+function measure(chrome, page, want, w, h, mode) {
   const { execFileSync } = require('child_process');
   const file = path.join(OUT, '.look-measure.html'), profile = path.join(OUT, '.look-chrome-profile');
-  const withProbe = '<script>(' + probe.toString() + ')(' + inScript(want) + ');</script>';
+  const withProbe = '<script>(' + probe.toString() + ')(' + inScript(want) + ',' + inScript(mode || '') + ');</script>';
   fs.writeFileSync(file, framesPage(page.replace('</body>', () => withProbe + '</body>'), 'measure', [{ w, h }]));
   try {
     const dom = execFileSync(chrome, ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-extensions',
@@ -489,13 +597,34 @@ function measure(chrome, page, want, w, h) {
     console.log('\n' + B.words);
     console.log('  leads ' + data.leads.length + ' · by category ' + JSON.stringify(counts.homes) + ' · All ' + counts.all + ' · by stage under All ' + JSON.stringify(counts.stages));
     result.boards[name] = { words: B.words, leads: data.leads.length, byCategory: counts.homes, all: counts.all, byStage: counts.stages, glance: data.glance, widths: {} };
+    // The same page WITHOUT the quieter at-a-glance rules: the one constant taken out = the page as it was at 482d643.
+    const QUIET = require(path.join(ROOT, 'src/routes/leadsPlanListUi')).GLANCE_QUIET_CSS;
+    if (typeof QUIET !== 'string' || page.split(QUIET).length !== 2) throw new Error('leads-look-check: the quieter at-a-glance rules must be on the page exactly once');
+    if (page.indexOf(QUIET) < page.indexOf(require(path.join(ROOT, 'src/routes/leadsGlanceUi')).LEADS_GLANCE_CSS)) throw new Error('leads-look-check: the quieter at-a-glance rules must come after the strip\'s own');
+    const pageBefore = page.replace(QUIET, () => '');
     if (chrome) {
       for (const [w, h] of [[1440, 900], [1024, 800], [761, 800], [390, 844], [320, 700]]) {
         const r = measure(chrome, page, counts, w, h);
         result.boards[name].widths[w] = r;
+        // at a glance, before and after: the strip's height, each box's height, where the first lead sits
+        const was = measure(chrome, pageBefore, counts, w, h, 'strip'), g0 = was.notes && was.notes.glance, g1 = r.notes && r.notes.glance;
+        r.notes.glanceBefore = g0 || null;
+        r.checks.push({ name: 'at a glance: measured with and without the quieter rules', ok: !!(g0 && g1 && g0.firstLead != null && g1.firstLead != null), got: [!!g0, !!g1] });
+        if (g0 && g1) {
+          r.notes.glanceSaved = { stripPx: Math.round((g0.strip - g1.strip) * 10) / 10, firstLeadPx: g0.firstLead - g1.firstLead, strip: [g0.strip, g1.strip], firstLead: [g0.firstLead, g1.firstLead],
+            boxes: g1.boxes.map((b, i) => ({ id: b.id, before: g0.boxes[i] && g0.boxes[i].h, after: b.h })), numberPx: [g0.boxes[0] && g0.boxes[0].numberPx, g1.boxes[0] && g1.boxes[0].numberPx] };
+          r.checks.push({ name: 'at a glance: the strip is lower than without the quieter rules, no box is taller, and the first lead sits higher by the same number of px',
+            ok: g1.strip < g0.strip && g1.boxes.every((b, i) => g0.boxes[i] && b.h <= g0.boxes[i].h + 0.5) && Math.abs((g0.firstLead - g1.firstLead) - (g0.strip - g1.strip)) <= 1, got: r.notes.glanceSaved });
+        }
         const bad = r.checks.filter((c) => !c.ok);
         failed += bad.length;
         console.log('  ' + w + ' wide: ' + (r.checks.length - bad.length) + ' of ' + r.checks.length + ' checks pass' + (r.notes && r.notes.firstLeadFromTop ? ' · the first lead is ' + r.notes.firstLeadFromTop + 'px down' : ''));
+        if (r.notes.glanceSaved) {
+          const s = r.notes.glanceSaved, own = r.notes.glanceNumberOnItsOwnLine || [];
+          console.log('    at a glance: the strip ' + s.strip[0] + 'px → ' + s.strip[1] + 'px (' + s.stripPx + 'px lower); boxes ' + s.boxes.map((b) => b.id + ' ' + b.before + '→' + b.after).join(', ')
+            + '; number ' + s.numberPx[0] + ' → ' + s.numberPx[1] + '; the first lead is ' + s.firstLeadPx + 'px higher than at 482d643, the page without the quieter rules (' + s.firstLead[0] + ' → ' + s.firstLead[1] + 'px down)'
+            + (own.length ? '; number on a line of its own: ' + own.map((x) => x.split(' ')[0]).join(', ') : '; every label and number on one line'));
+        }
         for (const c of bad) console.log('    NOT OK: ' + c.name + ' — ' + JSON.stringify(c.got).slice(0, 400));
       }
     }

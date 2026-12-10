@@ -2179,6 +2179,112 @@ test('the phone toolbar rule is in the category page\'s CSS and not in the off /
   }
 });
 
+// ── At a glance, quieter (Faran's answer A2 = B, 2026-12-10): CSS only, only on the category page with the strip on ──
+
+/** The rules of a style sheet, flat: [{ sel, body, at }] — at = the @media / @supports the rule sits in ('' = none). */
+function cssRules(css, at) {
+  const out = [];
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  let i = 0;
+  while (i < text.length) {
+    const open = text.indexOf('{', i);
+    if (open < 0) break;
+    let depth = 1, j = open + 1;
+    for (; j < text.length && depth; j++) { if (text[j] === '{') depth++; else if (text[j] === '}') depth--; }
+    const sel = text.slice(i, open).trim(), body = text.slice(open + 1, j - 1);
+    if (sel[0] === '@') out.push(...cssRules(body, sel)); else out.push({ sel, body: body.trim(), at: at || '' });
+    i = j;
+  }
+  return out;
+}
+const declsOf = (body) => body.split(';').map((d) => d.trim()).filter(Boolean).map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()]);
+
+test('at a glance, quieter (answer A2 = B): the rules are on the category page with the strip on — once, right after the strip\'s own CSS (not edited), the last thing in the style sheet; not on the off / panel page; absent while the strip is off', () => {
+  const QUIET = LQL.GLANCE_QUIET_CSS;
+  assert.equal(typeof QUIET, 'string');
+  assert.ok(QUIET.trim().length > 0);
+  for (const close of [null, 'on']) for (const r3 of [false, true]) for (const ow of [null, OWNERS]) {
+    // the category page with the strip on: once, and exactly here — the strip's own CSS, then these rules, then the sheet ends
+    const on = leadsHtml({ LEAD_QUALIFY: 'on', LEADS_GLANCE: 'on', LEAD_CLOSE: close, LEAD_SHEET_OWNERS: ow }, r3);
+    assert.equal(on.split(QUIET).length, 2, 'once');
+    assert.equal(on.split(GUI.LEADS_GLANCE_CSS).length, 2, 'the strip\'s own CSS once, every byte');
+    assert.equal(on.split(GUI.LEADS_GLANCE_CSS + QUIET + '\n</style></head><body>').length, 2, 'right after the strip\'s own CSS, and last in the style sheet');
+    assert.ok(on.indexOf(QUIET) > on.indexOf(LQL.LEADS_PLAN_LIST_CSS) + LQL.LEADS_PLAN_LIST_CSS.length, 'after the category page\'s own CSS too');
+    assert.equal(on.split('<style>').length, 2, 'one style sheet');
+    assert.ok(on.includes(GUI.leadsGlanceHtml()), 'the strip\'s place, as it is');
+    // the category page with the strip OFF: absent (not "harmless") — no rule names the strip at all
+    for (const g of [null, 'off', 'yes']) {
+      const noStrip = leadsHtml({ LEAD_QUALIFY: 'on', LEADS_GLANCE: g, LEAD_CLOSE: close, LEAD_SHEET_OWNERS: ow }, r3);
+      for (const piece of [QUIET, '#lg-strip', '.lg-box', '.lg-grid', 'id="lg-strip"', 'At a glance, quieter']) assert.ok(!noStrip.includes(piece), `strip off (${g}): ${piece}`);
+    }
+    // off / panel, the strip on or off: never there; with the strip on the sheet ends with the strip's own CSS, as it does live
+    for (const lq of [null, 'off', 'panel']) for (const g of [null, 'on']) {
+      const off = leadsHtml({ LEAD_QUALIFY: lq, LEADS_GLANCE: g, LEAD_CLOSE: close, LEAD_SHEET_OWNERS: ow }, r3);
+      for (const piece of [QUIET, '#lg-strip', 'At a glance, quieter', 'flex-flow:row wrap', 'min-width:min-content']) assert.ok(!off.includes(piece), `${lq} / ${g}: ${piece}`);
+      if (g) assert.equal(off.split(GUI.LEADS_GLANCE_CSS + '\n</style></head><body>').length, 2, `${lq}: the sheet ends with the strip's own CSS`);
+      else assert.ok(!off.includes('.lg-box'), `${lq}: no strip CSS at all`);
+    }
+  }
+  // taken out in one edit: the page without the constant has no rule left that names the strip by its id
+  const without = leadsHtml({ LEAD_QUALIFY: 'on', LEADS_GLANCE: 'on' }).replace(QUIET, () => '');
+  assert.ok(!without.includes('#lg-strip') && without.includes(GUI.LEADS_GLANCE_CSS + '\n</style></head><body>'));
+});
+
+test('at a glance, quieter: every rule starts with the strip\'s id and so wins over the strip\'s class rules without !important; only the layout and the number\'s size change — no colour, edge, pressed look, keyboard ring or least height; the number is 17px and never splits', () => {
+  const QUIET = LQL.GLANCE_QUIET_CSS;
+  assert.ok(!/[`\\]|\$\{/.test(QUIET), 'no backtick, backslash or dollar-brace');
+  assert.ok(!QUIET.includes('!important'));
+  const rules = cssRules(QUIET), own = cssRules(GUI.LEADS_GLANCE_CSS);
+  // the strip's own rules: classes only (no id) — so one id in front beats every one of them, in their media and subgrid rules too
+  assert.ok(own.length > 20);
+  for (const r of own) assert.ok(!r.sel.includes('#'), 'the strip\'s own selector has no id: ' + r.sel);
+  assert.deepEqual(rules.map((r) => r.sel), ['#lg-strip .lg-grid', '#lg-strip .lg-box', '#lg-strip .lg-l', '#lg-strip .lg-n', '#lg-strip .lg-b', '#lg-strip .lg-grid']);
+  assert.deepEqual(rules.map((r) => r.at), ['', '', '', '', '', '@media (max-width:760px)']);
+  // the id and the classes are the strip's own (its markup is not edited)
+  assert.ok(GUI.leadsGlanceHtml().includes('<section id="lg-strip" class="lg"'));
+  const ui = GUI.leadsGlanceUi.toString();
+  for (const cls of ['lg-l', 'lg-n', 'lg-b', 'lg-grid']) assert.ok(ui.includes('class="' + cls + '"'), cls);
+  assert.ok(ui.includes("var cls = 'lg-box lg-'"));
+  // what the rules may touch: the layout, the spacing and the number's size — nothing else
+  const ALLOWED = ['row-gap', 'margin-bottom', 'display', 'flex-flow', 'align-items', 'align-content', 'gap', 'grid-row', 'padding-top', 'padding-bottom', 'flex', 'min-width', 'align-self', 'overflow-wrap', 'margin-left', 'font-size', 'line-height', 'white-space'];
+  const by = {};
+  for (const r of rules) for (const [k, v] of declsOf(r.body)) {
+    assert.ok(ALLOWED.includes(k), 'not a layout property: ' + k);
+    by[(r.at ? r.at + ' ' : '') + r.sel + ' ' + k] = v;
+  }
+  for (const never of ['color', 'background', 'border', 'box-shadow', 'outline', 'min-height', 'font-variant', 'font-weight', 'text-transform', 'content', 'grid-column', 'grid-template-columns', 'opacity', 'visibility']) {
+    assert.ok(!new RegExp('(^|[;{\\s])' + never + '[a-z-]*\\s*:').test(QUIET.replace(/\/\*[\s\S]*?\*\//g, '')), 'never set: ' + never);
+  }
+  // each box: a wrapping row — the label and the number on the first line on one baseline, the small words under them at full width
+  assert.equal(by['#lg-strip .lg-box display'], 'flex');
+  assert.equal(by['#lg-strip .lg-box flex-flow'], 'row wrap');
+  assert.equal(by['#lg-strip .lg-box align-items'], 'baseline');
+  assert.equal(by['#lg-strip .lg-box grid-row'], 'auto', 'one row of the strip\'s grid (the live look spans three shared rows)');
+  assert.equal(by['#lg-strip .lg-box margin-bottom'], '0');
+  assert.equal(by['#lg-strip .lg-grid margin-bottom'], '0');
+  assert.equal(by['#lg-strip .lg-grid row-gap'], '10px');
+  assert.equal(by['@media (max-width:760px) #lg-strip .lg-grid row-gap'], '8px');
+  assert.equal(by['#lg-strip .lg-b flex'], '0 0 100%');
+  // the label: takes the room that is left, wraps between words only, never narrower than its longest word — then the
+  // number goes to a line of its own instead (the strip's own "overflow-wrap:anywhere" would let it shrink to a letter)
+  assert.equal(by['#lg-strip .lg-l flex'], '1 1 0');
+  assert.equal(by['#lg-strip .lg-l min-width'], 'min-content');
+  assert.equal(by['#lg-strip .lg-l overflow-wrap'], 'break-word');
+  assert.equal(by['#lg-strip .lg-l align-self'], 'baseline', 'the strip\'s subgrid rule sets align-self:start on the label; the baseline is put back');
+  assert.ok(GUI.LEADS_GLANCE_CSS.includes('.lg-l { align-self:start; }') && GUI.LEADS_GLANCE_CSS.includes('overflow-wrap:anywhere;'));
+  // the number: smaller, on the right, never split; its tabular figures and its colours are the strip's own
+  assert.equal(by['#lg-strip .lg-n font-size'], '17px');
+  assert.equal(by['#lg-strip .lg-n white-space'], 'nowrap');
+  assert.equal(by['#lg-strip .lg-n flex'], 'none');
+  assert.equal(by['#lg-strip .lg-n margin-left'], 'auto');
+  assert.ok(GUI.LEADS_GLANCE_CSS.includes('.lg-n { font-size:24px; font-weight:800; line-height:1.15; color:var(--lg-fg, var(--navy)); font-variant-numeric:tabular-nums; }'));
+  assert.ok(GUI.LEADS_GLANCE_CSS.includes('.lg-n { font-size:20px; }'), 'the strip\'s own phone size, which the 17px wins over');
+  // what stays the strip's own, word for word: the least height, the left edge, the pressed look, the keyboard ring, the waiting grey
+  for (const kept of ['min-height:44px;', 'border-left:4px solid var(--lg-solid, var(--st-grey-solid));', '.lg-box:focus-visible { outline:2px solid var(--st-focus); outline-offset:2px; }',
+    '.lg-box.on { background:var(--lg-bg, var(--st-grey-bg)); border-color:var(--lg-solid, var(--navy)); box-shadow:inset 0 0 0 1px var(--lg-solid, var(--navy)); }', '.lg-wait .lg-n { color:#64748b; }',
+    '.lg-box[data-lg="E"] { grid-column:1 / -1; }']) assert.ok(GUI.LEADS_GLANCE_CSS.includes(kept), kept);
+});
+
 test('on: the page is the panel page plus only these pieces — the CSS, the page sentence, the word "groups", the panel markup, the Export hover and its "too many" words, the Due today and All columns buttons, the rows script, the list script, the strip script, the start script', () => {
   for (const g of [null, 'on']) for (const close of [null, 'on']) for (const r3 of [false, true]) {
     const panel = leadsHtml({ LEAD_QUALIFY: 'panel', LEADS_GLANCE: g }, r3);
@@ -2189,6 +2295,7 @@ test('on: the page is the panel page plus only these pieces — the CSS, the pag
     const cut = (piece, what) => { assert.equal(x.split(piece).length, 2, 'exactly once: ' + what); x = x.replace(piece, () => ''); };
     const swap = (a, b, what) => { assert.equal(x.split(a).length, 2, 'exactly once: ' + what); x = x.replace(a, () => b); };
     cut(LQL.LEADS_PLAN_LIST_CSS, 'CSS');
+    if (g) cut(LQL.GLANCE_QUIET_CSS, 'the quieter at-a-glance CSS (answer A2 = B) — only with the strip on');
     cut(LQL.PAGE_SENTENCE, 'page sentence');
     swap('in groups by how far the booking invite has gone.', 'in tabs by how far the booking invite has gone.', 'the word for the stages');
     cut(LQL.CAT_HTML, 'the panel markup');

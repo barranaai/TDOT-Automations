@@ -127,7 +127,7 @@ function buildLeadsQueueHTML() {
   ${REFERRAL_CSS}
   ${SEARCH_SELECT_CSS}
   ${ATTACH_CSS}
-  ${DEADLINE_BOX_CSS}${lgOn ? LEADS_GLANCE_CSS : ''}
+  ${DEADLINE_BOX_CSS}${lgOn ? LEADS_GLANCE_CSS : ''}${lqOn && lgOn ? LQL.GLANCE_QUIET_CSS : ''}
 </style></head><body>
 ${buildNavHeader('leads')}
 <main class="wrap">

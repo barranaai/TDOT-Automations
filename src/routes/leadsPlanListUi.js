@@ -1029,8 +1029,40 @@ ${leadsCardsCss()}${GROUPS_CSS}
 `;
 if (/[`\\]|\$\{/.test(LEADS_PLAN_LIST_CSS)) throw new Error('leadsPlanListUi: the page CSS must carry no backtick, backslash or dollar-brace');
 
+/**
+ * The "at a glance" boxes, quieter (Faran's answer A2 = B, 2026-12-10: "Keep them above, but quieter: label and number
+ * on one line, with a smaller number"). ONLY on the Leads list by category while the strip is on: adminLeads.js puts this
+ * constant on the page right after the strip's own CSS (leadsGlanceUi.LEADS_GLANCE_CSS), which is not edited — off or
+ * panel = that strip exactly as it is live. To take the quieter look out: remove this constant's one use in adminLeads.js.
+ *
+ * Same boxes, words, numbers, clicks, pressed look, left-edge colour and width. What changes, by CSS only:
+ *   - each box is a wrapping row instead of three stacked rows: the label (left) and the number (right) share the first
+ *     line on one baseline; the lines of small words take the full width under them;
+ *   - the number is 17px (24px on a desk and 20px on a phone before), never splits ("1.5 days") and keeps its tabular
+ *     figures; a long label wraps beside it, between words only;
+ *   - if a label's longest word cannot stand beside the number (a 320px phone; a very wide number), the number goes to a line of its
+ *     own, on the right — nothing overlaps, nothing is squeezed to a letter a line;
+ *   - less padding above and under (7px; 10px before, 9px on a phone), and each box is one row of the strip's grid (the
+ *     shared label / number / lines rows of the old look are not needed: every number sits on its box's first line).
+ * Every rule starts with #lg-strip (the strip's own id), so it wins over the strip's class rules — in their media
+ * rules and in their subgrid rule too — without !important, wherever it sits; it is put after them all the same.
+ * Not changed here: the small words' size, the left edge, the colours, the pressed look, the keyboard ring, the phone
+ * rules for the sources, and the 44px least height of a box.
+ */
+const GLANCE_QUIET_CSS = `
+  /* ── At a glance, quieter (answer A2 = B): label and number on one line, a smaller number. Only on the Leads list by
+        category; the strip's own CSS is above and is not changed. ── */
+  #lg-strip .lg-grid { row-gap:10px; margin-bottom:0; }
+  #lg-strip .lg-box { display:flex; flex-flow:row wrap; align-items:baseline; align-content:flex-start; gap:2px 8px; grid-row:auto; margin-bottom:0; padding-top:7px; padding-bottom:7px; }
+  #lg-strip .lg-l { flex:1 1 0; min-width:min-content; align-self:baseline; overflow-wrap:break-word; }
+  #lg-strip .lg-n { flex:none; margin-left:auto; font-size:17px; line-height:1.2; white-space:nowrap; }
+  #lg-strip .lg-b { flex:0 0 100%; }
+  @media (max-width:760px) { #lg-strip .lg-grid { row-gap:8px; } }
+`;
+if (/[`\\]|\$\{|!important/.test(GLANCE_QUIET_CSS)) throw new Error('leadsPlanListUi: the quieter at-a-glance CSS must carry no backtick, backslash, dollar-brace or !important');
+
 module.exports = {
-  LQL_PAGE_WORDS, LQL_SAY, LQL_WORDS, LQL_COL_IDS, NOFIT_NOTE, LQL_ROW_FUNCTIONS, STAGE_TONES, CARD_LOOK, CARDS, GROUPS_CSS, TOOLS_PHONE_CSS, LEADS_PLAN_LIST_CSS,
+  LQL_PAGE_WORDS, LQL_SAY, LQL_WORDS, LQL_COL_IDS, NOFIT_NOTE, LQL_ROW_FUNCTIONS, STAGE_TONES, CARD_LOOK, CARDS, GROUPS_CSS, TOOLS_PHONE_CSS, LEADS_PLAN_LIST_CSS, GLANCE_QUIET_CSS,
   CAT_HTML, TOOLS_HTML, PAGE_SENTENCE, PAGE_STAGE_WORD, EXPORT_TIP, EXPORT_NARROW,
   stageCfg, cfgJson, iconUrl, leadsCardsCss, leadsPlanRowsJs, leadsPlanListScript,
   lqlEsc, lqlHas, lqlFill, lqlShortDay, lqlDaysBetween, lqlToday, lqlLaneCell, lqlTabCell, lqlActionSort, lqlColIds, lqlOwnerLine, lqlNoteHtml,
