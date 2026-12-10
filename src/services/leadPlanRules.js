@@ -438,6 +438,73 @@ function sheetsOf(lead, d, ctx) {
   return out;
 }
 
+// ── The ONE home of a lead: the category tabs of the Leads list (2026-12-10, only while LEAD_QUALIFY=on) ──────
+// Faran's instruction: the five chart categories are the top-level tabs; the booking stages are groups under each.
+// Worked out when the list is read — nothing is saved, no Monday column. sheetsOf (above) stays as it is.
+//
+// THE WORDS BELOW ARE DRAFTS until Faran approves them (build spec §13 A6 / A7): the labels, the hover hints and the
+// "a lead comes here when" sentences. They are all here, in one place, so a change is one edit.
+
+/** The two tab labels that are not a lane word. */
+const HOME_NOFIT = 'No current service fit';   // the chart's own name (the sheets layer said "No service fit")
+const HOME_NONE = 'Not classified yet';
+/** The category tabs in the order they are drawn: the chart's five cards, then the two small buttons. All comes after
+ *  them and Closed after All (only while closing is on) — the list add-on appends it, so 'closed' is never here. */
+const HOME_ORDER = ['urgent-ready', 'urgent-unclear', 'standard-ready', 'future', 'no-fit', 'none', 'getting-info'];
+/** The label of each tab ('' = All). The lane words come from LANES, never copied. */
+const HOME_WORDS = {
+  'urgent-ready': LANES.red, 'urgent-unclear': LANES.orange, 'standard-ready': LANES.green, future: LANES.blue,
+  'no-fit': HOME_NOFIT, none: HOME_NONE, 'getting-info': LANES.info, closed: LANES.grey, '': 'All',
+};
+/** The short line on each of the five cards: the chart's own subtitles, word for word. */
+const HOME_HINTS = {
+  'urgent-ready': 'High priority, likely retainable',
+  'urgent-unclear': 'Urgent need, more review required',
+  'standard-ready': 'Not urgent, but retainable now',
+  future: 'Not ready now, but may convert',
+  'no-fit': 'Not eligible or not viable at this time',
+};
+/** The hover hint of each tab ('' = All). DRAFT words. */
+const HOME_TIPS = {
+  'urgent-ready': 'Lead plan saved as Urgent and Ready now',
+  'urgent-unclear': 'An automatic review is open (deadline date, removal order, CBSA or IRCC letter, Priority Critical), or the Lead plan says Urgent but not ready, or Human review required',
+  'standard-ready': 'Lead plan saved as Standard and Ready now',
+  future: 'Lead plan saved as Standard and Future opportunity, or the Outcome is Webinar',
+  'no-fit': 'The Outcome is Newsletter',
+  none: 'No category yet: the Lead plan is not saved, not finished, or could not be read',
+  'getting-info': 'Lead plan saved as Standard and Information needed',
+  '': 'Every card, Not classified yet and Getting information together, and Not Wanted leads',
+  closed: 'Closed in the Lead plan. Not counted in All',
+};
+/** When a lead comes to a tab — said on a tab that has no lead yet. DRAFT words. (None for Not classified yet and All.) */
+const HOME_HOW = {
+  'urgent-ready': 'A lead comes here when someone saves its Lead plan as Urgent and Ready now.',
+  'urgent-unclear': 'A lead comes here when an automatic review is open on it (a deadline date, a removal order, a CBSA or IRCC letter, or Priority Critical), or its Lead plan is saved as Urgent but not ready yet.',
+  'standard-ready': 'A lead comes here when someone saves its Lead plan as Standard and Ready now.',
+  future: 'A lead comes here when its Lead plan is saved as Standard and Future opportunity, or its Outcome is Webinar.',
+  'no-fit': 'A lead comes here when its Outcome is Newsletter.',
+  'getting-info': 'A lead comes here when its Lead plan is saved as Standard and Information needed.',
+  closed: 'A lead comes here when someone closes it in its Lead plan.',
+};
+
+/**
+ * The ONE home of a row. d = duty(...) of the row; ok = the cell could be read. First match wins. Pure.
+ * Answers one of: a HOME_ORDER id, 'closed' (the closure in force) or 'not-wanted' (no tab of its own: under All only).
+ *
+ * OPEN QUESTION A1 (build spec §13, not answered): a lead saved as Urgent with no readiness has no lane (lane()), so
+ * it follows today's lane rule and answers 'none' — Not classified yet. No special rung is built for it until Faran
+ * answers; nothing here may be read as his answer.
+ */
+function homeOf(lead, d, ok) {
+  if (d.closed) return 'closed';                    // 1. the closure in force (only possible with closing on)
+  if (!d.open) return 'not-wanted';                 // 2. on the list this is Outcome Not Wanted: under All only (idea 12)
+  if (d.review) return 'urgent-unclear';            // 3. an open forced review wins (Q2 = A), until "I have reviewed it"
+  const oc = outcomeSheet(lead);
+  if (oc) return oc;                                // 4. Newsletter -> 'no-fit'; Webinar / the webinar mark -> 'future'
+  if (!ok) return 'none';                           // 5. the cell could not be read
+  return LANE_SHEET[d.lane] || 'none';              // 6. red, orange, green, blue, info; anything else -> 'none'
+}
+
 /**
  * The order key of the Today and Needs triage sheets (ascending): clients first (existing and previous), then an open
  * review, then overdue (oldest due first), then the lane in LANE_ORDER (an unread cell sorts with Not classified).
@@ -485,6 +552,7 @@ function listRow(lead, parsed, today, closeOn, ctx) {
     client,
     actionKey: actionKey(client, d.review, overdue, due, laneCode),
     sheets,
+    home: homeOf(l, d, ok),
   };
   if (d.review) row.reviewWhy = riskSignals(l, today).why[0] || '';
   if (d.closed) {
@@ -741,13 +809,14 @@ module.exports = {
   URGENCY, READINESS, NEXT, REASONS, LANES, LANE_ORDER, LANE_UNREAD, NEXT_STEPS, OFFICER_TEXT, PREVIOUS_TEXT,
   MAX_CELL_CHARS, CLOSE_TEXT_MIN, CLOSE_TEXT_MAX,
   SHEET_ORDER, SHEET_NOFIT, SHEET_WORDS, LANE_SHEET, TRIAGE_FROM_DAY,
+  HOME_ORDER, HOME_NOFIT, HOME_NONE, HOME_WORDS, HOME_HINTS, HOME_TIPS, HOME_HOW,
   // the cell
   parse, serialize,
   // rules
   riskSignals, riskSig, reviewOpen, effectiveUrgency, prefillUrgency, prefillNext, allowedNext, lane,
   clientKind, isExistingClient, missingBasics, isClosed, closedInForce, isOpen, duty, suggestPerson,
   // the Leads list (Part B)
-  outcomeSheet, oldUntouched, sheetsOf, listRow,
+  outcomeSheet, oldUntouched, sheetsOf, homeOf, listRow,
   validateChange, mergeChange, mergeClearReview,
   // closing (B-close)
   canClose, validateClose, mergeClose, canReopen, mergeReopen, closedInfo, isClosedCell, followUpStays,

@@ -167,7 +167,10 @@ test('the weekly email footnote: built from parts — off/off is the old sentenc
 // ══ On (the approval stubbed through BR.io) ═══════════════════════════════════════════════════════════════════════
 
 test('the list: the "3rd reminder" stage tab after "2nd reminder", its hint and amber colour, the Expired hint with the start day, "3rd reminder sent" in Current status', async () => {
-  for (const lq of [null, 'on']) for (const g of [null, 'on']) {
+  // The page WITHOUT the Lead plan: the stages are its tab row. (With the Lead plan on, since 2026-12-10, the tab row is
+  // the categories and the stage is a filter and a group — the 3rd reminder is then never a tab: below, and
+  // test/leadsListPlan.test.js "regression: with the 3rd reminder live and the Lead plan on…".)
+  for (const lq of [null]) for (const g of [null, 'on']) {
     const env = { LEAD_QUALIFY: lq, LEADS_GLANCE: g };
     const p = await live(env, () => leadsPage(env));
     assert.ok(p.html.includes('#q-phase .lt-tab[data-quick="reminder3"] { --tn-bg:var(--st-amber-bg); --tn-fg:var(--st-amber-fg); --tn-solid:var(--st-amber-solid); }'), 'amber');
@@ -181,6 +184,19 @@ test('the list: the "3rd reminder" stage tab after "2nd reminder", its hint and 
     assert.equal(p.sb.LeadsTable.label('status', 'reminder3'), '3rd reminder sent');
     assert.equal(p.sb.LeadsTable.label('status', 'reminder2'), '2nd reminder sent');
     assert.equal(p.sb.LeadsTable.label('phase', 'reminder1'), '1st reminder');
+  }
+  // With the Lead plan on: a stage between 2nd reminder and Expired with the same words, an ordinary filter — and no
+  // "reminder3" among the category tabs (the options are not wrapped by leadsR3Opts; the spec still is).
+  for (const g of [false, true]) for (const close of [false, true]) {
+    const core = LF.leadsTableCore({ lq: true, glance: g, close, words: LF.LEADS_PLAN_WORDS, r3: { from: 'Dec 15, 2026' } });
+    assert.deepEqual(core.FACETS.phase.order, ['new', 'invite', 'reminder1', 'reminder2', 'reminder3', 'expired'], `${g} / ${close}`);
+    assert.equal(core.FACETS.phase.quick, false);
+    assert.deepEqual([core.labelOf('phase', 'reminder3'), core.labelOf('status', 'reminder3'), core.labelOf('status', 'reminder2'), core.labelOf('phase', 'reminder1')],
+      ['3rd reminder', '3rd reminder sent', '2nd reminder sent', '1st reminder']);
+    assert.ok(core.FACETS.home.quick === true && !core.FACETS.home.order.includes('reminder3'));
+    const src = LF.leadsTableScript({ lq: true, glance: g, close, r3: 'Dec 15, 2026' });
+    new vm.Script(src);
+    assert.ok(src.includes('function leadsTableR3Spec(ctx)') && !src.includes('function leadsTableR3Opts(ctx)'));
   }
   // the pure core with r3
   const LT = LF.leadsTableCore({ r3: { from: 'Dec 15, 2026' } });

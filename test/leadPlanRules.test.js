@@ -705,7 +705,7 @@ test('duty: a saved Close step counts as no step while the lead is not closed (c
 });
 
 test('listRow: exactly the key set; reviewWhy only with a review; close fields only when closed; never the close text, a phone or who saved', () => {
-  const base = ['planState', 'lane', 'urgency', 'nextStep', 'due', 'overdue', 'review', 'today', 'triage', 'closed', 'missing', 'basics', 'client', 'actionKey', 'sheets'];
+  const base = ['planState', 'lane', 'urgency', 'nextStep', 'due', 'overdue', 'review', 'today', 'triage', 'closed', 'missing', 'basics', 'client', 'actionKey', 'sheets', 'home'];   // home: the row's one category (2026-12-10), right after sheets
   const open = listRowOf({ phone: '4165550100', hasPhone: true }, { ...P.green(), u: { val: 'standard', by: 'Zelda Marker', at: '2026-12-01T10:00:00Z' } });
   assert.deepEqual(Object.keys(open), base);
   const rv = listRowOf(DEADLINE, P.green());
@@ -831,4 +831,174 @@ test('actionKey: clients first, then a review, overdue oldest first, then the la
   assert.equal(listRowOf({ priority: 'Existing Client' }, plan({})).client, 'existing');
   assert.equal(listRowOf({ relationshipWithTdot: PREVIOUS }, plan({})).client, 'previous');
   assert.equal(listRowOf({}, plan({})).client, '');
+});
+
+// ─── the ONE home of a lead: the category tabs of the Leads list (2026-12-10, build spec §2) ───────────────────
+
+const HOME_IDS = ['urgent-ready', 'urgent-unclear', 'standard-ready', 'future', 'no-fit', 'none', 'getting-info', 'closed', 'not-wanted'];
+// "I have reviewed it": the review cleared for THIS lead's risk signals (as leadPlanRules.mergeClearReview stamps it).
+const clearedFor = (p, o) => plan({ ...p, h: { sig: R.riskSig(lead(o)), to: 'urgent' } });
+const STAMP = ['Melanie', '2026-12-06T15:00:00Z'];
+// The list's two filters as the page runs them (the real engine add-on, never a copy).
+const LIST_FLAGS = require('../src/routes/leadsTableFilters').leadsTableCore({ lq: true, words: require('../src/routes/leadsTableFilters').LEADS_PLAN_WORDS }).FLAGS;
+
+test('home words: the seven tabs in the look\'s order; labels from LANES (never copied) but the two new ones; the five chart lines; a hover hint for each tab; plain text', () => {
+  assert.deepEqual(R.HOME_ORDER, ['urgent-ready', 'urgent-unclear', 'standard-ready', 'future', 'no-fit', 'none', 'getting-info']);
+  assert.ok(!R.HOME_ORDER.includes('closed') && !R.HOME_ORDER.includes('not-wanted'), 'Closed is appended by the list add-on; Not Wanted has no tab');
+  assert.deepEqual(R.HOME_WORDS, {
+    'urgent-ready': R.LANES.red, 'urgent-unclear': R.LANES.orange, 'standard-ready': R.LANES.green, future: R.LANES.blue,
+    'no-fit': 'No current service fit', none: 'Not classified yet', 'getting-info': R.LANES.info, closed: R.LANES.grey, '': 'All',
+  });
+  assert.deepEqual([R.HOME_NOFIT, R.HOME_NONE], ['No current service fit', 'Not classified yet']);
+  assert.deepEqual(Object.keys(R.HOME_WORDS).sort(), [...R.HOME_ORDER, 'closed', ''].sort(), 'a label for every tab, All and Closed');
+  // the five cards = the first five tabs; their lines are the chart's subtitles, word for word
+  assert.deepEqual(Object.keys(R.HOME_HINTS), R.HOME_ORDER.slice(0, 5));
+  assert.deepEqual(R.HOME_HINTS, {
+    'urgent-ready': 'High priority, likely retainable', 'urgent-unclear': 'Urgent need, more review required',
+    'standard-ready': 'Not urgent, but retainable now', future: 'Not ready now, but may convert', 'no-fit': 'Not eligible or not viable at this time',
+  });
+  // a hover hint for every tab, All ('') and Closed; a "comes here when" sentence for every tab but Not classified yet and All
+  assert.deepEqual(Object.keys(R.HOME_TIPS).sort(), [...R.HOME_ORDER, 'closed', ''].sort());
+  assert.deepEqual(Object.keys(R.HOME_HOW).sort(), [...R.HOME_ORDER.filter((k) => k !== 'none'), 'closed'].sort());
+  // DRAFT words (build spec §3.1 / §5.6): pinned so a change is seen; they change only with Faran's word
+  assert.deepEqual(R.HOME_TIPS, {
+    'urgent-ready': 'Lead plan saved as Urgent and Ready now',
+    'urgent-unclear': 'An automatic review is open (deadline date, removal order, CBSA or IRCC letter, Priority Critical), or the Lead plan says Urgent but not ready, or Human review required',
+    'standard-ready': 'Lead plan saved as Standard and Ready now',
+    future: 'Lead plan saved as Standard and Future opportunity, or the Outcome is Webinar',
+    'no-fit': 'The Outcome is Newsletter',
+    none: 'No category yet: the Lead plan is not saved, not finished, or could not be read',
+    'getting-info': 'Lead plan saved as Standard and Information needed',
+    '': 'Every card, Not classified yet and Getting information together, and Not Wanted leads',
+    closed: 'Closed in the Lead plan. Not counted in All',
+  });
+  assert.deepEqual(R.HOME_HOW, {
+    'urgent-ready': 'A lead comes here when someone saves its Lead plan as Urgent and Ready now.',
+    'urgent-unclear': 'A lead comes here when an automatic review is open on it (a deadline date, a removal order, a CBSA or IRCC letter, or Priority Critical), or its Lead plan is saved as Urgent but not ready yet.',
+    'standard-ready': 'A lead comes here when someone saves its Lead plan as Standard and Ready now.',
+    future: 'A lead comes here when its Lead plan is saved as Standard and Future opportunity, or its Outcome is Webinar.',
+    'no-fit': 'A lead comes here when its Outcome is Newsletter.',
+    'getting-info': 'A lead comes here when its Lead plan is saved as Standard and Information needed.',
+    closed: 'A lead comes here when someone closes it in its Lead plan.',
+  });
+  // every word goes into a page script (JSON) and the chart lines into CSS: plain text only
+  for (const o of [R.HOME_WORDS, R.HOME_HINTS, R.HOME_TIPS, R.HOME_HOW]) for (const w of Object.values(o)) assert.doesNotMatch(w, /[<>"\\`]|\$\{/, w);
+  // the sheets layer's own words are untouched
+  assert.equal(R.SHEET_WORDS['no-fit'], 'No service fit');
+  assert.equal(R.LANES[''], 'Not classified');
+});
+
+test('homeOf: the truth table (build spec §2.2) — one home per lead, first match wins', () => {
+  const DL = DEADLINE;
+  const half = { urgency: () => plan({ u: { val: 'standard' } }), readiness: () => plan({ r: { val: 'ready' } }) };
+  // [row of the spec's table, the lead, its fields, its cell (object | text | null), closing on?, the home]
+  const TABLE = [
+    [1, 'no plan saved, no risk signal, no outcome', {}, null, false, 'none'],
+    [2, 'no plan + a Deadline Date (open review)', DL, null, false, 'urgent-unclear'],
+    [3, 'no plan + a Deadline Date that has passed', { deadlineDate: '2025-01-01' }, null, false, 'urgent-unclear'],
+    [4, 'no plan + removal order', { removalOrder: 'Yes' }, null, false, 'urgent-unclear'],
+    [5, 'no plan + Priority Critical', { priority: 'Critical' }, null, false, 'urgent-unclear'],
+    [6, 'plan Urgent + Ready now', {}, P.red(), false, 'urgent-ready'],
+    [7, 'plan Urgent + Ready now + open deadline review', DL, P.red(), false, 'urgent-unclear'],
+    [8, 'the same lead after "I have reviewed it"', DL, clearedFor(P.red(), DL), false, 'urgent-ready'],
+    [9, 'plan Urgent + Information needed', {}, P.urgentInfo(), false, 'urgent-unclear'],
+    [10, 'plan Urgent + Future opportunity', {}, P.urgentFuture(), false, 'urgent-unclear'],
+    [11, 'plan "Human review required" (picked by hand)', {}, P.picked(), false, 'urgent-unclear'],
+    [12, 'plan Standard + Ready now', {}, P.green(), false, 'standard-ready'],
+    [13, 'plan Standard + Future opportunity', {}, P.blue(), false, 'future'],
+    [14, 'plan Standard + Information needed', {}, P.info(), false, 'getting-info'],
+    [15, 'Outcome Webinar, plan Standard + Ready now (the Outcome wins over the lane)', { outcome: 'Webinar' }, P.green(), false, 'future'],
+    [16, 'the Webinar mark only, no plan', { webinar: 'Yes' }, null, false, 'future'],
+    [17, 'Outcome Webinar + open deadline review (Q2 = A: the review wins)', { ...DL, outcome: 'Webinar' }, null, false, 'urgent-unclear'],
+    [18, 'Outcome Webinar, the review cleared', { ...DL, outcome: 'Webinar' }, clearedFor({}, { ...DL, outcome: 'Webinar' }), false, 'future'],
+    [19, 'Outcome Newsletter, plan Urgent + Ready now', { outcome: 'Newsletter' }, P.red(), false, 'no-fit'],
+    [20, 'Outcome Newsletter + open deadline review', { ...DL, outcome: 'Newsletter' }, P.red(), false, 'urgent-unclear'],
+    [21, 'Outcome Follow-Up, plan Standard + Ready now (follows the lane)', { outcome: 'Follow-Up' }, P.green(), false, 'standard-ready'],
+    [22, 'Outcome Follow-Up, no plan', { outcome: 'Follow-Up' }, null, false, 'none'],
+    [23, 'Outcome Not Wanted, plan Urgent + Ready now', { outcome: 'Not Wanted' }, P.red(), false, 'not-wanted'],
+    [24, 'Outcome Not Wanted + a Deadline Date', { ...DL, outcome: 'Not Wanted' }, null, false, 'not-wanted'],
+    [25, 'the plan cell could not be read', {}, '{not json', false, 'none'],
+    [26, 'the plan cell could not be read + a Deadline Date', DL, '{not json', false, 'urgent-unclear'],
+    [27, 'only urgency saved (half a plan)', {}, half.urgency(), false, 'none'],
+    [28, 'only readiness saved (half a plan)', {}, half.readiness(), false, 'none'],
+    [29, 'closed in the Lead plan, closing ON', {}, P.closed(), true, 'closed'],
+    [30, 'closed + a Deadline Date, closing ON (closed wins)', DL, P.closed(), true, 'closed'],
+    [31, 'closed, then Outcome Not Wanted, closing ON', { outcome: 'Not Wanted' }, P.closed(), true, 'not-wanted'],
+    [32, 'closed in the Lead plan, closing OFF (the lane of what was saved)', {}, P.closed(), false, 'standard-ready'],
+  ];
+  assert.deepEqual(TABLE.map((c) => c[0]), Array.from({ length: 32 }, (_, i) => i + 1), 'rows 1 to 32, each once');
+  for (const [n, words, o, c, closeOn, want] of TABLE) {
+    const row = listRowOf(o, c, closeOn);
+    assert.equal(row.home, want, `row ${n}: ${words}`);
+    assert.ok(HOME_IDS.includes(row.home), `row ${n}: a known id`);
+    // the same answer from homeOf itself, fed the row's own duty
+    const l = lead({ leadOwner: 'Melanie', ...o, leadPlan: typeof c === 'string' ? c : cell(c) });
+    const parsed = R.parse(l.leadPlan);
+    assert.equal(R.homeOf(l, R.duty(l, parsed.ok ? parsed.plan : null, TODAY, closeOn), parsed.ok), want, `row ${n}: homeOf`);
+  }
+  // Row 27 ("only urgency saved") is written with Standard: the same half plan saved as Urgent is row 40 of the spec's
+  // table, which waits for the answer to open question A1 (see the next test) and is pinned nowhere.
+});
+
+test('homeOf: the rows added after review (build spec §2.2, rows 34–39 and 41) — the home and the list\'s two filters, Due today and Plan not finished', () => {
+  // OPEN QUESTION A1 (build spec §13, NOT answered by Faran): where a lead sits that is saved as Urgent with no
+  // readiness — after "I have reviewed it" = Urgent with nothing else saved (row 33), or with only urgency saved as
+  // Urgent (row 40). Until he answers, such a lead follows today's lane rule; NO test here pins either answer, so
+  // rows 33 and 40 of the table are left out on purpose. Add them with his answer.
+  const DL = DEADLINE;
+  const later = addDays(TODAY, 3);
+  // [row, the lead, its fields, its cell, closing on?, the home, Due today, Plan not finished]
+  const TABLE = [
+    [34, 'no plan + a Deadline Date, then "I have reviewed it" = Standard', DL, R.mergeClearReview({}, lead(DL), 'standard', ...STAMP), false, 'none', false, true],
+    [35, 'plan Urgent + Information needed + a Deadline Date, then "I have reviewed it" = Urgent', DL,
+      R.mergeClearReview(plan({ u: { val: 'urgent' }, r: { val: 'info' }, n: { val: 'assess', due: later } }), lead(DL), 'urgent', ...STAMP), false, 'urgent-unclear', false, false],
+    [36, 'closed in the Lead plan + a Deadline Date, closing OFF (closed while closing was on, then the switch was turned off)', DL, P.closed(), false, 'urgent-unclear', true, true],
+    [37, '"Human review required" picked by hand, a full plan, the next step due later', {}, P.picked(), false, 'urgent-unclear', false, false],
+    [38, 'Outcome Webinar + open deadline review, nothing saved', { ...DL, outcome: 'Webinar' }, null, false, 'urgent-unclear', true, false],
+    [39, 'no plan + open deadline review, no outcome', DL, null, false, 'urgent-unclear', true, true],
+    [41, 'Outcome Newsletter + open deadline review', { ...DL, outcome: 'Newsletter' }, null, false, 'urgent-unclear', true, false],
+  ];
+  assert.deepEqual(TABLE.map((c) => c[0]), [34, 35, 36, 37, 38, 39, 41], 'rows 33 and 40 wait for the answer to A1');
+  for (const [n, words, o, c, closeOn, home, due, unfinished] of TABLE) {
+    const row = listRowOf(o, c, closeOn, { phase: 'new', createdDay: '2026-12-05' });
+    assert.deepEqual([row.home, LIST_FLAGS.dueToday.test(row), LIST_FLAGS.unfinished.test(row)], [home, due, unfinished], `row ${n}: ${words}`);
+  }
+  // Due today is wider than the row's own "today" only for an open review that has an Outcome (rows 38, 41)
+  const web = listRowOf({ ...DL, outcome: 'Webinar' }, null);
+  assert.deepEqual([web.today, web.review, web.home, LIST_FLAGS.dueToday.test(web)], [false, true, 'urgent-unclear', true]);
+  // …and after "I have reviewed it" that lead is on its Outcome's card and no longer due
+  const done = listRowOf({ ...DL, outcome: 'Webinar' }, clearedFor({}, { ...DL, outcome: 'Webinar' }));
+  assert.deepEqual([done.review, done.home, LIST_FLAGS.dueToday.test(done)], [false, 'future', false]);
+  // Plan not finished is the row's "triage", nothing more (PB4-Q13 unchanged: an old, never-invited lead with no plan is left out)
+  const old = listRowOf({}, null, false, { phase: 'new', createdDay: '2026-11-20' });
+  assert.deepEqual([old.home, old.triage, LIST_FLAGS.unfinished.test(old)], ['none', false, false]);
+});
+
+test('homeOf: every answer is one of the nine known ids; a lead not on the list\'s open side has no tab; listRow\'s other fields do not move', () => {
+  const plans = [null, '{not json', plan({}), P.red(), P.green(), P.blue(), P.info(), P.urgentInfo(), P.urgentFuture(), P.picked(), P.closed(),
+    plan({ u: { val: 'urgent' } }), plan({ u: { val: 'standard' } }), plan({ r: { val: 'info' } })];
+  const leads = [{}, DEADLINE, { removalOrder: 'Yes' }, { priority: 'Critical' }, { outcome: 'Webinar' }, { webinar: 'Yes' }, { outcome: 'Newsletter' }, { outcome: 'Follow-Up' },
+    { outcome: 'Not Wanted' }, { outcome: 'Don’t Retain — Not Wanted' }, { ...DEADLINE, outcome: 'Webinar' }, { ...DEADLINE, outcome: 'Not Wanted' }, { bookingStatus: 'Booked' }, { directConsult: 'New' }];
+  const seen = new Set();
+  for (const o of leads) for (const p of plans) for (const closeOn of [false, true]) {
+    const row = listRowOf(o, p, closeOn);
+    assert.ok(HOME_IDS.includes(row.home), JSON.stringify([o, row.home]));
+    assert.equal(typeof row.home, 'string');
+    seen.add(row.home);
+    // one home, and it agrees with the fields the row already had
+    if (row.closed) assert.equal(row.home, 'closed');
+    else assert.notEqual(row.home, 'closed', 'closed only while the closure is in force');
+    if (row.review && !row.closed && row.home !== 'not-wanted') assert.equal(row.home, 'urgent-unclear', 'an open review wins (Q2 = A)');
+    // (nothing here says where "saved as Urgent with no readiness" sits: open question A1)
+    // sheets / today / triage are exactly what they were (the sheets layer's own tests pin their values)
+    assert.equal(row.today, row.sheets.includes('today'));
+    assert.equal(row.triage, row.sheets.includes('triage'));
+    assert.deepEqual(Object.keys(row).slice(0, 16), ['planState', 'lane', 'urgency', 'nextStep', 'due', 'overdue', 'review', 'today', 'triage', 'closed', 'missing', 'basics', 'client', 'actionKey', 'sheets', 'home']);
+  }
+  assert.deepEqual([...seen].sort(), HOME_IDS.slice().sort(), 'every id is reached');
+  // not open and not closed (booked, a direct consultation — never on the Leads list): no tab of its own
+  assert.equal(listRowOf({ bookingStatus: 'Booked' }, P.red()).home, 'not-wanted');
+  assert.equal(listRowOf({ directConsult: 'New' }, null).home, 'not-wanted');
+  // Not Wanted in its long form too
+  assert.equal(listRowOf({ outcome: 'Don’t Retain — Not Wanted' }, P.red()).home, 'not-wanted');
 });

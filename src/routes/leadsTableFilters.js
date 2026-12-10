@@ -105,12 +105,18 @@ const LEADS_GLANCE_CTX = '{ glanceWindow: function () { return window.LeadsGlanc
 
 /** The Lead plan on the Leads list (Round 2 Part B, LEAD_QUALIFY=on, 2026-12-09): the "Lead plan" column's two filters
     (the lane — urgency and readiness — and the next step), "Review needed only" (a forced or a hand-picked review) and
-    the sort by lane. The sheets above the stage tabs are NOT here: they are built outside the engine (leadsPlanListUi.js).
+    the sort by lane.
+    Since 2026-12-10 (Faran: the five chart categories are the top-level tabs, the booking stages are groups under each):
+    the CATEGORY is the engine's one tab row — the facet "home" (each lead's one home, worked out on the server:
+    leadPlanRules.homeOf) — and the STAGE is an ordinary filter (the page draws the stages as groups). Two more filters
+    with no column of their own: "Due today" and "Plan not finished".
     An add-on to the spec, so with the switch not on the page carries the spec exactly as it was. The words come in
-    through ctx.words (from leadPlanRules, never copied). Plain browser JavaScript (injected with toString). */
+    through ctx.words (LEADS_PLAN_WORDS: leadPlanRules and LEADS_PLAN_SAY, never copied). Plain browser JavaScript
+    (injected with toString). */
 function leadsPlanAddOn(spec, ctx) {
   function s(v) { return String(v == null ? '' : v).trim(); }
-  var W = (ctx && ctx.words) || {}, LANES = W.lanes || {}, NEXT = W.next || {}, ORDER = W.laneOrder || [];
+  var W = (ctx && ctx.words) || {}, LANES = W.lanes || {}, NEXT = W.next || {}, ORDER = W.laneOrder || [], SAY = W.say || {};
+  var HOMES = W.homes || {}, HOME_ORDER = (W.homeOrder || []).concat(ctx && ctx.close ? ['closed'] : []);
   var facets = spec.facets = Object.assign({}, spec.facets);
   function laneOf(r) { return r.planState === 'unread' ? 'unread' : s(r.lane); }
   facets.lane = { label: 'Lead plan', get: laneOf, none: LANES[''] || 'Not classified',
@@ -118,27 +124,46 @@ function leadsPlanAddOn(spec, ctx) {
     text: function (v) { return v === 'unread' ? (W.unread || v) : (LANES[v] || v); } };
   facets.nextStep = { label: 'Next step', get: function (r) { return s(r.nextStep); }, none: 'No next step', order: W.nextOrder || [],
     text: function (v) { return NEXT[v] || v; } };
+  /* The stage is no longer the tab row: an ordinary filter (a removable "Stage: New" chip; "Clear filters" takes it off).
+     A COPY: the order and the words stay the stage's own. */
+  facets.phase = Object.assign({}, facets.phase, { quick: false });
+  /* The category tabs (the engine's one tab row). Closed is kept apart (after All, never counted in All) and is a tab
+     only while closing is on. Not Wanted has no tab value: under All only. A missing or unknown home = Not classified
+     yet, so no row can fall out of the tabs. */
+  facets.home = { label: SAY.category, quick: true, order: HOME_ORDER, apart: ctx && ctx.close ? ['closed'] : [],
+    get: function (r) { var h = s(r.home); if (h === 'not-wanted') return ''; return HOME_ORDER.indexOf(h) >= 0 ? h : 'none'; },
+    text: function (v) { return HOMES[v] || v; } };
   var flags = spec.flags = Object.assign({}, spec.flags);
   flags.review = { chip: 'Review needed only', test: function (r) { return r.urgency === 'review'; } };
+  /* Due today: the row's own "today", or an open automatic review under Urgent + unclear — a lead with an open review
+     AND an Outcome is never on the row's "today" (leadPlanRules.sheetsOf), but it is due. */
+  flags.dueToday = { chip: SAY.dueToday, test: function (r) { return !!r.today || (r.home === 'urgent-unclear' && !!r.review); } };
+  flags.unfinished = { chip: SAY.unfinished, test: function (r) { return !!r.triage; } };
   var sorts = spec.sorts = Object.assign({}, spec.sorts);
   /* a cell that could not be read sorts with "Not classified" */
   sorts.lane = function (r) { var k = r.planState === 'unread' ? '' : s(r.lane), i = ORDER.indexOf(k); return i < 0 ? ORDER.length : i; };
   return spec;
 }
 
-/** The Leads list's options with the Lead plan (LEAD_QUALIFY=on): the sheet row counts the step tabs and the filters inside
-    the chosen sheet (o.countable), the page picks the columns to draw (o.pickCols: the slim table, "All columns", Due /
-    Missing / Closed on their sheet), the "Lead plan" column after Priority, then Due, Missing and Closed (no menu, no sort).
+/** The Leads list's options with the Lead plan (LEAD_QUALIFY=on): the category tab row (o.quick: the facet "home" in the
+    box #q-cat, All last, its own kept tab, NO default — a new browser tab opens on All; Closed after All only while
+    closing is on; the engine counts the tabs itself), the page's own kept state (o.key — the old page's keys are never
+    read and never written), the page picks the columns to draw (o.pickCols: the slim table, "All columns", Due / Missing /
+    Closed), the "Lead plan" column after Priority, then Due, Missing and Closed (no menu, no sort).
     Plain browser JavaScript (injected with toString). */
 function leadsPlanOpts(o, ctx) {
-  o.countable = 'lqlInSheet';
+  var W = (ctx && ctx.words) || {}, SAY = W.say || {}, REC = SAY.receivedNote || { start: '', glance: '', end: '' };
+  o.key = 'tdot_list_leads_plan_v1';   /* its own kept state: the old page's keys are never read and never written */
   o.pickCols = 'lqlPickCols';
+  o.quick = { facet: 'home', box: 'q-cat', tabs: true, allLast: true, all: (W.homes || {})[''] || 'All', storeKey: 'tdot_list_leads_cat',
+    values: (W.homeOrder || []).concat(ctx && ctx.close ? ['closed'] : []), hints: W.homeTips || {} };   /* NO default: a new browser tab opens on All */
   var cols = [];
   (o.cols || []).forEach(function (c) {
-    if (c.id === 'received') c.note = 'While no other sort is picked: the Today and Needs triage sheets show existing and previous clients first, then reviews, overdue (oldest first), lane, newest. Other sheets: ' + (ctx && ctx.glance ? 'urgent leads first, then ' : '') + 'newest first.';
+    if (c.id === 'received') c.note = REC.start + (ctx && ctx.glance ? REC.glance : '') + REC.end;
     cols.push(c);
     if (c.id === 'priority') {
-      cols.push({ id: 'leadPlan', label: 'Lead plan', title: 'The Lead plan: urgency and readiness, then the next step and its date', menu: 'facet', facets: ['lane', 'nextStep'], flags: ['review'],
+      cols.push({ id: 'leadPlan', label: 'Lead plan', title: 'The Lead plan: urgency and readiness, then the next step and its date', menu: 'facet', facets: ['lane', 'nextStep'], flags: ['review', 'unfinished'],
+        note: SAY.planNote,
         sort: 'lane', sortText: ['Most urgent first', 'Least urgent first'], sortDirs: ['asc', 'desc'] });
       cols.push({ id: 'due', label: 'Due' }, { id: 'missing', label: 'Missing' }, { id: 'closed', label: 'Closed' });
     }
@@ -235,11 +260,32 @@ function leadsTableScript(opts) {
   return opts && opts.glance ? listTableScript(LEADS_GLANCE_SPEC_SRC, LEADS_GLANCE_OPTS_SRC, LEADS_GLANCE_CTX) : listTableScript(leadsTableSpec, leadsTableOpts);
 }
 
-/** The Lead plan words the list needs (leadPlanRules, never copied): checked once to be plain text for a page script. */
+/** The NEW words the list's own add-on puts on screen with the category tabs (2026-12-10) — every one of them, in this
+    one place. DRAFTS until Faran approves them (build spec §13 A6 / A7); the switch stays off until then. They reach the
+    page functions through ctx.words.say. (The tab labels, their hover hints and the "All" word are leadPlanRules'
+    HOME_WORDS / HOME_TIPS.) */
+const LEADS_PLAN_SAY = {
+  category: 'Category',                       // the tab row's name as a filter
+  dueToday: 'Due today',                      // the chip of the "Due today" filter
+  unfinished: 'Plan not finished',            // the chip and the tick box in the Lead plan column's panel
+  // the note in the Received column's panel: start + (with the "at a glance" switch on: glance) + end
+  receivedNote: {
+    start: 'While no other sort is picked: ',
+    glance: 'urgent leads first, then ',
+    end: 'newest first, inside each stage group. With “Due today” or “Plan not finished” on: existing and previous clients first, then reviews, overdue (oldest first), lane, newest.',
+  },
+  // the note in the Lead plan column's panel: a card counts homes, a line in this panel counts the saved lane
+  planNote: 'These lines count what is saved in each Lead plan. The cards at the top also use open reviews and Outcomes, so a card and a line here with the same name can show different numbers.',
+};
+
+/** The Lead plan words the list needs (leadPlanRules, never copied; the list's own new words: LEADS_PLAN_SAY): checked
+    once to be plain text for a page script. homes / homeOrder / homeTips: the category tabs, their order (Closed is
+    appended by the add-on, only while closing is on) and their hover hints. */
 const LEADS_PLAN_WORDS = (() => {
   const R = require('../services/leadPlanRules');
   return { lanes: R.LANES, unread: R.LANE_UNREAD, next: R.NEXT, laneOrder: R.LANE_ORDER,
-    nextOrder: ['consultation', 'direct', 'nurture', 'assess', 'getinfo', 'close'].filter((k) => Object.prototype.hasOwnProperty.call(R.NEXT, k)) };
+    nextOrder: ['consultation', 'direct', 'nurture', 'assess', 'getinfo', 'close'].filter((k) => Object.prototype.hasOwnProperty.call(R.NEXT, k)),
+    homes: R.HOME_WORDS, homeOrder: R.HOME_ORDER, homeTips: R.HOME_TIPS, say: LEADS_PLAN_SAY };
 })();
 const LEADS_PLAN_WORDS_JSON = JSON.stringify(LEADS_PLAN_WORDS);
 if (/[<\\`]|\$\{/.test(LEADS_PLAN_WORDS_JSON)) throw new Error('leadsTableFilters: the Lead plan words must be plain text');
@@ -260,7 +306,10 @@ function leadsPlanParts(opts) {
 }
 
 /** The list script with the 3rd booking reminder (opts.r3 = its start day in words, only while it is live): the add-ons
-    wrap whichever spec and options the page carries now (plain, "at a glance", the Lead plan). ONE ctx, with r3 added. */
+    wrap whichever spec and options the page carries now (plain, "at a glance", the Lead plan). ONE ctx, with r3 added.
+    With the Lead plan (opts.lq) the options are NOT wrapped: there the tab row is the categories, and leadsR3Opts would
+    put a "reminder3" tab first in it. The spec is still wrapped — the stage order gains "3rd reminder" (a group between
+    2nd reminder and Expired, never a tab). */
 function leadsR3TableScript(opts) {
   const from = String(opts.r3);
   if (/['"<>\\`]|\$\{/.test(from)) throw new Error('leadsTableFilters: the 3rd reminder start day must be plain words');
@@ -268,10 +317,11 @@ function leadsR3TableScript(opts) {
     : opts.glance ? { spec: LEADS_GLANCE_SPEC_SRC, opts: LEADS_GLANCE_OPTS_SRC, ctx: LEADS_GLANCE_CTX }
       : { spec: leadsTableSpec.toString(), opts: leadsTableOpts.toString(), ctx: '{}' };
   const specSrc = '(function leadsTableR3Spec(ctx) { return (' + leadsR3Spec.toString() + ')((' + base.spec + ')(ctx), ctx); })';
-  const optsSrc = '(function leadsTableR3Opts(ctx) { return (' + leadsR3Opts.toString() + ')((' + base.opts + ')(ctx), ctx); })';
+  const optsSrc = opts.lq ? base.opts
+    : '(function leadsTableR3Opts(ctx) { return (' + leadsR3Opts.toString() + ')((' + base.opts + ')(ctx), ctx); })';
   const ctx = '{ r3: ' + JSON.stringify({ from }) + ', ' + base.ctx.slice(1).trim();
   return listTableScript(specSrc, optsSrc, ctx);
 }
 
 module.exports = { leadsTableCore, leadsTableSpec, leadsGlanceFlags, leadsGlanceOpts, LEADS_GLANCE_SPEC_SRC, LEADS_GLANCE_OPTS_SRC, LEADS_GLANCE_CTX, leadsTableOpts, leadsTableScript, LEADS_TABLE_CSS,
-  leadsPlanAddOn, leadsPlanOpts, leadsPlanTableScript, LEADS_PLAN_WORDS, leadsR3Spec, leadsR3Opts, leadsR3TableScript };
+  leadsPlanAddOn, leadsPlanOpts, leadsPlanTableScript, LEADS_PLAN_WORDS, LEADS_PLAN_SAY, leadsR3Spec, leadsR3Opts, leadsR3TableScript };
