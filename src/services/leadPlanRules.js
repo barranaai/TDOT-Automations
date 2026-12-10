@@ -263,6 +263,10 @@ function allowedNext(urg, rdy) {
  *   listOn true  → 'orange' (Urgent + unclear) — on the Leads list by category and on the lead's own page alike
  *   left out / false → '' (not classified), exactly as before the answer
  * Nothing else moves: Standard with no readiness, only readiness saved and nothing saved all stay ''.
+ * WHAT IS BUILT, exactly: the lead stays orange until a READINESS is saved, whatever else of the plan is saved or not
+ * (a next step or a date does not move it). Ready now then makes it red (Urgent + ready) even while a next step is still
+ * missing; Information needed or Future opportunity keep it orange, as before. "Plan not finished" is duty().triage,
+ * which this never touches.
  * @param {boolean} [listOn]  services/leadPlanGate.partB() (LEAD_QUALIFY=on), passed in by the caller — the rules never
  *                            read a switch. Off or panel the caller passes false, so every answer is the old one.
  */
@@ -484,7 +488,7 @@ const HOME_HINTS = {
 /** The hover hint of each tab ('' = All). DRAFT words. */
 const HOME_TIPS = {
   'urgent-ready': 'Lead plan saved as Urgent and Ready now',
-  'urgent-unclear': 'An automatic review is open (deadline date, removal order, CBSA or IRCC letter, Priority Critical), or the Lead plan says Urgent and readiness is not chosen yet or is not Ready now, or Human review required',
+  'urgent-unclear': 'An automatic review is open (deadline date, removal order, CBSA or IRCC letter, Priority Critical), or the Lead plan says Urgent and is not marked Ready now, or Human review required',
   'standard-ready': 'Lead plan saved as Standard and Ready now',
   future: 'Lead plan saved as Standard and Future opportunity, or the Outcome is Webinar',
   'no-fit': 'The Outcome is Newsletter',
@@ -496,7 +500,7 @@ const HOME_TIPS = {
 /** When a lead comes to a tab — said on a tab that has no lead yet. DRAFT words. (None for Not classified yet and All.) */
 const HOME_HOW = {
   'urgent-ready': 'A lead comes here when someone saves its Lead plan as Urgent and Ready now.',
-  'urgent-unclear': 'A lead comes here when an automatic review is open on it (a deadline date, a removal order, a CBSA or IRCC letter, or Priority Critical), or its Lead plan is saved as Urgent and readiness is not chosen yet or is not Ready now.',
+  'urgent-unclear': 'A lead comes here when an automatic review is open on it (a deadline date, a removal order, a CBSA or IRCC letter, or Priority Critical), or its Lead plan is saved as Urgent and not marked Ready now, or as Human review required.',
   'standard-ready': 'A lead comes here when someone saves its Lead plan as Standard and Ready now.',
   future: 'A lead comes here when its Lead plan is saved as Standard and Future opportunity, or its Outcome is Webinar.',
   'no-fit': 'A lead comes here when its Outcome is Newsletter.',
@@ -543,7 +547,7 @@ function actionKey(client, review, overdue, due, laneCode) {
  * @param {boolean} closeOn leadPlanGate.closeOn()
  * @param {{phase?:string, createdDay?:string}} [ctx]  the row's stage tab and received day (for PB4-Q13)
  *
- * A list row exists only with LEAD_QUALIFY=on (its one caller, getLeadsQueue, is behind leadPlanGate.partB()), so the
+ * A list row exists only with LEAD_QUALIFY=on (its one caller, consultantPortalService.loadLeadsQueue, is behind leadPlanGate.partB()), so the
  * lane here is always the list's lane: listOn is true (answer A1 = B, see lane()). The row's lane, its action order,
  * its sheets and its home all come from this one duty, so they cannot disagree.
  */

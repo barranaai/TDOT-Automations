@@ -867,10 +867,12 @@ test('home words: the seven tabs in the look\'s order; labels from LANES (never 
   assert.deepEqual(Object.keys(R.HOME_HOW).sort(), [...R.HOME_ORDER.filter((k) => k !== 'none'), 'closed'].sort());
   // DRAFT words (build spec §3.1 / §5.6): pinned so a change is seen; they change only with Faran's word
   // (2026-12-10: the Urgent + unclear and Not classified yet words follow answer A1 = B — a lead saved as Urgent with no
-  // readiness is under Urgent + unclear — so both stay true. Still drafts.)
+  // readiness is under Urgent + unclear — so both stay true. Still drafts. The same day, after review: the two Urgent +
+  // unclear sentences said in fewer words — "Urgent and not marked Ready now" covers no readiness chosen, Information
+  // needed and Future opportunity — and the "comes here when" sentence names a hand-picked Human review required too.)
   assert.deepEqual(R.HOME_TIPS, {
     'urgent-ready': 'Lead plan saved as Urgent and Ready now',
-    'urgent-unclear': 'An automatic review is open (deadline date, removal order, CBSA or IRCC letter, Priority Critical), or the Lead plan says Urgent and readiness is not chosen yet or is not Ready now, or Human review required',
+    'urgent-unclear': 'An automatic review is open (deadline date, removal order, CBSA or IRCC letter, Priority Critical), or the Lead plan says Urgent and is not marked Ready now, or Human review required',
     'standard-ready': 'Lead plan saved as Standard and Ready now',
     future: 'Lead plan saved as Standard and Future opportunity, or the Outcome is Webinar',
     'no-fit': 'The Outcome is Newsletter',
@@ -881,7 +883,7 @@ test('home words: the seven tabs in the look\'s order; labels from LANES (never 
   });
   assert.deepEqual(R.HOME_HOW, {
     'urgent-ready': 'A lead comes here when someone saves its Lead plan as Urgent and Ready now.',
-    'urgent-unclear': 'A lead comes here when an automatic review is open on it (a deadline date, a removal order, a CBSA or IRCC letter, or Priority Critical), or its Lead plan is saved as Urgent and readiness is not chosen yet or is not Ready now.',
+    'urgent-unclear': 'A lead comes here when an automatic review is open on it (a deadline date, a removal order, a CBSA or IRCC letter, or Priority Critical), or its Lead plan is saved as Urgent and not marked Ready now, or as Human review required.',
     'standard-ready': 'A lead comes here when someone saves its Lead plan as Standard and Ready now.',
     future: 'A lead comes here when its Lead plan is saved as Standard and Future opportunity, or its Outcome is Webinar.',
     'no-fit': 'A lead comes here when its Outcome is Newsletter.',
@@ -893,6 +895,38 @@ test('home words: the seven tabs in the look\'s order; labels from LANES (never 
   // the sheets layer's own words are untouched
   assert.equal(R.SHEET_WORDS['no-fit'], 'No service fit');
   assert.equal(R.LANES[''], 'Not classified');
+});
+
+test('the draft words of Urgent + unclear and Not classified yet are true: each way in that the sentences name is a way in by the rules, and the rules have no way in the sentences leave out (answer A1 = B, 2026-12-10)', () => {
+  const tip = R.HOME_TIPS['urgent-unclear'], how = R.HOME_HOW['urgent-unclear'], none = R.HOME_TIPS.none;
+  // the three ways in, named with the options' own words — in the hover hint AND in the "comes here when" sentence
+  for (const [name, w] of [['hover hint', tip], ['comes here when', how]]) {
+    assert.match(w, /automatic review is open/, name + ': an open automatic review');
+    assert.ok(w.includes(R.URGENCY.urgent + ' and ') && w.includes('not marked ' + R.READINESS.ready), name + ': Urgent and not marked Ready now');
+    assert.ok(w.includes(R.URGENCY.review), name + ': a hand-picked Human review required');
+    assert.doesNotMatch(w, /readiness is not chosen yet or is not/, name + ': the sentence that could be read two ways is gone');
+  }
+  assert.match(none, /is not saved/);
+  assert.match(none, /has no urgency yet/);
+  assert.ok(none.includes(R.URGENCY.standard + ' with no readiness yet'));
+  assert.match(none, /could not be read/);
+  // the rules, on a lead with no Outcome and no risk signal: every urgency × readiness × with / without a next step
+  const U = [null, 'urgent', 'standard', 'review'], RD = [null, 'ready', 'future', 'info'], N = [null, { val: 'assess', due: addDays(TODAY, 3) }];
+  let unclear = 0, unsorted = 0;
+  for (const u of U) for (const r of RD) for (const n of N) {
+    const p = plan({ ...(u ? { u: { val: u } } : {}), ...(r ? { r: { val: r } } : {}), ...(n ? { n } : {}) });
+    const home = listRowOf({}, p, false, { phase: 'new', createdDay: '2026-12-05' }).home;
+    const saysUnclear = (u === 'urgent' && r !== 'ready') || u === 'review';   // "Urgent and not marked Ready now, or Human review required"
+    const saysNone = !u || (u === 'standard' && !r);                           // "has no urgency yet, says Standard with no readiness yet"
+    assert.equal(home === 'urgent-unclear', saysUnclear, 'Urgent + unclear: ' + JSON.stringify([u, r, !!n]));
+    assert.equal(home === 'none', saysNone, 'Not classified yet: ' + JSON.stringify([u, r, !!n]));
+    unclear += saysUnclear ? 1 : 0; unsorted += saysNone ? 1 : 0;
+  }
+  assert.deepEqual([unclear, unsorted], [14, 10]);
+  // "not saved" and "could not be read": Not classified yet; an open automatic review: Urgent + unclear, whatever is saved or not
+  assert.equal(listRowOf({}, null).home, 'none');
+  assert.equal(listRowOf({}, '{not json').home, 'none');
+  for (const p of [null, '{not json', plan({ u: { val: 'standard' } }), P.green(), P.red()]) assert.equal(listRowOf(DEADLINE, p).home, 'urgent-unclear');
 });
 
 test('homeOf: the truth table (build spec §2.2) — one home per lead, first match wins', () => {
