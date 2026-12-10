@@ -303,6 +303,9 @@ function figures(leads, now, deps = {}) {
     ...(typeof deps.isClosedRow === 'function' && require('./leadPlanGate').closeOn() ? { expiredClosedOut: true } : {}),
     // The 3rd booking reminder (PB4-Q7 = B): its start day, said in the expired line's footnote — only while it is live.
     ...(require('./bookingRemindersService').r3Live() ? { r3From: require('./bookingRemindersService').r3StartWords(true) } : {}),
+    // The Leads list by category (Faran's answer A, 2026-12-10): with LEAD_QUALIFY=on that page has no Expired tab — the
+    // expired line's footnote then names the Expired group under All. Only then: off or panel, this key is not there.
+    ...(require('./leadPlanGate').partB() ? { expiredGroups: true } : {}),
     unreadable: num(K.period && K.period.unreadable),
   };
 }
@@ -460,7 +463,8 @@ function buildEmail(F, o = {}) {
     `Waiting for an outcome: still on the Consultations list with no outcome, ${F.waitingDays} full working days after the consultation day.`,
     'Follow-up date passed: the “Needs attention” list’s own count from its last check.',
     // Built from parts: the 3rd reminder's start day and closing each add their own words (off/off = the old sentence).
-    'Invites expired: the Leads list’s Expired tab (no booking 7 days after the invite'
+    // Where the list is: its Expired tab — or, with the Leads list by category (F.expiredGroups), the Expired group under All.
+    'Invites expired: ' + (F.expiredGroups ? 'the Expired group under All on the Leads list' : 'the Leads list’s Expired tab') + ' (no booking 7 days after the invite'
       + (F.r3From ? `, or 9 days for invites first sent on or after ${F.r3From}, which get a 3rd reminder` : '')
       + ') minus the records that have an outcome'
       + (F.expiredClosedOut ? ' or were closed in the Lead plan' : '') + '. One person can have more than one record.',
