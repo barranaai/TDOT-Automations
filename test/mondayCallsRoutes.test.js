@@ -14,6 +14,7 @@ const http = require('http');
 const express = require('express');
 const cookieParser = require('cookie-parser');
 const axios = require('axios');
+const multer = require('multer');
 
 const meter = require('../src/services/mondayCallMeter');
 const api = require('../src/services/mondayApi');
@@ -54,8 +55,11 @@ async function withApp(t, fn) {
   });
   app.use('/admin', admin);
   app.get('/client/:caseRef/status', async (req, res) => { await api.query('q', { ref: req.params.caseRef }); res.json({ ok: true }); });
-  app.get('/admin/monday-calls', (req, res, next) => routes.page(req, res, next, mcDeps));
-  app.get('/admin/monday-calls/data', (req, res, next) => routes.data(req, res, next, mcDeps));
+  // an upload route: multer calls next() from the request stream's own events
+  const upload = multer({ storage: multer.memoryStorage() });
+  app.post('/client/:caseRef/upload', upload.single('file'), async (req, res) => { await api.query('q', { ref: req.params.caseRef }); res.json({ ok: true, size: req.file && req.file.size }); });
+  app.post('/client/:caseRef/form', express.urlencoded({ extended: false }), async (req, res) => { await api.query('q', {}); res.json({ ok: true }); });
+  app.use('/admin/monday-calls', routes.router(mcDeps));
   const server = http.createServer(app);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -102,10 +106,27 @@ test('switch OFF: both addresses answer the ordinary 404, for everyone — no he
         assert.equal(res.status, 404, `${who} ${p}`);
         assert.match(await res.text(), /Cannot GET \/admin\/monday-calls/);
         assert.equal(res.headers.get('cache-control'), null, `${who} ${p}: no header`);
+        // every method: OPTIONS too gets the ordinary 404 (not Express's "GET,HEAD" for a known route), HEAD and POST as well
+        for (const method of ['OPTIONS', 'HEAD', 'POST']) {
+          const r = await fetch(`${base}${p}${a.query || ''}`, { method, headers: a.headers || {}, redirect: 'manual' });
+          assert.equal(r.status, 404, `${who} ${method} ${p}`);
+          assert.equal(r.headers.get('allow'), null, `${who} ${method} ${p}: no Allow`);
+          if (method !== 'HEAD') assert.equal(await r.text(), await (await fetch(`${base}/admin/not-a-route-zz${a.query || ''}`, { method, headers: a.headers || {} })).text().then((x) => x.replace('/admin/not-a-route-zz', p)), `${who} ${method} ${p}: the same as an address that does not exist`);
+        }
       }
     }
   });
   assert.equal(snapped, 0);
+});
+
+test('switch COUNT: OPTIONS shows the addresses (as for any route); the sign-in gate is unchanged', async (t) => {
+  setupMeter(t, 'count');
+  await withApp(t, async (base) => {
+    const r = await fetch(`${base}/admin/monday-calls/data`, { method: 'OPTIONS' });
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('allow'), 'GET,HEAD');
+    assert.equal((await fetch(`${base}/admin/monday-calls`, { method: 'HEAD' })).status, 401);
+  });
 });
 
 test('switch COUNT: the data — 401 without a Monday sign-in (the team key alone, as a header or ?key=, is refused), 403 for staff, 200 for a named admin; never cached', async (t) => {
@@ -165,26 +186,36 @@ test('COUNT through real Express routing: the label is the route PATTERN with it
     assert.equal(app.locals.late, true);
     await fetch(`${base}/client/2026-EE-025/status`);
     await fetch(`${base}/admin/early/anything/5550001`);   // no route matches after the gate: 404, the call was made
+    // a multipart upload (multer): the route keeps its label — not "other"
+    const fd = new FormData();
+    fd.append('note', 'x');
+    fd.append('file', new Blob([Buffer.alloc(200000, 7)]), 'passport-janet.pdf');
+    const up = await fetch(`${base}/client/2026-EE-025/upload`, { method: 'POST', body: fd });
+    assert.deepEqual(await up.json(), { ok: true, size: 200000 });
+    // and a form post (urlencoded)
+    assert.equal((await fetch(`${base}/client/2026-EE-025/form`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'a=1' })).status, 200);
     const labels = meter.snapshot().days[0].labels.map((l) => [l.label, l.total]).sort();
     assert.deepEqual(labels, [
       ['GET /admin/early/* (before a route)', 1],
       ['GET /admin/lead/:id', 2],
       ['GET /client/:caseRef/status', 1],
+      ['POST /client/:caseRef/form', 1],
+      ['POST /client/:caseRef/upload', 1],
     ]);
     // the numbers page itself makes no Monday call
     await ask(base, '/admin/monday-calls/data', ASKERS['a named admin']);
-    assert.equal(meter.snapshot().days[0].total, 4);
+    assert.equal(meter.snapshot().days[0].total, 6);
   });
 });
 
 test('server.js wires the two addresses with the app\'s own named-admin gates, outside /api', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'server.js'), 'utf8');
-  const block = src.slice(src.indexOf("const mondayCalls = () => require('./routes/mondayCallsRoutes');"), src.indexOf("app.get('/admin/monday-calls/data'"));
+  const block = src.slice(src.indexOf("const mondayCalls = () => require('./routes/mondayCallsRoutes');"), src.indexOf("app.use('/admin/monday-calls', mondayCalls().router(mcDeps));"));
   assert.ok(block.length > 0);
   assert.match(block, /namedAdmin: \(req, res, what\) => resolveNamedAdminViewerOrReject\(req, res, what\),/);
   assert.match(block, /namedAdminCheck: \(req, what\) => require\('\.\/utils\/staffIdentity'\)\.namedAdminCheck\(tryStaffAuth\(req\), caseAccess\.isAdminEmail, \{ what, hint: '' \}\),/);
-  assert.match(src, /app\.get\('\/admin\/monday-calls', \(req, res, next\) => mondayCalls\(\)\.page\(req, res, next, mcDeps\)\);/);
-  assert.match(src, /app\.get\('\/admin\/monday-calls\/data', \(req, res, next\) => mondayCalls\(\)\.data\(req, res, next, mcDeps\)\);/);
+  assert.match(src, /\n  app\.use\('\/admin\/monday-calls', mondayCalls\(\)\.router\(mcDeps\)\);\n/);
+  assert.ok(!/monday-calls'.*app\.get|app\.get\('\/admin\/monday-calls/.test(src), 'no GET route of its own (it would answer OPTIONS while off)');
   assert.match(src, /function resolveNamedAdminViewerOrReject\(req, res, what\) \{\s*const r = require\('\.\/utils\/staffIdentity'\)\.namedAdminCheck\(tryStaffAuth\(req\), caseAccess\.isAdminEmail, \{ what, hint: '' \}\);/);
   // the page carries no inline script at all
   assert.ok(!/<script/i.test(fs.readFileSync(path.join(__dirname, '..', 'src', 'routes', 'mondayCallsRoutes.js'), 'utf8')));

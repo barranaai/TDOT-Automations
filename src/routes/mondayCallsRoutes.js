@@ -10,7 +10,7 @@
  * NAMED admins only (signed in with Monday AND on ADMIN_EMAILS); the shared team key alone is refused, as a
  * header or as ?key= — the gate is the app's own (server.js resolveNamedAdminViewerOrReject / namedAdminCheck).
  * Never cached. With MONDAY_CALL_METER off both pass the request on untouched (next()): the ordinary "not found",
- * no header set, no sign-in check, nothing read.
+ * no header set, no sign-in check, nothing read — for every method, OPTIONS included (router() below).
  */
 
 const meterOf = (deps) => (deps && deps.meter) || require('../services/mondayCallMeter');
@@ -75,4 +75,16 @@ function page(req, res, next, deps) {
   res.type('html').send(buildPage(meter.snapshot()));
 }
 
-module.exports = { data, page, buildPage };
+/**
+ * The two addresses, for server.js: app.use('/admin/monday-calls', router(deps)). With the switch off the router is
+ * never entered — not even OPTIONS learns the addresses exist (Express answers OPTIONS for a known GET route with
+ * "GET,HEAD"): every method gets the ordinary "not found", as if they did not exist.
+ */
+function router(deps) {
+  const r = require('express').Router();
+  r.get('/', (req, res, next) => page(req, res, next, deps));
+  r.get('/data', (req, res, next) => data(req, res, next, deps));
+  return function mondayCallsGate(req, res, next) { return meterOf(deps).mode() === 'count' ? r(req, res, next) : next(); };
+}
+
+module.exports = { data, page, buildPage, router };

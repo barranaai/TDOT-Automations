@@ -39,7 +39,7 @@
  * The numbers page: GET /admin/monday-calls (+ /data), named admins only — routes/mondayCallsRoutes.js.
  */
 
-const { AsyncLocalStorage } = require('async_hooks');
+const { AsyncLocalStorage, AsyncResource } = require('async_hooks');
 
 const FILE_PATH = 'TDOT System/monday-call-meter.json';
 const SAVE_EVERY_MS = 10 * 60 * 1000;          // at most every 10 minutes
@@ -71,11 +71,15 @@ const io = {
   setTimer: (fn, ms) => { const t = setTimeout(fn, ms); if (t && typeof t.unref === 'function') t.unref(); return t; },
   clearTimer: (t) => clearTimeout(t),
   /** Run fn when the process is told to stop. fn is bounded; afterwards the process ends as a SIGTERM would have,
-   *  unless another handler (the questionnaire's progress flush calls process.exit) has ended it first. */
+   *  unless another handler (the questionnaire's progress flush calls process.exit) has ended it first.
+   *  fn answering null = another handler saves the counts and ends the process: nothing more is done here. */
   onStop: (fn) => {
     const h = async () => {
       const at = Date.now();
-      try { await fn(); } catch (_) { /* never in the way of stopping */ }
+      let p = null;
+      try { p = fn(); } catch (_) { p = undefined; }
+      if (p === null) return;
+      try { await p; } catch (_) { /* never in the way of stopping */ }
       const left = STOP_EXIT_AFTER_MS - (Date.now() - at);
       if (left > 0) await new Promise((r) => setTimeout(r, left));
       process.removeListener('SIGTERM', h);
@@ -204,7 +208,17 @@ function middleware(req, res, next) {
   if (res && typeof res.once === 'function') {
     res.once('finish', () => { if (!st.label && st.req) st.label = routeLabel(st.req); st.req = null; });
   }
-  return _als.run(st, next);
+  return _als.run(st, () => {
+    // An upload (multer/busboy) calls next() from the request stream's own events, and those run in the context the
+    // connection was made in — before this label existed — so the upload route's Monday calls would count as
+    // "other". The request's events are run in this context instead (made here, inside the label).
+    if (req && typeof req.emit === 'function') {
+      const scope = new AsyncResource('MondayCallMeterRequest');
+      const emit = req.emit;
+      req.emit = function meteredEmit(...a) { return scope.runInAsyncScope(emit, this, ...a); };
+    }
+    return next();
+  });
 }
 
 // ─── Outcomes (worked out from codes and statuses; nothing of the answer is kept) ───
@@ -242,6 +256,7 @@ function outcomeOfError(err) {
 
 let _pending = {};        // this process's counts not yet in the file: day → label → { outcome: n, retries: n }
 let _inflight = null;     // the batch being written right now (shown, not lost)
+let _unsure = null;       // a batch whose write failed with no clear answer (it may have landed): { to, batch }
 let _base = null;         // the file as last read or written: { days, runs, savedAt }
 let _loaded = false;
 let _run = null;          // this process's span: { id, from, to }
@@ -258,7 +273,7 @@ function cell(days, day, label) {
 }
 function labelCount(day) {
   const s = new Set();
-  for (const src of [_pending, _inflight, _base && _base.days]) if (src && src[day]) for (const l of Object.keys(src[day])) s.add(l);
+  for (const src of [_pending, _inflight, _unsure && _unsure.batch, _base && _base.days]) if (src && src[day]) for (const l of Object.keys(src[day])) s.add(l);
   return s;
 }
 
@@ -346,16 +361,24 @@ function arm() {
   }, wait);
 }
 
-/** Read the file, add this process's unsaved counts and its span, write it back over that version. */
+/**
+ * Read the file, add this process's unsaved counts and its span, write it back over that version.
+ * A write that fails with no clear answer (a timeout, a dropped connection) may still have landed: its batch is
+ * kept aside with the span's end it wrote ("to", unique per save). The next save reads the file: this run's span
+ * ending there = it landed (the batch is dropped, never added twice); otherwise it is added then.
+ */
 function save() {
   if (_saving) return _saving.then(() => save());
   _saving = (async () => {
     ensureRun();
     const now = io.now();
     _lastTry = now;
-    const batch = _pending;
+    let batch = _pending;
     _pending = {};
     _inflight = batch;
+    let writing = false;    // the write was sent (it may land even when no answer comes back)
+    // Each save's span end is later than the last one's, so it tells this save's write from every other.
+    const to = iso(Math.max(now, Date.parse(_run.to) + 1));
     try {
       let got = null;
       let etag = '';
@@ -372,12 +395,19 @@ function save() {
       _base = sanitize(got ? got.data : null);
       _loaded = true;
       const state = sanitize(got ? got.data : null);
+      if (_unsure) {
+        const mine = state.runs.find((r) => r.id === _run.id);
+        if (!(mine && mine.to === _unsure.to)) batch = addInto(addInto({}, _unsure.batch), batch);   // it did not land
+        _unsure = null;
+        _inflight = batch;
+      }
       addInto(state.days, batch);
-      _run.to = iso(now);
+      _run.to = to;
       const i = state.runs.findIndex((r) => r.id === _run.id);
       if (i >= 0) state.runs[i] = { ..._run }; else state.runs.push({ ..._run });
       state.savedAt = iso(now);
       prune(state, now);
+      writing = true;
       await io.write({ about: 'Monday call meter: attempts per Monday day (UTC), per label and outcome. Numbers and labels only.', version: 1, savedAt: state.savedAt, days: state.days, runs: state.runs }, etag);
       _base = state;
       _loaded = true;
@@ -385,7 +415,10 @@ function save() {
       if (_fails) io.log('[CallMeter] counts saved again');
       _fails = 0;
     } catch (err) {
-      addInto(_pending, batch);      // kept in memory; the next save adds them
+      // Kept in memory; the next save adds them. A write refused for a clash (412/409) wrote nothing; any other
+      // failed write may have landed — kept aside until the next read says which.
+      if (writing && !(err && err.conflict)) _unsure = { to, batch };
+      else addInto(_pending, batch);
       _fails += 1;
       if (_fails === 1 || _fails % 6 === 0) io.warn(`[CallMeter] counts not saved (${safeErr(err)}) — kept in memory, tried again in 10 minutes`);
     } finally {
@@ -395,13 +428,29 @@ function save() {
   return _saving;
 }
 
+let _stopShared = false;  // the questionnaire's SIGTERM handler saves the counts (saveOnStop) before it ends the process
+
+/**
+ * The questionnaire's SIGTERM handler (htmlQuestionnaireService, only when running as server.js) ends the process
+ * with process.exit as soon as its own flush is done — a second SIGTERM listener here would be cut off mid-save.
+ * So that handler saves the counts itself (after its flush, so the flush's own Monday writes are in them) and says
+ * so here; the meter's own stop hook then does nothing. Off: a flag, nothing else.
+ */
+function shareStop() { _stopShared = true; }
+
+/** The last save, bounded at 3 s. Off: an already-settled promise, nothing else. Never rejects. */
+function saveOnStop() {
+  if (!isCounting()) return Promise.resolve();
+  return Promise.race([save().catch(() => {}), new Promise((r) => io.setTimer(r, STOP_SAVE_MS))]).catch(() => {});
+}
+
 /** Boot (server.js, once listening): read the file back and say when the process stops. Off: nothing. */
 function start() {
   if (!isCounting() || _started) return;
   _started = true;
   ensureRun();
   io.log('[CallMeter] counting Monday calls (MONDAY_CALL_METER=count)');
-  io.onStop(() => Promise.race([save().catch(() => {}), new Promise((r) => io.setTimer(r, STOP_SAVE_MS))]));
+  io.onStop(() => (_stopShared ? null : saveOnStop()));
   Promise.resolve().then(() => io.read()).then((got) => {
     if (!_loaded) { _base = sanitize(got ? got.data : null); _loaded = true; }
   }, (err) => {
@@ -433,6 +482,7 @@ function snapshot() {
   const days = {};
   addInto(days, _base && _base.days);
   addInto(days, _inflight);
+  addInto(days, _unsure && _unsure.batch);
   addInto(days, _pending);
   const runs = [...((_base && _base.runs) || []).filter((r) => !_run || r.id !== _run.id)];
   if (_run) runs.push({ id: _run.id, from: _run.from, to: iso(now) });
@@ -470,14 +520,14 @@ function snapshot() {
 /** Test hook: forget everything (no file is touched). */
 function _reset() {
   if (_timer) io.clearTimer(_timer);
-  _pending = {}; _inflight = null; _base = null; _loaded = false; _run = null; _timer = null;
-  _saving = null; _lastTry = 0; _lastOk = 0; _fails = 0; _started = false;
+  _pending = {}; _inflight = null; _unsure = null; _base = null; _loaded = false; _run = null; _timer = null;
+  _saving = null; _lastTry = 0; _lastOk = 0; _fails = 0; _started = false; _stopShared = false;
 }
 
 module.exports = {
   FILE_PATH, OUTCOMES, SAVE_EVERY_MS, KEEP_DAYS, OTHER,
   mode, isCounting, jobFn, middleware, countAttempt, outcomeOfData, outcomeOfError, isDailyLimitError, isRateError,
-  start, save, snapshot,
+  start, save, snapshot, shareStop, saveOnStop,
   // for tests
   io, jobName, jobLabel, routeLabel, cleanLabel, sanitize, gapsOf, dayKey, currentLabel, _als, _reset,
 };

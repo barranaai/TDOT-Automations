@@ -2024,8 +2024,9 @@ app.get('/admin/lead-history/status', async (req, res, next) => {
     namedAdmin: (req, res, what) => resolveNamedAdminViewerOrReject(req, res, what),
     namedAdminCheck: (req, what) => require('./utils/staffIdentity').namedAdminCheck(tryStaffAuth(req), caseAccess.isAdminEmail, { what, hint: '' }),
   };
-  app.get('/admin/monday-calls', (req, res, next) => mondayCalls().page(req, res, next, mcDeps));
-  app.get('/admin/monday-calls/data', (req, res, next) => mondayCalls().data(req, res, next, mcDeps));
+  // GET /admin/monday-calls (the table) and /admin/monday-calls/data (JSON). Off: the router is never entered, so
+  // every method — OPTIONS included — gets the ordinary 404.
+  app.use('/admin/monday-calls', mondayCalls().router(mcDeps));
 }
 
 // Prove on production that OneDrive honours the two write conditions the Client ID

@@ -548,6 +548,111 @@ test('COUNT: told to stop (SIGTERM), the counts are saved — and a save that ha
   assert.equal(done, true);
 });
 
+test('COUNT: a write that landed but whose answer was lost (a timeout) is not added twice; one that did not land is added at the next save', async (t) => {
+  const h = setup(t);
+  const L = 'job a.b @1 * * * *';
+  const count = (n) => { for (let i = 0; i < n; i++) meter._als.run({ label: L }, () => meter.countAttempt(0, 'ok')); };
+  count(1);
+  await meter.save();
+  assert.equal(h.drive.file.data.days['2026-12-11'][L].ok, 1);
+  const realWrite = h.drive.write;
+  const timeout = () => Object.assign(new Error(`timeout of 60000ms exceeded ${F.SECRET}`), { code: 'ECONNABORTED' });
+  // it lands, then the answer is lost
+  h.drive.write = async (data, etag) => { await realWrite(data, etag); throw timeout(); };
+  count(2);
+  await meter.save();
+  assert.equal(h.drive.file.data.days['2026-12-11'][L].ok, 3, 'it landed');
+  assert.match(h.logs.join('\n'), /counts not saved \(ECONNABORTED\)/);
+  assert.ok(!h.logs.join('\n').includes('made-up-token'));
+  assert.equal(rowOf(meter.snapshot(), '2026-12-11', L).total, 3, 'shown once while it is not known');
+  h.drive.write = realWrite;
+  count(1);
+  await meter.save();
+  assert.equal(h.drive.file.data.days['2026-12-11'][L].ok, 4, 'not added twice');
+  assert.equal(rowOf(meter.snapshot(), '2026-12-11', L).total, 4);
+  // it does not land (the answer is lost before it is written)
+  h.drive.write = async () => { throw timeout(); };
+  count(2);
+  await meter.save();
+  assert.equal(h.drive.file.data.days['2026-12-11'][L].ok, 4);
+  assert.equal(rowOf(meter.snapshot(), '2026-12-11', L).total, 6);
+  // …and the read fails at the next try: still kept aside, nothing lost
+  h.drive.write = realWrite;
+  h.drive.failRead = () => Object.assign(new Error('x'), { code: 'ETIMEDOUT' });
+  count(1);
+  await meter.save();
+  assert.equal(rowOf(meter.snapshot(), '2026-12-11', L).total, 7);
+  h.drive.failRead = null;
+  await meter.save();
+  assert.equal(h.drive.file.data.days['2026-12-11'][L].ok, 7, 'added once it is known it did not land');
+  assert.equal(rowOf(meter.snapshot(), '2026-12-11', L).total, 7);
+  // the span ends differ from save to save even when the clock stands still
+  const tos = new Set();
+  for (let i = 0; i < 3; i++) { await meter.save(); tos.add(h.drive.file.data.runs.find((r) => r.id === 'aaaaaaa1').to); }
+  assert.equal(tos.size, 3);
+});
+
+test('COUNT: the server\'s SIGTERM handler (the questionnaire flush, which ends the process at once) saves the counts after its flush — its own Monday writes included; the meter\'s hook stands down', async (t) => {
+  const h = setup(t);
+  const svc = require('../src/services/htmlQuestionnaireService');
+  const realWrite = svc.writeProgressToMonday;
+  svc._resetProgressSync();
+  t.after(() => { svc.writeProgressToMonday = realWrite; svc._resetProgressSync(); });
+  // the flush's write is a Monday call
+  svc.writeProgressToMonday = async () => { meter._als.run({ label: 'POST /q/:token/save' }, () => meter.countAttempt(0, 'ok')); };
+  meter.shareStop();
+  meter.start();
+  await tick();
+  meter.countAttempt(0, 'daily-limit');
+  assert.equal(h.stops.length, 1);
+  assert.equal(h.stops[0](), null, 'the meter\'s own hook does nothing');
+  assert.equal(h.drive.writes, 0);
+  await svc.syncProgressToMonday({ itemId: '9901', caseRef: 'Z', pct: 10 });   // a coalesced write waiting
+  const n = await svc._shutdownFlush();
+  assert.equal(n, 1);
+  // saved before the handler's process.exit — with the flush's own write in it
+  assert.equal(h.drive.writes, 1);
+  assert.deepEqual(h.drive.file.data.days['2026-12-11'], { other: { 'daily-limit': 1 }, 'POST /q/:token/save': { ok: 1 } });
+  // a save that hangs: given up after 3 s (the handler's own 4 s still bounds both)
+  h.drive.write = () => new Promise(() => {});
+  meter.countAttempt(0, 'ok');
+  let done = false;
+  const p = svc._shutdownFlush().then((v) => { done = v; });
+  await tick();
+  assert.equal(done, false);
+  h.timers.filter((x) => x.live && x.ms === 3000).pop().fn();
+  await p;
+  assert.equal(done, 0);
+  // the wiring: only when running as the server, before its handler; the handler uses the shared path
+  const src = read('src/services/htmlQuestionnaireService.js');
+  assert.match(src, /if \(require\.main && [^\n]*server[^\n]*\) \{\n  require\('\.\/mondayCallMeter'\)\.shareStop\(\);\n  process\.once\('SIGTERM', async \(\) => \{\n    const n = await _shutdownFlush\(\);\n    console\.log\(`\[HtmlQ\] SIGTERM — progress sync flush: \$\{n === 'timeout' \? 'timed out' : `\$\{n\} write\(s\)`\}`\);\n    process\.exit\(0\);/);
+  assert.match(src, /return Promise\.race\(\[flushProgressSync\(\)\.then\(meterSaved\), new Promise\(\(r\) => setTimeout\(r, 4000, 'timeout'\)\)\]\);/);
+});
+
+test('OFF: the server\'s SIGTERM flush answers as before — the meter part touches nothing', async (t) => {
+  meter._reset();
+  const saved = { ...meter.io };
+  const prev = process.env.MONDAY_CALL_METER;
+  delete process.env.MONDAY_CALL_METER;
+  const svc = require('../src/services/htmlQuestionnaireService');
+  const realWrite = svc.writeProgressToMonday;
+  const calls = [];
+  for (const k of Object.keys(meter.io)) meter.io[k] = () => { throw new Error(`io.${k} used while off`); };
+  t.after(() => { Object.assign(meter.io, saved); meter._reset(); svc.writeProgressToMonday = realWrite; svc._resetProgressSync(); if (prev === undefined) delete process.env.MONDAY_CALL_METER; else process.env.MONDAY_CALL_METER = prev; });
+  svc._resetProgressSync();
+  svc.writeProgressToMonday = async (p) => { calls.push(p.itemId); };
+  meter.shareStop();
+  meter.start();
+  await svc.syncProgressToMonday({ itemId: '9902', caseRef: 'Z', pct: 10 });
+  await svc.syncProgressToMonday({ itemId: '9903', caseRef: 'Y', pct: 20 });
+  assert.equal(await svc._shutdownFlush(), 2);
+  assert.deepEqual(calls.sort(), ['9902', '9903']);
+  assert.equal(await svc._shutdownFlush(), 0);
+  await meter.saveOnStop();
+  Object.assign(meter.io, saved);
+  assert.equal(meter.snapshot().days.length, 0, 'nothing counted');
+});
+
 test('the real stop hook: registered only through start() with the switch on; it never ends a process another SIGTERM handler owns', () => {
   const src = read('src/services/mondayCallMeter.js');
   assert.match(src, /process\.on\('SIGTERM', h\)/);
