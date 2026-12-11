@@ -1,5 +1,6 @@
 const axios = require('axios');
 const { apiKey, apiUrl } = require('../../config/monday');
+const callMeter = require('./mondayCallMeter');
 
 const MAX_RETRIES = 3;
 const TIMEOUT_MS  = 30000; // 30 seconds
@@ -15,7 +16,9 @@ const TIMEOUT_MS  = 30000; // 30 seconds
  * @returns {object} response.data.data
  */
 async function query(gql, variables = {}, retries = MAX_RETRIES) {
+  const metered = callMeter.isCounting();
   for (let attempt = 0; attempt <= retries; attempt++) {
+    let counted = false;
     try {
       const response = await axios.post(
         apiUrl,
@@ -28,6 +31,7 @@ async function query(gql, variables = {}, retries = MAX_RETRIES) {
           timeout: TIMEOUT_MS,
         }
       );
+      if (metered) { counted = true; callMeter.countAttempt(attempt, callMeter.outcomeOfData(response.data)); }
 
       if (response.data.errors) {
         // Check if it's a rate-limit or transient error worth retrying
@@ -47,6 +51,7 @@ async function query(gql, variables = {}, retries = MAX_RETRIES) {
 
       return response.data.data;
     } catch (err) {
+      if (metered && !counted) callMeter.countAttempt(attempt, callMeter.outcomeOfError(err));
       const status = err.response?.status;
       const isRetryable = !status || status === 429 || status >= 500 || err.code === 'ECONNRESET' || err.code === 'ETIMEDOUT';
 

@@ -3,7 +3,13 @@ const nodeCron                  = require('node-cron');
 // instead of making the next page load wait for a ~27 s board read (decision 7, 2026-11-09).
 const { runInBackground }       = require('./leadSnapshot');
 const cron = { schedule: (expr, fn, opts) => nodeCron.schedule(expr, (...a) => runInBackground(() => fn(...a)), opts) };
-const bootDelay = (fn, ms) => setTimeout(() => runInBackground(fn), ms);
+// The Monday call meter (MONDAY_CALL_METER, plan v2 step 1): while it counts, each job runs under its own label
+// ("job <service.method> @<cron>", "boot <service.method>" — worked out from the job itself, so no call site
+// below changes). Off: the job is called straight through, nothing else happens. The line above is left as it is.
+const callMeter = require('./mondayCallMeter');
+const scheduleJob = cron.schedule;
+cron.schedule = (expr, fn, opts) => scheduleJob(expr, callMeter.jobFn(fn, expr), opts);
+const bootDelay = (fn, ms) => setTimeout(() => runInBackground(callMeter.jobFn(fn)), ms);
 const caseReadinessService      = require('./caseReadinessService');
 const slaRiskEngine             = require('./slaRiskEngine');
 const expiryRiskEngine          = require('./expiryRiskEngine');

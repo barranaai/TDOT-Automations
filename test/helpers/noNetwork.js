@@ -26,6 +26,13 @@ process.env.REPORTS = '';
    local .env says — the older Leads / Consultations tests pin the pages and the urgent rule as they are with it off. A
    test that wants it on sets it itself (test/leadsGlance*.test.js). */
 process.env.LEADS_GLANCE = '';
+/* The three switches on the shared Monday caller (plan v2 step 1, 2026-12-11) are OFF for the whole suite: the call
+   meter (MONDAY_CALL_METER), the retry fix (MONDAY_RETRY_FIX) and the version header (MONDAY_API_VERSION) — every
+   older test sees query() send, retry and log as before. Their own tests set them per test
+   (test/mondayCallMeter.test.js, test/mondayRetryFix.test.js, test/mondayApiVersion.test.js). */
+process.env.MONDAY_CALL_METER = '';
+process.env.MONDAY_RETRY_FIX = '';
+process.env.MONDAY_API_VERSION = '';
 
 const DENY = /(^|\.)(squareup\.com|squareupsandbox\.com|monday\.com|microsoft\.com|microsoftonline\.com|live\.com|office\.com|documenso\.com|cloudconvert\.com|zoom\.us|sharepoint\.com|onedrive\.com|anthropic\.com|onrender\.com|googleapis\.com)$/i;
 
