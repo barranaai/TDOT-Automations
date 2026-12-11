@@ -27,7 +27,8 @@
  * ops-admin plan v2, Faran 2026-12-11 "go with A"). on — a read made INSIDE a scheduler job
  * (runInBackground) is a job read, not a view: it does not keep warm() re-reading every 3 minutes,
  * and it is handed data at least as fresh as before — the copy when it is at most TTL_MS old and
- * behind no change, otherwise it WAITS for a read (joining one in flight); a failed read hands the
+ * behind no own write (behind a job's write only: at once, re-read behind it, as today), otherwise it
+ * WAITS for a read (joining one in flight); a failed read hands the
  * copy as it is, flagged stale, exactly as a view gets it. A person's request (a page, the booking
  * page, a search, an admin "run now") is a view exactly as before. off — exactly as before.
  */
@@ -259,7 +260,9 @@ function warmTrimOn() { return String(process.env.MONDAY_TRIM_LEADS_WARM || '').
  * A scheduler job's read (MONDAY_TRIM_LEADS_WARM on). NOT a view: _lastViewAt is left alone, so a job
  * running every 15 minutes no longer keeps warm() re-reading the board every 3 minutes all night.
  * The job is handed data at least as fresh as a view would have given it:
- *  - the copy, when it is at most TTL_MS old and behind no change (an own write, or a job's write);
+ *  - the copy, when it is at most TTL_MS old and behind no own write (a staff member's write). Behind a
+ *    job's write only: the copy at once and a re-read behind it — exactly what a view is handed today,
+ *    so a job that writes a lead and then reads the copy is not held up by a whole-board read;
  *  - otherwise it WAITS for a read that began after the latest change (_freshRead: joins the read
  *    in flight when that one qualifies — single-flight, never a second read beside it);
  *  - a read that fails: the copy as it is, flagged stale (servedStale), exactly as getLeadSnapshot;
@@ -270,7 +273,11 @@ async function _jobRead({ fresh = false } = {}) {
   const age = _copy ? io.now() - _copy.at : Infinity;
   const outstanding = _invalidatedAt > 0 && !(_copy && _copy.gen >= _invalidatedAt);
   const behind = !!_copy && _copy.gen < _staleGen;
-  if (!fresh && _copy && !outstanding && !behind && age <= TTL_MS) return { leads: _copy.leads, at: _copy.at, ageMs: age };
+  if (!fresh && _copy && !outstanding && age <= TTL_MS) {
+    // Behind a job's write only: as a view today — the copy at once, re-read behind it (never a wait here).
+    if (behind) _refreshBehind();
+    return { leads: _copy.leads, at: _copy.at, ageMs: age };
+  }
   try { const c = await (fresh ? _refreshRead() : _freshRead()); return { leads: c.leads, at: c.at, ageMs: io.now() - c.at }; }
   catch (err) {
     // As getLeadSnapshot: an old copy, flagged stale, is better than nothing — unless fresh data was insisted on.

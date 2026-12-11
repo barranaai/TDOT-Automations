@@ -5,7 +5,8 @@
 //   on  — a read of the shared Lead Board copy made INSIDE a scheduler job (runInBackground) is a job read:
 //         it does not count as someone looking (no _lastViewAt), so warm() stops re-reading every 3 minutes
 //         all night; the job is handed data at most TTL_MS old (it waits for a read when the copy is older or
-//         behind a change; a failed read hands the copy as it is, as a view gets it). People's views: as before.
+//         behind an own write; behind a job's write only, the copy at once with a re-read behind it, as today;
+//         a failed read hands the copy as it is, as a view gets it). People's views: as before.
 // Everything runs on a fake clock against a fake board read through the module's own seam (io.fetchLeads).
 
 const test   = require('node:test');
@@ -336,29 +337,60 @@ test('on (4): a view stamps the copy as looked at — and warm then keeps it war
 
 /* ── on: (5) writes ────────────────────────────────────────────────────── */
 
-test("on (5): after a job's write the next job read waits for a read begun after it (the copy is younger than 3 min)", () => withSwitch('on', async () => {
-  const b = fakeBoard(snap, { manual: true });
-  try {
-    const first = snap.leads(); await b.release(); await first;
-    b.now += MIN; b.rows = [L(1), L(8)];
-    await snap.runInBackground(async () => { snap.invalidate(); });   // e.g. the booking reminders stamped a lead
-    let got = null;
-    const job = snap.runInBackground(() => snap.leads()).then((l) => { got = l; });
-    await tick();
-    assert.equal(got, null, 'not the copy from before the write');
-    await b.release(); await job;
-    assert.deepEqual(ids(got), ['1', '8']);
-    assert.equal(snap._state().copyGen >= snap._state().staleGen, true);
-    // A person's view after a job's write: as today — the copy at once, the read behind it (one read).
-    b.rows = [L(9)];
-    await snap.runInBackground(async () => { snap.invalidate(); });
-    const v = await snap.leads();
-    assert.deepEqual(ids(v), ['1', '8'], 'served at once');
-    assert.equal(b.reads.length, 3);
-    await b.release();
-    assert.deepEqual(ids(await snap.runInBackground(() => snap.leads())), ['9'], 'the job then has the change, no other read');
-    assert.equal(b.reads.length, 3);
-  } finally { b.done(); }
+test("on (5): after a job's write a job read is handed what today hands it — the copy at once (under 3 min), re-read behind it; the next read has the change", () => withSwitch('on', async () => {
+  // The same script on this module (on) and on the unchanged code: same hand-overs, same reads.
+  async function script(S) {
+    const b = fakeBoard(S, { manual: true }), out = [];
+    try {
+      const first = S.leads(); await b.release(); await first;
+      b.now += MIN; b.rows = [L(1), L(8)];
+      // e.g. the payment reconciler confirms a slot (a lead write) and then reads the copy for the same-time check
+      let got = null;
+      const job = S.runInBackground(async () => { S.invalidate(); return S.leads(); }).then((l) => { got = l; });
+      await tick(); await tick();
+      out.push(['job after its own write', got && ids(got), b.reads.length]);
+      await b.release(); await job;
+      out.push(['next job read', ids(await S.runInBackground(() => S.leads())), b.reads.length]);
+      // A person's view after a job's write: as today — the copy at once, the read behind it (one read).
+      b.rows = [L(9)];
+      await S.runInBackground(async () => { S.invalidate(); });
+      out.push(['view', ids(await S.leads()), b.reads.length]);
+      await b.release();
+      out.push(['job then', ids(await S.runInBackground(() => S.leads())), b.reads.length]);
+    } finally { b.done(); }
+    return out;
+  }
+  const on = await script(snap);
+  const was = await script(baselineModule());
+  assert.deepEqual(on, was);
+  assert.deepEqual(on, [
+    ['job after its own write', ['1'], 2],   // at once, not held up by a whole-board read; the re-read runs behind it
+    ['next job read', ['1', '8'], 2],         // the change, no other read
+    ['view', ['1', '8'], 3],
+    ['job then', ['9'], 3],
+  ]);
+}));
+
+test("on (5): a staff member's own write (outside any job) makes a job read wait for a read begun after it, even with a young copy", () => withSwitch('on', async () => {
+  async function script(S, inJob) {
+    const b = fakeBoard(S, { manual: true }), out = [];
+    try {
+      const first = S.leads(); await b.release(); await first;
+      b.now += MIN;                                          // the copy is still under TTL_MS
+      b.rows = [L(5)]; S.invalidate();                       // a person's write, outside any job
+      let got = null;
+      const p = (inJob ? S.runInBackground(() => S.leads()) : S.leads()).then((l) => { got = l; });
+      await tick();
+      out.push(['before the read lands', got, b.reads.length]);
+      await b.release(); await p;
+      out.push(['after', ids(got), b.reads.length]);
+    } finally { b.done(); }
+    return out;
+  }
+  const on = await script(snap, true);
+  assert.deepEqual(on, [['before the read lands', null, 2], ['after', ['5'], 2]], 'waits; never the pre-write copy');
+  // Today that job read is a view and must wait the same way: the same rows, the same reads.
+  assert.deepEqual(on, await script(baselineModule(), true));
 }));
 
 test("on (5): a staff member's own write makes a job read wait too, and a read begun before the write is never enough", () => withSwitch('on', async () => {
@@ -411,17 +443,54 @@ test('on (6): a job and a person reading at the same moment share ONE read (eith
 }));
 
 test('on: the Refresh rule (fresh: true) inside a job is kept — only the view mark goes', () => withSwitch('on', async () => {
-  const b = fakeBoard(snap, { manual: true });
-  try {
-    const first = snap.leads(); await b.release(); await first;
-    const viewed = snap._state().lastViewAt;
-    b.now += MIN; b.rows = [L(2)];
-    const r = snap.runInBackground(() => snap.getLeadSnapshot({ fresh: true }));
-    await tick(); assert.equal(b.reads.length, 2, 'a fresh read even though the copy is 1 minute old');
-    await b.release();
-    assert.deepEqual(ids((await r).leads), ['2']);
-    assert.equal(snap._state().lastViewAt, viewed, 'not a view');
-  } finally { b.done(); }
+  {
+    const b = fakeBoard(snap, { manual: true });
+    try {
+      const first = snap.leads(); await b.release(); await first;
+      const viewed = snap._state().lastViewAt;
+      b.now += MIN; b.rows = [L(2)];
+      const r = snap.runInBackground(() => snap.getLeadSnapshot({ fresh: true }));
+      await tick(); assert.equal(b.reads.length, 2, 'a fresh read even though the copy is 1 minute old');
+      await b.release();
+      assert.deepEqual(ids((await r).leads), ['2']);
+      assert.equal(snap._state().lastViewAt, viewed, 'not a view');
+    } finally { b.done(); }
+  }
+  // A read in flight that began more than JOIN_MS ago is NOT enough for the Refresh rule: a newer read is waited for
+  // (the weekly report email must never get data begun over 30 s before it asked) — the same as the unchanged code.
+  async function script(S, inJob) {
+    const b = fakeBoard(S, { manual: true }), out = [];
+    try {
+      const first = S.leads(); await b.release(); await first;
+      b.now += S.TTL_MS + MIN; b.rows = [L(3)];
+      await S.leads();                                       // a view: the aged copy at once, a read starts behind it
+      out.push(['read behind', b.reads.length]);
+      const viewed = S._state().lastViewAt;
+      b.now += S.JOIN_MS + 1000; b.rows = [L(4)];
+      let got = null;
+      const call = () => S.getLeadSnapshot({ fresh: true });
+      const r = (inJob ? S.runInBackground(call) : call()).then((v) => { got = v; });
+      await tick();
+      out.push(['waiting on the old read', got, b.reads.length]);
+      while (b.pending.length) b.pending.shift()();          // only the old read lands
+      for (let i = 0; i < 6; i++) await tick();
+      out.push(['old read landed', got, b.reads.length]);
+      await b.release(); await r;
+      out.push(['handed', ids(got.leads), b.reads.length]);
+      out.push(['view mark', S._state().lastViewAt === viewed]);
+    } finally { b.done(); }
+    return out;
+  }
+  const on = await script(snap, true);
+  assert.deepEqual(on, [
+    ['read behind', 2],
+    ['waiting on the old read', null, 2],
+    ['old read landed', null, 3],                            // a new read was started
+    ['handed', ['4'], 3],                                    // the rows of that newer read
+    ['view mark', true],                                     // not a view
+  ]);
+  const was = await script(baselineModule(), true);
+  assert.deepEqual(was.slice(0, 4), on.slice(0, 4), 'the same reads and rows as the unchanged code');
 }));
 
 /* ── on: (7) the real jobs — a view only from a person's request ────────── */
