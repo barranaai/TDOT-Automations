@@ -124,6 +124,14 @@
  *          100 ids a call (a failed call is re-read as the two 50-id calls of
  *          before). Same repairs, same result — fewer calls
  *          (services/retainerStatusReconciler.js).
+ *   MONDAY_TRIM_LEADS_WARM = off | on   (anything else, or unset, is off)
+ *     on — a scheduler job's read of the shared Lead Board copy (the Not
+ *          Wanted sweep, the consultation copy, the booking reminders, the
+ *          needs-attention check, the Otter reader…) no longer counts as
+ *          someone looking, so the 3-minute warm-up stops re-reading all
+ *          night. Each job still gets data at most 3 minutes old (it waits
+ *          for a read when the copy is older). People's views are as before
+ *          (services/leadSnapshot.js).
  */
 
 const on = (v) => /^(1|true|yes|on)$/i.test(String(v || '').trim());

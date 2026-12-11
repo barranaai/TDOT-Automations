@@ -22,6 +22,14 @@
  * and a read that began before it never satisfies it (review 2026-10-15: a
  * deleted lead was served alive by the page's own reload while a background
  * refresh that began before the delete was in flight).
+ *
+ * Switch MONDAY_TRIM_LEADS_WARM = off | on (anything else, or unset, is off; read at every call;
+ * ops-admin plan v2, Faran 2026-12-11 "go with A"). on — a read made INSIDE a scheduler job
+ * (runInBackground) is a job read, not a view: it does not keep warm() re-reading every 3 minutes,
+ * and it is handed data at least as fresh as before — the copy when it is at most TTL_MS old and
+ * behind no change, otherwise it WAITS for a read (joining one in flight); a failed read hands the
+ * copy as it is, flagged stale, exactly as a view gets it. A person's request (a page, the booking
+ * page, a search, an admin "run now") is a view exactly as before. off — exactly as before.
  */
 
 const leadService = require('./leadService');
@@ -216,9 +224,11 @@ function _refreshRead() {
  *  - a background change (invalidate() inside a scheduler job): the copy is served at once and
  *    re-read behind it (decision 7: up to ~30 s behind after a background change is fine);
  *  - an aged copy: served, re-read behind it; older than HARD_MAX_MS: wait.
+ * Inside a scheduler job, while MONDAY_TRIM_LEADS_WARM is on: a job read instead (_jobRead) — not a view.
  * @returns {Promise<{ leads: object[], at: number, ageMs: number, stale?: true }>}
  */
 async function getLeadSnapshot({ fresh = false } = {}) {
+  if (warmTrimOn() && _background.getStore()) return _jobRead({ fresh });
   _lastViewAt = io.now();
   const age = _copy ? io.now() - _copy.at : Infinity;
   const outstanding = _invalidatedAt > 0 && !(_copy && _copy.gen >= _invalidatedAt);
@@ -237,6 +247,36 @@ async function getLeadSnapshot({ fresh = false } = {}) {
   if (_copy.gen < _staleGen) _refreshBehind();
   else if (age > TTL_MS) _refresh().catch((err) => console.warn(`[LeadSnapshot] background refresh failed: ${err.message}`));
   return { leads: _copy.leads, at: _copy.at, ageMs: age };
+}
+
+/**
+ * Switch MONDAY_TRIM_LEADS_WARM = off | on (anything else, or unset, is off). Read at every call.
+ * on — reads made by scheduler jobs are job reads (_jobRead), not views. off — exactly as before.
+ */
+function warmTrimOn() { return String(process.env.MONDAY_TRIM_LEADS_WARM || '').trim().toLowerCase() === 'on'; }
+
+/**
+ * A scheduler job's read (MONDAY_TRIM_LEADS_WARM on). NOT a view: _lastViewAt is left alone, so a job
+ * running every 15 minutes no longer keeps warm() re-reading the board every 3 minutes all night.
+ * The job is handed data at least as fresh as a view would have given it:
+ *  - the copy, when it is at most TTL_MS old and behind no change (an own write, or a job's write);
+ *  - otherwise it WAITS for a read that began after the latest change (_freshRead: joins the read
+ *    in flight when that one qualifies — single-flight, never a second read beside it);
+ *  - a read that fails: the copy as it is, flagged stale (servedStale), exactly as getLeadSnapshot;
+ *    no copy at all: the error.
+ * `fresh: true` (the weekly report email) keeps the Refresh rule (_refreshRead) — only the view mark goes.
+ */
+async function _jobRead({ fresh = false } = {}) {
+  const age = _copy ? io.now() - _copy.at : Infinity;
+  const outstanding = _invalidatedAt > 0 && !(_copy && _copy.gen >= _invalidatedAt);
+  const behind = !!_copy && _copy.gen < _staleGen;
+  if (!fresh && _copy && !outstanding && !behind && age <= TTL_MS) return { leads: _copy.leads, at: _copy.at, ageMs: age };
+  try { const c = await (fresh ? _refreshRead() : _freshRead()); return { leads: c.leads, at: c.at, ageMs: io.now() - c.at }; }
+  catch (err) {
+    // As getLeadSnapshot: an old copy, flagged stale, is better than nothing — unless fresh data was insisted on.
+    if (_copy && !fresh) { console.warn(`[LeadSnapshot] refresh failed, serving the copy from ${Math.round(age / 1000)} s ago: ${err.message}`); _servedStale.set(_copy.leads, _copy.at); return { leads: _copy.leads, at: _copy.at, ageMs: age, stale: true }; }
+    throw err;
+  }
 }
 
 /**
@@ -260,7 +300,8 @@ function peek() {
 /**
  * For BACKGROUND jobs that only look (the lead history recorder, 2026-12-05): the copy AS IT IS. Read-only.
  * Never a wait, never a board read started, and NOT a view — leads(), getLeadSnapshot() and peek() all count
- * as one, and a view makes warm() re-read the board every 3 minutes for the next 15. → { leads, at, ageMs },
+ * as one, and a view makes warm() re-read the board every 3 minutes for the next 15. (While MONDAY_TRIM_LEADS_WARM
+ * is on, leads() and getLeadSnapshot() inside a scheduler job are job reads — not views either; see _jobRead.) → { leads, at, ageMs },
  * or null while there is no copy yet. The caller decides how old a copy it accepts and must not change the list.
  */
 function copyForJobs() {
@@ -364,6 +405,6 @@ async function contactIndex(opts) {
 
 /** For tests only. */
 function _reset() { _copy = null; _inFlight = null; _gen = 0; _invalidatedAt = 0; _staleGen = 0; _lastViewAt = 0; _patches = []; }
-function _state() { return { gen: _gen, invalidatedAt: _invalidatedAt, copyGen: _copy ? _copy.gen : null, inFlight: !!_inFlight, staleGen: _staleGen }; }
+function _state() { return { gen: _gen, invalidatedAt: _invalidatedAt, copyGen: _copy ? _copy.gen : null, inFlight: !!_inFlight, staleGen: _staleGen, lastViewAt: _lastViewAt }; }
 
-module.exports = { getLeadSnapshot, leads, servedStale, peek, copyForJobs, contactIndex, invalidate, patchLead, runInBackground, warm, io, CONTACT, GATE, gateFactsOf, SERVER_ONLY_KEYS, FETCH_IDS, SNAPSHOT_KEYS, SNAPSHOT_IDS, TTL_MS, HARD_MAX_MS, JOIN_MS, IDLE_MS, _reset, _state };
+module.exports = { getLeadSnapshot, leads, warmTrimOn, servedStale, peek, copyForJobs, contactIndex, invalidate, patchLead, runInBackground, warm, io, CONTACT, GATE, gateFactsOf, SERVER_ONLY_KEYS, FETCH_IDS, SNAPSHOT_KEYS, SNAPSHOT_IDS, TTL_MS, HARD_MAX_MS, JOIN_MS, IDLE_MS, _reset, _state };
