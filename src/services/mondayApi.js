@@ -6,7 +6,7 @@ const MAX_RETRIES = 3;
 const TIMEOUT_MS  = 30000; // 30 seconds
 
 /**
- * A switch on this caller (ops-admin workspace plan v2, step 1 — 2026-12-11), read on every call.
+ * Two switches on this caller (ops-admin workspace plan v2, step 1 — 2026-12-11). Both read on every call.
  *
  * MONDAY_RETRY_FIX = off | on (unset, or anything but "on", is off = today's behaviour, byte for byte).
  *   Today a GraphQL error in an answer is thrown inside the try and caught by the catch below, which sends it
@@ -15,8 +15,25 @@ const TIMEOUT_MS  = 30000; // 30 seconds
  *   "try again", internal-server-error and timeout answers, HTTP 429 / 5xx and network errors keep their
  *   retries. Monday's "daily limit exceeded" (in an answer or with a 429) is never sent again — every retry
  *   would be refused too. The error thrown is the very same one as today (same message, same kind).
+ *
+ * MONDAY_API_VERSION (unset or empty = no version header = today's request, byte for byte). A value like
+ *   2026-07 (YYYY-MM) is sent as the header "API-Version". Any other value is ignored, with one warning line
+ *   when this file loads (boot). Monday moves callers without the header to a new default version on its own
+ *   dates (risk 24 of the plan: 2027-01-15) — setting this pins the version the app was built against.
  */
 function retryFixOn() { return String(process.env.MONDAY_RETRY_FIX || '').trim().toLowerCase() === 'on'; }
+/** '' (send no header) unless MONDAY_API_VERSION is a YYYY-MM version. */
+function apiVersion() {
+  const v = String(process.env.MONDAY_API_VERSION || '').trim();
+  return /^\d{4}-\d{2}$/.test(v) ? v : '';
+}
+/** The boot line for a value that is not a version (the value itself is not repeated). */
+function warnIfBadApiVersion(warn = (m) => console.warn(m)) {
+  const v = String(process.env.MONDAY_API_VERSION || '').trim();
+  if (v && !apiVersion()) { warn('[MondayAPI] MONDAY_API_VERSION is not a version like 2026-07 — ignored; no API-Version header is sent'); return true; }
+  return false;
+}
+warnIfBadApiVersion();
 
 /** A GraphQL answer's errors that another send could cure: slow-down, try-again, server-side or timeout. */
 function graphqlRetryable(errors) {
@@ -49,6 +66,7 @@ const _final = new WeakSet();   // errors MONDAY_RETRY_FIX says are not sent aga
 async function query(gql, variables = {}, retries = MAX_RETRIES) {
   const metered = callMeter.isCounting();
   const fix = retryFixOn();
+  const version = apiVersion();
   for (let attempt = 0; attempt <= retries; attempt++) {
     let counted = false;
     try {
@@ -59,6 +77,7 @@ async function query(gql, variables = {}, retries = MAX_RETRIES) {
           headers: {
             Authorization: apiKey,
             'Content-Type': 'application/json',
+            ...(version ? { 'API-Version': version } : {}),
           },
           timeout: TIMEOUT_MS,
         }
@@ -104,4 +123,4 @@ async function query(gql, variables = {}, retries = MAX_RETRIES) {
 
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
-module.exports = { query, retryFixOn };
+module.exports = { query, retryFixOn, apiVersion, warnIfBadApiVersion };

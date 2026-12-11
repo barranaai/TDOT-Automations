@@ -97,6 +97,23 @@
  *   in src/data/newLeadsBoard.json (services/leadPlanGate). Engine Controls
  *   shows one line while LEAD_QUALIFY is not off.
  *   Read on every call, like CLIENT_IDS.
+ *
+ * And three switches on the shared Monday caller (ops-admin workspace plan
+ * v2, step 1, 2026-12-11). They live with the code they switch — read there,
+ * not here — and all three are read on every call:
+ *
+ *   MONDAY_CALL_METER = off | count   (anything else, or unset, is off)
+ *     off   — nothing at all happens (services/mondayCallMeter.js).
+ *     count — every Monday call attempt is counted per Monday day, per job
+ *             or route, per outcome; numbers and labels only, kept in
+ *             "TDOT System/monday-call-meter.json". Named admins read them at
+ *             /admin/monday-calls (404 while off).
+ *   MONDAY_RETRY_FIX = off | on   (anything else, or unset, is off)
+ *     on — an error that cannot succeed is not sent to Monday again; a
+ *          "daily limit exceeded" never is (services/mondayApi.js).
+ *   MONDAY_API_VERSION = unset | YYYY-MM
+ *     set — the shared caller sends "API-Version: <value>"; unset, empty or
+ *           not a YYYY-MM = no header, as before (services/mondayApi.js).
  */
 
 const on = (v) => /^(1|true|yes|on)$/i.test(String(v || '').trim());
