@@ -2014,6 +2014,20 @@ app.get('/admin/lead-history/status', async (req, res, next) => {
   app.post('/admin/report-email/send-now', express.json(), (req, res, next) => reportEmail().sendNow(req, res, next, reDeps));
 }
 
+// The Monday call meter's numbers (plan v2 step 1; switch MONDAY_CALL_METER off | count). OUTSIDE /api, NAMED
+// admins only (signed in with Monday AND on ADMIN_EMAILS — the shared team key alone is refused, as a header or
+// as ?key=), never cached. With the switch off both pass the request on untouched: the ordinary "not found".
+// Counts and labels only — see services/mondayCallMeter.js and routes/mondayCallsRoutes.js.
+{
+  const mondayCalls = () => require('./routes/mondayCallsRoutes');
+  const mcDeps = {
+    namedAdmin: (req, res, what) => resolveNamedAdminViewerOrReject(req, res, what),
+    namedAdminCheck: (req, what) => require('./utils/staffIdentity').namedAdminCheck(tryStaffAuth(req), caseAccess.isAdminEmail, { what, hint: '' }),
+  };
+  app.get('/admin/monday-calls', (req, res, next) => mondayCalls().page(req, res, next, mcDeps));
+  app.get('/admin/monday-calls/data', (req, res, next) => mondayCalls().data(req, res, next, mcDeps));
+}
+
 // Prove on production that OneDrive honours the two write conditions the Client ID
 // counter relies on (create-only; only over this version) — on a scratch file beside
 // the counter, never the counter itself, which is only read. Named admins only (it writes a file).
