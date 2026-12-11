@@ -10,178 +10,14 @@
 const test   = require('node:test');
 const assert = require('node:assert/strict');
 
-const mondayApi   = require('../src/services/mondayApi');
-const leadService = require('../src/services/leadService');
-const R           = require('../src/services/retainerStatusReconciler');
-const { leadBoardId, clientMasterBoardId } = require('../config/monday');
-const COLS = require('../src/data/newLeadsBoard.json').columns;
+const H = require('./helpers/statusSyncHarness')();
+const { mondayApi, leadService, R, COLS, leadBoardId, caseRow, buildBoard, fakeMonday, runSweep, effects, isListing, isCaseBulk } = H;
 
 // Today's two read queries, copied from fa786b2 (LIVE) — off must send these byte for byte.
 const TODAY_LIST_GQL = 'query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }';
 const TODAY_CASES_GQL = 'query($ids:[ID!], $lim:Int!){ items(ids:$ids, limit:$lim){ id state board{id} column_values(ids:["color_mm0x9fnn","text_mm142s49","date_mm0xgk76","color_mm0x8faa","color_mm0xs7kp"]){ id text } } }';
 
-const CM = { paymentStatus: 'color_mm0x9fnn', paymentConfDate: 'date_mm0xgk76', caseRef: 'text_mm142s49', caseStage: 'color_mm0x8faa', applied: 'color_mm0xs7kp' };
-const STATUS_TYPE_IDS = new Set([COLS.outcome, COLS.tier, COLS.conversionStatus, COLS.bookingStatus].filter(Boolean));
-
-/* ── the fake board ─────────────────────────────────────────────────────── */
-
-/** One Lead Board row with EVERY column (as Monday has them), the given fields set. */
-function leadRow(id, fields = {}, name) {
-  const column_values = Object.entries(COLS).map(([key, colId]) => {
-    const v = fields[key];
-    if (key === 'outcome' && v) return { id: colId, text: v, value: JSON.stringify({ index: 1, changed_at: '2026-12-01T10:00:00Z' }) };
-    if (STATUS_TYPE_IDS.has(colId)) return { id: colId, text: v || 'Follow-Up', value: v ? '{"index":1}' : null };
-    return { id: colId, text: v == null ? '' : String(v), value: v == null ? null : JSON.stringify(String(v)) };
-  });
-  return { id: String(id), name: name || `Lead ${id}`, created_at: '2026-01-01T00:00:00Z', column_values };
-}
-
-function caseRow(id, { status = '', ref = '', date = '', stage = '', applied = 'No', board = clientMasterBoardId, state = 'active' } = {}) {
-  return { id: String(id), state, board: { id: String(board) }, cols: { [CM.paymentStatus]: status, [CM.caseRef]: ref, [CM.paymentConfDate]: date, [CM.caseStage]: stage, [CM.applied]: applied } };
-}
-
-/**
- * A realistic board: 1,234 leads (13 pages at 100, 3 at 500), 241 of them with retainer activity, every
- * verdict kind, rows on the page boundaries, a bad case id (free text) and a held-onboarding case.
- */
-function buildBoard() {
-  const leads = [];
-  const cases = new Map();
-  const N = 1234;
-  const special = new Map();
-  const put = (i, fields, name) => special.set(i, { fields, name });
-  // Interesting rows sit on page boundaries for both page sizes.
-  put(99,   { fullName: 'Upgrade Paid', retainerSigned: '2026-11-01', retainerPaid: '2026-11-02 10:30', clientMasterItemId: '7000001' });
-  cases.set('7000001', caseRow('7000001', { status: '', ref: '2026-EE-001' }));
-  put(100,  { fullName: 'Signed Only', retainerSigned: '2026-11-03', clientMasterItemId: '7000002' });
-  cases.set('7000002', caseRow('7000002', { status: 'Alreaday Sent', ref: '2026-EE-002' }));
-  put(499,  { fullName: 'Paid On Board', retainerSigned: '2026-11-04', clientMasterItemId: '7000003' });
-  cases.set('7000003', caseRow('7000003', { status: 'Paid', ref: '2026-EE-003', date: '2026-11-05' }));
-  put(500,  { fullName: 'Staff Not Paid', retainerSigned: '2026-11-04', retainerPaid: '2026-11-06', clientMasterItemId: '7000004' });
-  cases.set('7000004', caseRow('7000004', { status: 'Not Paid', ref: '2026-EE-004' }));
-  put(501,  { fullName: 'Dangling', retainerSigned: '2026-11-04', clientMasterItemId: '7999999' });            // deleted case
-  put(999,  { fullName: 'No Case', retainerSigned: '2026-11-07' });                                                  // broken handoff
-  put(1000, { fullName: 'Deleted On Purpose', retainerSigned: '2026-10-20', caseDeleted: '2026-11-05 · 2026-EE-9 · Gauri' });
-  put(601, { fullName: 'Other Board', retainerSigned: '2026-11-04', clientMasterItemId: '7000005' });
-  cases.set('7000005', caseRow('7000005', { status: 'Paid', board: '123' }));
-  put(602, { fullName: 'Archived', retainerSigned: '2026-11-04', clientMasterItemId: '7000006' });
-  cases.set('7000006', caseRow('7000006', { status: 'Paid', state: 'archived' }));
-  // Countersign pending through Documenso: derive says leave it — and a held-onboarding check on the gate.
-  put(603, { fullName: 'Countersign Pending', retainerSigned: '2026-11-08', retainerPaid: '2026-11-08', clientMasterItemId: '7000007',
-    retainerCountersign: JSON.stringify({ clientSignedVia: 'documenso', envelopeId: 'env1' }) });
-  cases.set('7000007', caseRow('7000007', { status: '', ref: '2026-EE-007' }));
-  // Held onboarding: staff set Paid by hand, executed agreement, DCS, checklist not applied.
-  put(604, { fullName: 'Held Onboarding', retainerSigned: '2026-11-08', retainerPaid: '2026-11-09', clientMasterItemId: '7000008',
-    retainerCountersign: JSON.stringify({ clientSignedVia: 'documenso', envelopeId: 'env2', signedAt: '2026-11-09T12:00:00Z' }) });
-  cases.set('7000008', caseRow('7000008', { status: 'Paid', ref: '2026-EE-008', stage: 'Document Collection Started', applied: 'No' }));
-  // Two leads claim the same case; whitespace-only fields; the name fallback; a Webinar mark; an "Unnamed Lead".
-  put(605, { fullName: 'Second Claimant', retainerSigned: '2026-11-03', clientMasterItemId: ' 7000002 ' });
-  put(606, { fullName: '', retainerSigned: '   ', retainerPaid: ' ', clientMasterItemId: '  ' }, 'Name From Item');
-  put(607, { fullName: '', retainerSigned: '2026-11-10', clientMasterItemId: '7000009', outcome: 'Webinar' }, 'Unnamed Lead');
-  cases.set('7000009', caseRow('7000009', { status: '', ref: '2026-EE-009' }));
-  put(1233, { fullName: 'Last Row', caseDeleted: '2026-11-11 · 2026-EE-10 · Gauri' });
-  // A malformed case id (the column is free text) — Monday rejects the whole items(ids:) query holding it,
-  // so every case in that chunk (the second one here) reads as unreadable this cycle — today's behaviour.
-  put(403, { fullName: 'Bad Id', retainerSigned: '2026-11-04', clientMasterItemId: 'abc' });
-  // 225 in-sync retained clients — enough candidates for several case chunks.
-  let cm = 8000000;
-  for (let i = 0; i < N; i++) {
-    if (special.has(i)) { const { fields, name } = special.get(i); leads.push(leadRow(500000 + i, fields, name)); continue; }
-    if (i % 5 === 2 && cm < 8000225) {
-      const id = String(cm++);
-      cases.set(id, caseRow(id, { status: 'Paid', ref: `2026-PS-${id}`, date: '2026-10-01', stage: 'Case Submitted', applied: 'Yes' }));
-      leads.push(leadRow(500000 + i, { fullName: `Client ${i}`, retainerSigned: '2026-10-01', retainerPaid: '2026-10-01', clientMasterItemId: id, email: `c${i}@example.com`, phone: '555' }));
-    } else {
-      leads.push(leadRow(500000 + i, { fullName: `Prospect ${i}`, email: `p${i}@example.com` }));
-    }
-  }
-  return { leads, cases };
-}
-
-/**
- * Monday as the sweep sees it. Records every call. `failListingRow`: the listing page holding that row
- * throws (as mondayApi does after its retries). Case reads honour limit (max 100) and answer in id order
- * (Monday does not keep the order asked).
- */
-function fakeMonday(board, { failListingRow = -1 } = {}) {
-  const calls = [];
-  const mutations = [];
-  const handler = async (q, v = {}) => {
-    calls.push({ q, v: JSON.parse(JSON.stringify(v)) });
-    if (/items_page\(limit: (\d+), cursor: \$cursor\)/.test(q)) {
-      assert.equal(v.boardId, String(leadBoardId));
-      const limit = Number(/items_page\(limit: (\d+)/.exec(q)[1]);
-      assert.ok(limit <= 500, 'items_page takes at most 500');
-      const only = /column_values\(ids: \[([^\]]*)\]\)/.exec(q);
-      const keep = only ? new Set(JSON.parse(`[${only[1]}]`)) : null;
-      const from = v.cursor ? Number(String(v.cursor).slice(2)) : 0;
-      if (failListingRow >= from && failListingRow < from + limit) throw new Error('Internal server error');
-      const items = board.leads.slice(from, from + limit).map((it) => ({ id: it.id, name: it.name, created_at: it.created_at,
-        column_values: keep ? it.column_values.filter((c) => keep.has(c.id)) : it.column_values }));
-      return { boards: [{ items_page: { cursor: from + limit < board.leads.length ? `c:${from + limit}` : null, items } }] };
-    }
-    if (/items\(ids: \[\$itemId\]\)/.test(q)) {                    // leadService.getLead — full row
-      return { items: board.leads.filter((l) => l.id === String(v.itemId)) };
-    }
-    if (/items\(ids:\$ids/.test(q)) {                               // case reads (bulk, or one)
-      const ids = v.ids.map(String);
-      if (ids.length > 100) throw new Error('items(ids:) takes at most 100 ids');
-      const bad = ids.find((id) => !/^\d+$/.test(id));
-      if (bad) throw new Error(`Argument 'ids' on Field 'items' has an invalid value (${bad}).`);
-      const lim = /limit:\$lim/.test(q) ? v.lim : 25;
-      const items = [...ids].sort((a, b) => Number(b) - Number(a)).map((id) => board.cases.get(id)).filter(Boolean).slice(0, lim)
-        .map((c) => ({ id: c.id, state: c.state, board: c.board, column_values: Object.entries(c.cols).filter(([k]) => q.includes(`"${k}"`)).map(([id, text]) => ({ id, text })) }));
-      return { items };
-    }
-    if (/change_multiple_column_values/.test(q)) {
-      mutations.push({ kind: 'cm-write', itemId: v.itemId, cols: v.cols });
-      const c = board.cases.get(String(v.itemId));
-      if (c) { const cols = JSON.parse(v.cols); if (cols[CM.paymentStatus]) c.cols[CM.paymentStatus] = cols[CM.paymentStatus].label; }
-      return { change_multiple_column_values: { id: v.itemId } };
-    }
-    if (/create_update/.test(q)) { mutations.push({ kind: 'note', itemId: v.i, body: v.b }); return { create_update: { id: '1' } }; }
-    throw new Error(`unexpected query: ${q.slice(0, 80)}`);
-  };
-  return { handler, calls, mutations };
-}
-
-const isListing = (c) => /items_page/.test(c.q);
-const isCaseBulk = (c) => /items\(ids:\$ids, limit:\$lim\)/.test(c.q);
-
-/** One whole sweep against a fresh copy of the board, with the switch as given. Everything it did. */
-async function runSweep(mode, { board = buildBoard(), failListingRow = -1, opts = {} } = {}) {
-  const fake = fakeMonday(board, { failListingRow });
-  const io = [];
-  const logs = [];
-  const saved = { query: mondayApi.query, env: process.env.MONDAY_TRIM_STATUS_SYNC, io: { ...R.io }, log: console.log, warn: console.warn, error: console.error };
-  mondayApi.query = fake.handler;
-  if (mode == null) delete process.env.MONDAY_TRIM_STATUS_SYNC; else process.env.MONDAY_TRIM_STATUS_SYNC = mode;
-  R.io.updateLead = async (id, fields) => { io.push(['updateLead', String(id), fields]); };
-  R.io.maybeMarkRetained = async (id) => { io.push(['maybeMarkRetained', String(id)]); };
-  R.io.moveCaseToActiveGroup = async (id) => { io.push(['moveCaseToActiveGroup', String(id)]); };
-  R.io.sweepHeldOnboarding = async ({ leads, cases, dryRun }) => {
-    const cand = require('../src/services/onboardingResumeService').sweepCandidates(leads, cases);
-    io.push(['sweepHeldOnboarding', cand, dryRun]);
-    return { resumed: [], wouldResume: cand.map((c) => c.itemId), reported: [], waiting: [] };
-  };
-  const capture = (lvl) => (...a) => logs.push([lvl, a.map(String).join(' ')]);
-  console.log = capture('log'); console.warn = capture('warn'); console.error = capture('error');
-  let result;
-  try { result = await R.sweepRetainerStatus(opts); }
-  finally {
-    console.log = saved.log; console.warn = saved.warn; console.error = saved.error;
-    mondayApi.query = saved.query;
-    Object.assign(R.io, saved.io);
-    if (saved.env === undefined) delete process.env.MONDAY_TRIM_STATUS_SYNC; else process.env.MONDAY_TRIM_STATUS_SYNC = saved.env;
-  }
-  return { result, calls: fake.calls, mutations: fake.mutations, io, logs };
-}
-
-/** Everything but the two reads the switch changes: per-lead reads, writes, notes, io, logs, result. */
-function effects(run) {
-  return { result: run.result, mutations: run.mutations, io: run.io, logs: run.logs,
-    otherCalls: run.calls.filter((c) => !isListing(c) && !isCaseBulk(c)) };
-}
+// The fake board, the fake Monday and the whole-sweep runner live in test/helpers/statusSyncHarness.js.
 
 /* ── the switch ─────────────────────────────────────────────────────────── */
 
@@ -394,39 +230,151 @@ test('readCasesBulk pair: a bad id costs only its own 50 — same rows, same "Ca
   }
 });
 
-test('the sweep reads no lead field outside SWEEP_LEAD_KEYS (+ id, name)', async () => {
-  // Every property the sweep and its pure helpers read from a bulk lead is recorded; a field read but
-  // not listed would be missing with the switch on. (A {...lead} copy — sweepCandidates — is not a read
-  // by itself; the gate it feeds is checked directly below.)
-  const allowed = new Set(['id', 'name', ...R.SWEEP_LEAD_KEYS]);
-  const seen = new Set();
-  const wrap = (lead) => {
-    let copying = new Set();
+test('the sweep touches no lead field outside SWEEP_LEAD_KEYS: leads from the trimmed read, every other key poisoned', async () => {
+  // The leads are the ones the switch-on read gives (only the 6 columns), and any other string key THROWS —
+  // read (lead.x), asked for ('x' in lead, Object.hasOwn) or copied ({ ...lead }) — anywhere in the sweep, in
+  // applyVerdict and in the REAL held-onboarding step (sweepHeldOnboarding → sweepCandidates → the gate).
+  // A throw inside a guarded step would be swallowed into an "error" entry, so every touch is also recorded.
+  const allowed = new Set(['id', 'name', 'createdAt', ...R.SWEEP_LEAD_KEYS]);
+  const touched = [];
+  const poison = (lead) => {
+    // The trimmed read also carries outcomeChangedAt — parseItem always sets it, '' here because the Outcome column
+    // was not asked for (the full read gives its date). It is not a field the sweep may use, so it is left off the
+    // object and poisoned like every other key: a read of it, or a copy holding it, throws.
+    assert.deepEqual(Object.keys(lead).filter((k) => !allowed.has(k)), ['outcomeChangedAt']);
+    lead = Object.fromEntries(Object.entries(lead).filter(([k]) => allowed.has(k)));
+    const deny = (how, k) => {
+      if (typeof k !== 'string' || allowed.has(k)) return;
+      touched.push(`${how} ${k}`);
+      throw new Error(`lead field outside SWEEP_LEAD_KEYS: ${how} ${k}`);
+    };
     return new Proxy(lead, {
-      getOwnPropertyDescriptor(t, k) { copying.add(k); return Reflect.getOwnPropertyDescriptor(t, k); },
-      get(t, k, r) {
-        if (typeof k === 'string') { if (copying.has(k)) copying.delete(k); else seen.add(k); }
-        return Reflect.get(t, k, r);
-      },
+      get(t, k, r) { deny('get', k); return Reflect.get(t, k, r); },
+      has(t, k) { deny('has', k); return Reflect.has(t, k); },
+      getOwnPropertyDescriptor(t, k) { deny('getOwnPropertyDescriptor', k); return Reflect.getOwnPropertyDescriptor(t, k); },
     });
   };
-  const board = buildBoard();
-  const saved = { list: leadService.listAllLeads, env: process.env.MONDAY_TRIM_STATUS_SYNC };
-  process.env.MONDAY_TRIM_STATUS_SYNC = 'off';
-  const real = saved.list;
-  leadService.listAllLeads = async (o) => (await real(o)).map(wrap);
-  try {
-    const run = await runSweep('off', { board });
-    assert.ok(run.result.repaired.length && run.result.attention.length && run.result.onboarding.wouldResume.length);
-  } finally { leadService.listAllLeads = saved.list; process.env.MONDAY_TRIM_STATUS_SYNC = saved.env; }
-  const extra = [...seen].filter((k) => !allowed.has(k));
-  assert.deepEqual(extra, [], `lead fields read but not in SWEEP_LEAD_KEYS: ${extra.join(', ')}`);
-  // the gate and the derivation, read directly
-  const gateSeen = new Set();
-  const probe = (o) => new Proxy(o, { get(t, k, r) { if (typeof k === 'string') gateSeen.add(k); return Reflect.get(t, k, r); } });
-  const gate = require('../src/services/caseGateService');
-  for (const l of [{ retainerSigned: '2026-01-01', retainerPaid: '2026-01-02', retainerCountersign: '{"clientSignedVia":"documenso"}' }, {}]) {
-    gate.signatureGateForLead(probe(l)); R.deriveCmPaymentStatus(probe(l)); R.classifyDrift(probe({ ...l, clientMasterItemId: '1' }), 'Paid');
+  for (const opts of [{}, { dryRun: true }]) {
+    for (const realOnboarding of [true, false]) {
+      const plain = await runSweep('on', { opts, realOnboarding });
+      const poisoned = await runSweep('on', { opts, realOnboarding, wrapLeads: poison });
+      const tag = `${JSON.stringify(opts)} real onboarding: ${realOnboarding}`;
+      assert.deepEqual(touched, [], tag);
+      assert.ok(poisoned.result.repaired.length + poisoned.result.wouldRepair.length > 0, tag);
+      assert.ok(poisoned.result.attention.length > 0, tag);
+      assert.deepEqual(poisoned.result.attention.filter((e) => e.action === 'error'), [], tag);
+      assert.equal(poisoned.result.onboarding.error, undefined, tag);
+      assert.deepEqual(poisoned.result, plain.result, tag);
+      if (realOnboarding) {
+        const looked = poisoned.io.filter(([k]) => k === 'onboarding.readCase').map(([, id]) => id);
+        assert.deepEqual(looked, ['7000003', '7000008'], `${tag}: the held-onboarding cases came through sweepCandidates`);
+      }
+    }
   }
-  assert.deepEqual([...gateSeen].filter((k) => !allowed.has(k)), []);
+  // A copy ({ ...lead }) carries only the listed fields, so a read of another field from the COPY reads nothing
+  // instead of throwing. Such a read can only matter if its value changes what the sweep does — so the sweep is
+  // also run with every other lead field present and filled with nonsense (two different sets): same effects.
+  const others = [...Object.keys(COLS), 'outcomeChangedAt', 'webinar', 'webinarAt', 'clientId'].filter((k) => !allowed.has(k));
+  for (const junk of ['x', '2026-01-01 · Yes · Paid · {"clientSignedVia":"documenso","signedAt":"2026-01-02T00:00:00Z"}']) {
+    const noisy = (lead) => ({ ...Object.fromEntries(others.map((k) => [k, junk])), ...Object.fromEntries(Object.entries(lead).filter(([k]) => allowed.has(k))) });
+    for (const opts of [{}, { dryRun: true }]) {
+      for (const realOnboarding of [true, false]) {
+        const plain = await runSweep('on', { opts, realOnboarding });
+        const noise = await runSweep('on', { opts, realOnboarding, wrapLeads: noisy });
+        assert.deepEqual(effects(noise), effects(plain), `${JSON.stringify(opts)} real onboarding: ${realOnboarding} junk: ${junk}`);
+      }
+    }
+  }
+  // The guard itself: a copy, an "in" and a plain read of another field are all caught.
+  const p = poison({ id: '1', name: 'n', fullName: 'n', retainerPaid: '', outcomeChangedAt: '' });
+  assert.throws(() => p.outcomeChangedAt, /get outcomeChangedAt/);
+  assert.throws(() => p.email, /get email/);
+  assert.throws(() => 'phone' in p, /has phone/);
+  assert.throws(() => Object.hasOwn(p, 'phone'), /getOwnPropertyDescriptor phone/);
+  assert.doesNotThrow(() => ({ ...p }));
+  touched.length = 0;
+});
+
+/* ── off = fa786b2, byte for byte (golden) ──────────────────────────────── */
+
+test('off: result, every call (query and variables), writes, notes, io and logs equal fa786b2\'s (golden fixture)', async () => {
+  // test/fixtures/statusSyncOffGolden.json: this harness run against `git archive fa786b2` (LIVE before the trim).
+  const gold = require('./fixtures/statusSyncOffGolden.json');
+  assert.deepEqual(Object.keys(gold), Object.keys(H.GOLDEN_SCENARIOS));
+  for (const mode of [undefined, '', 'off']) {
+    for (const [name, o] of Object.entries(H.GOLDEN_SCENARIOS)) {
+      assert.deepEqual(H.golden(await runSweep(mode, o)), gold[name], `${JSON.stringify(mode)} ${name}`);
+    }
+  }
+  assert.equal(gold.plain.calls.length, 25);
+  assert.equal(gold.plain.mutations.length, 5);
+});
+
+/* ── through the real Monday caller: HTTP requests, retries and all ────── */
+
+/** mondayApi's own retry lines carry a random wait; the wait is not compared. */
+const steadyLogs = (logs) => logs.map(([lvl, l]) => [lvl, l.replace(/ in \d+ms$/, ' in …ms')]);
+
+test('real caller, a bad id among 250: the 100-id read is not re-sent — at most one HTTP request more than off, same logs and rows', async () => {
+  const board = { leads: [], cases: new Map() };
+  const ids = [];
+  for (let i = 0; i < 250; i++) { const id = String(9000000 + i); ids.push(id); board.cases.set(id, caseRow(id, { status: 'Paid' })); }
+  const axios = require('axios');
+  for (const fix of ['', 'on']) {                 // MONDAY_RETRY_FIX off (today) and on
+    for (const badAt of [0, 49, 50, 120, 249]) {
+      const list = [...ids]; list[badAt] = 'not-an-id';
+      const run = async (opts) => {
+        const net = H.fakeHttp(fakeMonday(board)); const logs = [];
+        const saved = { post: axios.post, warn: console.warn, st: global.setTimeout, fix: process.env.MONDAY_RETRY_FIX };
+        axios.post = net.post; console.warn = (...a) => logs.push(['warn', a.map(String).join(' ')]);
+        global.setTimeout = (fn, ms, ...a) => saved.st(fn, 0, ...a);
+        process.env.MONDAY_RETRY_FIX = fix;
+        try { return { map: await R.readCasesBulk(list, opts), logs, attempts: net.attempts.map((a) => a.n) }; }
+        finally { axios.post = saved.post; console.warn = saved.warn; global.setTimeout = saved.st; process.env.MONDAY_RETRY_FIX = saved.fix; }
+      };
+      const off = await run(undefined);
+      const on = await run({ pair: true });
+      const tag = `fix=${fix || 'off'} bad at ${badAt}`;
+      assert.deepEqual(new Map([...on.map].sort()), new Map([...off.map].sort()), tag);
+      assert.equal(on.map.size, 200, tag);
+      assert.deepEqual(steadyLogs(on.logs), steadyLogs(off.logs), tag);
+      assert.ok(on.attempts.length <= off.attempts.length + 1, `${tag}: on ${on.attempts} vs off ${off.attempts}`);
+      // the failed 100-id read went out exactly once
+      assert.equal(on.attempts.filter((n) => n === 100).length, 2, tag);
+      assert.equal(off.attempts.length, fix ? 5 : 8, `${tag}: today — 4 good reads + the bad one ${fix ? 'once' : '4 times'}`);
+    }
+  }
+});
+
+test('real caller, the whole sweep: fewer HTTP requests with the switch on — with and without a bad id — and the same effects', async () => {
+  const axiosCounts = {};
+  for (const withBad of [true, false]) {
+    const mk = () => { const b = buildBoard(); if (!withBad) { const bad = b.leads.find((l) => l.column_values.some((c) => c.id === COLS.clientMasterItemId && c.text === 'abc')); bad.column_values.find((c) => c.id === COLS.clientMasterItemId).text = ''; } return b; };
+    const off = await runSweep('off', { board: mk(), http: true });
+    const on  = await runSweep('on', { board: mk(), http: true });
+    const eff = (r) => ({ ...effects(r), logs: steadyLogs(r.logs) });
+    assert.deepEqual(eff(on), eff(off), `bad id: ${withBad}`);
+    const reads = (r) => r.attempts.filter((a) => /items_page|items\(ids:\$ids, limit:\$lim\)/.test(a.q)).length;
+    axiosCounts[withBad] = [reads(off), reads(on), off.attempts.length, on.attempts.length];
+    assert.ok(on.attempts.length < off.attempts.length, `bad id: ${withBad}`);
+  }
+  // listing 13 → 3; case reads: with the bad id 8 → 8 (100 once, 50, 50 ×4 as today, 100, 36); without 5 → 3
+  assert.deepEqual(axiosCounts[true].slice(0, 2), [21, 11]);
+  assert.deepEqual(axiosCounts[false].slice(0, 2), [18, 6]);
+});
+
+test('readCasesBulk: a 50-id read calls mondayApi.query exactly as before (two arguments); only the 100-id read says "no retries"', async () => {
+  const board = { leads: [], cases: new Map() };
+  const ids = [];
+  for (let i = 0; i < 160; i++) { const id = String(9100000 + i); ids.push(id); board.cases.set(id, caseRow(id, { status: 'Paid' })); }
+  const list = [...ids]; list[120] = 'bad';
+  const saved = mondayApi.query;
+  try {
+    for (const [opts, want] of [[undefined, [[2, 50], [2, 50], [2, 50], [2, 10]]], [{ pair: true }, [[3, 100, 0], [3, 60, 0], [2, 50], [2, 10]]]]) {
+      const f = fakeMonday(board); const seen = [];
+      mondayApi.query = function (q, v) { seen.push(arguments.length === 3 ? [3, v.ids.length, arguments[2]] : [arguments.length, v.ids.length]); return f.handler(q, v); };
+      await R.readCasesBulk(list, opts);
+      assert.deepEqual(seen, want, JSON.stringify(opts));
+    }
+  } finally { mondayApi.query = saved; }
 });

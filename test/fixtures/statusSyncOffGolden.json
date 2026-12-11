@@ -1,0 +1,1880 @@
+{
+ "plain": {
+  "result": {
+   "checked": 239,
+   "repaired": [
+    {
+     "leadId": "500099",
+     "name": "Upgrade Paid",
+     "caseRef": "2026-EE-001",
+     "action": "upgrade-cm",
+     "to": "Paid",
+     "reason": "lead was paid on 2026-11-02 10:30 but the case still reads \"(blank)\""
+    },
+    {
+     "leadId": "500100",
+     "name": "Signed Only",
+     "caseRef": "2026-EE-002",
+     "action": "upgrade-cm",
+     "to": "Signed (Unpaid)",
+     "reason": "lead signed on 2026-11-03 but the case still reads \"Alreaday Sent\""
+    },
+    {
+     "leadId": "500499",
+     "name": "Paid On Board",
+     "caseRef": "2026-EE-003",
+     "action": "backstamp-lead",
+     "reason": "case is marked Paid but the lead has no retainer payment date"
+    },
+    {
+     "leadId": "500605",
+     "name": "Second Claimant",
+     "caseRef": "2026-EE-002",
+     "action": "upgrade-cm",
+     "to": "Signed (Unpaid)",
+     "reason": "lead signed on 2026-11-03 but the case still reads \"Alreaday Sent\""
+    },
+    {
+     "leadId": "500607",
+     "name": "",
+     "caseRef": "2026-EE-009",
+     "action": "upgrade-cm",
+     "to": "Signed (Unpaid)",
+     "reason": "lead signed on 2026-11-10 but the case still reads \"(blank)\""
+    }
+   ],
+   "wouldRepair": [],
+   "attention": [
+    {
+     "leadId": "500242",
+     "name": "Client 242",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000048, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500247",
+     "name": "Client 247",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000049, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500252",
+     "name": "Client 252",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000050, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500257",
+     "name": "Client 257",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000051, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500262",
+     "name": "Client 262",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000052, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500267",
+     "name": "Client 267",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000053, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500272",
+     "name": "Client 272",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000054, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500277",
+     "name": "Client 277",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000055, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500282",
+     "name": "Client 282",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000056, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500287",
+     "name": "Client 287",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000057, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500292",
+     "name": "Client 292",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000058, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500297",
+     "name": "Client 297",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000059, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500302",
+     "name": "Client 302",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000060, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500307",
+     "name": "Client 307",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000061, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500312",
+     "name": "Client 312",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000062, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500317",
+     "name": "Client 317",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000063, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500322",
+     "name": "Client 322",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000064, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500327",
+     "name": "Client 327",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000065, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500332",
+     "name": "Client 332",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000066, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500337",
+     "name": "Client 337",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000067, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500342",
+     "name": "Client 342",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000068, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500347",
+     "name": "Client 347",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000069, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500352",
+     "name": "Client 352",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000070, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500357",
+     "name": "Client 357",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000071, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500362",
+     "name": "Client 362",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000072, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500367",
+     "name": "Client 367",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000073, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500372",
+     "name": "Client 372",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000074, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500377",
+     "name": "Client 377",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000075, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500382",
+     "name": "Client 382",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000076, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500387",
+     "name": "Client 387",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000077, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500392",
+     "name": "Client 392",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000078, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500397",
+     "name": "Client 397",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000079, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500402",
+     "name": "Client 402",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000080, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500403",
+     "name": "Bad Id",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item abc, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500407",
+     "name": "Client 407",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000081, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500412",
+     "name": "Client 412",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000082, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500417",
+     "name": "Client 417",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000083, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500422",
+     "name": "Client 422",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000084, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500427",
+     "name": "Client 427",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000085, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500432",
+     "name": "Client 432",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000086, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500437",
+     "name": "Client 437",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000087, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500442",
+     "name": "Client 442",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000088, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500447",
+     "name": "Client 447",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000089, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500452",
+     "name": "Client 452",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000090, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500457",
+     "name": "Client 457",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000091, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500462",
+     "name": "Client 462",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000092, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500467",
+     "name": "Client 467",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000093, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500472",
+     "name": "Client 472",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000094, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500477",
+     "name": "Client 477",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000095, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500482",
+     "name": "Client 482",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000096, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500500",
+     "name": "Staff Not Paid",
+     "caseRef": "2026-EE-004",
+     "action": "conflict",
+     "reason": "the case was set to \"Not Paid\" by hand, but the lead still carries a payment date of 2026-11-06 — clear the lead's Retainer Paid date if the payment was reversed, or set the case back to Paid"
+    },
+    {
+     "leadId": "500501",
+     "name": "Dangling",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 7999999, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500601",
+     "name": "Other Board",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 7000005, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500602",
+     "name": "Archived",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 7000006, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500999",
+     "name": "No Case",
+     "caseRef": "",
+     "action": "no-case",
+     "reason": "lead is signed but has no Client Master row"
+    }
+   ],
+   "stalled": [],
+   "onboarding": {
+    "resumed": [],
+    "wouldResume": [
+     "7000003",
+     "7000008"
+    ],
+    "reported": [],
+    "waiting": []
+   }
+  },
+  "calls": [
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": null
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:100"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:200"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:300"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:400"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:500"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:600"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:700"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:800"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:900"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:1000"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:1100"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:1200"
+    }
+   },
+   {
+    "q": "query($ids:[ID!], $lim:Int!){ items(ids:$ids, limit:$lim){ id state board{id} column_values(ids:[\"color_mm0x9fnn\",\"text_mm142s49\",\"date_mm0xgk76\",\"color_mm0x8faa\",\"color_mm0xs7kp\"]){ id text } } }",
+    "v": {
+     "ids": [
+      "8000000",
+      "8000001",
+      "8000002",
+      "8000003",
+      "8000004",
+      "8000005",
+      "8000006",
+      "8000007",
+      "8000008",
+      "8000009",
+      "8000010",
+      "8000011",
+      "8000012",
+      "8000013",
+      "8000014",
+      "8000015",
+      "8000016",
+      "8000017",
+      "8000018",
+      "8000019",
+      "7000001",
+      "7000002",
+      "8000020",
+      "8000021",
+      "8000022",
+      "8000023",
+      "8000024",
+      "8000025",
+      "8000026",
+      "8000027",
+      "8000028",
+      "8000029",
+      "8000030",
+      "8000031",
+      "8000032",
+      "8000033",
+      "8000034",
+      "8000035",
+      "8000036",
+      "8000037",
+      "8000038",
+      "8000039",
+      "8000040",
+      "8000041",
+      "8000042",
+      "8000043",
+      "8000044",
+      "8000045",
+      "8000046",
+      "8000047"
+     ],
+     "lim": 50
+    }
+   },
+   {
+    "q": "query($ids:[ID!], $lim:Int!){ items(ids:$ids, limit:$lim){ id state board{id} column_values(ids:[\"color_mm0x9fnn\",\"text_mm142s49\",\"date_mm0xgk76\",\"color_mm0x8faa\",\"color_mm0xs7kp\"]){ id text } } }",
+    "v": {
+     "ids": [
+      "8000048",
+      "8000049",
+      "8000050",
+      "8000051",
+      "8000052",
+      "8000053",
+      "8000054",
+      "8000055",
+      "8000056",
+      "8000057",
+      "8000058",
+      "8000059",
+      "8000060",
+      "8000061",
+      "8000062",
+      "8000063",
+      "8000064",
+      "8000065",
+      "8000066",
+      "8000067",
+      "8000068",
+      "8000069",
+      "8000070",
+      "8000071",
+      "8000072",
+      "8000073",
+      "8000074",
+      "8000075",
+      "8000076",
+      "8000077",
+      "8000078",
+      "8000079",
+      "8000080",
+      "abc",
+      "8000081",
+      "8000082",
+      "8000083",
+      "8000084",
+      "8000085",
+      "8000086",
+      "8000087",
+      "8000088",
+      "8000089",
+      "8000090",
+      "8000091",
+      "8000092",
+      "8000093",
+      "8000094",
+      "8000095",
+      "8000096"
+     ],
+     "lim": 50
+    }
+   },
+   {
+    "q": "query($ids:[ID!], $lim:Int!){ items(ids:$ids, limit:$lim){ id state board{id} column_values(ids:[\"color_mm0x9fnn\",\"text_mm142s49\",\"date_mm0xgk76\",\"color_mm0x8faa\",\"color_mm0xs7kp\"]){ id text } } }",
+    "v": {
+     "ids": [
+      "8000097",
+      "8000098",
+      "8000099",
+      "7000003",
+      "7000004",
+      "7999999",
+      "8000100",
+      "8000101",
+      "8000102",
+      "8000103",
+      "8000104",
+      "8000105",
+      "8000106",
+      "8000107",
+      "8000108",
+      "8000109",
+      "8000110",
+      "8000111",
+      "8000112",
+      "8000113",
+      "8000114",
+      "8000115",
+      "8000116",
+      "8000117",
+      "8000118",
+      "8000119",
+      "7000005",
+      "7000006",
+      "7000007",
+      "7000008",
+      "7000009",
+      "8000120",
+      "8000121",
+      "8000122",
+      "8000123",
+      "8000124",
+      "8000125",
+      "8000126",
+      "8000127",
+      "8000128",
+      "8000129",
+      "8000130",
+      "8000131",
+      "8000132",
+      "8000133",
+      "8000134",
+      "8000135",
+      "8000136",
+      "8000137",
+      "8000138"
+     ],
+     "lim": 50
+    }
+   },
+   {
+    "q": "query($ids:[ID!], $lim:Int!){ items(ids:$ids, limit:$lim){ id state board{id} column_values(ids:[\"color_mm0x9fnn\",\"text_mm142s49\",\"date_mm0xgk76\",\"color_mm0x8faa\",\"color_mm0xs7kp\"]){ id text } } }",
+    "v": {
+     "ids": [
+      "8000139",
+      "8000140",
+      "8000141",
+      "8000142",
+      "8000143",
+      "8000144",
+      "8000145",
+      "8000146",
+      "8000147",
+      "8000148",
+      "8000149",
+      "8000150",
+      "8000151",
+      "8000152",
+      "8000153",
+      "8000154",
+      "8000155",
+      "8000156",
+      "8000157",
+      "8000158",
+      "8000159",
+      "8000160",
+      "8000161",
+      "8000162",
+      "8000163",
+      "8000164",
+      "8000165",
+      "8000166",
+      "8000167",
+      "8000168",
+      "8000169",
+      "8000170",
+      "8000171",
+      "8000172",
+      "8000173",
+      "8000174",
+      "8000175",
+      "8000176",
+      "8000177",
+      "8000178",
+      "8000179",
+      "8000180",
+      "8000181",
+      "8000182",
+      "8000183",
+      "8000184",
+      "8000185",
+      "8000186",
+      "8000187",
+      "8000188"
+     ],
+     "lim": 50
+    }
+   },
+   {
+    "q": "query($ids:[ID!], $lim:Int!){ items(ids:$ids, limit:$lim){ id state board{id} column_values(ids:[\"color_mm0x9fnn\",\"text_mm142s49\",\"date_mm0xgk76\",\"color_mm0x8faa\",\"color_mm0xs7kp\"]){ id text } } }",
+    "v": {
+     "ids": [
+      "8000189",
+      "8000190",
+      "8000191",
+      "8000192",
+      "8000193",
+      "8000194",
+      "8000195",
+      "8000196",
+      "8000197",
+      "8000198",
+      "8000199",
+      "8000200",
+      "8000201",
+      "8000202",
+      "8000203",
+      "8000204",
+      "8000205",
+      "8000206",
+      "8000207",
+      "8000208",
+      "8000209",
+      "8000210",
+      "8000211",
+      "8000212",
+      "8000213",
+      "8000214",
+      "8000215",
+      "8000216",
+      "8000217",
+      "8000218",
+      "8000219",
+      "8000220",
+      "8000221",
+      "8000222",
+      "8000223",
+      "8000224"
+     ],
+     "lim": 36
+    }
+   },
+   {
+    "q": "query($itemId: ID!) {\n       items(ids: [$itemId]) { id name created_at column_values { id text value } }\n     }",
+    "v": {
+     "itemId": "500099"
+    }
+   },
+   {
+    "q": "query($ids:[ID!]){ items(ids:$ids){ id state board{id} column_values(ids:[\"color_mm0x9fnn\",\"text_mm142s49\",\"date_mm0xgk76\",\"color_mm0x8faa\",\"color_mm0xs7kp\"]){ id text } } }",
+    "v": {
+     "ids": [
+      "7000001"
+     ]
+    }
+   },
+   {
+    "q": "mutation($boardId: ID!, $itemId: ID!, $cols: JSON!) {\n       change_multiple_column_values(board_id: $boardId, item_id: $itemId, column_values: $cols, create_labels_if_missing: true) { id }\n     }",
+    "v": {
+     "boardId": "<clientMasterBoardId>",
+     "itemId": "7000001",
+     "cols": "{\"color_mm0x9fnn\":{\"label\":\"Paid\"},\"date_mm0xgk76\":{\"date\":\"2026-11-02\"}}"
+    }
+   },
+   {
+    "q": "mutation($boardId: ID!, $itemId: ID!, $cols: JSON!) {\n       change_multiple_column_values(board_id: $boardId, item_id: $itemId, column_values: $cols, create_labels_if_missing: true) { id }\n     }",
+    "v": {
+     "boardId": "<clientMasterBoardId>",
+     "itemId": "7000002",
+     "cols": "{\"color_mm0x9fnn\":{\"label\":\"Signed (Unpaid)\"}}"
+    }
+   },
+   {
+    "q": "mutation($i: ID!, $b: String!){ create_update(item_id: $i, body: $b){ id } }",
+    "v": {
+     "i": "500499",
+     "b": "💵 <b>Retainer payment recorded from the case board.</b> Case 2026-EE-003 is marked <b>Paid</b>, so the retainer payment date has been set to 2026-11-05 here to keep the lead, the consultant portal and the reporting in step with it."
+    }
+   },
+   {
+    "q": "mutation($boardId: ID!, $itemId: ID!, $cols: JSON!) {\n       change_multiple_column_values(board_id: $boardId, item_id: $itemId, column_values: $cols, create_labels_if_missing: true) { id }\n     }",
+    "v": {
+     "boardId": "<clientMasterBoardId>",
+     "itemId": " 7000002 ",
+     "cols": "{\"color_mm0x9fnn\":{\"label\":\"Signed (Unpaid)\"}}"
+    }
+   },
+   {
+    "q": "mutation($boardId: ID!, $itemId: ID!, $cols: JSON!) {\n       change_multiple_column_values(board_id: $boardId, item_id: $itemId, column_values: $cols, create_labels_if_missing: true) { id }\n     }",
+    "v": {
+     "boardId": "<clientMasterBoardId>",
+     "itemId": "7000009",
+     "cols": "{\"color_mm0x9fnn\":{\"label\":\"Signed (Unpaid)\"}}"
+    }
+   }
+  ],
+  "mutations": [
+   {
+    "kind": "cm-write",
+    "itemId": "7000001",
+    "cols": "{\"color_mm0x9fnn\":{\"label\":\"Paid\"},\"date_mm0xgk76\":{\"date\":\"2026-11-02\"}}"
+   },
+   {
+    "kind": "cm-write",
+    "itemId": "7000002",
+    "cols": "{\"color_mm0x9fnn\":{\"label\":\"Signed (Unpaid)\"}}"
+   },
+   {
+    "kind": "note",
+    "itemId": "500499",
+    "body": "💵 <b>Retainer payment recorded from the case board.</b> Case 2026-EE-003 is marked <b>Paid</b>, so the retainer payment date has been set to 2026-11-05 here to keep the lead, the consultant portal and the reporting in step with it."
+   },
+   {
+    "kind": "cm-write",
+    "itemId": " 7000002 ",
+    "cols": "{\"color_mm0x9fnn\":{\"label\":\"Signed (Unpaid)\"}}"
+   },
+   {
+    "kind": "cm-write",
+    "itemId": "7000009",
+    "cols": "{\"color_mm0x9fnn\":{\"label\":\"Signed (Unpaid)\"}}"
+   }
+  ],
+  "io": [
+   [
+    "maybeMarkRetained",
+    "500099"
+   ],
+   [
+    "moveCaseToActiveGroup",
+    "7000001"
+   ],
+   [
+    "updateLead",
+    "500499",
+    {
+     "retainerPaid": "2026-11-05"
+    }
+   ],
+   [
+    "maybeMarkRetained",
+    "500499"
+   ],
+   [
+    "sweepHeldOnboarding",
+    [
+     {
+      "itemId": "7000003",
+      "fp": "Paid||No|500499"
+     },
+     {
+      "itemId": "7000008",
+      "fp": "Paid|Document Collection Started|No|500604"
+     }
+    ],
+    false
+   ]
+  ],
+  "logs": [
+   [
+    "warn",
+    "[StatusSync] Case batch 2 failed (Argument 'ids' on Field 'items' has an invalid value (abc).) — those cases are skipped this cycle"
+   ],
+   [
+    "log",
+    "[StatusSync] Case 2026-EE-001 Payment Status → \"Paid\" (lead was paid on 2026-11-02 10:30 but the case still reads \"(blank)\")"
+   ],
+   [
+    "log",
+    "[StatusSync] Case 2026-EE-002 Payment Status → \"Signed (Unpaid)\" (lead signed on 2026-11-03 but the case still reads \"Alreaday Sent\")"
+   ],
+   [
+    "log",
+    "[StatusSync] Lead 500499 retainerPaid ← 2026-11-05 (case 2026-EE-003 already Paid)"
+   ],
+   [
+    "log",
+    "[StatusSync] Case 2026-EE-002 Payment Status → \"Signed (Unpaid)\" (lead signed on 2026-11-03 but the case still reads \"Alreaday Sent\")"
+   ],
+   [
+    "log",
+    "[StatusSync] Case 2026-EE-009 Payment Status → \"Signed (Unpaid)\" (lead signed on 2026-11-10 but the case still reads \"(blank)\")"
+   ],
+   [
+    "log",
+    "[StatusSync] Repaired 5 case(s) whose payment status had drifted"
+   ],
+   [
+    "warn",
+    "[StatusSync] 55 case(s) need a human: Client 242 (dangling), Client 247 (dangling), Client 252 (dangling), Client 257 (dangling), Client 262 (dangling), Client 267 (dangling), Client 272 (dangling), Client 277 (dangling), Client 282 (dangling), Client 287 (dangling), Client 292 (dangling), Client 297 (dangling), Client 302 (dangling), Client 307 (dangling), Client 312 (dangling), Client 317 (dangling), Client 322 (dangling), Client 327 (dangling), Client 332 (dangling), Client 337 (dangling), Client 342 (dangling), Client 347 (dangling), Client 352 (dangling), Client 357 (dangling), Client 362 (dangling), Client 367 (dangling), Client 372 (dangling), Client 377 (dangling), Client 382 (dangling), Client 387 (dangling), Client 392 (dangling), Client 397 (dangling), Client 402 (dangling), Bad Id (dangling), Client 407 (dangling), Client 412 (dangling), Client 417 (dangling), Client 422 (dangling), Client 427 (dangling), Client 432 (dangling), Client 437 (dangling), Client 442 (dangling), Client 447 (dangling), Client 452 (dangling), Client 457 (dangling), Client 462 (dangling), Client 467 (dangling), Client 472 (dangling), Client 477 (dangling), Client 482 (dangling), Staff Not Paid (conflict), Dangling (dangling), Other Board (dangling), Archived (dangling), No Case (no-case)"
+   ]
+  ]
+ },
+ "dryRun": {
+  "result": {
+   "checked": 239,
+   "repaired": [],
+   "wouldRepair": [
+    {
+     "leadId": "500099",
+     "name": "Upgrade Paid",
+     "caseRef": "2026-EE-001",
+     "action": "upgrade-cm",
+     "to": "Paid",
+     "reason": "lead was paid on 2026-11-02 10:30 but the case still reads \"(blank)\""
+    },
+    {
+     "leadId": "500100",
+     "name": "Signed Only",
+     "caseRef": "2026-EE-002",
+     "action": "upgrade-cm",
+     "to": "Signed (Unpaid)",
+     "reason": "lead signed on 2026-11-03 but the case still reads \"Alreaday Sent\""
+    },
+    {
+     "leadId": "500499",
+     "name": "Paid On Board",
+     "caseRef": "2026-EE-003",
+     "action": "backstamp-lead",
+     "reason": "case is marked Paid but the lead has no retainer payment date"
+    },
+    {
+     "leadId": "500605",
+     "name": "Second Claimant",
+     "caseRef": "2026-EE-002",
+     "action": "upgrade-cm",
+     "to": "Signed (Unpaid)",
+     "reason": "lead signed on 2026-11-03 but the case still reads \"Alreaday Sent\""
+    },
+    {
+     "leadId": "500607",
+     "name": "",
+     "caseRef": "2026-EE-009",
+     "action": "upgrade-cm",
+     "to": "Signed (Unpaid)",
+     "reason": "lead signed on 2026-11-10 but the case still reads \"(blank)\""
+    }
+   ],
+   "attention": [
+    {
+     "leadId": "500242",
+     "name": "Client 242",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000048, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500247",
+     "name": "Client 247",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000049, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500252",
+     "name": "Client 252",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000050, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500257",
+     "name": "Client 257",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000051, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500262",
+     "name": "Client 262",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000052, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500267",
+     "name": "Client 267",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000053, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500272",
+     "name": "Client 272",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000054, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500277",
+     "name": "Client 277",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000055, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500282",
+     "name": "Client 282",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000056, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500287",
+     "name": "Client 287",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000057, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500292",
+     "name": "Client 292",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000058, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500297",
+     "name": "Client 297",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000059, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500302",
+     "name": "Client 302",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000060, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500307",
+     "name": "Client 307",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000061, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500312",
+     "name": "Client 312",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000062, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500317",
+     "name": "Client 317",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000063, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500322",
+     "name": "Client 322",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000064, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500327",
+     "name": "Client 327",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000065, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500332",
+     "name": "Client 332",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000066, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500337",
+     "name": "Client 337",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000067, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500342",
+     "name": "Client 342",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000068, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500347",
+     "name": "Client 347",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000069, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500352",
+     "name": "Client 352",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000070, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500357",
+     "name": "Client 357",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000071, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500362",
+     "name": "Client 362",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000072, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500367",
+     "name": "Client 367",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000073, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500372",
+     "name": "Client 372",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000074, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500377",
+     "name": "Client 377",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000075, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500382",
+     "name": "Client 382",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000076, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500387",
+     "name": "Client 387",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000077, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500392",
+     "name": "Client 392",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000078, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500397",
+     "name": "Client 397",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000079, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500402",
+     "name": "Client 402",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000080, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500403",
+     "name": "Bad Id",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item abc, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500407",
+     "name": "Client 407",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000081, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500412",
+     "name": "Client 412",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000082, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500417",
+     "name": "Client 417",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000083, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500422",
+     "name": "Client 422",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000084, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500427",
+     "name": "Client 427",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000085, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500432",
+     "name": "Client 432",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000086, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500437",
+     "name": "Client 437",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000087, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500442",
+     "name": "Client 442",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000088, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500447",
+     "name": "Client 447",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000089, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500452",
+     "name": "Client 452",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000090, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500457",
+     "name": "Client 457",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000091, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500462",
+     "name": "Client 462",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000092, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500467",
+     "name": "Client 467",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000093, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500472",
+     "name": "Client 472",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000094, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500477",
+     "name": "Client 477",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000095, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500482",
+     "name": "Client 482",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 8000096, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500500",
+     "name": "Staff Not Paid",
+     "caseRef": "2026-EE-004",
+     "action": "conflict",
+     "reason": "the case was set to \"Not Paid\" by hand, but the lead still carries a payment date of 2026-11-06 — clear the lead's Retainer Paid date if the payment was reversed, or set the case back to Paid"
+    },
+    {
+     "leadId": "500501",
+     "name": "Dangling",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 7999999, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500601",
+     "name": "Other Board",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 7000005, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500602",
+     "name": "Archived",
+     "caseRef": "",
+     "action": "dangling",
+     "reason": "lead points at Client Master item 7000006, which is not a live case row (deleted, archived, or moved)"
+    },
+    {
+     "leadId": "500999",
+     "name": "No Case",
+     "caseRef": "",
+     "action": "no-case",
+     "reason": "lead is signed but has no Client Master row"
+    }
+   ],
+   "stalled": [],
+   "onboarding": {
+    "resumed": [],
+    "wouldResume": [
+     "7000003",
+     "7000008"
+    ],
+    "reported": [],
+    "waiting": []
+   }
+  },
+  "calls": [
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": null
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:100"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:200"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:300"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:400"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:500"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:600"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:700"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:800"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:900"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:1000"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:1100"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:1200"
+    }
+   },
+   {
+    "q": "query($ids:[ID!], $lim:Int!){ items(ids:$ids, limit:$lim){ id state board{id} column_values(ids:[\"color_mm0x9fnn\",\"text_mm142s49\",\"date_mm0xgk76\",\"color_mm0x8faa\",\"color_mm0xs7kp\"]){ id text } } }",
+    "v": {
+     "ids": [
+      "8000000",
+      "8000001",
+      "8000002",
+      "8000003",
+      "8000004",
+      "8000005",
+      "8000006",
+      "8000007",
+      "8000008",
+      "8000009",
+      "8000010",
+      "8000011",
+      "8000012",
+      "8000013",
+      "8000014",
+      "8000015",
+      "8000016",
+      "8000017",
+      "8000018",
+      "8000019",
+      "7000001",
+      "7000002",
+      "8000020",
+      "8000021",
+      "8000022",
+      "8000023",
+      "8000024",
+      "8000025",
+      "8000026",
+      "8000027",
+      "8000028",
+      "8000029",
+      "8000030",
+      "8000031",
+      "8000032",
+      "8000033",
+      "8000034",
+      "8000035",
+      "8000036",
+      "8000037",
+      "8000038",
+      "8000039",
+      "8000040",
+      "8000041",
+      "8000042",
+      "8000043",
+      "8000044",
+      "8000045",
+      "8000046",
+      "8000047"
+     ],
+     "lim": 50
+    }
+   },
+   {
+    "q": "query($ids:[ID!], $lim:Int!){ items(ids:$ids, limit:$lim){ id state board{id} column_values(ids:[\"color_mm0x9fnn\",\"text_mm142s49\",\"date_mm0xgk76\",\"color_mm0x8faa\",\"color_mm0xs7kp\"]){ id text } } }",
+    "v": {
+     "ids": [
+      "8000048",
+      "8000049",
+      "8000050",
+      "8000051",
+      "8000052",
+      "8000053",
+      "8000054",
+      "8000055",
+      "8000056",
+      "8000057",
+      "8000058",
+      "8000059",
+      "8000060",
+      "8000061",
+      "8000062",
+      "8000063",
+      "8000064",
+      "8000065",
+      "8000066",
+      "8000067",
+      "8000068",
+      "8000069",
+      "8000070",
+      "8000071",
+      "8000072",
+      "8000073",
+      "8000074",
+      "8000075",
+      "8000076",
+      "8000077",
+      "8000078",
+      "8000079",
+      "8000080",
+      "abc",
+      "8000081",
+      "8000082",
+      "8000083",
+      "8000084",
+      "8000085",
+      "8000086",
+      "8000087",
+      "8000088",
+      "8000089",
+      "8000090",
+      "8000091",
+      "8000092",
+      "8000093",
+      "8000094",
+      "8000095",
+      "8000096"
+     ],
+     "lim": 50
+    }
+   },
+   {
+    "q": "query($ids:[ID!], $lim:Int!){ items(ids:$ids, limit:$lim){ id state board{id} column_values(ids:[\"color_mm0x9fnn\",\"text_mm142s49\",\"date_mm0xgk76\",\"color_mm0x8faa\",\"color_mm0xs7kp\"]){ id text } } }",
+    "v": {
+     "ids": [
+      "8000097",
+      "8000098",
+      "8000099",
+      "7000003",
+      "7000004",
+      "7999999",
+      "8000100",
+      "8000101",
+      "8000102",
+      "8000103",
+      "8000104",
+      "8000105",
+      "8000106",
+      "8000107",
+      "8000108",
+      "8000109",
+      "8000110",
+      "8000111",
+      "8000112",
+      "8000113",
+      "8000114",
+      "8000115",
+      "8000116",
+      "8000117",
+      "8000118",
+      "8000119",
+      "7000005",
+      "7000006",
+      "7000007",
+      "7000008",
+      "7000009",
+      "8000120",
+      "8000121",
+      "8000122",
+      "8000123",
+      "8000124",
+      "8000125",
+      "8000126",
+      "8000127",
+      "8000128",
+      "8000129",
+      "8000130",
+      "8000131",
+      "8000132",
+      "8000133",
+      "8000134",
+      "8000135",
+      "8000136",
+      "8000137",
+      "8000138"
+     ],
+     "lim": 50
+    }
+   },
+   {
+    "q": "query($ids:[ID!], $lim:Int!){ items(ids:$ids, limit:$lim){ id state board{id} column_values(ids:[\"color_mm0x9fnn\",\"text_mm142s49\",\"date_mm0xgk76\",\"color_mm0x8faa\",\"color_mm0xs7kp\"]){ id text } } }",
+    "v": {
+     "ids": [
+      "8000139",
+      "8000140",
+      "8000141",
+      "8000142",
+      "8000143",
+      "8000144",
+      "8000145",
+      "8000146",
+      "8000147",
+      "8000148",
+      "8000149",
+      "8000150",
+      "8000151",
+      "8000152",
+      "8000153",
+      "8000154",
+      "8000155",
+      "8000156",
+      "8000157",
+      "8000158",
+      "8000159",
+      "8000160",
+      "8000161",
+      "8000162",
+      "8000163",
+      "8000164",
+      "8000165",
+      "8000166",
+      "8000167",
+      "8000168",
+      "8000169",
+      "8000170",
+      "8000171",
+      "8000172",
+      "8000173",
+      "8000174",
+      "8000175",
+      "8000176",
+      "8000177",
+      "8000178",
+      "8000179",
+      "8000180",
+      "8000181",
+      "8000182",
+      "8000183",
+      "8000184",
+      "8000185",
+      "8000186",
+      "8000187",
+      "8000188"
+     ],
+     "lim": 50
+    }
+   },
+   {
+    "q": "query($ids:[ID!], $lim:Int!){ items(ids:$ids, limit:$lim){ id state board{id} column_values(ids:[\"color_mm0x9fnn\",\"text_mm142s49\",\"date_mm0xgk76\",\"color_mm0x8faa\",\"color_mm0xs7kp\"]){ id text } } }",
+    "v": {
+     "ids": [
+      "8000189",
+      "8000190",
+      "8000191",
+      "8000192",
+      "8000193",
+      "8000194",
+      "8000195",
+      "8000196",
+      "8000197",
+      "8000198",
+      "8000199",
+      "8000200",
+      "8000201",
+      "8000202",
+      "8000203",
+      "8000204",
+      "8000205",
+      "8000206",
+      "8000207",
+      "8000208",
+      "8000209",
+      "8000210",
+      "8000211",
+      "8000212",
+      "8000213",
+      "8000214",
+      "8000215",
+      "8000216",
+      "8000217",
+      "8000218",
+      "8000219",
+      "8000220",
+      "8000221",
+      "8000222",
+      "8000223",
+      "8000224"
+     ],
+     "lim": 36
+    }
+   }
+  ],
+  "mutations": [],
+  "io": [
+   [
+    "sweepHeldOnboarding",
+    [
+     {
+      "itemId": "7000003",
+      "fp": "Paid||No|500499"
+     },
+     {
+      "itemId": "7000008",
+      "fp": "Paid|Document Collection Started|No|500604"
+     }
+    ],
+    true
+   ]
+  ],
+  "logs": [
+   [
+    "warn",
+    "[StatusSync] Case batch 2 failed (Argument 'ids' on Field 'items' has an invalid value (abc).) — those cases are skipped this cycle"
+   ],
+   [
+    "warn",
+    "[StatusSync] 55 case(s) need a human: Client 242 (dangling), Client 247 (dangling), Client 252 (dangling), Client 257 (dangling), Client 262 (dangling), Client 267 (dangling), Client 272 (dangling), Client 277 (dangling), Client 282 (dangling), Client 287 (dangling), Client 292 (dangling), Client 297 (dangling), Client 302 (dangling), Client 307 (dangling), Client 312 (dangling), Client 317 (dangling), Client 322 (dangling), Client 327 (dangling), Client 332 (dangling), Client 337 (dangling), Client 342 (dangling), Client 347 (dangling), Client 352 (dangling), Client 357 (dangling), Client 362 (dangling), Client 367 (dangling), Client 372 (dangling), Client 377 (dangling), Client 382 (dangling), Client 387 (dangling), Client 392 (dangling), Client 397 (dangling), Client 402 (dangling), Bad Id (dangling), Client 407 (dangling), Client 412 (dangling), Client 417 (dangling), Client 422 (dangling), Client 427 (dangling), Client 432 (dangling), Client 437 (dangling), Client 442 (dangling), Client 447 (dangling), Client 452 (dangling), Client 457 (dangling), Client 462 (dangling), Client 467 (dangling), Client 472 (dangling), Client 477 (dangling), Client 482 (dangling), Staff Not Paid (conflict), Dangling (dangling), Other Board (dangling), Archived (dangling), No Case (no-case)"
+   ]
+  ]
+ },
+ "failedListingPage": {
+  "result": {
+   "checked": 0,
+   "repaired": [],
+   "wouldRepair": [],
+   "attention": [],
+   "stalled": [],
+   "error": "Internal server error"
+  },
+  "calls": [
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": null
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:100"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:200"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:300"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:400"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:500"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:600"
+    }
+   },
+   {
+    "q": "query($boardId: ID!, $cursor: String) {\n         boards(ids: [$boardId]) {\n           items_page(limit: 100, cursor: $cursor) {\n             cursor\n             items { id name created_at column_values { id text value } }\n           }\n         }\n       }",
+    "v": {
+     "boardId": "<leadBoardId>",
+     "cursor": "c:700"
+    }
+   }
+  ],
+  "mutations": [],
+  "io": [],
+  "logs": [
+   [
+    "error",
+    "[StatusSync] Could not list leads: Internal server error"
+   ]
+  ]
+ }
+}

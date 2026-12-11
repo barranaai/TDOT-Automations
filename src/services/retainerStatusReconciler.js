@@ -236,6 +236,11 @@ async function postLeadNote(leadId, body) {
  * 100 ids, the most items(ids:) takes. If that call fails, the same two chunks
  * are read one by one exactly as without it (same batches, same batch numbers in
  * the log), so a bad id still costs only its own chunk and the result is the same.
+ * The 100-id call is sent ONCE (no retries): a bad id would otherwise be re-sent
+ * by the caller's retries (MONDAY_RETRY_FIX off) and then again as its 50 — so a
+ * failed pair costs one request more than without it, never four, and adds no
+ * "[MondayAPI] … retry" line. A passing failure (5xx, network) is not lost: the
+ * two 50-id reads that follow keep the caller's usual retries.
  * @returns {Map<string, {paymentStatus, caseRef, paymentDate}>}
  */
 async function readCasesBulk(cmItemIds, { chunk = 50, pair = false } = {}) {
@@ -244,9 +249,11 @@ async function readCasesBulk(cmItemIds, { chunk = 50, pair = false } = {}) {
   // limit MUST match the batch: items(ids:) silently returns only 25
   // without it, and every unreturned id then reads as a deleted case
   // ("dangling") — 20 healthy cases were mis-flagged live 2026-08-17.
-  const read = (batch) => mondayApi.query(
+  // `...retries` is empty for a 50-id read — the very call of before, default retries.
+  const read = (batch, ...retries) => mondayApi.query(
     `query($ids:[ID!], $lim:Int!){ items(ids:$ids, limit:$lim){ id state board{id} column_values(ids:${COLS_Q}){ id text } } }`,
-    { ids: batch, lim: batch.length }
+    { ids: batch, lim: batch.length },
+    ...retries
   );
   const keep = (d) => {
     for (const item of (d && d.items) || []) {
@@ -272,7 +279,7 @@ async function readCasesBulk(cmItemIds, { chunk = 50, pair = false } = {}) {
   for (let i = 0; i < ids.length; i += pair ? 2 * chunk : chunk) {
     if (pair && ids.length > i + chunk) {
       let d;
-      try { d = await read(ids.slice(i, i + 2 * chunk)); }
+      try { d = await read(ids.slice(i, i + 2 * chunk), 0); }   // once: a failure falls back to the two 50s
       catch (_) {
         await readChunk(i);
         await readChunk(i + chunk);
