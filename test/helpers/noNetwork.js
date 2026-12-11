@@ -33,6 +33,10 @@ process.env.LEADS_GLANCE = '';
 process.env.MONDAY_CALL_METER = '';
 process.env.MONDAY_RETRY_FIX = '';
 process.env.MONDAY_API_VERSION = '';
+/* The status-sync trim (MONDAY_TRIM_STATUS_SYNC, plan v2 step 2, 2026-12-11) is OFF for the whole suite: every older
+   status-sync test sees the sweep read the Lead Board and the case rows as before. Its own test sets it per test
+   (test/mondayTrimStatusSync.test.js). */
+process.env.MONDAY_TRIM_STATUS_SYNC = '';
 
 const DENY = /(^|\.)(squareup\.com|squareupsandbox\.com|monday\.com|microsoft\.com|microsoftonline\.com|live\.com|office\.com|documenso\.com|cloudconvert\.com|zoom\.us|sharepoint\.com|onedrive\.com|anthropic\.com|onrender\.com|googleapis\.com)$/i;
 

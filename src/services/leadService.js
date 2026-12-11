@@ -515,17 +515,30 @@ async function getLead(leadId) {
  * Paginate the ENTIRE Lead Board into parsed lead objects (each incl. createdAt) —
  * for aggregate reporting/KPIs. Cursor-based; capped to avoid a runaway. Heavy, so
  * callers should cache the result for a short window rather than call it per request.
+ *
+ * Called with no `keys` it reads every column, 100 rows a page — exactly as always (the
+ * scripts need every column). `keys` (lead field names) asks Monday for those columns only,
+ * and `pageSize` (at most 500, Monday's items_page maximum) reads more rows per call — for a
+ * job that reads a few fields of every lead (the status sync, switch MONDAY_TRIM_STATUS_SYNC).
+ * Each field is parsed from its own column, so the fields asked for read exactly as in a full read.
  */
-async function listAllLeads({ max = 100000 } = {}) {
+async function listAllLeads({ max = 100000, keys = null, pageSize = 100 } = {}) {
+  let cvSel = 'column_values { id text value }';
+  if (keys) {
+    const unknown = keys.filter((k) => !COLS[k]);
+    if (unknown.length) throw new Error(`listAllLeads: unknown lead field(s) ${unknown.join(', ')}`);
+    cvSel = `column_values(ids: [${keys.map((k) => JSON.stringify(COLS[k])).join(', ')}]) { id text value }`;
+  }
+  const limit = Math.min(500, Math.max(1, Math.floor(Number(pageSize)) || 100));
   const out = [];
   let cursor = null;
   do {
     const data = await mondayApi.query(
       `query($boardId: ID!, $cursor: String) {
          boards(ids: [$boardId]) {
-           items_page(limit: 100, cursor: $cursor) {
+           items_page(limit: ${limit}, cursor: $cursor) {
              cursor
-             items { id name created_at column_values { id text value } }
+             items { id name created_at ${cvSel} }
            }
          }
        }`,

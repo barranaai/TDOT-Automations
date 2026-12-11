@@ -231,34 +231,57 @@ async function postLeadNote(leadId, body) {
  * are simply absent from the returned map, which classifyDrift reads as
  * "dangling". Batched so the sweep stays a handful of API calls no matter how
  * many retained clients the firm accumulates.
+ *
+ * `pair: true` (switch MONDAY_TRIM_STATUS_SYNC) reads two chunks in one call —
+ * 100 ids, the most items(ids:) takes. If that call fails, the same two chunks
+ * are read one by one exactly as without it (same batches, same batch numbers in
+ * the log), so a bad id still costs only its own chunk and the result is the same.
  * @returns {Map<string, {paymentStatus, caseRef, paymentDate}>}
  */
-async function readCasesBulk(cmItemIds, { chunk = 50 } = {}) {
+async function readCasesBulk(cmItemIds, { chunk = 50, pair = false } = {}) {
   const out = new Map();
   const ids = [...new Set(cmItemIds.map(s).filter(Boolean))];
-  for (let i = 0; i < ids.length; i += chunk) {
+  // limit MUST match the batch: items(ids:) silently returns only 25
+  // without it, and every unreturned id then reads as a deleted case
+  // ("dangling") — 20 healthy cases were mis-flagged live 2026-08-17.
+  const read = (batch) => mondayApi.query(
+    `query($ids:[ID!], $lim:Int!){ items(ids:$ids, limit:$lim){ id state board{id} column_values(ids:${COLS_Q}){ id text } } }`,
+    { ids: batch, lim: batch.length }
+  );
+  const keep = (d) => {
+    for (const item of (d && d.items) || []) {
+      const parsed = parseCaseItem(item);   // deleted, archived, or off-board ⇒ absent ⇒ "dangling"
+      if (parsed) out.set(String(item.id), parsed);
+    }
+  };
+  const readChunk = async (i) => {
     const batch = ids.slice(i, i + chunk);
     let d;
     try {
-      d = await mondayApi.query(
-        // limit MUST match the chunk: items(ids:) silently returns only 25
-        // without it, and every unreturned id then reads as a deleted case
-        // ("dangling") — 20 healthy cases were mis-flagged live 2026-08-17.
-        `query($ids:[ID!], $lim:Int!){ items(ids:$ids, limit:$lim){ id state board{id} column_values(ids:${COLS_Q}){ id text } } }`,
-        { ids: batch, lim: batch.length }
-      );
+      d = await read(batch);
     } catch (err) {
       // clientMasterItemId is a free-text column, so one malformed id can make
       // Monday reject the whole query. Losing 50 cases' repairs is bad; losing
       // every case's repair because of one bad row is much worse — so a failed
       // chunk is skipped (its cases read as unreadable) and the sweep goes on.
       console.warn(`[StatusSync] Case batch ${i / chunk + 1} failed (${err.message}) — those cases are skipped this cycle`);
+      return;
+    }
+    keep(d);
+  };
+  for (let i = 0; i < ids.length; i += pair ? 2 * chunk : chunk) {
+    if (pair && ids.length > i + chunk) {
+      let d;
+      try { d = await read(ids.slice(i, i + 2 * chunk)); }
+      catch (_) {
+        await readChunk(i);
+        await readChunk(i + chunk);
+        continue;
+      }
+      keep(d);
       continue;
     }
-    for (const item of (d && d.items) || []) {
-      const parsed = parseCaseItem(item);   // deleted, archived, or off-board ⇒ absent ⇒ "dangling"
-      if (parsed) out.set(String(item.id), parsed);
-    }
+    await readChunk(i);
   }
   return out;
 }
@@ -464,6 +487,20 @@ async function findStalledCases() {
   return out;
 }
 
+/**
+ * Switch MONDAY_TRIM_STATUS_SYNC = off | on (anything else, or unset, is off), read at
+ * every sweep. on — the sweep lists the Lead Board 500 rows a page with only the lead
+ * fields below, and reads the case rows 100 ids a call (a failed call falls back to
+ * today's two 50-id reads). Same leads, same case rows, same repairs — fewer calls.
+ * off — exactly as before.
+ */
+function trimOn() { return String(process.env.MONDAY_TRIM_STATUS_SYNC || '').trim().toLowerCase() === 'on'; }
+
+/** Every lead field the sweep reads — here, in classifyDrift / deriveCmPaymentStatus,
+ *  applyVerdict, caseGateService.signatureGateForLead and onboardingResumeService.sweepCandidates.
+ *  A new field read by any of them must be added here (test/mondayTrimStatusSync.test.js checks). */
+const SWEEP_LEAD_KEYS = Object.freeze(['fullName', 'retainerSigned', 'retainerPaid', 'clientMasterItemId', 'caseDeleted', 'retainerCountersign']);
+
 // A sweep pages the whole Lead Board and can take a while. Two overlapping runs
 // would double-write the same repairs, so a slow one is skipped, not stacked.
 let _sweeping = false;
@@ -494,9 +531,11 @@ async function sweepRetainerStatus({ dryRun = false, includeStalled = false } = 
 
 async function _doSweep({ dryRun, includeStalled }) {
   const empty = { checked: 0, repaired: [], wouldRepair: [], attention: [], stalled: [] };
+  // Switch MONDAY_TRIM_STATUS_SYNC, read once per sweep: on → the same leads and case rows in fewer calls.
+  const trim = trimOn();
   let leads = [];
   try {
-    leads = await leadService.listAllLeads();
+    leads = await (trim ? leadService.listAllLeads({ keys: SWEEP_LEAD_KEYS, pageSize: 500 }) : leadService.listAllLeads());
   } catch (err) {
     console.error(`[StatusSync] Could not list leads: ${err.message}`);
     return { ...empty, error: err.message };
@@ -510,7 +549,8 @@ async function _doSweep({ dryRun, includeStalled }) {
   // chunk must not cost every other case its repair, so chunks fail alone.
   let cases;
   try {
-    cases = await readCasesBulk(candidates.map((l) => l.clientMasterItemId));
+    cases = await (trim ? readCasesBulk(candidates.map((l) => l.clientMasterItemId), { pair: true })
+      : readCasesBulk(candidates.map((l) => l.clientMasterItemId)));
   } catch (err) {
     console.error(`[StatusSync] Could not read the case rows: ${err.message}`);
     return { ...empty, error: err.message };
@@ -569,6 +609,6 @@ module.exports = {
   deriveCmPaymentStatus, classifyDrift,          // pure
   reconcileLead, reconcileCase, sweepRetainerStatus, // I/O
   readCasePaymentStatus, readCasesBulk, writeCasePaymentStatus, applyVerdict, findStalledCases,
-  asDateOnly, io,                                // seams for tests
+  asDateOnly, io, trimOn, SWEEP_LEAD_KEYS,       // seams for tests
   PAID, SIGNED_UNPAID, UNAUTHORED_LABELS, STAFF_UNPAID_LABELS, REPAIRABLE, NEEDS_HUMAN,
 };

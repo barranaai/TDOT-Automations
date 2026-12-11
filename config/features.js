@@ -114,6 +114,16 @@
  *   MONDAY_API_VERSION = unset | YYYY-MM
  *     set — the shared caller sends "API-Version: <value>"; unset, empty or
  *           not a YYYY-MM = no header, as before (services/mondayApi.js).
+ *
+ * And the trims of the app's own background reading (plan v2, step 2) — one
+ * switch per trim, read at every run, off = exactly as before:
+ *
+ *   MONDAY_TRIM_STATUS_SYNC = off | on   (anything else, or unset, is off)
+ *     on — the 15-minute retainer status sync lists the Lead Board 500 rows a
+ *          page with only the 6 lead columns it reads, and reads the case rows
+ *          100 ids a call (a failed call is re-read as the two 50-id calls of
+ *          before). Same repairs, same result — fewer calls
+ *          (services/retainerStatusReconciler.js).
  */
 
 const on = (v) => /^(1|true|yes|on)$/i.test(String(v || '').trim());
