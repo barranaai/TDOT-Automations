@@ -1245,14 +1245,19 @@ async function eachLimited(items, n, fn) {
  * A request that throws, or a key its Map leaves out, is asked again with `one(key)` (`parallel` at a
  * time) — today's single read, so it ends answered, or failed, exactly as it would have. Keys are unique.
  */
-async function lookupBatched(keys, parallel, many, one) {
+async function lookupBatched(keys, parallel, many, one, label = 'look-up') {
   const chunks = [];
   for (let i = 0; i < keys.length; i += BATCH_SIZE) chunks.push(keys.slice(i, i + BATCH_SIZE));
   const got = new Map();
-  await eachLimited(chunks, parallel, async (chunk) => {
+  const batchAnswers = await eachLimited(chunks, parallel, async (chunk) => {
     const m = await many(chunk);
     for (const k of chunk) if (m && m.has(k)) got.set(k, m.get(k));
   });
+  // one line per kind when a batch failed, so a batch that breaks every day is seen in the logs
+  const failed = batchAnswers.filter((a) => !a.ok);
+  if (failed.length) {
+    console.warn(`[NeedsAttention] ${label}: ${failed.length} of ${chunks.length} batch request(s) failed, asked one by one instead: ${s(failed[0].error && failed[0].error.message)}`);
+  }
   const rest = keys.filter((k) => !got.has(k));
   const restAnswers = await eachLimited(rest, parallel, one);
   const restByKey = new Map(rest.map((k, i) => [k, restAnswers[i]]));
@@ -1292,7 +1297,7 @@ async function buildSnapshot() {
   // Switch MONDAY_TRIM_NEEDS_ATTENTION, read once here: on → the same reads in fewer Monday calls.
   const trim = trimOn();
   // off: each look-up on its own, `n` at a time (as always); on: 25 to a request, then on its own for what is left.
-  const lookup = (keys, n, one, many) => (trim ? lookupBatched(keys, n, many, one) : eachLimited(keys, n, one));
+  const lookup = (keys, n, one, many, label) => (trim ? lookupBatched(keys, n, many, one, label) : eachLimited(keys, n, one));
   const cases = (await (trim ? io.readCases({ pageSize: 100 }) : io.readCases())).map(parseCase);
 
   // A live case with more notes than the first read holds: read further back,
@@ -1312,7 +1317,7 @@ async function buildSnapshot() {
 
   const checklist = new Map();
   const refs = refsNeedingChecklist(cases);
-  const answers = await lookup(refs, 4, (ref) => io.hasChecklist(ref), (chunk) => io.hasChecklistMany(chunk));
+  const answers = await lookup(refs, 4, (ref) => io.hasChecklist(ref), (chunk) => io.hasChecklistMany(chunk), 'checklist check');
   let unknown = 0;
   refs.forEach((ref, i) => { checklist.set(ref, answers[i].ok ? answers[i].value : null); if (!answers[i].ok) unknown++; });
   if (unknown) partial.push(`${unknown} case${unknown === 1 ? '' : 's'} could not be checked for a document checklist.`);
@@ -1327,7 +1332,7 @@ async function buildSnapshot() {
   const famCheckRefs = new Set(cases.filter((c) => needsFamilyCheck(c)).map((c) => c.ref));
   // …and the Super Visa cases named for two people (the board read only — no checklist/questionnaire read)
   const famRefs = [...new Set([...famCheckRefs, ...cases.filter((c) => needsSecondParentCheck(c)).map((c) => c.ref)])];
-  const famAnswers = await lookup(famRefs, 4, (ref) => io.familyTypes(ref), (chunk) => io.familyTypesMany(chunk));
+  const famAnswers = await lookup(famRefs, 4, (ref) => io.familyTypes(ref), (chunk) => io.familyTypesMany(chunk), 'family members');
   let famUnknown = 0;
   famRefs.forEach((ref, i) => { family.set(ref, famAnswers[i].ok ? famAnswers[i].value : null); if (!famAnswers[i].ok) famUnknown++; });
   // …and for those with no spouse/child on the board, does the CHECKLIST have
@@ -1335,7 +1340,7 @@ async function buildSnapshot() {
   // member type whatever the board says — those cases are not missing family.)
   const checklistFamily = new Map();
   const noFamRefs = famRefs.filter((ref) => famCheckRefs.has(ref) && family.get(ref) instanceof Set && !ACCOMPANYING_TYPES.some((t) => family.get(ref).has(t)));
-  const clAnswers = await lookup(noFamRefs, 4, (ref) => io.checklistMemberTypes(ref), (chunk) => io.checklistMemberTypesMany(chunk));
+  const clAnswers = await lookup(noFamRefs, 4, (ref) => io.checklistMemberTypes(ref), (chunk) => io.checklistMemberTypesMany(chunk), 'checklist member types');
   noFamRefs.forEach((ref, i) => { checklistFamily.set(ref, clAnswers[i].ok ? clAnswers[i].value : null); if (!clAnswers[i].ok) famUnknown++; });
   // …and does the questionnaire? (it decides the wording, and whether a
   // checklist that lists the family is seen by the client at all)
@@ -1352,13 +1357,13 @@ async function buildSnapshot() {
     const rf = newest(c.notes, NOTE.reseedFailed);
     return rf && !after(c.notes, NOTE.checklistOk, rf.at);
   })()).map((c) => c.ref))];
-  const rfAnswers = await lookup(rfRefs, 3, (ref) => io.newestChecklistRowAt(ref), (chunk) => io.newestChecklistRowAtMany(chunk));
+  const rfAnswers = await lookup(rfRefs, 3, (ref) => io.newestChecklistRowAt(ref), (chunk) => io.newestChecklistRowAtMany(chunk), 'newest checklist row');
   rfRefs.forEach((ref, i) => checklistNewest.set(ref, rfAnswers[i].ok ? rfAnswers[i].value : null));
 
   // Balances still owed at submission: the leads of cases from Submission Preparation on (few).
   const balances = new Map();
   const balTargets = cases.filter(needsBalanceCheck);
-  const balAnswers = await lookup(balTargets.map((c) => c.id), 4, (id) => io.leadBalances(id), (chunk) => io.leadBalancesMany(chunk));
+  const balAnswers = await lookup(balTargets.map((c) => c.id), 4, (id) => io.leadBalances(id), (chunk) => io.leadBalancesMany(chunk), 'balance');
   let balUnknown = 0;
   balTargets.forEach((c, i) => { balances.set(c.id, balAnswers[i].ok ? balAnswers[i].value : null); if (!balAnswers[i].ok) balUnknown++; });
   if (balUnknown) partial.push(`${balUnknown} case${balUnknown === 1 ? '' : 's'} at submission could not be checked for a balance still owed.`);

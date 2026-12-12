@@ -338,6 +338,25 @@ test('lookupBatched: keys keep their order; 25 to a request; at most `parallel` 
   assert.deepEqual(await NA.lookupBatched([], 4, async () => { throw new Error('never'); }, async () => { throw new Error('never'); }), []);
 });
 
+test('lookupBatched: a failed batch writes one log line naming the kind; no failure writes nothing', async () => {
+  const keys = Array.from({ length: 60 }, (_, i) => `k${i}`);
+  const saved = console.warn;
+  const lines = [];
+  console.warn = (...a) => lines.push(a.join(' '));
+  try {
+    const res = await NA.lookupBatched(keys, 4, async (chunk) => {
+      if (chunk[0] === 'k0' || chunk[0] === 'k50') throw new Error('Monday 500');
+      return new Map(chunk.map((k) => [k, 'batch']));
+    }, async () => 'single', 'checklist check');
+    assert.deepEqual(res.map((r) => r.value), keys.map((k, i) => (i < 25 || i >= 50 ? 'single' : 'batch')));
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /checklist check: 2 of 3 batch request\(s\) failed.*Monday 500/);
+    lines.length = 0;
+    await NA.lookupBatched(keys, 4, async (chunk) => new Map(chunk.map((k) => [k, 1])), async () => 0, 'balance');
+    assert.equal(lines.length, 0);
+  } finally { console.warn = saved; }
+});
+
 test('NOW in the fixture is fixed (the golden depends on it)', () => {
   assert.equal(new Date(NOW).toISOString(), '2026-12-10T15:00:00.000Z');
 });
