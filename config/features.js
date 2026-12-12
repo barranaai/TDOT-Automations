@@ -132,6 +132,15 @@
  *          night. Each job still gets data at most 3 minutes old (it waits
  *          for a read when the copy is older). People's views are as before
  *          (services/leadSnapshot.js).
+ *   MONDAY_TRIM_NEEDS_ATTENTION = off | on   (anything else, or unset, is off)
+ *     on — the daily "Needs attention" check reads the Cases board 100 rows a
+ *          page (not 25) and asks its per-case questions (checklist there?
+ *          family members, checklist member types, newest checklist row,
+ *          balance owed) 25 cases to a request. A request that fails, or a
+ *          case it did not answer, is asked again on its own as before. Same
+ *          list, same "could not be checked" lines, in far fewer calls (about
+ *          565 a run before) (services/needsAttentionService.js). Read once
+ *          at the start of each check.
  */
 
 const on = (v) => /^(1|true|yes|on)$/i.test(String(v || '').trim());

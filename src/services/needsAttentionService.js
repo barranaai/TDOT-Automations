@@ -1066,20 +1066,83 @@ function parseCase(item) {
 }
 
 // ─── I/O (one seam, so tests never reach Monday or OneDrive) ─────────────────
+/**
+ * Switch MONDAY_TRIM_NEEDS_ATTENTION = off | on (anything else, or unset, is off), read once at the
+ * start of each check (buildSnapshot) — one check never mixes the two ways.
+ * on — the same reads in fewer Monday calls: the Cases board 100 rows a page (not 25), and the
+ *      per-case look-ups (checklist there? family members, checklist member types, newest checklist
+ *      row, balances owed) 25 to a request. A request that fails, or a case it did not answer, is
+ *      asked again on its own, exactly as before — so every answer, and every "could not be
+ *      checked" count, is the same. Same list, same lines.
+ * off — exactly as before.
+ */
+function trimOn() { return String(process.env.MONDAY_TRIM_NEEDS_ATTENTION || '').trim().toLowerCase() === 'on'; }
+const BATCH_SIZE = 25;                           // look-ups in one request (switch on)
+// One look-up of a board's rows for one case number (the text before and after is the same
+// for the single read and for each part of a batched read, so they can never drift apart).
+const byRefQuery = (limit, col, select, v) =>
+  'items_page_by_column_values(limit:' + limit + ', board_id:$b, columns:[{column_id:"' + col + '", column_values:[' + v + ']}]){ items{ ' + select + ' } }';
+const CHECKLIST_ONE = [1, EXEC_REF_COL, 'id'];                                    // hasChecklist
+const CHECKLIST_NEWEST = [500, EXEC_REF_COL, 'created_at'];                       // newestChecklistRowAt
+const CHECKLIST_TYPES = [500, EXEC_REF_COL, 'column_values(ids:["text_mm26jcv7"]){ text }'];   // checklistMemberTypes
+const familyLookup = () => {
+  const fm = require('../data/familyMembersBoard.json');
+  return { boardId: fm.boardId, spec: [100, fm.columns.caseReference, 'column_values(ids:["' + fm.columns.memberType + '"]){ text }'] };
+};
+/** The single read (today's): the rows, [] when none. */
+async function readByRef(boardId, [limit, col, select], ref) {
+  const d = await mondayApi.query('query($b:ID!,$v:String!){ ' + byRefQuery(limit, col, select, '$v') + ' }', { b: String(boardId), v: ref });
+  return (d && d.items_page_by_column_values && d.items_page_by_column_values.items) || [];
+}
+/**
+ * The same read for up to BATCH_SIZE refs in one request (switch on): ref → rows, for each ref the
+ * answer carries. A ref whose part is missing or null is left out (it is asked again on its own).
+ * A failed request throws (mondayApi.query throws on any GraphQL error, partial data or not).
+ */
+async function readByRefMany(boardId, [limit, col, select], refs) {
+  const vars = { b: String(boardId) };
+  refs.forEach((ref, i) => { vars[`v${i}`] = ref; });
+  const d = await mondayApi.query(
+    'query($b:ID!,' + refs.map((_, i) => `$v${i}:String!`).join(',') + '){ ' + refs.map((_, i) => `a${i}: ` + byRefQuery(limit, col, select, `$v${i}`)).join(' ') + ' }', vars);
+  const out = new Map();
+  refs.forEach((ref, i) => { const page = d && d[`a${i}`]; if (page) out.set(ref, page.items || []); });
+  return out;
+}
+const mapValues = (m, fn) => new Map([...m].map(([k, v]) => [k, fn(v)]));
+// What a read's rows mean (shared by the single and the batched read).
+const hasRows = (rows) => rows.length > 0;
+const newestAt = (rows) => rows.reduce((m, r) => Math.max(m, tms(r.created_at)), 0);
+const firstTexts = (rows) => new Set(rows.map((r) => s(r.column_values && r.column_values[0] && r.column_values[0].text)).filter(Boolean));
+/** Part-paid milestones with a balance, on these leads. */
+function balancesOf(leads) {
+  const ms = require('./milestonePaymentService');
+  const out = [];
+  for (const lead of leads) {
+    for (const m of ms.milestoneStates(lead, '', [])) {
+      if (m.status !== 'partial' || !(m.balanceCents > 0)) continue;
+      const last = (m.payments || [])[(m.payments || []).length - 1];
+      out.push({ leadId: s(lead.id), index: m.index, label: m.label || `Milestone ${m.index + 1}`, paidCents: m.paidCents, totalCents: m.totalCents, balanceCents: m.balanceCents, lastPaidAt: last ? last.paidAt : '' });
+    }
+  }
+  return out;
+}
+
 const io = {
   now: () => Date.now(),
-  async readCases() {
+  /** Every Cases board row. `pageSize` 25 (as always) or 100 (switch on); the same rows, in the same order. */
+  async readCases({ pageSize = 25 } = {}) {
     const ITEMS = `cursor items{ id name created_at group{ id title } column_values(ids:${JSON.stringify(FETCH_COLS)}){ id text value } updates(limit:${NOTES_LIMIT}){ id created_at text_body } }`;
+    const maxPages = 5000 / pageSize;              // 200 pages of 25 = 50 of 100: the same 5,000-row stop
     const all = []; let cursor = null; let pages = 0;
     do {
       const d = cursor
-        ? await mondayApi.query(`query($c:String!){ boards(ids:["${clientMasterBoardId}"]){ items_page(limit:25, cursor:$c){ ${ITEMS} } } }`, { c: cursor })
-        : await mondayApi.query(`{ boards(ids:["${clientMasterBoardId}"]){ items_page(limit:25){ ${ITEMS} } } }`);
+        ? await mondayApi.query(`query($c:String!){ boards(ids:["${clientMasterBoardId}"]){ items_page(limit:${pageSize}, cursor:$c){ ${ITEMS} } } }`, { c: cursor })
+        : await mondayApi.query(`{ boards(ids:["${clientMasterBoardId}"]){ items_page(limit:${pageSize}){ ${ITEMS} } } }`);
       const page = d && d.boards && d.boards[0] && d.boards[0].items_page;
       if (!page) throw new Error('the Cases board could not be read');
       all.push(...(page.items || []));
       cursor = page.cursor || null;
-      if (++pages > 200) throw new Error('the Cases board listing did not end');
+      if (++pages > maxPages) throw new Error('the Cases board listing did not end');
     } while (cursor);
     return all;
   },
@@ -1101,21 +1164,15 @@ const io = {
   },
   /** When the case's newest checklist row was made (ms), or 0 when it has none. */
   async newestChecklistRowAt(ref) {
-    const d = await mondayApi.query(
-      'query($b:ID!,$v:String!){ items_page_by_column_values(limit:500, board_id:$b, columns:[{column_id:"' + EXEC_REF_COL + '", column_values:[$v]}]){ items{ created_at } } }',
-      { b: String(executionBoardId), v: ref });
-    const rows = (d && d.items_page_by_column_values && d.items_page_by_column_values.items) || [];
-    return rows.reduce((m, r) => Math.max(m, tms(r.created_at)), 0);
+    return newestAt(await readByRef(executionBoardId, CHECKLIST_NEWEST, ref));
   },
+  async newestChecklistRowAtMany(refs) { return mapValues(await readByRefMany(executionBoardId, CHECKLIST_NEWEST, refs), newestAt); },
   /** The Member Types on the Family Members board for a case (a Set; empty when none). */
   async familyTypes(ref) {
-    const fm = require('../data/familyMembersBoard.json');
-    const d = await mondayApi.query(
-      'query($b:ID!,$v:String!){ items_page_by_column_values(limit:100, board_id:$b, columns:[{column_id:"' + fm.columns.caseReference + '", column_values:[$v]}]){ items{ column_values(ids:["' + fm.columns.memberType + '"]){ text } } } }',
-      { b: String(fm.boardId), v: ref });
-    const rows = (d && d.items_page_by_column_values && d.items_page_by_column_values.items) || [];
-    return new Set(rows.map((r) => s(r.column_values && r.column_values[0] && r.column_values[0].text)).filter(Boolean));
+    const { boardId, spec } = familyLookup();
+    return firstTexts(await readByRef(boardId, spec, ref));
   },
+  async familyTypesMany(refs) { const { boardId, spec } = familyLookup(); return mapValues(await readByRefMany(boardId, spec, refs), firstTexts); },
   /**
    * The member types on the case's questionnaire list (a Set; EMPTY when the
    * case has no list yet — the questionnaire then shows the board's members,
@@ -1128,32 +1185,24 @@ const io = {
   },
   /** The member types on the case's document checklist (Applicant Type of each row) — a Set; empty when it has none. */
   async checklistMemberTypes(ref) {
-    const d = await mondayApi.query(
-      'query($b:ID!,$v:String!){ items_page_by_column_values(limit:500, board_id:$b, columns:[{column_id:"' + EXEC_REF_COL + '", column_values:[$v]}]){ items{ column_values(ids:["text_mm26jcv7"]){ text } } } }',
-      { b: String(executionBoardId), v: ref });
-    const rows = (d && d.items_page_by_column_values && d.items_page_by_column_values.items) || [];
-    return new Set(rows.map((r) => s(r.column_values && r.column_values[0] && r.column_values[0].text)).filter(Boolean));
+    return firstTexts(await readByRef(executionBoardId, CHECKLIST_TYPES, ref));
   },
+  async checklistMemberTypesMany(refs) { return mapValues(await readByRefMany(executionBoardId, CHECKLIST_TYPES, refs), firstTexts); },
   /** Part-paid milestones with a balance on the leads linked to a case (READ only). */
   async leadBalances(itemId) {
-    const ms = require('./milestonePaymentService');
-    const leads = await require('./leadService').findAllByColumnValue('clientMasterItemId', String(itemId));
-    const out = [];
-    for (const lead of leads) {
-      for (const m of ms.milestoneStates(lead, '', [])) {
-        if (m.status !== 'partial' || !(m.balanceCents > 0)) continue;
-        const last = (m.payments || [])[(m.payments || []).length - 1];
-        out.push({ leadId: s(lead.id), index: m.index, label: m.label || `Milestone ${m.index + 1}`, paidCents: m.paidCents, totalCents: m.totalCents, balanceCents: m.balanceCents, lastPaidAt: last ? last.paidAt : '' });
-      }
-    }
+    return balancesOf(await require('./leadService').findAllByColumnValue('clientMasterItemId', String(itemId)));
+  },
+  /** The same for up to 25 cases in one request (switch on): case id → balances, for each case the answer carries. */
+  async leadBalancesMany(itemIds) {
+    const leads = await require('./leadService').findAllByColumnValueMany('clientMasterItemId', itemIds.map(String));
+    const out = new Map();
+    for (const id of itemIds) if (leads.has(String(id))) out.set(id, balancesOf(leads.get(String(id))));
     return out;
   },
   async hasChecklist(ref) {
-    const d = await mondayApi.query(
-      'query($b:ID!,$v:String!){ items_page_by_column_values(limit:1, board_id:$b, columns:[{column_id:"' + EXEC_REF_COL + '", column_values:[$v]}]){ items{ id } } }',
-      { b: String(executionBoardId), v: ref });
-    return ((d && d.items_page_by_column_values && d.items_page_by_column_values.items) || []).length > 0;
+    return hasRows(await readByRef(executionBoardId, CHECKLIST_ONE, ref));
   },
+  async hasChecklistMany(refs) { return mapValues(await readByRefMany(executionBoardId, CHECKLIST_ONE, refs), hasRows); },
   listRootFolders: () => require('./oneDriveService').listCaseFoldersInRoot(),
   /** The client records (Lead Board) — the shared, cached list the pages use (leadSnapshot); never a board read of its own. */
   leads: () => require('./leadSnapshot').leads(),
@@ -1190,6 +1239,26 @@ async function eachLimited(items, n, fn) {
   return results;
 }
 
+/**
+ * The same answers as eachLimited(keys, parallel, one), in fewer requests (switch on): `many(chunk)`
+ * asks BATCH_SIZE keys in one request (`parallel` requests at a time) and gives a Map key → answer.
+ * A request that throws, or a key its Map leaves out, is asked again with `one(key)` (`parallel` at a
+ * time) — today's single read, so it ends answered, or failed, exactly as it would have. Keys are unique.
+ */
+async function lookupBatched(keys, parallel, many, one) {
+  const chunks = [];
+  for (let i = 0; i < keys.length; i += BATCH_SIZE) chunks.push(keys.slice(i, i + BATCH_SIZE));
+  const got = new Map();
+  await eachLimited(chunks, parallel, async (chunk) => {
+    const m = await many(chunk);
+    for (const k of chunk) if (m && m.has(k)) got.set(k, m.get(k));
+  });
+  const rest = keys.filter((k) => !got.has(k));
+  const restAnswers = await eachLimited(rest, parallel, one);
+  const restByKey = new Map(rest.map((k, i) => [k, restAnswers[i]]));
+  return keys.map((k) => (got.has(k) ? { ok: true, value: got.get(k) } : restByKey.get(k)));
+}
+
 /** Work the whole list out (no caching here). */
 /**
  * The Client ID check's lines as list items. PURE. They carry no case row (admins and
@@ -1220,7 +1289,11 @@ function clientIdEntries(lines) {
 async function buildSnapshot() {
   const startedAt = io.now();
   const partial = [];
-  const cases = (await io.readCases()).map(parseCase);
+  // Switch MONDAY_TRIM_NEEDS_ATTENTION, read once here: on → the same reads in fewer Monday calls.
+  const trim = trimOn();
+  // off: each look-up on its own, `n` at a time (as always); on: 25 to a request, then on its own for what is left.
+  const lookup = (keys, n, one, many) => (trim ? lookupBatched(keys, n, many, one) : eachLimited(keys, n, one));
+  const cases = (await (trim ? io.readCases({ pageSize: 100 }) : io.readCases())).map(parseCase);
 
   // A live case with more notes than the first read holds: read further back,
   // so an older warning (or "handled" note) still counts.
@@ -1239,7 +1312,7 @@ async function buildSnapshot() {
 
   const checklist = new Map();
   const refs = refsNeedingChecklist(cases);
-  const answers = await eachLimited(refs, 4, (ref) => io.hasChecklist(ref));
+  const answers = await lookup(refs, 4, (ref) => io.hasChecklist(ref), (chunk) => io.hasChecklistMany(chunk));
   let unknown = 0;
   refs.forEach((ref, i) => { checklist.set(ref, answers[i].ok ? answers[i].value : null); if (!answers[i].ok) unknown++; });
   if (unknown) partial.push(`${unknown} case${unknown === 1 ? '' : 's'} could not be checked for a document checklist.`);
@@ -1254,7 +1327,7 @@ async function buildSnapshot() {
   const famCheckRefs = new Set(cases.filter((c) => needsFamilyCheck(c)).map((c) => c.ref));
   // …and the Super Visa cases named for two people (the board read only — no checklist/questionnaire read)
   const famRefs = [...new Set([...famCheckRefs, ...cases.filter((c) => needsSecondParentCheck(c)).map((c) => c.ref)])];
-  const famAnswers = await eachLimited(famRefs, 4, (ref) => io.familyTypes(ref));
+  const famAnswers = await lookup(famRefs, 4, (ref) => io.familyTypes(ref), (chunk) => io.familyTypesMany(chunk));
   let famUnknown = 0;
   famRefs.forEach((ref, i) => { family.set(ref, famAnswers[i].ok ? famAnswers[i].value : null); if (!famAnswers[i].ok) famUnknown++; });
   // …and for those with no spouse/child on the board, does the CHECKLIST have
@@ -1262,7 +1335,7 @@ async function buildSnapshot() {
   // member type whatever the board says — those cases are not missing family.)
   const checklistFamily = new Map();
   const noFamRefs = famRefs.filter((ref) => famCheckRefs.has(ref) && family.get(ref) instanceof Set && !ACCOMPANYING_TYPES.some((t) => family.get(ref).has(t)));
-  const clAnswers = await eachLimited(noFamRefs, 4, (ref) => io.checklistMemberTypes(ref));
+  const clAnswers = await lookup(noFamRefs, 4, (ref) => io.checklistMemberTypes(ref), (chunk) => io.checklistMemberTypesMany(chunk));
   noFamRefs.forEach((ref, i) => { checklistFamily.set(ref, clAnswers[i].ok ? clAnswers[i].value : null); if (!clAnswers[i].ok) famUnknown++; });
   // …and does the questionnaire? (it decides the wording, and whether a
   // checklist that lists the family is seen by the client at all)
@@ -1279,13 +1352,13 @@ async function buildSnapshot() {
     const rf = newest(c.notes, NOTE.reseedFailed);
     return rf && !after(c.notes, NOTE.checklistOk, rf.at);
   })()).map((c) => c.ref))];
-  const rfAnswers = await eachLimited(rfRefs, 3, (ref) => io.newestChecklistRowAt(ref));
+  const rfAnswers = await lookup(rfRefs, 3, (ref) => io.newestChecklistRowAt(ref), (chunk) => io.newestChecklistRowAtMany(chunk));
   rfRefs.forEach((ref, i) => checklistNewest.set(ref, rfAnswers[i].ok ? rfAnswers[i].value : null));
 
   // Balances still owed at submission: the leads of cases from Submission Preparation on (few).
   const balances = new Map();
   const balTargets = cases.filter(needsBalanceCheck);
-  const balAnswers = await eachLimited(balTargets, 4, (c) => io.leadBalances(c.id));
+  const balAnswers = await lookup(balTargets.map((c) => c.id), 4, (id) => io.leadBalances(id), (chunk) => io.leadBalancesMany(chunk));
   let balUnknown = 0;
   balTargets.forEach((c, i) => { balances.set(c.id, balAnswers[i].ok ? balAnswers[i].value : null); if (!balAnswers[i].ok) balUnknown++; });
   if (balUnknown) partial.push(`${balUnknown} case${balUnknown === 1 ? '' : 's'} at submission could not be checked for a balance still owed.`);
@@ -1588,6 +1661,6 @@ function _resetForTests() {
 module.exports = {
   refresh, view, followUpCounts, requestRefresh, markHandled, isTorontoHour,
   detect, parseCase, caseNotes, newestPaymentNote, heldFor, handledKeys, handledNoteBody,   // pure
-  refsNeedingChecklist, refsNeedingWorkFolders, buildSnapshot,
+  refsNeedingChecklist, refsNeedingWorkFolders, buildSnapshot, trimOn, lookupBatched,
   io, KINDS, CLIENT_KINDS, CLIENT_ID_KINDS, clientIdEntries, NOTE, COL, CLOSED_STAGES, BEFORE_DOCS, NOT_CASE_GROUPS, DEADLINE_SINCE, PAID_UNSIGNED_WORKING_DAYS, paidUnsignedGraceEnd, _resetForTests,
 };
