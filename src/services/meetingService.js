@@ -163,6 +163,36 @@ async function createTeamsMeeting(lead, slotStr, duration = 30) {
 }
 
 /**
+ * Delete a Teams meeting = delete its calendar event on the organizer's calendar
+ * (the same Graph call as the preflight clean-up below). The organizer deleting
+ * the event makes Outlook send its own cancellation to the client and the consultant.
+ *
+ * The mailbox is read at CALL time (MEETING_ORGANIZER_EMAIL), not from the booking:
+ *   204 → { ok: true }
+ *   404 → { ok: false, notFound: true } — NOT "deleted": the organizer mailbox may have
+ *         changed since the meeting was made, so the event may still be on the old calendar.
+ *   no organizer, no event id, any other answer → throws.
+ * `http` and `getToken` are replaceable (tests never reach Graph).
+ */
+async function deleteTeamsEvent(eventId, { http = axios, getToken } = {}) {
+  const id = String(eventId == null ? '' : eventId).trim();
+  if (!id) throw new Error('No meeting id to delete');
+  const organizer = String(process.env.MEETING_ORGANIZER_EMAIL || '').trim();
+  if (!organizer) throw new Error('MEETING_ORGANIZER_EMAIL not set — the Teams meeting cannot be deleted');
+  const token = await (getToken || require('./microsoftMailService').getAccessToken)();
+  try {
+    await http.delete(
+      `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(organizer)}/events/${encodeURIComponent(id)}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    return { ok: true };
+  } catch (err) {
+    if (err && err.response && err.response.status === 404) return { ok: false, notFound: true };
+    throw err;
+  }
+}
+
+/**
  * PREFLIGHT: prove the Teams setup end-to-end with ZERO client impact —
  * creates a throwaway Teams event on the organizer's calendar (NO attendees,
  * so nobody receives an invite), confirms a join URL comes back (= organizer
@@ -224,7 +254,7 @@ async function createMeeting(lead, slotStr, duration = 30) {
 }
 
 module.exports = {
-  createMeeting, provider, preflightTeams,
+  createMeeting, provider, preflightTeams, deleteTeamsEvent,
   // exported for tests / direct use
   createZoomMeeting, createTeamsMeeting, buildTeamsEventPayload, slotToGraphTimes, getZoomAccessToken,
 };

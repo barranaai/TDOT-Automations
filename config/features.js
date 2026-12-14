@@ -178,6 +178,27 @@
  *           Run (services/subtypeChangeNoteService.js). Nothing else is
  *           written; nothing changes for the client.
  *     off — no note and no extra Monday read: exactly as before.
+ *
+ * And one three-way switch (Gauri's list of what must be done before a
+ * consultation; Faran's answers 2026-12-14). Default OFF:
+ *
+ *   CONSULT_AUTO_CANCEL = off | report | on   (anything else, or unset, is off)
+ *     off    — nothing: the 15-minute job returns at once (no read, no write,
+ *              no Monday call), no line on Engine Controls, no admin route.
+ *     report — a test run: reads only. It lists who WOULD get the warning
+ *              email and who WOULD be cancelled, and why. Nothing is emailed,
+ *              cancelled or changed.
+ *     on     — a client who booked and paid on the booking page and has not
+ *              filled in the pre-consultation form or signed the consultation
+ *              agreement gets ONE warning email about 48 hours before, and
+ *              the consultation is cancelled 24 hours before if it is still
+ *              not done (services/consultAutoCancelRules.js has the rules).
+ *              "on" still only reports until ALL of these are true: the two
+ *              email texts are approved in the code (WARN_TEXT_APPROVED /
+ *              CANCEL_TEXT_APPROVED), the "Cancel reason" column is made on
+ *              the Lead Board (scripts/add-cancel-reason-column.js), and
+ *              Direct consultation is switched on for somebody (that is how
+ *              staff book a cancelled client again).
  */
 
 const on = (v) => /^(1|true|yes|on)$/i.test(String(v || '').trim());
@@ -185,6 +206,12 @@ const on = (v) => /^(1|true|yes|on)$/i.test(String(v || '').trim());
 /** 'off' | 'report' | 'on' — the CLIENT_IDS switch; anything else is off. */
 function clientIdsMode() {
   const v = String(process.env.CLIENT_IDS == null ? '' : process.env.CLIENT_IDS).trim().toLowerCase();
+  return v === 'on' ? 'on' : v === 'report' ? 'report' : 'off';
+}
+
+/** 'off' | 'report' | 'on' — the CONSULT_AUTO_CANCEL switch; anything else is off. */
+function consultAutoCancelMode() {
+  const v = String(process.env.CONSULT_AUTO_CANCEL == null ? '' : process.env.CONSULT_AUTO_CANCEL).trim().toLowerCase();
   return v === 'on' ? 'on' : v === 'report' ? 'report' : 'off';
 }
 
@@ -274,6 +301,12 @@ module.exports = {
   clientIdsOn:     () => clientIdsMode() === 'on',
   /** 'report' or 'on': the healer / audit work out what to do ('report' only logs it). */
   clientIdsActive: () => clientIdsMode() !== 'off',
+  // Automatic cancel of consultations that are not ready (2026-12-14). Default OFF. Read on every call.
+  consultAutoCancelMode,
+  /** 'on': the switch itself (the service still only reports until the texts, the column and the rebook way are there). */
+  consultAutoCancelOn:     () => consultAutoCancelMode() === 'on',
+  /** 'report' or 'on': the job runs and the admin routes answer. */
+  consultAutoCancelActive: () => consultAutoCancelMode() !== 'off',
   // Change the Case Stage from the Client Master page (2026-11-26). Default OFF.
   stageEditMode,
   stageEditOn: () => stageEditMode() === 'on',

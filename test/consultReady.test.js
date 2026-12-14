@@ -80,7 +80,7 @@ test('consultReady: text that cannot be read never throws, and is never taken as
   assert.equal(consultReady(lead), 'notasked');
 });
 
-test('consultReady: reads only what the list copy holds, makes no Monday call, and is not used for any decision that writes', () => {
+test('consultReady: reads only what the list copy holds and makes no Monday call; the one user that decides anything is the automatic cancel\'s pure rules', () => {
   const fs = require('fs'), path = require('path');
   const src = fs.readFileSync(require.resolve('../src/utils/consultReady'), 'utf8');
   const fields = [...new Set([...src.matchAll(/\bl\.(\w+)/g)].map((m) => m[1]).concat([...src.matchAll(/lead && lead\.(\w+)/g)].map((m) => m[1])))].sort();
@@ -97,7 +97,13 @@ test('consultReady: reads only what the list copy holds, makes no Monday call, a
   // consultation's time passed. It decides nothing, blocks nothing and writes nothing to Monday.
   // …and one reader that only COUNTS it (2026-12-07, round 3 step 7): the "Process checks" card of Reporting counts the
   // words of the last 7 days' consultations. Numbers on a page — it decides nothing, blocks nothing, writes nothing.
-  assert.deepEqual(users.sort(), ['routes/adminConsultation.js', 'routes/listSpecs.js', 'services/consultantPortalService.js', 'services/kpiService.js', 'services/leadHistoryService.js', 'utils/consultReady.js']);
+  // …and one reader that DECIDES with it (2026-12-14): the rules of the automatic cancel of consultations that are not
+  // ready (CONSULT_AUTO_CANCEL, off unless switched on). It reads the same word so the "Ready" column and the cancel can
+  // never disagree about what is missing. The rules file is pure — it reaches nothing; the word from the list copy only
+  // picks who is READ again: a warning or a cancel is decided on a fresh read of the lead, its notes, Square and Documenso.
+  assert.deepEqual(users.sort(), ['routes/adminConsultation.js', 'routes/listSpecs.js', 'services/consultAutoCancelRules.js', 'services/consultantPortalService.js', 'services/kpiService.js', 'services/leadHistoryService.js', 'utils/consultReady.js']);
+  const cancelRules = fs.readFileSync(require.resolve('../src/services/consultAutoCancelRules'), 'utf8');
+  for (const banned of ['mondayApi', 'leadService', 'updateLead', 'create_update', 'change_column', 'sendEmail(', 'axios', 'fetch(', 'process.env']) assert.ok(!cancelRules.includes(banned), 'the cancel rules reach nothing: ' + banned);
   const kpi = fs.readFileSync(require.resolve('../src/services/kpiService'), 'utf8');
   for (const banned of ['mondayApi', 'updateLead', 'create_update', 'change_column']) assert.ok(!kpi.includes(banned), 'the figures never reach Monday: ' + banned);
   const recorder = fs.readFileSync(require.resolve('../src/services/leadHistoryService'), 'utf8');

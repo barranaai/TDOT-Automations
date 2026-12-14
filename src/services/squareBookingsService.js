@@ -224,6 +224,11 @@ async function createBooking({ customerId, serviceVariationId, serviceVariationV
   return { bookingId: data.booking?.id, startAt: data.booking?.start_at, status: data.booking?.status };
 }
 
+// A booking in one of these states no longer holds its time. The client's own cancel is listed under BOTH names:
+// this repo has used CANCELLED_BY_BUYER here and CANCELLED_BY_CUSTOMER in bookingService, and nothing in it proves
+// which one Square sends — so both are accepted (2026-12-14).
+const TERMINAL_BOOKING_STATUSES = Object.freeze(['CANCELLED_BY_BUYER', 'CANCELLED_BY_CUSTOMER', 'CANCELLED_BY_SELLER', 'DECLINED', 'NO_SHOW']);
+
 /**
  * Should this booking be cancelled when its consultation record is deleted?
  * Pure — the judgement is separated from the HTTP so it can be tested flat.
@@ -240,7 +245,7 @@ async function createBooking({ customerId, serviceVariationId, serviceVariationV
  * @returns {{act:'cancel'|'skip', reason:string}}
  */
 function classifyBookingForCancel(booking, nowMs) {
-  const TERMINAL = ['CANCELLED_BY_BUYER', 'CANCELLED_BY_SELLER', 'DECLINED', 'NO_SHOW'];
+  const TERMINAL = TERMINAL_BOOKING_STATUSES;
   const status = String((booking && booking.status) || '').toUpperCase();
   if (TERMINAL.includes(status)) return { act: 'skip', reason: `already ${status.toLowerCase().replace(/_/g, ' ')}` };
   const startMs = Date.parse((booking && booking.start_at) || '');
@@ -375,5 +380,5 @@ module.exports = {
   searchAvailability, listBookings, ensureCustomer, createBooking, upsertBookingCustomAttribute,
   retrieveBooking, cancelBookingIfActive,
   // constants
-  SQUARE_VERSION, TZ,
+  SQUARE_VERSION, TZ, TERMINAL_BOOKING_STATUSES,
 };

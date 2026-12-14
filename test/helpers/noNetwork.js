@@ -51,6 +51,10 @@ process.env.MONDAY_TRIM_READINESS = '';
    older Leads list tests pin the page and the rows as they are with it off. Its own test sets it per test
    (test/leadsOlderGroup.test.js). */
 process.env.LEADS_OLDER_GROUP = '';
+/* The automatic cancel of consultations that are not ready (CONSULT_AUTO_CANCEL, 2026-12-14) is OFF for the whole suite,
+   whatever the shell or a local .env says: every older test sees the pages, the lists and the jobs as they are with it off.
+   Its own tests set it per test (test/consultAutoCancel*.test.js). */
+process.env.CONSULT_AUTO_CANCEL = '';
 
 const DENY = /(^|\.)(squareup\.com|squareupsandbox\.com|monday\.com|microsoft\.com|microsoftonline\.com|live\.com|office\.com|documenso\.com|cloudconvert\.com|zoom\.us|sharepoint\.com|onedrive\.com|anthropic\.com|onrender\.com|googleapis\.com)$/i;
 
