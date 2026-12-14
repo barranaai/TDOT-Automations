@@ -277,7 +277,7 @@ function harness(root = path.join(__dirname, '..', '..')) {
 
   /**
    * One whole daily run against `world`, with the switch as given (undefined = unset).
-   * Returns { events, calls, error }: events in order — { t: 'call', q, v } | { t: 'log', level, msg } |
+   * Returns { events, calls, retries, error } (retries[i]: the retries argument of call i, null when none was passed): events in order — { t: 'call', q, v } | { t: 'log', level, msg } |
    * { t: 'gate', name, args } | { t: 'pause', ms }. The elapsed seconds in the last line read "Xs".
    *   gateFails(ref) — that case's gate promise rejects (the readiness check logs it).
    */
@@ -285,7 +285,9 @@ function harness(root = path.join(__dirname, '..', '..')) {
     const events = [];
     const fake = fakeMonday(world, { ...faults, onCall: during });
     const realQuery = mondayApi.query;
-    mondayApi.query = async (q, v) => { events.push({ t: 'call', q, v: JSON.parse(JSON.stringify(v === undefined ? {} : v)) }); return fake.query(q, v); };
+    // the third argument (retries) is kept apart, so the golden form of the events is unchanged
+    const retries = [];
+    mondayApi.query = async (q, v, ...rest) => { events.push({ t: 'call', q, v: JSON.parse(JSON.stringify(v === undefined ? {} : v)) }); retries.push(rest.length ? { n: rest.length, r: rest[0] } : null); return fake.query(q, v); };
     const savedGates = { onThresholdMet: gates.onThresholdMet, onFullyComplete: gates.onFullyComplete };
     for (const name of Object.keys(savedGates)) {
       gates[name] = (args) => { events.push({ t: 'gate', name, args: JSON.parse(JSON.stringify(args)) }); return gateFails(args.caseRef) ? Promise.reject(new Error('gate failed (fake)')) : Promise.resolve(); };
@@ -310,7 +312,7 @@ function harness(root = path.join(__dirname, '..', '..')) {
       if (saved.env === undefined) delete process.env.MONDAY_TRIM_READINESS; else process.env.MONDAY_TRIM_READINESS = saved.env;
       if (saved.opt === undefined) delete process.env.DOC_OPTIONAL; else process.env.DOC_OPTIONAL = saved.opt;
     }
-    return { events, calls: fake.calls, error };
+    return { events, calls: fake.calls, retries, error };
   }
 
   /** The golden form of a run: each distinct query text once, then the events with calls as [text index, variables]. */

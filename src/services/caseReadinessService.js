@@ -145,16 +145,19 @@ async function fetchExecutionItems(boardId, caseRefColId, fetchColIds, caseRef) 
  * MONDAY_TRIM_READINESS): each ref is its own part (a0, a1…) with the very same read, so
  * each part answers exactly what the single read would. Returns ref → rows for each ref
  * the answer carries; a ref whose part is missing or null is left out (read it again on
- * its own). Throws when the request fails. Keep it to 25 refs a call.
+ * its own). Throws when the request fails. Keep it to 25 refs a call. `retries` goes to
+ * mondayApi.query (the daily check sends BATCH_RETRIES: a failed batch falls back to the
+ * single reads, so it is not sent again and again first).
  */
-async function fetchExecutionItemsMany(boardId, caseRefColId, fetchColIds, caseRefs) {
+async function fetchExecutionItemsMany(boardId, caseRefColId, fetchColIds, caseRefs, retries) {
   const vars = { boardId: boardId, colId: caseRefColId };
   caseRefs.forEach((ref, i) => { vars[`v${i}`] = ref; });
   const data = await mondayApi.query(
     `query($boardId: ID!, $colId: String!, ${caseRefs.map((_, i) => `$v${i}: String!`).join(', ')}) {
        ${caseRefs.map((_, i) => `a${i}: ${execItemsPart(fetchColIds, `$v${i}`)}`).join('\n       ')}
      }`,
-    vars
+    vars,
+    ...(retries === undefined ? [] : [retries])
   );
   const out = new Map();
   caseRefs.forEach((ref, i) => {
@@ -454,12 +457,13 @@ const EXEC_FETCH_COLS = () => [D_COLS.countsTowardReady, D_COLS.documentStatus, 
  * The four document numbers of many Client Master rows in ONE request (the daily check,
  * switch MONDAY_TRIM_READINESS) — the same columns as refreshDocNumbers' own read. Returns
  * item id → column_values for each row the answer carries. `limit` is always sent: items(ids:)
- * silently stops at 25 rows without it. Throws when the request fails.
+ * silently stops at 25 rows without it. Throws when the request fails. `retries`: as fetchExecutionItemsMany.
  */
-async function readDocNumbersMany(itemIds) {
+async function readDocNumbersMany(itemIds, retries) {
   const ids = itemIds.map(String);
   const data = await mondayApi.query(
-    `query($ids:[ID!], $lim:Int!){ items(ids:$ids, limit:$lim){ id column_values(ids:${JSON.stringify(DOC_NUMBER_COLS())}) { id text } } }`, { ids, lim: ids.length });
+    `query($ids:[ID!], $lim:Int!){ items(ids:$ids, limit:$lim){ id column_values(ids:${JSON.stringify(DOC_NUMBER_COLS())}) { id text } } }`, { ids, lim: ids.length },
+    ...(retries === undefined ? [] : [retries]));
   const out = new Map();
   for (const it of ((data && data.items) || [])) if (it && ids.includes(String(it.id))) out.set(String(it.id), it.column_values || []);
   return out;
@@ -574,6 +578,12 @@ async function calculateForCase({ masterItemId, caseRef, caseType, caseStage, ch
  */
 function trimOn() { return String(process.env.MONDAY_TRIM_READINESS || '').trim().toLowerCase() === 'on'; }
 const TRIM_CHUNK = 25;
+// A batched read is sent at most twice (mondayApi.query's default is 4 times, with 1+2+4 s waits, or up to
+// 4 x 30 s on timeouts): its cases have their own reads to fall back on. And after BATCH_GIVE_UP batches of
+// one kind fail in a row, that kind is not asked again in the run — its cases are read one by one, as off —
+// so a batch Monday keeps refusing (or keeps timing out) costs a few calls a run, not 4 per group of 25.
+const BATCH_RETRIES = 1;
+const BATCH_GIVE_UP = 2;
 
 /** A list row's fields the daily run reads. */
 function dailyRowOf(item) {
@@ -601,11 +611,12 @@ async function readAheadChunk(items, from, run) {
   for (const it of chunk) run.pre.set(it.id, {});
   if (!chunk.length) return;
 
+  if (run.streak.checklist >= BATCH_GIVE_UP) return;   // this run: checklists one by one from here on
   const refs = [...new Set(chunk.map((it) => dailyRowOf(it).caseRef))];
   run.asked.checklist++;
   let rowsByRef = null;
-  try { rowsByRef = await fetchExecutionItemsMany(D_BOARD_ID, D_COLS.caseRef, EXEC_FETCH_COLS(), refs); }
-  catch (err) { run.failed.checklist.push(err); }
+  try { rowsByRef = await fetchExecutionItemsMany(D_BOARD_ID, D_COLS.caseRef, EXEC_FETCH_COLS(), refs, BATCH_RETRIES); run.streak.checklist = 0; }
+  catch (err) { run.failed.checklist.push(err); run.streak.checklist++; }
   if (rowsByRef) {
     for (const it of chunk) {
       const ref = dailyRowOf(it).caseRef;
@@ -616,11 +627,11 @@ async function readAheadChunk(items, from, run) {
 
   const numberIds = chunk.filter((it) => stagePath(dailyRowOf(it).caseStage) === 'numbers'
     && run.pre.get(it.id).dItems && run.pre.get(it.id).dItems.length > 0).map((it) => String(it.id));
-  if (!numberIds.length) return;
+  if (!numberIds.length || run.streak.numbers >= BATCH_GIVE_UP) return;
   run.asked.numbers++;
   let cur = null;
-  try { cur = await readDocNumbersMany(numberIds); }
-  catch (err) { run.failed.numbers.push(err); }
+  try { cur = await readDocNumbersMany(numberIds, BATCH_RETRIES); run.streak.numbers = 0; }
+  catch (err) { run.failed.numbers.push(err); run.streak.numbers++; }
   if (cur) for (const id of numberIds) if (cur.has(id)) run.pre.get(id).current = cur.get(id);
 }
 
@@ -672,7 +683,7 @@ async function runDailyReadinessCheck() {
   let errors    = 0;
 
   // switch on only: the read-ahead (item id → pre-read data), the run's template cache, the failed batch requests
-  const run = trim ? { pre: new Map(), tmplCache: new Map(), asked: { checklist: 0, numbers: 0 }, failed: { checklist: [], numbers: [] } } : null;
+  const run = trim ? { pre: new Map(), tmplCache: new Map(), asked: { checklist: 0, numbers: 0 }, failed: { checklist: [], numbers: [] }, streak: { checklist: 0, numbers: 0 } } : null;
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
@@ -720,7 +731,8 @@ async function runDailyReadinessCheck() {
   if (run) {
     for (const [kind, label] of [['checklist', 'checklist read'], ['numbers', 'current numbers read']]) {
       const f = run.failed[kind];
-      if (f.length) console.warn(`[Readiness] ${label}: ${f.length} of ${run.asked[kind]} batch request(s) failed, read one by one instead: ${String((f[0] && f[0].message) || '')}`);
+      if (f.length) console.warn(`[Readiness] ${label}: ${f.length} of ${run.asked[kind]} batch request(s) failed, read one by one instead: ${String((f[0] && f[0].message) || '')}`
+        + (run.streak[kind] >= BATCH_GIVE_UP ? ` (${BATCH_GIVE_UP} in a row: not batched again this run)` : ''));
     }
   }
 
@@ -812,4 +824,4 @@ async function calculateForCaseRef(caseRef) {
 
 module.exports = { calculateForCase, calculateForCaseRef, runDailyReadinessCheck, loadThresholds, refreshAllDocNumbers, stagePath, trimOn,
   _internal: { calcDocMetrics, applySchemaDefaults, enrichDocItemsWithTemplateData, writeToCaseMaster, refreshDocNumbers,
-    fetchExecutionItems, fetchExecutionItemsMany, readDocNumbersMany, TRIM_CHUNK } };
+    fetchExecutionItems, fetchExecutionItemsMany, readDocNumbersMany, TRIM_CHUNK, BATCH_RETRIES, BATCH_GIVE_UP } };

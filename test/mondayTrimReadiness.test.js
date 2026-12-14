@@ -202,7 +202,65 @@ test('on: Monday failing on a case\'s own read after its batch failed → that c
   const on = await runDaily('on', { world: w2, faults: { poison: poison(w2), batchThrow: (kind, k) => k % 3 === 0 } });
   assert.deepEqual(outcome(on, { dropWarns: true }), outcome(off));
   assert.match(doneLine(on)[0], /[1-9]\d* errors$/);
-  assert.equal(warns(on).length, 2);
+  // a batch holding a poisoned case fails too, so here the checklist batch fails twice in a row and
+  // is not sent again this run (BATCH_GIVE_UP) — one line for it; the outcome is the same either way
+  assert.ok(warns(on).length >= 1 && warns(on).every((m) => WARN_RE.test(m)), JSON.stringify(warns(on)));
+});
+
+/* ── a failing batch costs little: sent at most twice, given up after 2 in a row ── */
+
+test('on: each batched read is sent with retries 1 (at most twice); off, and every other call on, passes no retries (today\'s 3)', async () => {
+  const CR = freshService();
+  assert.equal(CR._internal.BATCH_RETRIES, 1); assert.equal(CR._internal.BATCH_GIVE_UP, 2);
+  const off = await runDaily('off', { world: buildWorld() });
+  assert.ok(off.retries.every((r) => r === null), 'off: no call passes a retries argument');
+  const on = await runDaily('on', { world: buildWorld() });
+  const callsOn = on.events.filter((e) => e.t === 'call');
+  assert.equal(callsOn.length, on.retries.length);
+  let batches = 0;
+  callsOn.forEach((c, i) => {
+    const kind = kindOf(c);
+    if (kind === 'exec:batch' || kind === 'cur:batch') { batches++; assert.deepEqual(on.retries[i], { n: 1, r: 1 }, kind); }
+    else assert.equal(on.retries[i], null, kind);
+  });
+  assert.ok(batches > 10);
+});
+
+test('on: a checklist batch failing every time → asked twice, then every case reads its own, as off; one line says so', async () => {
+  const w1 = buildWorld(), w2 = buildWorld();
+  const off = await runDaily('off', { world: w1 });
+  const on = await runDaily('on', { world: w2, faults: { batchThrow: (kind) => kind === 'exec' } });
+  assert.deepEqual(outcome(on, { dropWarns: true }), outcome(off));
+  assert.deepEqual(doneLine(on), doneLine(off));
+  const k = byKind(on.calls), ko = byKind(off.calls);
+  assert.equal(k['exec:batch'], 2);
+  assert.equal(k['cur:batch'] || 0, 0, 'no numbers batch without pre-read checklists');
+  assert.equal(k.exec, ko.exec); assert.equal(k.cur, ko.cur);
+  assert.ok(on.calls.length <= off.calls.length + 2, `on ${on.calls.length} vs off ${off.calls.length}`);
+  assert.deepEqual(warns(on), ['[Readiness] checklist read: 2 of 2 batch request(s) failed, read one by one instead: socket hang up (fake) (2 in a row: not batched again this run)']);
+});
+
+test('on: a numbers batch failing every time → asked twice, then read one by one; checklists stay batched', async () => {
+  const w1 = buildWorld(), w2 = buildWorld();
+  const off = await runDaily('off', { world: w1 });
+  const on = await runDaily('on', { world: w2, faults: { batchThrow: (kind) => kind === 'cur' } });
+  assert.deepEqual(outcome(on, { dropWarns: true }), outcome(off));
+  const k = byKind(on.calls), ko = byKind(off.calls);
+  assert.equal(k['cur:batch'], 2);
+  assert.equal(k.cur, ko.cur);
+  assert.ok(k['exec:batch'] > 10 && (k.exec || 0) < ko.exec);
+  assert.deepEqual(warns(on), ['[Readiness] current numbers read: 2 of 2 batch request(s) failed, read one by one instead: socket hang up (fake) (2 in a row: not batched again this run)']);
+});
+
+test('on: failures not in a row never stop the batching (a success resets the count)', async () => {
+  const w1 = buildWorld(), w2 = buildWorld();
+  const off = await runDaily('off', { world: w1 });
+  const on = await runDaily('on', { world: w2, faults: { batchThrow: (kind, k) => kind === 'exec' && k % 2 === 0 } });
+  assert.deepEqual(outcome(on, { dropWarns: true }), outcome(off));
+  const n = byKind(on.calls)['exec:batch'];
+  assert.ok(n > 10, String(n));
+  assert.equal(warns(on).length, 1);
+  assert.doesNotMatch(warns(on)[0], /not batched again/);
 });
 
 test('on: 48 random boards with random failures — the same writes, gates, lines, pauses and counts as off', async () => {
