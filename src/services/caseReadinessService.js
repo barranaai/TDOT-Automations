@@ -117,23 +117,51 @@ async function loadThresholds() {
 
 // ─── Query execution board items for a case ──────────────────────────────────
 
-async function fetchExecutionItems(boardId, caseRefColId, fetchColIds, caseRef) {
-  const data = await mondayApi.query(
-    `query($boardId: ID!, $colId: String!, $val: String!) {
-       items_page_by_column_values(
+// One checklist read for the case ref in variable `v` — the very same text alone (fetchExecutionItems)
+// and as each part of a batched read (fetchExecutionItemsMany), so the two can never drift apart.
+const execItemsPart = (fetchColIds, v) => `items_page_by_column_values(
          limit: 500,
          board_id: $boardId,
-         columns: [{ column_id: $colId, column_values: [$val] }]
+         columns: [{ column_id: $colId, column_values: [${v}] }]
        ) {
          items {
            id
            column_values(ids: ${JSON.stringify(fetchColIds)}) { id text }
          }
-       }
+       }`;
+
+async function fetchExecutionItems(boardId, caseRefColId, fetchColIds, caseRef) {
+  const data = await mondayApi.query(
+    `query($boardId: ID!, $colId: String!, $val: String!) {
+       ${execItemsPart(fetchColIds, '$val')}
      }`,
     { boardId: boardId, colId: caseRefColId, val: caseRef }
   );
   return data?.items_page_by_column_values?.items || [];
+}
+
+/**
+ * fetchExecutionItems for many case refs in ONE request (the daily check, switch
+ * MONDAY_TRIM_READINESS): each ref is its own part (a0, a1…) with the very same read, so
+ * each part answers exactly what the single read would. Returns ref → rows for each ref
+ * the answer carries; a ref whose part is missing or null is left out (read it again on
+ * its own). Throws when the request fails. Keep it to 25 refs a call.
+ */
+async function fetchExecutionItemsMany(boardId, caseRefColId, fetchColIds, caseRefs) {
+  const vars = { boardId: boardId, colId: caseRefColId };
+  caseRefs.forEach((ref, i) => { vars[`v${i}`] = ref; });
+  const data = await mondayApi.query(
+    `query($boardId: ID!, $colId: String!, ${caseRefs.map((_, i) => `$v${i}: String!`).join(', ')}) {
+       ${caseRefs.map((_, i) => `a${i}: ${execItemsPart(fetchColIds, `$v${i}`)}`).join('\n       ')}
+     }`,
+    vars
+  );
+  const out = new Map();
+  caseRefs.forEach((ref, i) => {
+    const page = data && data[`a${i}`];
+    if (page) out.set(ref, page.items || []);
+  });
+  return out;
 }
 
 // ─── Enrich doc execution items with template data (bypasses broken mirrors) ─
@@ -181,7 +209,12 @@ function applySchemaDefaults(dItems) {
   return applied;
 }
 
-async function enrichDocItemsWithTemplateData(dItems) {
+/**
+ * `tmplCache` (the daily check with MONDAY_TRIM_READINESS on only; one Map per run): template
+ * ids already asked for in this run — with the values Monday gave, or null when Monday did not
+ * return that id — are not asked for again; the values injected are the same. Without it: as always.
+ */
+async function enrichDocItemsWithTemplateData(dItems, tmplCache = null) {
   applySchemaDefaults(dItems);
 
   // Collect template item IDs from execution items (legacy template-linked rows)
@@ -198,8 +231,10 @@ async function enrichDocItemsWithTemplateData(dItems) {
   const fetchCols = Object.values(T_COLS);
   const BATCH     = 100;
 
-  for (let i = 0; i < allIds.length; i += BATCH) {
-    const batch = allIds.slice(i, i + BATCH);
+  const askIds    = tmplCache ? allIds.filter((id) => !tmplCache.has(id)) : allIds;
+
+  for (let i = 0; i < askIds.length; i += BATCH) {
+    const batch = askIds.slice(i, i + BATCH);
     const data  = await mondayApi.query(
       `query($ids: [ID!]!, $lim: Int!) {
          items(ids: $ids, limit: $lim) {
@@ -216,7 +251,9 @@ async function enrichDocItemsWithTemplateData(dItems) {
       }
       tmplMap[tmplItem.id] = vals;
     }
+    if (tmplCache) for (const id of batch) tmplCache.set(id, Object.prototype.hasOwnProperty.call(tmplMap, id) ? tmplMap[id] : null);
   }
+  if (tmplCache) for (const id of allIds) { const vals = tmplCache.get(id); if (vals) tmplMap[id] = vals; }
 
   // Inject template values where execution mirrors are null / empty
   let enriched = 0;
@@ -410,24 +447,51 @@ function stagePath(caseStage) {
 }
 
 const DOC_NUMBER_COLS = () => [CM.docReadiness, CM.docUploaded, CM.blockingDocCount, CM.missingRequired];
+// The checklist columns the readiness count reads.
+const EXEC_FETCH_COLS = () => [D_COLS.countsTowardReady, D_COLS.documentStatus, D_COLS.blockingDoc, D_COLS.requiredType, D_COLS.intakeItemId];
+
+/**
+ * The four document numbers of many Client Master rows in ONE request (the daily check,
+ * switch MONDAY_TRIM_READINESS) — the same columns as refreshDocNumbers' own read. Returns
+ * item id → column_values for each row the answer carries. `limit` is always sent: items(ids:)
+ * silently stops at 25 rows without it. Throws when the request fails.
+ */
+async function readDocNumbersMany(itemIds) {
+  const ids = itemIds.map(String);
+  const data = await mondayApi.query(
+    `query($ids:[ID!], $lim:Int!){ items(ids:$ids, limit:$lim){ id column_values(ids:${JSON.stringify(DOC_NUMBER_COLS())}) { id text } } }`, { ids, lim: ids.length });
+  const out = new Map();
+  for (const it of ((data && data.items) || [])) if (it && ids.includes(String(it.id))) out.set(String(it.id), it.column_values || []);
+  return out;
+}
 
 /**
  * The 'numbers' path: recount the checklist and write the four document numbers
  * — only when one of them differs from what the board shows. Nothing else is
  * written or triggered. `dryRun` only reports.
  */
-async function refreshDocNumbers({ masterItemId, caseRef, dryRun = false }) {
+/*
+ * `pre` (the daily check with MONDAY_TRIM_READINESS on only): { dItems, current, tmplCache } —
+ * the checklist rows and the four current numbers already read for this case in a batched
+ * read, and the run's template cache. Each part that is absent is read here as always.
+ */
+async function refreshDocNumbers({ masterItemId, caseRef, dryRun = false, pre = null }) {
   if (!caseRef || !masterItemId) return null;
-  const dItems = await fetchExecutionItems(D_BOARD_ID, D_COLS.caseRef,
-    [D_COLS.countsTowardReady, D_COLS.documentStatus, D_COLS.blockingDoc, D_COLS.requiredType, D_COLS.intakeItemId], caseRef);
+  const dItems = (pre && pre.dItems) ? pre.dItems : await fetchExecutionItems(D_BOARD_ID, D_COLS.caseRef,
+    EXEC_FETCH_COLS(), caseRef);
   if (dItems.length === 0) return null;
-  await enrichDocItemsWithTemplateData(dItems);
+  await enrichDocItemsWithTemplateData(dItems, (pre && pre.tmplCache) || null);
   const m = calcDocMetrics(dItems);
   const next = { [CM.docReadiness]: m.readinessPct, [CM.docUploaded]: m.uploadedPct, [CM.blockingDocCount]: m.blockingCount, [CM.missingRequired]: m.missingRequired };
-  const cur = await mondayApi.query(
-    `query($ids:[ID!]){ items(ids:$ids){ id column_values(ids:${JSON.stringify(DOC_NUMBER_COLS())}) { id text } } }`, { ids: [String(masterItemId)] });
+  let curCols;
+  if (pre && pre.current) curCols = pre.current;
+  else {
+    const cur = await mondayApi.query(
+      `query($ids:[ID!]){ items(ids:$ids){ id column_values(ids:${JSON.stringify(DOC_NUMBER_COLS())}) { id text } } }`, { ids: [String(masterItemId)] });
+    curCols = (cur && cur.items && cur.items[0] && cur.items[0].column_values) || [];
+  }
   const before = {};
-  for (const c of ((cur && cur.items && cur.items[0] && cur.items[0].column_values) || [])) before[c.id] = String(c.text == null ? '' : c.text).trim();
+  for (const c of curCols) before[c.id] = String(c.text == null ? '' : c.text).trim();
   const changed = DOC_NUMBER_COLS().filter((id) => String(before[id] == null ? '' : before[id]) !== String(next[id]));
   if (changed.length && !dryRun) {
     await mondayApi.query(
@@ -441,24 +505,25 @@ async function refreshDocNumbers({ masterItemId, caseRef, dryRun = false }) {
   return { numbersOnly: true, caseRef, changed: changed.length > 0, written: changed.length > 0 && !dryRun, before: pick(before), after: pick(next) };
 }
 
-async function calculateForCase({ masterItemId, caseRef, caseType, caseStage, checkLock = true, storedQReadiness = null, qSubmitted = false, currentReadyForReview = '' }) {
+// `pre`: only from the daily check with MONDAY_TRIM_READINESS on (see refreshDocNumbers); absent = as always.
+async function calculateForCase({ masterItemId, caseRef, caseType, caseStage, checkLock = true, storedQReadiness = null, qSubmitted = false, currentReadyForReview = '', pre = null }) {
   if (!caseRef || !masterItemId) return null;
 
   const path = stagePath(caseStage);
   if (path === 'none') return null;
-  if (path === 'numbers') return refreshDocNumbers({ masterItemId, caseRef });
+  if (path === 'numbers') return pre ? refreshDocNumbers({ masterItemId, caseRef, pre }) : refreshDocNumbers({ masterItemId, caseRef });
 
   const [thresholds, dItems] = await Promise.all([
     loadThresholds(),
-    fetchExecutionItems(D_BOARD_ID, D_COLS.caseRef,
-      [D_COLS.countsTowardReady, D_COLS.documentStatus, D_COLS.blockingDoc, D_COLS.requiredType, D_COLS.intakeItemId], caseRef),
+    (pre && pre.dItems) ? pre.dItems : fetchExecutionItems(D_BOARD_ID, D_COLS.caseRef,
+      EXEC_FETCH_COLS(), caseRef),
   ]);
 
   if (dItems.length === 0) return null;
 
   // Enrich doc items with template data (mirrors are broken due to unfixable board_relation)
   if (dItems.length > 0) {
-    await enrichDocItemsWithTemplateData(dItems);
+    await enrichDocItemsWithTemplateData(dItems, (pre && pre.tmplCache) || null);
   }
 
   const minThreshold = thresholds[caseType] || 80;
@@ -494,7 +559,74 @@ async function calculateForCase({ masterItemId, caseRef, caseType, caseStage, ch
 
 // ─── Daily scan: calculate readiness for all active cases ────────────────────
 
+/**
+ * Switch MONDAY_TRIM_READINESS = off | on (anything else, or unset, is off), read once at the
+ * start of each daily run — one run never mixes the two ways.
+ * on — the same reads in fewer Monday calls: the cases are taken 25 at a time (in the same
+ *      order); just before a group is worked, ONE request reads the checklists of every case
+ *      in it that needs one (each part the very same read as a case's own), and ONE request
+ *      reads the four current numbers of its 'numbers' cases that have a checklist. Template
+ *      board ids already read in this run are not read again. A request that fails, or a case
+ *      it did not answer, is read on its own at its turn, exactly as before (one warning line
+ *      a run per kind of failed request). Then every case is worked as before: same writes,
+ *      same gates, same lines, same pause.
+ * off — exactly as before.
+ */
+function trimOn() { return String(process.env.MONDAY_TRIM_READINESS || '').trim().toLowerCase() === 'on'; }
+const TRIM_CHUNK = 25;
+
+/** A list row's fields the daily run reads. */
+function dailyRowOf(item) {
+  const col = (id) => item.column_values.find((c) => c.id === id)?.text?.trim() || '';
+  return { col, caseRef: col(CM.caseRef), caseStage: col(CM.caseStage) };
+}
+
+/** Does this list row reach a checklist read in the daily run (has a ref, not locked, an open stage)? */
+function dailyNeedsRead(item) {
+  const { col, caseRef, caseStage } = dailyRowOf(item);
+  return !!caseRef && col(CM.automationLock) !== 'Yes' && stagePath(caseStage) !== 'none';
+}
+
+/**
+ * Switch on: read ahead, for the next TRIM_CHUNK cases from `from` that need a checklist read,
+ * their checklists (one request) and the current numbers of their 'numbers' cases with rows (one
+ * request). Fills run.pre (item id → { dItems?, current? }). Never throws: a failed request
+ * leaves its cases to their own reads, counted in run.failed for the one warning line.
+ */
+async function readAheadChunk(items, from, run) {
+  const chunk = [];
+  for (let j = from; j < items.length && chunk.length < TRIM_CHUNK; j++) {
+    if (!run.pre.has(items[j].id) && dailyNeedsRead(items[j])) chunk.push(items[j]);
+  }
+  for (const it of chunk) run.pre.set(it.id, {});
+  if (!chunk.length) return;
+
+  const refs = [...new Set(chunk.map((it) => dailyRowOf(it).caseRef))];
+  run.asked.checklist++;
+  let rowsByRef = null;
+  try { rowsByRef = await fetchExecutionItemsMany(D_BOARD_ID, D_COLS.caseRef, EXEC_FETCH_COLS(), refs); }
+  catch (err) { run.failed.checklist.push(err); }
+  if (rowsByRef) {
+    for (const it of chunk) {
+      const ref = dailyRowOf(it).caseRef;
+      // each case its own copy: the count writes into the rows (template values, schema defaults)
+      if (rowsByRef.has(ref)) run.pre.get(it.id).dItems = JSON.parse(JSON.stringify(rowsByRef.get(ref)));
+    }
+  }
+
+  const numberIds = chunk.filter((it) => stagePath(dailyRowOf(it).caseStage) === 'numbers'
+    && run.pre.get(it.id).dItems && run.pre.get(it.id).dItems.length > 0).map((it) => String(it.id));
+  if (!numberIds.length) return;
+  run.asked.numbers++;
+  let cur = null;
+  try { cur = await readDocNumbersMany(numberIds); }
+  catch (err) { run.failed.numbers.push(err); }
+  if (cur) for (const id of numberIds) if (cur.has(id)) run.pre.get(id).current = cur.get(id);
+}
+
 async function runDailyReadinessCheck() {
+  // Switch MONDAY_TRIM_READINESS, read once here: on → the same reads in fewer Monday calls.
+  const trim = trimOn();
   console.log('[Readiness] Starting daily readiness calculation…');
   const start = Date.now();
 
@@ -539,7 +671,11 @@ async function runDailyReadinessCheck() {
   let skipped   = 0;
   let errors    = 0;
 
-  for (const item of items) {
+  // switch on only: the read-ahead (item id → pre-read data), the run's template cache, the failed batch requests
+  const run = trim ? { pre: new Map(), tmplCache: new Map(), asked: { checklist: 0, numbers: 0 }, failed: { checklist: [], numbers: [] } } : null;
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
     const col       = (id) => item.column_values.find((c) => c.id === id)?.text?.trim() || '';
     const caseRef   = col(CM.caseRef);
     const caseStage = col(CM.caseStage);
@@ -553,6 +689,13 @@ async function runDailyReadinessCheck() {
     const storedQReadiness = rawQ !== '' ? parseFloat(rawQ) : null;
     const qSubmitted       = col(CM.qCompletionStatus) === 'Done';
 
+    let pre = null;
+    if (run) {
+      if (!run.pre.has(item.id) && dailyNeedsRead(item)) await readAheadChunk(items, i, run);
+      pre = { ...(run.pre.get(item.id) || {}), tmplCache: run.tmplCache };
+      run.pre.delete(item.id);
+    }
+
     try {
       const result = await calculateForCase({
         masterItemId: item.id,
@@ -562,6 +705,7 @@ async function runDailyReadinessCheck() {
         storedQReadiness,
         qSubmitted,
         currentReadyForReview: col(CM.readyForReview),
+        ...(pre ? { pre } : {}),
       });
       if (result) processed++;
       else skipped++;
@@ -569,6 +713,14 @@ async function runDailyReadinessCheck() {
     } catch (err) {
       errors++;
       console.error(`[Readiness] Error for item ${item.id} (${caseRef}):`, err.message);
+    }
+  }
+
+  // one line a run per kind of batched read that failed (its cases were read one by one), so a batch that breaks every day is seen
+  if (run) {
+    for (const [kind, label] of [['checklist', 'checklist read'], ['numbers', 'current numbers read']]) {
+      const f = run.failed[kind];
+      if (f.length) console.warn(`[Readiness] ${label}: ${f.length} of ${run.asked[kind]} batch request(s) failed, read one by one instead: ${String((f[0] && f[0].message) || '')}`);
     }
   }
 
@@ -658,5 +810,6 @@ async function calculateForCaseRef(caseRef) {
   });
 }
 
-module.exports = { calculateForCase, calculateForCaseRef, runDailyReadinessCheck, loadThresholds, refreshAllDocNumbers, stagePath,
-  _internal: { calcDocMetrics, applySchemaDefaults, enrichDocItemsWithTemplateData, writeToCaseMaster, refreshDocNumbers } };
+module.exports = { calculateForCase, calculateForCaseRef, runDailyReadinessCheck, loadThresholds, refreshAllDocNumbers, stagePath, trimOn,
+  _internal: { calcDocMetrics, applySchemaDefaults, enrichDocItemsWithTemplateData, writeToCaseMaster, refreshDocNumbers,
+    fetchExecutionItems, fetchExecutionItemsMany, readDocNumbersMany, TRIM_CHUNK } };

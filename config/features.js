@@ -141,6 +141,17 @@
  *          list, same "could not be checked" lines, in far fewer calls (about
  *          565 a run before) (services/needsAttentionService.js). Read once
  *          at the start of each check.
+ *   MONDAY_TRIM_READINESS = off | on   (anything else, or unset, is off)
+ *     on — the daily readiness check takes the cases 25 at a time (same
+ *          order): one request reads the document checklists of the 25,
+ *          one reads the four current document numbers of its later-stage
+ *          cases, and a Template board item already read that run is not
+ *          read again. A request that fails, or a case it did not answer,
+ *          is read on its own as before (one log line a run). Same writes,
+ *          same stage gates, same lines — in far fewer calls (about 1,100 a
+ *          run before) (services/caseReadinessService.js). Read once at the
+ *          start of each run; the other callers (uploads, reviews, the
+ *          admin numbers refresh) read as before.
  */
 
 const on = (v) => /^(1|true|yes|on)$/i.test(String(v || '').trim());

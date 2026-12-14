@@ -44,6 +44,9 @@ process.env.MONDAY_TRIM_LEADS_WARM = '';
 /* The needs-attention trim (MONDAY_TRIM_NEEDS_ATTENTION, 2026-12-12) is OFF for the whole suite: every older needs-attention
    test sees the check read Monday as before. Its own test sets it per test (test/mondayTrimNeedsAttention.test.js). */
 process.env.MONDAY_TRIM_NEEDS_ATTENTION = '';
+/* The readiness trim (MONDAY_TRIM_READINESS, 2026-12-14) is OFF for the whole suite: every older readiness test sees the
+   daily check read Monday as before. Its own test sets it per test (test/mondayTrimReadiness.test.js). */
+process.env.MONDAY_TRIM_READINESS = '';
 
 const DENY = /(^|\.)(squareup\.com|squareupsandbox\.com|monday\.com|microsoft\.com|microsoftonline\.com|live\.com|office\.com|documenso\.com|cloudconvert\.com|zoom\.us|sharepoint\.com|onedrive\.com|anthropic\.com|onrender\.com|googleapis\.com)$/i;
 
