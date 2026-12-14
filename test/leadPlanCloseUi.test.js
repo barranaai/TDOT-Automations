@@ -132,7 +132,7 @@ const off = (b) => b.hasAttribute('disabled');
 const ON = { mode: 'on', close: true };
 const ON_NOCLOSE = { mode: 'on', close: false };
 
-test('the close window: 2 reasons, Other needs text, the no-email and reminders lines, the house rules; one leadClose', async () => {
+test('the close window: 3 reasons, Other needs text, the no-email and reminders lines, the house rules; one leadClose', async () => {
   const P = page(ON);
   P.show(detail(ON, BASE, OPEN()));
   assert.ok(P.btn('lq-next', 'close'), 'Close is offered with closing on');
@@ -141,8 +141,8 @@ test('the close window: 2 reasons, Other needs text, the no-email and reminders 
   const d = P.rec.dialogs[0];
   const t = text(d.box);
   assert.match(t, /^Close this lead/);
-  assert.equal(d.box.querySelectorAll('[data-lq-v]').length, 2);
-  assert.match(t, /Not eligible or not viable at this time/);
+  assert.deepEqual(d.box.querySelectorAll('[data-lq-v]').map((b) => b.getAttribute('data-lq-v')), ['not-viable', 'resolved', 'other']);
+  assert.match(t, /Reason Not eligible or not viable at this time Resolved without a consultation Other /);
   assert.match(t, /No email is sent\. Contact the client yourself if they should hear from us\./);
   assert.match(t, /Booking reminders stop\./);
   assert.doesNotMatch(t, /Follow-Up date stays/);
@@ -325,9 +325,47 @@ test('the consultation detail carries leadClosed only while closing is on (0 ext
 });
 
 test('the closing swaps of the box script: each text found once; the panel script never changes', () => {
+  for (const [from] of UI.CLOSE_KEYS_SWAPS) assert.equal(UI.lqcMake.toString().split(from).length - 1, 1, from);
   const src = UI.tdotLeadPlan.toString();
   for (const [from] of UI.CLOSE_SWAPS) assert.equal(src.split(from).length - 1, 1, from);
   for (const [from] of UI.BOOT_SWAPS) assert.equal(UI.leadPlanBoot.toString().split(from).length - 1, 1, from);
   assert.equal(UI.leadPlanJs({ on: false, close: true }), UI.LEAD_PLAN_JS);
   assert.ok(!UI.LEAD_PLAN_JS.includes('lqc') && !UI.LEAD_PLAN_JS.includes('closed'));
+});
+
+// ── "Resolved without a consultation" (Gauri's doc, 2026-12-14): offered only while closing is on ──
+
+test('Resolved without a consultation: picked in the close window it sends reason resolved and no text; the closed box names it; Reopen', async () => {
+  const P = page(ON);
+  P.show(detail(ON, BASE, OPEN()));
+  P.click(P.btn('lq-next', 'close'));
+  const d = P.rec.dialogs[0];
+  P.click(d.box.querySelector('[data-lq-v="resolved"]'));
+  assert.equal(d.box.querySelector('[data-lq-v="resolved"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(d.box.querySelector('#lq-cl-other').style.display, 'none', 'no text box: only Other is typed');
+  d.box.querySelector('#lq-cl-text').value = 'typed then left';   // typed for Other, then Resolved picked: not sent
+  d.box.querySelector('[data-go]').onclick();
+  assert.deepEqual(P.rec.actions.pop(), { action: 'leadClose', value: { rev: 3, reason: 'resolved', text: '' }, msgId: 'lq-cl-msg', confirmText: null });
+  await P.answer({ ok: true, j: { ok: true, message: 'Lead closed.', leadPlan: blockFor(ON, BASE, CLOSED('resolved', '')), leadOwner: 'Arpit', noted: true, leadMovedOn: true } });
+  assert.match(text(P.$('lq-state')), /^Closed by Gauri on 2026-12-04: Resolved without a consultation Reopen$/);
+  assert.equal(text(P.$('lq-summary')), 'Closed by Gauri · 2026-12-04');
+  P.click(P.$('lq-state').querySelector('[data-lq-reopen]'));
+  assert.deepEqual(P.rec.actions.pop().value, { rev: 4 });
+});
+
+test('closing off at page build: the page carries the two reasons of before and the Close window code of before, byte for byte', () => {
+  const js = UI.leadPlanJs({ on: true, close: false });
+  assert.ok(js.includes('var LQC = {"reasons":{"not-viable":"Not eligible or not viable at this time","other":"Other"},"close":false};'));
+  assert.ok(js.includes("    var keys = ['not-viable', 'other'];"));
+  assert.ok(!js.includes('resolved') && !js.includes('Resolved'));
+  const on = UI.leadPlanJs({ on: true, close: true });
+  assert.ok(on.includes('"resolved":"Resolved without a consultation"'));
+  assert.ok(on.includes('    var keys = Object.keys(LQC.reasons);') && !on.includes("var keys = ['not-viable', 'other'];"));
+  // the only differences between the two: the LQC line, the keys line, and lqIsClosed (closing on only, as before)
+  const strip = (s) => s.split('\n').filter((l) => !l.startsWith('var LQC = ') && !/^ {4}var keys = /.test(l)).join('\n');
+  assert.equal(strip(on).replace(UI.lqIsClosed.toString() + '\n', ''), strip(js));
+  // a page built with closing off, given a resolved closure left behind, names it read-only
+  const Q = page(ON_NOCLOSE);
+  Q.show(detail(ON_NOCLOSE, BASE, CLOSED('resolved', '')));
+  assert.match(text(Q.$('lq-state')), /^Closed earlier by Gauri on 2026-12-04: Resolved without a consultation\. Closing is switched off/);
 });

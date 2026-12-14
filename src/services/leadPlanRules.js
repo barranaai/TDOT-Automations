@@ -12,7 +12,7 @@
  *    "r":{"val":"ready|future|info","by","at"}
  *    "n":{"val":"consultation|direct|nurture|assess|getinfo|close","due":"YYYY-MM-DD","by","at"}
  *    "h":{"sig","to":"urgent|standard","by","at"}   a person cleared the forced review
- *    "c":{"reason":"not-viable|other","text","by","at"}   closed (B-close)
+ *    "c":{"reason":"not-viable|resolved|other","text","by","at"}   closed (B-close)
  *    "ro":{"by","at"}}                        last reopen (B-close)
  * `rev` goes up by 1 on every write — the one staleness token. The person who does
  * the next step is NOT in the cell: it is the lead's Lead Owner column.
@@ -36,7 +36,19 @@ const NEXT = {
   consultation: 'Consultation', direct: 'Direct retainer', nurture: 'Nurture', assess: 'Further assessment',
   close: 'Close', getinfo: 'Get the missing information',
 };
-const REASONS = { 'not-viable': 'Not eligible or not viable at this time', other: 'Other' };
+/** The closing reasons, in the order the Close window shows them. "Resolved without a consultation" (Gauri's doc,
+ *  2026-12-14: the lead was resolved by Melanie, no consultation needed) is the one stored as 'resolved'. Reading,
+ *  checking and saving use this whole list; the PAGES get it only while closing is on (reasonWords). */
+const REASONS = {
+  'not-viable': 'Not eligible or not viable at this time',
+  resolved: 'Resolved without a consultation',
+  other: 'Other',
+};
+/** The reasons the pages carried before 'resolved' (closing off): kept exactly, so a page built with closing off is
+ *  the same to the byte as before. */
+const REASONS_CLOSE_OFF = { 'not-viable': REASONS['not-viable'], other: REASONS.other };
+/** The reasons a page carries: all of them while closing is on (LEAD_CLOSE), the two of before while it is off. */
+function reasonWords(closeOn) { return closeOn ? REASONS : REASONS_CLOSE_OFF; }
 /** The 5 next steps of the chart (image5); "Get the missing information" only for Standard + Information needed. */
 const NEXT_STEPS = ['consultation', 'direct', 'nurture', 'assess', 'close'];
 const NEXT_GETINFO = ['getinfo', 'close'];
@@ -782,7 +794,8 @@ function canClose(lead, plan, closeOn) {
 function validateClose(input) {
   const i = input || {};
   const reason = typeof i.reason === 'string' ? i.reason : '';
-  if (!REASONS[reason]) return { ok: false, field: 'reason', error: 'Choose a reason.' };
+  // an own key only: 'constructor', 'toString' or '__proto__' are not reasons (they would save a cell parse cannot read)
+  if (!Object.prototype.hasOwnProperty.call(REASONS, reason)) return { ok: false, field: 'reason', error: 'Choose a reason.' };
   if (reason !== 'other') return { ok: true, reason, text: '' };
   const text = typeof i.text === 'string' ? i.text.trim() : '';
   if (text.length < CLOSE_TEXT_MIN) return { ok: false, field: 'text', error: 'Say why (at least 3 characters).' };
@@ -839,7 +852,7 @@ function followUpStays(lead) {
 
 module.exports = {
   // wording
-  URGENCY, READINESS, NEXT, REASONS, LANES, LANE_ORDER, LANE_UNREAD, NEXT_STEPS, OFFICER_TEXT, PREVIOUS_TEXT,
+  URGENCY, READINESS, NEXT, REASONS, REASONS_CLOSE_OFF, reasonWords, LANES, LANE_ORDER, LANE_UNREAD, NEXT_STEPS, OFFICER_TEXT, PREVIOUS_TEXT,
   MAX_CELL_CHARS, CLOSE_TEXT_MIN, CLOSE_TEXT_MAX,
   SHEET_ORDER, SHEET_NOFIT, SHEET_WORDS, LANE_SHEET, TRIAGE_FROM_DAY,
   HOME_ORDER, HOME_NOFIT, HOME_NONE, HOME_WORDS, HOME_HINTS, HOME_TIPS, HOME_HOW,

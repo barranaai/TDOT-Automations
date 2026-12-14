@@ -550,7 +550,7 @@ function leadPlanBoot(words) {
 // "send anyway?" asks need closing switched on when the page was built (LQC.close).
 
 /** The words of the closed lead's box (the reasons) and whether closing was on when the page was built. */
-function lqcWords(close) { return { reasons: rules.REASONS, close: !!close }; }
+function lqcWords(close) { return { reasons: rules.reasonWords(!!close), close: !!close }; }
 
 /** The state line of the box with a closure on record (block.closure). cur = the line the box drew; m = its mode. */
 function lqcStateHtml(b, m, cur, viewer, href) {
@@ -722,6 +722,10 @@ const LEAD_PLAN_ON_JS = '/* ── the Lead plan summary with the Leads list she
   + 'lqSummaryHtml = lqSummaryHtmlOn;' + NL;
 
 const CLOSE_FUNCTIONS = [lqcStateHtml, lqcMake];
+/** With closing on at page build, the Close window offers every reason the page carries (LQC.reasons, in their order —
+    "Resolved without a consultation" among them). Closing off: lqcMake exactly as before (it never opens then). */
+const CLOSE_KEYS_SWAPS = [["    var keys = ['not-viable', 'other'];", '    var keys = Object.keys(LQC.reasons);']];
+const CLOSE_FUNCTIONS_CLOSE_SRC = CLOSE_FUNCTIONS.map((f) => (f === lqcMake ? swapAll(f.toString(), CLOSE_KEYS_SWAPS, 'lqcMake') : f.toString()));
 const LEAD_PLAN_FUNCTIONS_ON = LEAD_PLAN_FUNCTIONS.map((f) => (f === tdotLeadPlan ? swapAll(f.toString(), CLOSE_SWAPS, 'tdotLeadPlan') : f.toString()));
 const BOOT_ON_SRC = swapAll(leadPlanBoot.toString(), BOOT_SWAPS, 'leadPlanBoot');
 
@@ -739,7 +743,7 @@ function leadPlanJs(o) {
   return '/* ── The Lead plan box (leadPlanUi.js) ── */' + NL
     + 'var LQC = ' + lqc + ';' + NL
     + LEAD_PLAN_FUNCTIONS_ON.join(NL) + NL
-    + CLOSE_FUNCTIONS.map((f) => f.toString()).join(NL) + NL
+    + (x.close ? CLOSE_FUNCTIONS_CLOSE_SRC : CLOSE_FUNCTIONS.map((f) => f.toString())).join(NL) + NL
     + (x.close ? lqIsClosed.toString() + NL : '')
     + 'var LQ = (' + BOOT_ON_SRC + ')(' + WORDS_JSON + ');' + NL
     + 'function hydrateLeadPlan(d){ if(!LQ){ try{ lqBare(document,d); }catch(e){} return; } try{ LQ.hydrate(d); }catch(e){ if(typeof console!=="undefined"&&console.warn) console.warn("Lead plan box: "+(e&&e.message)); try{ lqBare(document,d); }catch(e2){} } }' + NL
@@ -752,7 +756,7 @@ function leadPlanJs(o) {
 
 module.exports = {
   LQ_WORDS, LEAD_PLAN_CSS, LEAD_PLAN_JS, LEAD_PLAN_ON_JS, lqSummaryHtmlOn, leadPlanJs, lqcWords, lqcStateHtml, lqcMake, lqSummaryHtmlClosed, lqIsClosed,
-  CLOSE_SWAPS, BOOT_SWAPS, CLOSED_SEND_ASK, CLOSED_SEND_JS, CLOSED_REMINDER_SENTENCE, CLOSE_FUNCTIONS, LEAD_PLAN_SUMMARY_HTML, LEAD_OWNER_RO_HTML, leadOwnerHtml,
+  CLOSE_SWAPS, CLOSE_KEYS_SWAPS, CLOSE_FUNCTIONS_CLOSE_SRC, BOOT_SWAPS, CLOSED_SEND_ASK, CLOSED_SEND_JS, CLOSED_REMINDER_SENTENCE, CLOSE_FUNCTIONS, LEAD_PLAN_SUMMARY_HTML, LEAD_OWNER_RO_HTML, leadOwnerHtml,
   WEB_CONSENT_HTML, WEB_CONSENT_RENDER_JS, WEB_CONSENT_ASK_JS, OWNER_USE_PLAN_JS,
   leadPlanCardHtml, LEAD_PLAN_FUNCTIONS, leadPlanBoot,
   lqEsc, lqLaneClass, lqClassified, lqNoPlan, lqHideBox, lqShowCard, lqSummaryHtml, lqWhyHtml, lqGroupHtml, lqSuggHtml, lqReviewHtml, lqFocusBtn, lqOwnerLines, lqBare, tdotLeadPlan,

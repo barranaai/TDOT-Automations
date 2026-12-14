@@ -136,7 +136,7 @@ const LQL_WORDS = {
   lanes: rules.LANES,
   unread: rules.LANE_UNREAD,
   next: rules.NEXT,
-  reasons: rules.REASONS,
+  reasons: rules.reasonWords(false),   // closing off: the two reasons of before; closing on: all (cfgJson)
   say: LQL_SAY,
 };
 
@@ -859,6 +859,11 @@ if (/["<>\\`]|\$\{/.test(Object.keys(LQL_PAGE_WORDS).map((k) => LQL_PAGE_WORDS[k
 // With LEADS_OLDER_GROUP on: the same words, the older group's two added to say (off = WORDS_JSON, exactly).
 const OLDER_WORDS_JSON = JSON.stringify(Object.assign({}, LQL_WORDS, { say: Object.assign({}, LQL_SAY, LQL_OLDER_SAY) }));
 if (UNSAFE.test(OLDER_WORDS_JSON) || /["<>\\`]|\$\{/.test(LQL_OLDER_SAY.olderTitle + LQL_OLDER_SAY.olderNote)) throw new Error('leadsPlanListUi: the older group words must be plain words');
+// With closing on (LEAD_CLOSE): the same words with every closing reason ("Resolved without a consultation" among them),
+// for the Closed column. Closing off = WORDS_JSON / OLDER_WORDS_JSON, exactly.
+const CLOSE_WORDS_JSON = JSON.stringify(Object.assign({}, LQL_WORDS, { reasons: rules.reasonWords(true) }));
+const CLOSE_OLDER_WORDS_JSON = JSON.stringify(Object.assign({}, LQL_WORDS, { reasons: rules.reasonWords(true), say: Object.assign({}, LQL_SAY, LQL_OLDER_SAY) }));
+if (UNSAFE.test(CLOSE_WORDS_JSON) || UNSAFE.test(CLOSE_OLDER_WORDS_JSON)) throw new Error('leadsPlanListUi: the closing words must be plain text');
 // …and the words that sit inside a quoted sentence of the page script: no straight quote mark, one line.
 if (/['"\n\r]/.test(LQL_PAGE_WORDS.exportNarrow)) throw new Error('leadsPlanListUi: the Export words must carry no straight quote mark');
 
@@ -891,7 +896,7 @@ function cfgJson(cfg) {
   const rest = '"stage":' + JSON.stringify(sc) + ',"how":' + JSON.stringify(rules.HOME_HOW)
     + ',"homes":' + JSON.stringify(rules.HOME_ORDER.concat(c.close ? ['closed'] : [], ['not-wanted']));
   if (UNSAFE.test(rest)) throw new Error('leadsPlanListUi: the stage words and the category words must be plain text');
-  return '{"owners":' + owners + ',"close":' + !!c.close + ',"glance":' + !!c.glance + ',"words":' + (c.older ? OLDER_WORDS_JSON : WORDS_JSON) + ',' + rest + '}';
+  return '{"owners":' + owners + ',"close":' + !!c.close + ',"glance":' + !!c.glance + ',"words":' + (c.close ? (c.older ? CLOSE_OLDER_WORDS_JSON : CLOSE_WORDS_JSON) : (c.older ? OLDER_WORDS_JSON : WORDS_JSON)) + ',' + rest + '}';
 }
 
 /** The first script's piece (replaces the old renderRows block): the same globals line, the functions, the state, renderRows. */

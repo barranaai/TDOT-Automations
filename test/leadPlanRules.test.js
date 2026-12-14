@@ -311,7 +311,11 @@ test('the chart wording', () => {
   assert.deepEqual(Object.values(R.READINESS), ['Ready now', 'Future opportunity', 'Information needed']);
   assert.deepEqual(R.NEXT_STEPS.map((k) => R.NEXT[k]), ['Consultation', 'Direct retainer', 'Nurture', 'Further assessment', 'Close']);
   assert.equal(R.NEXT.getinfo, 'Get the missing information');
-  assert.deepEqual(Object.values(R.REASONS), ['Not eligible or not viable at this time', 'Other']);
+  // "Resolved without a consultation" (Gauri's doc, 2026-12-14) — the pages carry it only while closing is on (reasonWords)
+  assert.deepEqual(Object.values(R.REASONS), ['Not eligible or not viable at this time', 'Resolved without a consultation', 'Other']);
+  assert.deepEqual(Object.keys(R.REASONS), ['not-viable', 'resolved', 'other']);
+  assert.deepEqual(R.reasonWords(true), R.REASONS);
+  assert.deepEqual(R.reasonWords(false), { 'not-viable': 'Not eligible or not viable at this time', other: 'Other' });
 });
 
 test('lane: the full table (FQ6 = A)', () => {

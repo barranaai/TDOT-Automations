@@ -81,7 +81,7 @@ const badRequest = (message, field) => fail({ badRequest: true, ...(field ? { fi
  * Read what the page sent. PURE — validateAction calls this too.
  *   leadPlanSave:        { rev, urgency?, readiness?, next?, due?, person?, ownerWas? }
  *   leadPlanClearReview: { rev, to: 'urgent' | 'standard', sig }   sig = the reasons the person was shown
- *   leadClose:           { rev, reason: 'not-viable' | 'other', text }   text only for Other (3–200 characters)
+ *   leadClose:           { rev, reason: 'not-viable' | 'resolved' | 'other', text }   text only for Other (3–200 characters)
  *   leadReopen:          { rev }
  * ownerWas = the owner the box was filled from (sent with person): someone else's owner change is refused, not undone.
  * A JSON string or an object. A part left out (or '') for urgency / readiness / next is "not in this save" —

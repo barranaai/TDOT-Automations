@@ -26,6 +26,9 @@ const OWNERS = 'urgent-ready=Melanie; future=Arpit';
 const BASE_ENV = { LEAD_SHEET_OWNERS: OWNERS, BOOKING_REMINDER_3: null, BOOKING_REMINDER_3_FROM: null };
 
 // ── f2b2316 pins: [LEAD_QUALIFY, LEADS_GLANCE, LEAD_CLOSE] → the Leads page, the GET /api/leads text, Engine Controls ──
+// The two Leads-page pins with closing ON (["on",null,"on"], ["on","on","on"]) were re-recorded 2026-12-14: with closing on the
+// page's words carry the closing reason "Resolved without a consultation" (its only change — a full-output comparison of
+// f7ca572 and that commit showed it). Every pin with closing off is f2b2316's still.
 const PINS = {
   '[null,null,null]': ['a1478215a434712a5a58980de1504ff865e35ce927611e492c87f5c64fc86f6a', 'ae108e3b09b7dfcf713cadfab069c3c47bcf5b6fcd0e9a0a27b399dd719045b0', '6a2548a337b0ef4e4b6011c53427c1d35179d5453972f9f86dd52a934c14e88b'],
   '[null,null,"on"]': ['a1478215a434712a5a58980de1504ff865e35ce927611e492c87f5c64fc86f6a', 'ae108e3b09b7dfcf713cadfab069c3c47bcf5b6fcd0e9a0a27b399dd719045b0', '6a2548a337b0ef4e4b6011c53427c1d35179d5453972f9f86dd52a934c14e88b'],
@@ -36,9 +39,9 @@ const PINS = {
   '["panel","on",null]': ['f022a7484dc49b4c0b30b92da588d97bbca9c74a671c1c0a9b4d29142fd523a0', '8c3eafdb9364d31c806185ca4196c16ac3f4d3684c6669970f99e01b71240b40', 'd2002a72563b35f1a77f8a6a54677aabbc2567a6335c89b41af5852fdf3cf5b0'],
   '["panel","on","on"]': ['f022a7484dc49b4c0b30b92da588d97bbca9c74a671c1c0a9b4d29142fd523a0', '8c3eafdb9364d31c806185ca4196c16ac3f4d3684c6669970f99e01b71240b40', 'd2002a72563b35f1a77f8a6a54677aabbc2567a6335c89b41af5852fdf3cf5b0'],
   '["on",null,null]': ['9314dad79a5b79c673ff26fd71f086cc445bc3cb318cf1952334a73f3ed37969', 'c09b54dbf84957742f327d1a5368048736dcb349042d5bea152c68c4d7264b2c', '75e5f71f8230a9d80f45bc58b1c45aa070e4a8fbd4eb7e642c110e4d4da37c8e'],
-  '["on",null,"on"]': ['4d7c0a7742d78cb8130663894129497c8dba039d583032ac5af94f9e5c5a51a4', 'aa7520d21ea4b59f451f2ee2d0c5e8bc832a90f9a4f3f96706c7b6b1ca0badc3', 'f461665d776955b313dc2f3cf9dd6f6b69174a2bc97bd647da4d3aad1b6f3d4a'],
+  '["on",null,"on"]': ['7ba0cdb9c64d607c4c36f37b6bf22f873528a4b5c48addd56f952d124b75d006', 'aa7520d21ea4b59f451f2ee2d0c5e8bc832a90f9a4f3f96706c7b6b1ca0badc3', 'f461665d776955b313dc2f3cf9dd6f6b69174a2bc97bd647da4d3aad1b6f3d4a'],
   '["on","on",null]': ['23ab419587dd8b95b2d19ee6db954b5f5413e7eca4eef67f9ab6b16b745fba7a', '7b56c92d4930d453f5206213ae13cb4b0e04f9b4139a771299043d96c4923e13', '777e62dd17712371926b171a9efef89f45d3bfb7c9c4f483ea3290e069475fb7'],
-  '["on","on","on"]': ['713abe19d91c6c1d8320d74c845334e957518c2bd152f8264e18b36da2ec170c', 'e8b0bc4a1b54ff541dc207b0c34273fe47a2e1a308de66385de132f2141a8294', '7e115faa19f7f4f04e79bb81a07afd051a3b902d0b73c90454e4dc9168e478a4'],
+  '["on","on","on"]': ['719f7cdf343d763e2e92b2b028b5d2b552156f5c0a81226a09c1864b07f8c523', 'e8b0bc4a1b54ff541dc207b0c34273fe47a2e1a308de66385de132f2141a8294', '7e115faa19f7f4f04e79bb81a07afd051a3b902d0b73c90454e4dc9168e478a4'],
 };
 
 const envOf = (lq, g, cl, og) => ({ ...BASE_ENV, LEAD_QUALIFY: lq, LEADS_GLANCE: g, LEAD_CLOSE: cl, LEADS_OLDER_GROUP: og });
