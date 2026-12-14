@@ -42,14 +42,15 @@ test('CONSULT_AUTO_CANCEL: off unless it says exactly report or on — read on e
   assert.equal(features.consultAutoCancelMode(), 'off', 'the suite runs with it off (test/helpers/noNetwork.js)');
 });
 
-test('the "Cancel reason" column is not made yet: the key is in the Lead Board config and empty, and nothing can be written to it', async () => {
+test('the "Cancel reason" column is made: its id is in the Lead Board config, no key is empty, and the reason is written under that id', async () => {
   const cfg = require('../src/data/newLeadsBoard.json');
-  assert.equal(cfg.columns.cancelReason, '');
-  // every other id in the file is as it was: the new key is the last one and the only empty one besides none
+  assert.equal(cfg.columns.cancelReason, 'text_mma1mdh9');
+  // every other id in the file is as it was: the new key is the last one, and no key is empty any more
   const empty = Object.entries(cfg.columns).filter(([, id]) => !String(id || '').trim()).map(([k]) => k);
-  assert.deepEqual(empty, ['cancelReason']);
+  assert.deepEqual(empty, []);
   assert.equal(Object.keys(cfg.columns).pop(), 'cancelReason');
-  // the lead writer drops the key (loudly) while the id is empty — nothing is sent to Monday for it
+  assert.equal(Object.values(cfg.columns).filter((id) => id === cfg.columns.cancelReason).length, 1, 'no other key shares the id');
+  // the lead writer sends the reason as plain text under the new id
   const leadService = require('../src/services/leadService');
   const mondayApi = require('../src/services/mondayApi');
   const realQuery = mondayApi.query, warn = console.warn;
@@ -57,15 +58,13 @@ test('the "Cancel reason" column is not made yet: the key is in the Lead Board c
   mondayApi.query = async (q, v) => { sent.push({ q, v }); return { change_multiple_column_values: { id: '1' } }; };
   console.warn = (m) => said.push(String(m));
   try {
-    await leadService.updateLead('1', { cancelReason: 'Not ready 24 hours before: form not filled in.' });
-    assert.equal(sent.length, 0, 'a write of the reason alone sends nothing');
     await leadService.updateLead('1', { bookedBy: 'x', cancelReason: 'Not ready 24 hours before: form not filled in.' });
     assert.equal(sent.length, 1);
     const cols = JSON.parse(sent[0].v.cols);
-    assert.deepEqual(Object.keys(cols), [cfg.columns.bookedBy]);
-    assert.ok(!Object.prototype.hasOwnProperty.call(cols, ''), 'never a value under an empty column id');
+    assert.deepEqual(Object.keys(cols).sort(), [cfg.columns.bookedBy, cfg.columns.cancelReason].sort());
+    assert.equal(cols[cfg.columns.cancelReason], 'Not ready 24 hours before: form not filled in.');
   } finally { mondayApi.query = realQuery; console.warn = warn; }
-  assert.ok(said.some((m) => /no column mapping for key "cancelReason"/.test(m)));
+  assert.ok(!said.some((m) => /no column mapping for key "cancelReason"/.test(m)));
 });
 
 test('the shared Leads copy reads the same columns as before (no new column in the list read)', () => {

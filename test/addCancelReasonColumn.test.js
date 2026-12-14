@@ -44,9 +44,10 @@ test('add-cancel-reason-column planFor: create / refuses a second "Cancel reason
   assert.equal(planFor(null, null).action, 'create');
 });
 
-test('the shipped Lead Board config: the key is there and EMPTY (the column is made at deploy time, by hand)', () => {
+test('the shipped Lead Board config: the column is made and its id is saved, so the script has nothing left to do', () => {
   const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, '../src/data/newLeadsBoard.json'), 'utf8'));
-  assert.ok(Object.prototype.hasOwnProperty.call(cfg.columns, 'cancelReason'));
-  assert.equal(cfg.columns.cancelReason, '');
-  assert.equal(require(SCRIPT).planFor(cfg, []).action, 'create');
+  assert.equal(cfg.columns.cancelReason, 'text_mma1mdh9');
+  const plan = require(SCRIPT).planFor(cfg, []);
+  assert.equal(plan.action, 'wired');
+  assert.equal(plan.id, 'text_mma1mdh9');
 });
