@@ -887,7 +887,7 @@ function detect({ cases, checklist = new Map(), folders = null, workFolders = ne
       add('dcs-no-checklist-rows', c, `${c.id}|dcs-no-rows`, {
         since: c.paidDate || c.created,
         why: 'The case is collecting documents with a deadline recorded, but it has no document checklist rows — the reminders (automatic or from the case page) have nothing to list.',
-        todo: 'Set the Case Sub Type if it is blank, then flip Re-seed Checklist → Run on the case. If this client is handled outside the app, mark this handled.',
+        todo: 'Set the Case Sub Type if it is blank, then flip Re-seed Checklist → Run on the Client Master. If this client is handled outside the app, mark this handled.',
       });
     }
   }
@@ -964,7 +964,7 @@ function detect({ cases, checklist = new Map(), folders = null, workFolders = ne
       add('subtype', c, fp('subtype'), fixedSince ? {
         since: latest.at,
         why: `The Case Sub Type is now "${c.subType}", but the document checklist has not been built.`,
-        todo: 'Flip Re-seed Checklist → Run on this case. If it fails, tell an admin.',
+        todo: 'Flip Re-seed Checklist → Run on the Client Master. If it fails, tell an admin.',
       } : {
         since: latest.at,
         why: !c.subType
@@ -978,7 +978,7 @@ function detect({ cases, checklist = new Map(), folders = null, workFolders = ne
       add('no-checklist', c, fp('seed'), {
         since: latest.at,
         why: `Making the document checklist failed on ${dateWord(latest.at)}.`,
-        todo: 'Flip Re-seed Checklist → Run on this case. If it fails again, tell an admin.',
+        todo: 'Flip Re-seed Checklist → Run on the Client Master. If it fails again, tell an admin.',
       });
       return;
     }

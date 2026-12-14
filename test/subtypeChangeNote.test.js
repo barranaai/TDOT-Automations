@@ -21,7 +21,8 @@ const rowsOf = (caseType, subType, n, status = '') => Array.from({ length: n }, 
 function stub(obj, key, fn) { const orig = obj[key]; obj[key] = fn; return () => { obj[key] = orig; }; }
 
 function harness({ applied = 'Yes', caseType = CEC_EE, subType = ACC, caseRef = '2026-CEC-EE-900', rows = rowsOf(CEC_EE, SINGLE, 11),
-  failCase = false, failShape = false, failNote = false, env = undefined, migrate = undefined } = {}) {
+  failCase = false, failShape = false, failNote = false, env = undefined, migrate = undefined, reseed = '' } = {}) {
+  const cur = { applied, caseType, subType, caseRef, rows, reseed };   // h.set({...}) changes what Monday returns next
   const calls = { reads: 0, caseReads: 0, shapeReads: 0, notes: [], writes: [] };
   const fn = async (q, vars) => {
     if (/mutation/.test(q)) {
@@ -33,14 +34,15 @@ function harness({ applied = 'Yes', caseType = CEC_EE, subType = ACC, caseRef = 
     if (/items_page_by_column_values/.test(q)) {
       calls.shapeReads++;
       if (failShape) throw new Error('monday down');
-      return { items_page_by_column_values: { items: rows.map((r) => ({ column_values: [
+      return { items_page_by_column_values: { items: cur.rows.map((r) => ({ column_values: [
         { id: 'text_mm0zfsp1', text: r.intake }, { id: 'text_mm17zdy7', text: r.subType }, { id: 'color_mm0zwgvr', text: r.status }] })) } };
     }
     calls.caseReads++;
     if (failCase) throw new Error('monday down');
     return { items: [{ column_values: [
-      { id: 'color_mm0xs7kp', text: applied }, { id: 'dropdown_mm0xd1qn', text: caseType },
-      { id: 'dropdown_mm0x4t91', text: subType }, { id: 'text_mm142s49', text: caseRef }] }] };
+      { id: 'color_mm0xs7kp', text: cur.applied }, { id: 'dropdown_mm0xd1qn', text: cur.caseType },
+      { id: 'dropdown_mm0x4t91', text: cur.subType }, { id: 'text_mm142s49', text: cur.caseRef },
+      { id: 'color_mm47h11c', text: cur.reseed }] }] };
   };
   const saved = { SUBTYPE_CHANGE_NOTE: process.env.SUBTYPE_CHANGE_NOTE, CHECKLIST_VARIANT_MIGRATE: process.env.CHECKLIST_VARIANT_MIGRATE };
   if (env === undefined) delete process.env.SUBTYPE_CHANGE_NOTE; else process.env.SUBTYPE_CHANGE_NOTE = env;
@@ -49,7 +51,7 @@ function harness({ applied = 'Yes', caseType = CEC_EE, subType = ACC, caseRef = 
   const warn = console.warn, log = console.log;
   console.warn = () => {}; console.log = () => {};
   const undo = stub(mondayApi, 'query', fn);
-  return { calls, restore: () => {
+  return { calls, set: (o) => Object.assign(cur, o), restore: () => {
     undo(); console.warn = warn; console.log = log; svc._recent.clear();
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   } };
@@ -67,7 +69,7 @@ test('Sub Type changed on a checklist built for another Sub Type: ONE note, noth
     assert.equal(h.calls.reads, 2, 'one case read + one checklist read');
     assert.equal(h.calls.notes[0].i, '555');
     assert.equal(h.calls.notes[0].b,
-      '⚠️ <b>Case Sub Type changed after the document checklist was built.</b> The client still sees the document list for "CEC Single Applicant"; the case now says "CEC Accompanying Spouse &amp; Child". Nothing has changed for the client yet. To update it, set <b>Re-seed Checklist</b> to <b>Run</b> on this row — documents already uploaded are kept and moved over.');
+      '⚠️ <b>Case Sub Type changed after the document checklist was built.</b> The document checklist was built for "CEC Single Applicant"; the case now says "CEC Accompanying Spouse &amp; Child". Nothing has changed for the client yet. To update it, set <b>Re-seed Checklist</b> to <b>Run</b> on this case\'s Client Master row — documents already uploaded are kept; the ones also on the new list are moved over, and any others are listed in a "Checklist moved" note to check.');
   } finally { h.restore(); }
 });
 
@@ -80,12 +82,14 @@ test('the move switched off (CHECKLIST_VARIANT_MIGRATE=0): the note never promis
   } finally { h.restore(); }
 });
 
-test('the new Sub Type has no automatic checklist: the note says to check the Sub Type first', async () => {
+test('the new Sub Type has no automatic checklist: correct it if wrong, tell an admin if right (a re-seed would fail)', async () => {
   const h = harness({ subType: 'Not A Real Sub Type' });
   try {
     const r = await svc.noteSubTypeChange({ itemId: '555', newSub: 'Not A Real Sub Type', prevSub: SINGLE });
     assert.equal(r.noSchema, true);
-    assert.match(h.calls.notes[0].b, /The new Case Sub Type "Not A Real Sub Type" has no automatic checklist, so check the Case Sub Type is right first\. Once it is, set <b>Re-seed Checklist<\/b> to <b>Run<\/b> on this row/);
+    assert.match(h.calls.notes[0].b, /The new Case Sub Type "Not A Real Sub Type" has no automatic checklist\. If it is wrong, correct it, then set <b>Re-seed Checklist<\/b> to <b>Run<\/b> on this case's Client Master row — documents already uploaded are kept; the ones also on the new list are moved over/);
+    assert.match(h.calls.notes[0].b, /If it is right, tell an admin: the checklist cannot be updated automatically for this Sub Type\.$/);
+    assert.doesNotMatch(h.calls.notes[0].b, /on this row|Once it is/);
   } finally { h.restore(); }
 });
 
@@ -141,6 +145,32 @@ test('duplicate webhook deliveries of one change give ONE note (the second makes
     assert.deepEqual([a.noted, b.skipped, c.skipped], [true, 'duplicate delivery', 'duplicate delivery']);
     assert.equal(h.calls.reads, 2);
   } finally { h.restore(); }
+});
+
+test('A→B, B→A, A→B within the window: each is a new change, not a duplicate (re-seeded in between)', async () => {
+  const h = harness();   // rows built for SINGLE, case says ACC
+  try {
+    assert.equal((await svc.noteSubTypeChange(CHANGE)).noted, true);                 // A→B
+    h.set({ rows: rowsOf(CEC_EE, ACC, 11), subType: SINGLE });                      // re-seeded to B, then B→A
+    assert.equal((await svc.noteSubTypeChange({ itemId: '555', newSub: SINGLE, prevSub: ACC })).noted, true);
+    h.set({ rows: rowsOf(CEC_EE, SINGLE, 11), subType: ACC });                      // re-seeded to A, then A→B again
+    assert.equal((await svc.noteSubTypeChange(CHANGE)).noted, true);
+    assert.equal(h.calls.notes.length, 3);
+    assert.equal(svc._recent.size, 1, 'one key per item');
+  } finally { h.restore(); }
+});
+
+test('staff already set Re-seed Checklist to Run: no note (the rows may be mid-re-seed), no extra read', async () => {
+  const h = harness({ reseed: 'Run' });
+  try {
+    const r = await svc.noteSubTypeChange(CHANGE);
+    assert.equal(r.skipped, 're-seed already running');
+    assert.equal(h.calls.notes.length, 0); assert.equal(h.calls.reads, 1, 'the Re-seed column comes in the same case read');
+  } finally { h.restore(); }
+  for (const reseed of ['Done ✓', 'Failed ⚠', '']) {
+    const d = harness({ reseed });
+    try { assert.equal((await svc.noteSubTypeChange(CHANGE)).noted, true, `"${reseed}"`); } finally { d.restore(); }
+  }
 });
 
 test('the key expires: the same change much later is checked again', async () => {

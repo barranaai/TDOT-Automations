@@ -31,7 +31,8 @@
  */
 
 const RECENT_MS = 10 * 60 * 1000;
-const _recent = new Map();   // `${itemId}|${sub}` → time first seen
+const _recent = new Map();   // `${itemId}|${sub}` → time first seen (one key per item: a different Sub Type replaces it)
+const RESEED_COL = 'color_mm47h11c';   // Client Master "Re-seed Checklist" (reseedButtonService)
 
 const norm = (v) => String(v == null ? '' : v).trim().toLowerCase();
 const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -39,15 +40,15 @@ const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&':
 // ─── I/O seam (tests stub this) ──────────────────────────────────────────────
 const io = {
   enabled: () => require('../../config/features').subtypeChangeNoteOn(),
-  /** { applied, caseType, subType, caseRef } of the Client Master item; throws when it cannot be read. */
+  /** { applied, caseType, subType, caseRef, reseed } of the Client Master item; throws when it cannot be read. */
   caseState: async (itemId) => {
     const d = await require('./mondayApi').query(
-      `query($ids:[ID!]){ items(ids:$ids, limit:1){ column_values(ids:["color_mm0xs7kp","dropdown_mm0xd1qn","dropdown_mm0x4t91","text_mm142s49"]){ id text } } }`,
+      `query($ids:[ID!]){ items(ids:$ids, limit:1){ column_values(ids:["color_mm0xs7kp","dropdown_mm0xd1qn","dropdown_mm0x4t91","text_mm142s49","${RESEED_COL}"]){ id text } } }`,
       { ids: [String(itemId)] });
     const item = d && d.items && d.items[0];
     if (!item) throw new Error('case not returned');
     const cv = Object.fromEntries((item.column_values || []).map((c) => [c.id, String(c.text || '').trim()]));
-    return { applied: cv.color_mm0xs7kp || '', caseType: cv.dropdown_mm0xd1qn || '', subType: cv.dropdown_mm0x4t91 || '', caseRef: cv.text_mm142s49 || '' };
+    return { applied: cv.color_mm0xs7kp || '', caseType: cv.dropdown_mm0xd1qn || '', subType: cv.dropdown_mm0x4t91 || '', caseRef: cv.text_mm142s49 || '', reseed: cv[RESEED_COL] || '' };
   },
   /** The case's checklist rows, as the family add reads them. */
   checklistShape: (caseRef) => require('./familyMemberService').io.checklistShape(caseRef),
@@ -59,13 +60,22 @@ const io = {
   now: () => Date.now(),
 };
 
-/** PURE: the note's text. from = the Sub Type(s) the checklist was built for; to = the case's Sub Type now. */
+/**
+ * PURE: the note's text. from = the Sub Type(s) the checklist was built for; to = the case's Sub Type now.
+ * With the move on, only an uploaded document that is ALSO on the new list moves
+ * over (executionSeederService.reconcileExecutionRows); the others stay and are
+ * listed in the re-seed's "Checklist moved" note — the words say exactly that.
+ */
 function noteText({ from, to, noSchema, migrate }) {
-  const head = `⚠️ <b>Case Sub Type changed after the document checklist was built.</b> The client still sees the document list for "${esc(from)}"; the case now says "${esc(to)}". Nothing has changed for the client yet.`;
-  const how = `set <b>Re-seed Checklist</b> to <b>Run</b> on this row — documents already uploaded are kept${migrate ? ' and moved over' : ''}.`;
+  const head = `⚠️ <b>Case Sub Type changed after the document checklist was built.</b> The document checklist was built for "${esc(from)}"; the case now says "${esc(to)}". Nothing has changed for the client yet.`;
+  const run = `set <b>Re-seed Checklist</b> to <b>Run</b> on this case's Client Master row`;
+  const kept = migrate
+    ? 'documents already uploaded are kept; the ones also on the new list are moved over, and any others are listed in a "Checklist moved" note to check.'
+    : 'documents already uploaded are kept.';
   return noSchema
-    ? `${head} The new Case Sub Type "${esc(to)}" has no automatic checklist, so check the Case Sub Type is right first. Once it is, ${how}`
-    : `${head} To update it, ${how}`;
+    // a re-seed on a Sub Type with no checklist fails (NO_SCHEMA): no dead-end "then Run" when the Sub Type is right
+    ? `${head} The new Case Sub Type "${esc(to)}" has no automatic checklist. If it is wrong, correct it, then ${run} — ${kept} If it is right, tell an admin: the checklist cannot be updated automatically for this Sub Type.`
+    : `${head} To update it, ${run} — ${kept}`;
 }
 
 async function noteSubTypeChange({ itemId, newSub, prevSub } = {}) {
@@ -79,6 +89,9 @@ async function noteSubTypeChange({ itemId, newSub, prevSub } = {}) {
   for (const [k, t] of _recent) if (now - t > RECENT_MS) _recent.delete(k);
   const key = `${id}|${norm(sub)}`;
   if (_recent.has(key)) return { skipped: 'duplicate delivery' };
+  // a different Sub Type on this item is a NEW change, not a duplicate: drop the
+  // item's older key so A→B, B→A, A→B within RECENT_MS still notes each time
+  for (const k of [..._recent.keys()]) if (k.startsWith(`${id}|`)) _recent.delete(k);
   _recent.set(key, now);
   // a read or write that failed leaves no key: Monday's retry of the event may still note it
   const failed = (what, err) => {
@@ -92,6 +105,8 @@ async function noteSubTypeChange({ itemId, newSub, prevSub } = {}) {
   if (norm(state.applied) !== 'yes') return { skipped: 'checklist not built' };
   if (norm(state.subType) !== norm(sub)) return { skipped: 'Sub Type changed again since' };
   if (!state.caseRef) return { skipped: 'no case ref' };
+  // staff already set Re-seed → Run: the rows may be read mid-re-seed, and the note would be stale
+  if (norm(state.reseed) === 'run') return { skipped: 're-seed already running' };
 
   let shape;
   try { shape = await io.checklistShape(state.caseRef); } catch (err) { return failed('checklist read', err); }

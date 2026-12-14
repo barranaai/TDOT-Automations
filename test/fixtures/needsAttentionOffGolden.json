@@ -5768,7 +5768,7 @@
     ],
     "since": "2026-11-16T00:47:12.857Z",
     "why": "The Case Sub Type is now \"Non Accompanying Spouse\", but the document checklist has not been built.",
-    "todo": "Flip Re-seed Checklist → Run on this case. If it fails, tell an admin."
+    "todo": "Flip Re-seed Checklist → Run on the Client Master. If it fails, tell an admin."
    },
    {
     "key": "NA-56af88b956",
@@ -6029,7 +6029,7 @@
     ],
     "since": "2026-11-23T17:37:58.235Z",
     "why": "The Case Sub Type is now \"Parents\", but the document checklist has not been built.",
-    "todo": "Flip Re-seed Checklist → Run on this case. If it fails, tell an admin."
+    "todo": "Flip Re-seed Checklist → Run on the Client Master. If it fails, tell an admin."
    },
    {
     "key": "NA-b70fbe5246",
@@ -6783,7 +6783,7 @@
     ],
     "since": "2026-11-11T18:31:12.166Z",
     "why": "Making the document checklist failed on 11 Nov.",
-    "todo": "Flip Re-seed Checklist → Run on this case. If it fails again, tell an admin."
+    "todo": "Flip Re-seed Checklist → Run on the Client Master. If it fails again, tell an admin."
    },
    {
     "key": "NA-e697cf6790",
@@ -6899,7 +6899,7 @@
     ],
     "since": "2026-11-30T19:57:35.209Z",
     "why": "Making the document checklist failed on 30 Nov.",
-    "todo": "Flip Re-seed Checklist → Run on this case. If it fails again, tell an admin."
+    "todo": "Flip Re-seed Checklist → Run on the Client Master. If it fails again, tell an admin."
    },
    {
     "key": "NA-0452b0f6b5",
@@ -7073,7 +7073,7 @@
     ],
     "since": "2026-11-14T05:02:24.462Z",
     "why": "The Case Sub Type is now \"Parents\", but the document checklist has not been built.",
-    "todo": "Flip Re-seed Checklist → Run on this case. If it fails, tell an admin."
+    "todo": "Flip Re-seed Checklist → Run on the Client Master. If it fails, tell an admin."
    },
    {
     "key": "NA-0b934894d2",
@@ -7566,7 +7566,7 @@
     ],
     "since": "2026-11-25T00:47:42.693Z",
     "why": "Making the document checklist failed on 24 Nov.",
-    "todo": "Flip Re-seed Checklist → Run on this case. If it fails again, tell an admin."
+    "todo": "Flip Re-seed Checklist → Run on the Client Master. If it fails again, tell an admin."
    },
    {
     "key": "NA-c60760cde0",
@@ -8697,7 +8697,7 @@
     ],
     "since": "2026-11-19T05:49:31.990Z",
     "why": "Making the document checklist failed on 19 Nov.",
-    "todo": "Flip Re-seed Checklist → Run on this case. If it fails again, tell an admin."
+    "todo": "Flip Re-seed Checklist → Run on the Client Master. If it fails again, tell an admin."
    },
    {
     "key": "NA-9692ff56d5",
@@ -9103,7 +9103,7 @@
     ],
     "since": "2026-12-07T04:55:30.949Z",
     "why": "Making the document checklist failed on 6 Dec.",
-    "todo": "Flip Re-seed Checklist → Run on this case. If it fails again, tell an admin."
+    "todo": "Flip Re-seed Checklist → Run on the Client Master. If it fails again, tell an admin."
    },
    {
     "key": "NA-556f3a2307",
@@ -9652,7 +9652,7 @@
     ],
     "since": "2026-11-20T12:00:00.000Z",
     "why": "The case is collecting documents with a deadline recorded, but it has no document checklist rows — the reminders (automatic or from the case page) have nothing to list.",
-    "todo": "Set the Case Sub Type if it is blank, then flip Re-seed Checklist → Run on the case. If this client is handled outside the app, mark this handled."
+    "todo": "Set the Case Sub Type if it is blank, then flip Re-seed Checklist → Run on the Client Master. If this client is handled outside the app, mark this handled."
    },
    {
     "key": "NA-461b9c24db",
