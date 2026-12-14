@@ -391,14 +391,48 @@ async function findAllByColumnValue(key, value, { limit = 50, allPages = false }
   if (allPages) return (await pageItemsByColumnValue(key, value)).map(parseItem);
   const data = await mondayApi.query(
     `query($boardId: ID!, $colId: String!, $val: String!, $limit: Int!) {
-       items_page_by_column_values(limit: $limit, board_id: $boardId, columns: [{ column_id: $colId, column_values: [$val] }]) {
-         items { id name created_at column_values { id text value } }
-       }
+       ${findAllPart('$val')}
      }`,
     { boardId: String(leadBoardId), colId, val: String(value), limit }
   );
   const items = data?.items_page_by_column_values?.items || [];
   return items.map(parseItem);
+}
+
+/** One findAllByColumnValue read, for the value in variable `v` — the same text alone or as part of a batch. */
+const findAllPart = (v) => `items_page_by_column_values(limit: $limit, board_id: $boardId, columns: [{ column_id: $colId, column_values: [${v}] }]) {
+         items { id name created_at column_values { id text value } }
+       }`;
+
+/**
+ * findAllByColumnValue for many values in ONE request (the needs-attention check, switch
+ * MONDAY_TRIM_NEEDS_ATTENTION): each value is its own part (a0, a1…) with the very same read
+ * and limit. Returns value → leads (parsed as findAllByColumnValue does) for each value the
+ * answer carries; a value whose part is missing or null is left out (ask it again on its own).
+ * Throws when the request fails. Keep it to 25 values a call.
+ */
+async function findAllByColumnValueMany(key, values, { limit = 50 } = {}) {
+  const colId = COLS[key];
+  const out = new Map();
+  const ask = [];
+  for (const value of values) {
+    if (!colId || !value) out.set(value, []);       // as findAllByColumnValue: nothing to ask
+    else ask.push(value);
+  }
+  if (!ask.length) return out;
+  const vars = { boardId: String(leadBoardId), colId, limit };
+  ask.forEach((value, i) => { vars[`v${i}`] = String(value); });
+  const data = await mondayApi.query(
+    `query($boardId: ID!, $colId: String!, $limit: Int!, ${ask.map((_, i) => `$v${i}: String!`).join(', ')}) {
+       ${ask.map((_, i) => `a${i}: ${findAllPart(`$v${i}`)}`).join('\n       ')}
+     }`,
+    vars
+  );
+  ask.forEach((value, i) => {
+    const page = data && data[`a${i}`];
+    if (page) out.set(value, (page.items || []).map(parseItem));
+  });
+  return out;
 }
 
 /**
@@ -515,17 +549,30 @@ async function getLead(leadId) {
  * Paginate the ENTIRE Lead Board into parsed lead objects (each incl. createdAt) —
  * for aggregate reporting/KPIs. Cursor-based; capped to avoid a runaway. Heavy, so
  * callers should cache the result for a short window rather than call it per request.
+ *
+ * Called with no `keys` it reads every column, 100 rows a page — exactly as always (the
+ * scripts need every column). `keys` (lead field names) asks Monday for those columns only,
+ * and `pageSize` (at most 500, Monday's items_page maximum) reads more rows per call — for a
+ * job that reads a few fields of every lead (the status sync, switch MONDAY_TRIM_STATUS_SYNC).
+ * Each field is parsed from its own column, so the fields asked for read exactly as in a full read.
  */
-async function listAllLeads({ max = 100000 } = {}) {
+async function listAllLeads({ max = 100000, keys = null, pageSize = 100 } = {}) {
+  let cvSel = 'column_values { id text value }';
+  if (keys) {
+    const unknown = keys.filter((k) => !COLS[k]);
+    if (unknown.length) throw new Error(`listAllLeads: unknown lead field(s) ${unknown.join(', ')}`);
+    cvSel = `column_values(ids: [${keys.map((k) => JSON.stringify(COLS[k])).join(', ')}]) { id text value }`;
+  }
+  const limit = Math.min(500, Math.max(1, Math.floor(Number(pageSize)) || 100));
   const out = [];
   let cursor = null;
   do {
     const data = await mondayApi.query(
       `query($boardId: ID!, $cursor: String) {
          boards(ids: [$boardId]) {
-           items_page(limit: 100, cursor: $cursor) {
+           items_page(limit: ${limit}, cursor: $cursor) {
              cursor
-             items { id name created_at column_values { id text value } }
+             items { id name created_at ${cvSel} }
            }
          }
        }`,
@@ -737,7 +784,7 @@ async function generateInviteMessage(lead) {
 }
 
 module.exports = {
-  stripInvisibles, createLead, qualifyLead, generateInviteMessage, getLead, updateLead, readBackMatches, renameLead, findByColumnValue, findAllByColumnValue, listAllLeads, parseItem,
+  stripInvisibles, createLead, qualifyLead, generateInviteMessage, getLead, updateLead, readBackMatches, renameLead, findByColumnValue, findAllByColumnValue, findAllByColumnValueMany, listAllLeads, parseItem,
   pageItemsByColumnValue, readBookedLeadItems, PAGED_SIZE,
   resolveQualifyModel, DEFAULT_QUALIFY_MODEL,
   _setAnthropicClientForTest,   // tests only: swap in a fake Anthropic client — refuses outside the node test runner

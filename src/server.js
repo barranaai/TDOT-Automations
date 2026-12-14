@@ -51,6 +51,9 @@ const PORT = process.env.PORT || 5050;
 // largest real payload seen; multipart uploads go through multer separately.
 app.use(express.json({ limit: '2mb', verify: (req, _res, buf) => { req.rawBody = buf; } }));
 app.use(cookieParser());
+// The Monday call meter (MONDAY_CALL_METER = off | count, plan v2 step 1): while it counts, the Monday calls a
+// request causes are counted under "<METHOD> <route pattern>". Off: next() and nothing else.
+app.use(require('./services/mondayCallMeter').middleware);
 
 // ── Canonical host ───────────────────────────────────────────────────────────
 // The service answers on BOTH its Render hostname and the branded domain, but
@@ -2011,6 +2014,21 @@ app.get('/admin/lead-history/status', async (req, res, next) => {
   app.post('/admin/report-email/send-now', express.json(), (req, res, next) => reportEmail().sendNow(req, res, next, reDeps));
 }
 
+// The Monday call meter's numbers (plan v2 step 1; switch MONDAY_CALL_METER off | count). OUTSIDE /api, NAMED
+// admins only (signed in with Monday AND on ADMIN_EMAILS — the shared team key alone is refused, as a header or
+// as ?key=), never cached. With the switch off both pass the request on untouched: the ordinary "not found".
+// Counts and labels only — see services/mondayCallMeter.js and routes/mondayCallsRoutes.js.
+{
+  const mondayCalls = () => require('./routes/mondayCallsRoutes');
+  const mcDeps = {
+    namedAdmin: (req, res, what) => resolveNamedAdminViewerOrReject(req, res, what),
+    namedAdminCheck: (req, what) => require('./utils/staffIdentity').namedAdminCheck(tryStaffAuth(req), caseAccess.isAdminEmail, { what, hint: '' }),
+  };
+  // GET /admin/monday-calls (the table) and /admin/monday-calls/data (JSON). Off: the router is never entered, so
+  // every method — OPTIONS included — gets the ordinary 404.
+  app.use('/admin/monday-calls', mondayCalls().router(mcDeps));
+}
+
 // Prove on production that OneDrive honours the two write conditions the Client ID
 // counter relies on (create-only; only over this version) — on a scratch file beside
 // the counter, never the counter itself, which is only read. Named admins only (it writes a file).
@@ -2605,6 +2623,7 @@ const server = app.listen(PORT, () => {
     console.error('[Server] Webhook registration failed:', err.message)
   );
   startScheduler();
+  require('./services/mondayCallMeter').start();   // MONDAY_CALL_METER=count: read the counts back; off: nothing
 });
 // A client document may be 50 MB on a slow phone connection: allow the request
 // 15 minutes to arrive (Node's default is 5). The 60-second limit on receiving

@@ -2228,12 +2228,24 @@ async function flushProgressSync() {
   return pending.length;
 }
 
+/**
+ * Shutdown: flush the coalesced writes, then save the Monday call counts (MONDAY_CALL_METER=count only — after the
+ * flush, so its own Monday writes are in them), together bounded at 4 s. With the meter off its part is an
+ * already-settled promise: the flush and its answer are as before. → the flush's write count, or 'timeout'.
+ */
+function _shutdownFlush() {
+  const meterSaved = (n) => require('./mondayCallMeter').saveOnStop().then(() => n, () => n);
+  return Promise.race([flushProgressSync().then(meterSaved), new Promise((r) => setTimeout(r, 4000, 'timeout'))]);
+}
+
 // A Render deploy sends SIGTERM: flush the coalesced writes (bounded) so a
 // client whose last autosave fell inside the window still reaches the board.
 // Registered only when running as the server — never for scripts or tests.
+// This handler ends the process, so it also saves the Monday call counts (shareStop: the meter's own hook stands down).
 if (require.main && /[\\/]src[\\/]server\.js$/.test(require.main.filename || '')) {
+  require('./mondayCallMeter').shareStop();
   process.once('SIGTERM', async () => {
-    const n = await Promise.race([flushProgressSync(), new Promise((r) => setTimeout(r, 4000, 'timeout'))]);
+    const n = await _shutdownFlush();
     console.log(`[HtmlQ] SIGTERM — progress sync flush: ${n === 'timeout' ? 'timed out' : `${n} write(s)`}`);
     process.exit(0);
   });
@@ -7494,6 +7506,7 @@ module.exports = {
   cancelProgressSync,
   noteSubmission,
   flushProgressSync,
+  _shutdownFlush,
   resolveCasePct,
   deriveQuestionnaireProgress,
   _resetProgressSync,

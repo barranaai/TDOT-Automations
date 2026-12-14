@@ -26,6 +26,27 @@ process.env.REPORTS = '';
    local .env says — the older Leads / Consultations tests pin the pages and the urgent rule as they are with it off. A
    test that wants it on sets it itself (test/leadsGlance*.test.js). */
 process.env.LEADS_GLANCE = '';
+/* The three switches on the shared Monday caller (plan v2 step 1, 2026-12-11) are OFF for the whole suite: the call
+   meter (MONDAY_CALL_METER), the retry fix (MONDAY_RETRY_FIX) and the version header (MONDAY_API_VERSION) — every
+   older test sees query() send, retry and log as before. Their own tests set them per test
+   (test/mondayCallMeter.test.js, test/mondayRetryFix.test.js, test/mondayApiVersion.test.js). */
+process.env.MONDAY_CALL_METER = '';
+process.env.MONDAY_RETRY_FIX = '';
+process.env.MONDAY_API_VERSION = '';
+/* The status-sync trim (MONDAY_TRIM_STATUS_SYNC, plan v2 step 2, 2026-12-11) is OFF for the whole suite: every older
+   status-sync test sees the sweep read the Lead Board and the case rows as before. Its own test sets it per test
+   (test/mondayTrimStatusSync.test.js). */
+process.env.MONDAY_TRIM_STATUS_SYNC = '';
+/* The Leads warm-up trim (MONDAY_TRIM_LEADS_WARM, plan v2, 2026-12-11) is OFF for the whole suite: every older Lead Board
+   copy test sees a scheduler job's read count as a view, as before. Its own test sets it per test
+   (test/mondayTrimLeadsWarm.test.js). */
+process.env.MONDAY_TRIM_LEADS_WARM = '';
+/* The needs-attention trim (MONDAY_TRIM_NEEDS_ATTENTION, 2026-12-12) is OFF for the whole suite: every older needs-attention
+   test sees the check read Monday as before. Its own test sets it per test (test/mondayTrimNeedsAttention.test.js). */
+process.env.MONDAY_TRIM_NEEDS_ATTENTION = '';
+/* The readiness trim (MONDAY_TRIM_READINESS, 2026-12-14) is OFF for the whole suite: every older readiness test sees the
+   daily check read Monday as before. Its own test sets it per test (test/mondayTrimReadiness.test.js). */
+process.env.MONDAY_TRIM_READINESS = '';
 
 const DENY = /(^|\.)(squareup\.com|squareupsandbox\.com|monday\.com|microsoft\.com|microsoftonline\.com|live\.com|office\.com|documenso\.com|cloudconvert\.com|zoom\.us|sharepoint\.com|onedrive\.com|anthropic\.com|onrender\.com|googleapis\.com)$/i;
 

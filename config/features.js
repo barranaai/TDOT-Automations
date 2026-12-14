@@ -97,6 +97,61 @@
  *   in src/data/newLeadsBoard.json (services/leadPlanGate). Engine Controls
  *   shows one line while LEAD_QUALIFY is not off.
  *   Read on every call, like CLIENT_IDS.
+ *
+ * And three switches on the shared Monday caller (ops-admin workspace plan
+ * v2, step 1, 2026-12-11). They live with the code they switch — read there,
+ * not here — and all three are read on every call:
+ *
+ *   MONDAY_CALL_METER = off | count   (anything else, or unset, is off)
+ *     off   — nothing at all happens (services/mondayCallMeter.js).
+ *     count — every Monday call attempt is counted per Monday day, per job
+ *             or route, per outcome; numbers and labels only, kept in
+ *             "TDOT System/monday-call-meter.json". Named admins read them at
+ *             /admin/monday-calls (404 while off).
+ *   MONDAY_RETRY_FIX = off | on   (anything else, or unset, is off)
+ *     on — an error that cannot succeed is not sent to Monday again; a
+ *          "daily limit exceeded" never is (services/mondayApi.js).
+ *   MONDAY_API_VERSION = unset | YYYY-MM
+ *     set — the shared caller sends "API-Version: <value>"; unset, empty or
+ *           not a YYYY-MM = no header, as before (services/mondayApi.js).
+ *
+ * And the trims of the app's own background reading (plan v2, step 2) — one
+ * switch per trim, read at every run, off = exactly as before:
+ *
+ *   MONDAY_TRIM_STATUS_SYNC = off | on   (anything else, or unset, is off)
+ *     on — the 15-minute retainer status sync lists the Lead Board 500 rows a
+ *          page with only the 6 lead columns it reads, and reads the case rows
+ *          100 ids a call (a failed call is re-read as the two 50-id calls of
+ *          before). Same repairs, same result — fewer calls
+ *          (services/retainerStatusReconciler.js).
+ *   MONDAY_TRIM_LEADS_WARM = off | on   (anything else, or unset, is off)
+ *     on — a scheduler job's read of the shared Lead Board copy (the Not
+ *          Wanted sweep, the consultation copy, the booking reminders, the
+ *          needs-attention check, the Otter reader…) no longer counts as
+ *          someone looking, so the 3-minute warm-up stops re-reading all
+ *          night. Each job still gets data at most 3 minutes old (it waits
+ *          for a read when the copy is older). People's views are as before
+ *          (services/leadSnapshot.js).
+ *   MONDAY_TRIM_NEEDS_ATTENTION = off | on   (anything else, or unset, is off)
+ *     on — the daily "Needs attention" check reads the Cases board 100 rows a
+ *          page (not 25) and asks its per-case questions (checklist there?
+ *          family members, checklist member types, newest checklist row,
+ *          balance owed) 25 cases to a request. A request that fails, or a
+ *          case it did not answer, is asked again on its own as before. Same
+ *          list, same "could not be checked" lines, in far fewer calls (about
+ *          565 a run before) (services/needsAttentionService.js). Read once
+ *          at the start of each check.
+ *   MONDAY_TRIM_READINESS = off | on   (anything else, or unset, is off)
+ *     on — the daily readiness check takes the cases 25 at a time (same
+ *          order): one request reads the document checklists of the 25,
+ *          one reads the four current document numbers of its later-stage
+ *          cases, and a Template board item already read that run is not
+ *          read again. A request that fails, or a case it did not answer,
+ *          is read on its own as before (one log line a run). Same writes,
+ *          same stage gates, same lines — in far fewer calls (about 1,100 a
+ *          run before) (services/caseReadinessService.js). Read once at the
+ *          start of each run; the other callers (uploads, reviews, the
+ *          admin numbers refresh) read as before.
  */
 
 const on = (v) => /^(1|true|yes|on)$/i.test(String(v || '').trim());
