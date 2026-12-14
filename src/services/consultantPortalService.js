@@ -1909,7 +1909,7 @@ async function applyAction({ leadId, action, value, amend = false, staffName = '
       }
       if ((lead.bookingStatus || '').trim() === 'Cancelled') {
         const e = new Error('This consultation was cancelled, so the client\'s booking link is closed. '
-          + require('./consultAutoCancelRules').rebookWords({ directOn: !!String(process.env.DIRECT_CONSULTATION || '').trim() }));
+          + require('./consultAutoCancelRules').rebookWords({ directOn: require('../utils/directConsult').usableBySomebody() }));
         e.badRequest = true; throw e;
       }
       if (!String(lead.email || '').trim()) {

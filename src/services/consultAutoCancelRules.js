@@ -167,7 +167,7 @@ function missingWords(reasons) { return cleanReasons(reasons).map((r) => MISSING
 /** How staff book a cancelled client again — ONE helper for the cancel note, the to-do line, the invite note and the portal refusal. */
 function rebookWords({ directOn = true } = {}) {
   return directOn
-    ? 'To book again: book the time in Square, then add it with "＋ Direct consultation" (leave "Use this lead" off).'
+    ? 'To book again: book the time in Square, then add it with "＋ Direct consultation" (leave "Use this lead" off; for payment choose the Square one if the first payment is kept).'
     : 'To book again: book the new time in Square and tell the admin — the app cannot add it yet.';
 }
 
@@ -217,13 +217,24 @@ function cancelledItemWords({ lead, paid = null, reason = '', reasonKnown = true
  * @param {object} row  one line of the run's result (reasons, why, told, cutoffAt, would, stopped)
  * @returns {{ why: string, todo: string }}
  */
+/** Why the app held a cancel back: 'run' (more than 5 due in one run), 'day' (more than 8 in a day), 'reads' (too many near the mark), 'next' (the 6th+ after a release). */
+function heldWords(heldWhy) {
+  if (heldWhy === 'day') return `The app stopped: more than ${MAX_CANCELS_PER_DAY} consultations would be cancelled in one day. This one was not cancelled.`;
+  if (heldWhy === 'reads') return 'The app stopped: too many consultations reached the 24-hour mark at once. None was cancelled.';
+  if (heldWhy === 'next') return `Held for the next run: the app cancels at most ${MAX_CANCELS_PER_RUN} at a time.`;
+  return `The app stopped: more than ${MAX_CANCELS_PER_RUN} consultations were due to be cancelled at once. None was cancelled.`;
+}
+
 function sweepItemWords(type, row) {
   const r = (row && typeof row === 'object') ? row : {};
   const reasons = cleanReasons(r.reasons);
   if (type === 'cap') {
+    if (r.heldWhy === 'next') {
+      return { why: heldWords('next'), todo: 'Nothing to do. The app looks at this one again at its next run (every 15 minutes).' };
+    }
     return {
-      why: `The app stopped: more than ${MAX_CANCELS_PER_RUN} consultations were due to be cancelled at once. None was cancelled.`,
-      todo: 'Check why so many are not ready. An admin can let the app carry on from the automatic-cancel page.',
+      why: heldWords(r.heldWhy),
+      todo: 'Check why so many are not ready, then tell the admin. Only a named admin can let the app carry on.',
     };
   }
   if (type === 'interrupted') {
@@ -231,6 +242,12 @@ function sweepItemWords(type, row) {
       return {
         why: 'The automatic cancel started and was stopped before anything was cancelled. The consultation goes ahead. The client has NOT been told.',
         todo: 'Do not cancel by hand without telling the client. Read the notes on the record first.',
+      };
+    }
+    if (r.told === 'unknown') {
+      return {
+        why: 'The consultation was cancelled, but the app cannot tell whether the client was emailed.',
+        todo: 'Please tell the client the consultation is cancelled. Read the notes on the record first.',
       };
     }
     const told = r.told === 'yes';
@@ -242,6 +259,10 @@ function sweepItemWords(type, row) {
   }
   if (type === 'check') {
     const why = s(r.why) || 'This consultation needs a look.';
+    if (r.code === 'warn-unconfirmed') {       // an email MAY have gone: never "Nothing was done."
+      return { why: `${why} Check by hand: ask the client whether the warning email arrived.`,
+        todo: 'Open the client record and ask the client. The app does not warn or cancel this consultation.' };
+    }
     return {
       why: /Check by hand\.$/.test(why) ? why : /Nothing was done\.$/.test(why) ? `${why} Check by hand.` : `${why} Nothing was done. Check by hand.`,
       todo: 'Open the client record and check the booking by hand. The app does not warn or cancel this consultation.',
@@ -303,6 +324,7 @@ const WHY = Object.freeze({
   done:                       'This consultation was already cancelled by the app.',
   'already-claimed':          'An automatic cancel was started on this consultation before, and the lead is no longer booked.',
   'signed-live':              'The agreement is signed in Documenso, so nothing is missing.',
+  'agreement-not-signable':   'The agreement cannot be signed as it is in Documenso (it is a draft, or it was cancelled or declined). That is not the client\'s fault. Nothing was done.',
   'agreement-unchecked':      'The agreement could not be checked in Documenso just now. Nothing was done; it is checked again at the next run.',
   'not-warned-for-this':      'What is missing now is not what the warning email named, so this consultation is not cancelled.',
   'agreement-sent-again':     'The agreement was sent again after the warning, so this consultation is not cancelled.',
@@ -371,10 +393,16 @@ function squareStateOf(booking, slotMs, terminal = SQUARE_TERMINAL) {
  */
 function docStateOf(envelope) {
   if (!envelope || typeof envelope !== 'object') return { state: 'unknown' };
-  const status = s(envelope.status).toUpperCase();
+  // The same two places consultAgreementService reads (the status may sit under `document`).
+  const doc = (envelope.document && typeof envelope.document === 'object') ? envelope.document : {};
+  const status = (s(envelope.status) || s(doc.status)).toUpperCase();
   if (!status) return { state: 'unknown' };
-  const createdAtMs = Date.parse(s(envelope.createdAt));
-  const out = { state: status.includes('COMPLET') ? 'signed' : 'pending' };
+  const createdAtMs = Date.parse(s(envelope.createdAt) || s(doc.createdAt));
+  // Documenso statuses: DRAFT, PENDING, COMPLETED, REJECTED, CANCELLED. ONLY "PENDING" is an agreement the
+  // client can still sign. A draft, a cancelled, declined or deleted one — or a word this file does not
+  // know — is an office-side state: the client is never warned or cancelled for it.
+  const deleted = !!(envelope.deletedAt || doc.deletedAt);
+  const out = { state: status.includes('COMPLET') ? 'signed' : (status === 'PENDING' && !deleted) ? 'pending' : 'not-signable' };
   if (Number.isFinite(createdAtMs)) out.createdAtMs = createdAtMs;
   return out;
 }
@@ -486,7 +514,7 @@ const provenWarning = (warn, times) => !!(warn && warn.ok === true && Number.isF
  *   warnTries   number of warning claims for this slot
  *   cancel      { claimed, emailed, done, recorded }   the cancel notes for THIS slot
  *   square      undefined | { state: 'ok'|'missing'|'cancelled'|'differs'|'unknown' }
- *   docStatus   undefined | { state: 'signed'|'pending'|'unknown', createdAtMs?: number }
+ *   docStatus   undefined | { state: 'signed'|'pending'|'not-signable'|'unknown', createdAtMs?: number }
  *   envelopeAtWarn  undefined | string   the envelope id remembered when the warning went out
  *   testNameRe, toUtc   (tests)
  * @returns {{ action: 'none'|'warn'|'cancel'|'resume'|'skip', reasons: string[], code: string, why: string,
@@ -564,6 +592,8 @@ function decide(a = {}) {
       signedLive = true;
       reasons = reasons.filter((r) => r !== 'agreement');
       if (!reasons.length) return out('none', 'signed-live', [], { ...X, signedLive: true });
+    } else if (st === 'not-signable') {
+      return out('skip', 'agreement-not-signable', reasons, X);
     } else if (st !== 'pending') {
       return out('skip', 'agreement-unchecked', reasons, X);
     }
@@ -613,12 +643,12 @@ const isAfter = (x, y) => noteOrder(x, y) > 0;
  * @param {string} slot  the stored "YYYY-MM-DD HH:MM"
  * @returns {{ warn: {at:number, ok:boolean, reasons:string[], unconfirmed?:true}|null, warnTries: number,
  *             warnClaimIds: string[], cancel: {claimed:boolean, emailed:boolean, done:boolean, recorded:boolean},
- *             cancelClaimIds: string[] }}
+ *             cancelClaimIds: string[], cancelClaims: {id:string, at:number}[], cancelEmailIds: string[] }}
  */
 function readMarkers(notes, slot, { toUtc = torontoSlotToUTC } = {}) {
   const list = (Array.isArray(notes) ? notes : []).filter(Boolean)
     .map((n) => ({ id: s(n.id), at: Number.isFinite(n.at) ? n.at : NaN, text: plain(n.text != null ? n.text : n.body) }));
-  const none = { warn: null, warnTries: 0, warnClaimIds: [], cancel: { claimed: false, emailed: false, done: false, recorded: false }, cancelClaimIds: [] };
+  const none = { warn: null, warnTries: 0, warnClaimIds: [], cancel: { claimed: false, emailed: false, done: false, recorded: false }, cancelClaimIds: [], cancelClaims: [], cancelEmailIds: [] };
   if (!SLOT_RE.test(s(slot))) return none;
   const having = (mark) => list.filter((n) => n.text.includes(mark)).sort(noteOrder);
   const claims = having(WARN_CLAIM_MARK(slot));
@@ -634,7 +664,16 @@ function readMarkers(notes, slot, { toUtc = torontoSlotToUTC } = {}) {
     const m = /\(sent (\d{4}-\d{2}-\d{2} \d{2}:\d{2})/.exec(n.text);
     const written = m ? toUtc(m[1]) : NaN;
     const seg = (/Still missing:([^.]*)\./.exec(n.text) || [])[1] || '';
-    warn = { at: Number.isFinite(written) ? written : n.at, ok: true, reasons: REASONS.filter((r) => seg.includes(MISSING_WORDS[r])) };
+    // The written time is a Toronto wall clock. The converter can be an hour out in the hours after a clock
+    // change, and 01:00-01:59 happens twice on the morning the clocks go back. So: of the instants within an
+    // hour that really show that wall clock, the LATEST counts (a warning is never read as earlier than it
+    // was); when none does, the note's own time (never before the send) is used.
+    let at = n.at;
+    if (Number.isFinite(written)) {
+      const fits = [written - HOUR, written, written + HOUR].filter((x) => formatToronto(x) === m[1]);
+      if (fits.length) at = fits[fits.length - 1];
+    }
+    warn = { at, ok: true, reasons: REASONS.filter((r) => seg.includes(MISSING_WORDS[r])) };
     if (!Number.isFinite(warn.at)) warn.ok = false;   // a warning whose time cannot be read proves nothing
   } else if (claims.length) {
     const last = claims[claims.length - 1];
@@ -652,6 +691,8 @@ function readMarkers(notes, slot, { toUtc = torontoSlotToUTC } = {}) {
       recorded: cDones.some((n) => n.text.includes(STATUS_SET_WORDS)),
     },
     cancelClaimIds: cClaims.map((n) => n.id),
+    cancelClaims: cClaims.map((n) => ({ id: n.id, at: n.at })),
+    cancelEmailIds: cEmails.map((n) => n.id),
   };
 }
 
@@ -674,8 +715,9 @@ function warnSentNote({ slot, sentAtMs, reasons, cutoffMs }) {
     + `Still missing: ${esc(missingWords(reasons))}. `
     + `The client was told to finish by ${esc(shortWhen(cutoffMs))} — after that the app cancels the consultation.`;
 }
-function warnFailedNote({ slot, error }) {
-  return `⚠ <b>${esc(WARN_FAIL_MARK(slot))}</b> — ${errText(error)}. The app tries once more.`;
+function warnFailedNote({ slot, error, last = false }) {
+  return `⚠ <b>${esc(WARN_FAIL_MARK(slot))}</b> — ${errText(error)}. `
+    + (last ? 'The app does not try again. The client was not warned, so this consultation will not be cancelled.' : 'The app tries once more.');
 }
 function cancelClaimNote({ slot }) {
   return `🚫 <b>${esc(CANCEL_CLAIM_MARK(slot))}</b> — the steps are in the next note.`;
@@ -707,7 +749,8 @@ function paidWords(paidCents) {
  *   steps  { square?: { ok:true, did:'cancelled'|'already' } | { ok:false, text },
  *            meeting?: { ok:true } | { ok:false, text }      (absent = in person / phone: no Teams words at all)
  *            monday?: { ok:true } | { ok:false, text } }
- *   told   'now' (the email is about to go) | 'already' (it went in an earlier run) | 'no'.
+ *   told   'now' (the email is about to go) | 'already' (it went in an earlier run) | 'no' |
+ *          'unknown' (the app sends no email and cannot tell whether one went: staff tell the client).
  *          Default: 'now' when the status was set or Square was really cancelled, else 'no'.
  */
 function cancelDoneNote(o = {}) {
@@ -731,6 +774,7 @@ function cancelDoneNote(o = {}) {
 
   lines.push(told === 'now' ? 'The client is being emailed that it is cancelled.'
     : told === 'already' ? 'The client has already been emailed that it is cancelled.'
+    : told === 'unknown' ? 'The app cannot tell whether the client was emailed. Please tell the client the consultation is cancelled.'
     : 'The client has NOT been told yet — the app sends the email once the cancel is recorded.');
   if (todo.length) lines.push(`To do by hand:<br>${todo.map((t) => `· ${t}`).join('<br>')}`);
   lines.push(`No refund was made. ${paidWords(o.paidCents)} — decide: refund in Square, or book them again.`);
@@ -827,7 +871,7 @@ module.exports = {
   MARKS, WARN_CLAIM_MARK, WARN_SENT_MARK, WARN_FAIL_MARK, CANCEL_CLAIM_MARK, CANCEL_EMAIL_MARK, CANCEL_DONE_MARK,
   readMarkers, clientToldCancelled,
   // words
-  REASON_WORDS, reasonWords, missingWords, rebookWords, paidWords, cancelledItemWords, sweepItemWords,
+  REASON_WORDS, reasonWords, missingWords, rebookWords, paidWords, cancelledItemWords, sweepItemWords, heldWords,
   warnClaimNote, warnSentNote, warnFailedNote, cancelClaimNote, cancelEmailNote, cancelEmailFailedNote, cancelStoppedNote,
   cancelDoneNote, cancelReasonText,
   // emails (DRAFT)

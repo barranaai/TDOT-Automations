@@ -922,7 +922,7 @@ const escNote = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ 
 const _cancelledPaymentNoted = new Set();
 const cancelledPaymentNoted = (txnId) => _cancelledPaymentNoted.has(String(txnId || ''));
 /** How staff book a cancelled client again — the same words everywhere (consultAutoCancelRules.rebookWords). */
-const rebookWords = () => require('./consultAutoCancelRules').rebookWords({ directOn: !!String(process.env.DIRECT_CONSULTATION || '').trim() });
+const rebookWords = () => require('./consultAutoCancelRules').rebookWords({ directOn: require('../utils/directConsult').usableBySomebody() });
 
 /**
  * The consultation is paid (online, by invoice, or free by config): the person gets

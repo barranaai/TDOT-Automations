@@ -225,10 +225,15 @@ test('eligibility 14: what Square says — missing, cancelled (both names), anot
   assert.equal(R.TEST_NAME_RE.flags, require('../src/services/kpiService').TEST_NAME_RE.flags);
 });
 
-test('Documenso answer: completed = signed, anything else = pending, nothing readable = unknown', () => {
+test('Documenso answer: completed = signed, ONLY "pending" = pending, a draft / cancelled / declined / deleted one = not signable, nothing readable = unknown', () => {
   assert.deepEqual(R.docStateOf({ status: 'COMPLETED', createdAt: '2026-12-15T10:00:00Z' }), { state: 'signed', createdAtMs: Date.parse('2026-12-15T10:00:00Z') });
   assert.deepEqual(R.docStateOf({ status: 'PENDING' }), { state: 'pending' });
-  assert.deepEqual(R.docStateOf({ status: 'REJECTED' }), { state: 'pending' });
+  for (const status of ['REJECTED', 'CANCELLED', 'DRAFT', 'SOMETHING_NEW']) assert.deepEqual(R.docStateOf({ status }), { state: 'not-signable' }, status);
+  assert.deepEqual(R.docStateOf({ status: 'PENDING', deletedAt: '2026-12-16T10:00:00Z' }), { state: 'not-signable' });
+  // the status may sit under `document` (the same two places consultAgreementService reads)
+  assert.deepEqual(R.docStateOf({ document: { status: 'COMPLETED' } }), { state: 'signed' });
+  assert.deepEqual(R.docStateOf({ document: { status: 'pending', createdAt: '2026-12-15T10:00:00Z' } }), { state: 'pending', createdAtMs: Date.parse('2026-12-15T10:00:00Z') });
+  assert.deepEqual(R.docStateOf({ document: { status: 'CANCELLED' } }), { state: 'not-signable' });
   assert.deepEqual(R.docStateOf(null), { state: 'unknown' });
   assert.deepEqual(R.docStateOf({}), { state: 'unknown' });
 });
@@ -512,7 +517,7 @@ test('words: the reasons, in every place they are said', () => {
   assert.equal(R.reasonWords(['agreement', 'form']), 'the pre-consultation form was not filled in, and the consultation agreement was not signed');
   assert.equal(R.missingWords(['form', 'agreement']), 'the pre-consultation form and the signed consultation agreement');
   assert.equal(R.reasonWords(['junk']), '');
-  assert.equal(R.rebookWords({ directOn: true }), 'To book again: book the time in Square, then add it with "＋ Direct consultation" (leave "Use this lead" off).');
+  assert.equal(R.rebookWords({ directOn: true }), 'To book again: book the time in Square, then add it with "＋ Direct consultation" (leave "Use this lead" off; for payment choose the Square one if the first payment is kept).');
   assert.equal(R.rebookWords({ directOn: false }), 'To book again: book the new time in Square and tell the admin — the app cannot add it yet.');
   assert.equal(R.rebookWords(), R.rebookWords({ directOn: true }));
   assert.equal(R.cancelReasonText({ reasons: ['form', 'agreement'], atMs: Date.parse('2026-12-19T19:08:00Z'), steps: {} }),
@@ -592,7 +597,7 @@ test('the cancel note is built from what really happened — nothing is a fixed 
     'The client is being emailed that it is cancelled.',
     'No refund was made. The client paid $339.00 (incl. HST) online — decide: refund in Square, or book them again.',
     'The email to the client does not mention the fee.',
-    'The client&#39;s booking link is closed. To book again: book the time in Square, then add it with &quot;＋ Direct consultation&quot; (leave &quot;Use this lead&quot; off).'.replace('The client&#39;s', 'The client\'s'),
+    'The client&#39;s booking link is closed. To book again: book the time in Square, then add it with &quot;＋ Direct consultation&quot; (leave &quot;Use this lead&quot; off; for payment choose the Square one if the first payment is kept).'.replace('The client&#39;s', 'The client\'s'),
     'If the client signs the agreement later, the consultant may get a countersign request — ignore it unless the client is booked again.',
   ]);
   assert.ok(!/To do by hand/.test(all));

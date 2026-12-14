@@ -187,7 +187,7 @@ const CLIENT_ID_KINDS = {
 //   the other three         come from the automatic cancel's own run (only while that is report or on)
 const CONSULT_CANCEL_KINDS = {
   'consult-cancelled':      { order: 69,   severity: 'high',   label: 'Consultation cancelled — decide refund or rebook' },
-  'consult-cancel-stopped': { order: 69.5, severity: 'high',   label: 'Automatic cancel did not finish — check by hand' },
+  'consult-cancel-stopped': { order: 69.5, severity: 'high',   label: 'Automatic cancel — check by hand' },
   'consult-cancel-due':     { order: 69.7, severity: 'medium', label: 'Consultation will be cancelled soon — the client is not ready' },
   'consult-cancel-report':  { order: 93,   severity: 'low',    label: 'Automatic cancel, test run: what it would do', adminOnly: true },
 };
@@ -820,7 +820,7 @@ function detect({ cases, checklist = new Map(), folders = null, workFolders = ne
       lead, paid,
       reasonKnown: ownReason || (cancelReasons instanceof Map && cancelReasons.has(id)),
       reason: (ownReason && s(lead.cancelReason)) || (cancelReasons instanceof Map && s(cancelReasons.get(id))) || '',
-      directOn: !!s(process.env.DIRECT_CONSULTATION),
+      directOn: require('../utils/directConsult').usableBySomebody(),
     });
     out.push({
       key: keyOf(`consult-cancelled|${id}|${w.slot}`), kind: 'consult-cancelled',

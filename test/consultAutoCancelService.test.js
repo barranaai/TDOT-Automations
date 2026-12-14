@@ -35,7 +35,7 @@ test('deleteTeamsEvent: 204 → ok; the event is deleted on the organizer\'s cal
     assert.deepEqual(await meetingService.deleteTeamsEvent('AAMk/evt+1=', { http, getToken }), { ok: true });
     assert.equal(http.calls.length, 1);
     assert.equal(http.calls[0].url, 'https://graph.microsoft.com/v1.0/users/organizer%40office.example/events/AAMk%2Fevt%2B1%3D');
-    assert.deepEqual(http.calls[0].opts, { headers: { Authorization: 'Bearer tok' } });
+    assert.deepEqual(http.calls[0].opts, { headers: { Authorization: 'Bearer tok' }, timeout: 20000 }, 'a hung Graph call can never freeze the sweep');
   });
 });
 
@@ -287,7 +287,7 @@ test('11. switched on but not everything is in place: it behaves exactly as the 
   world({ leads: [] });
   assert.deepEqual(svc.effectiveMode(), { mode: 'on', switch: 'on', blockedBy: [] });
   assert.equal(svc.stateWords(svc.effectiveMode(), null), 'Switched on.');
-  assert.match(svc.stateWords(svc.effectiveMode(), { at: 'x' }), /^Switched on\. Stopped: too many consultations were due to be cancelled at once\. None was cancelled\. A named admin can let it carry on\.$/);
+  assert.match(svc.stateWords(svc.effectiveMode(), { at: 'x' }), /^Switched on\. Stopped: too many consultations were due to be cancelled\. Nothing more is cancelled until a named admin lets the app carry on\.$/);
 });
 
 /* ── 12. the warning ── */
@@ -342,6 +342,12 @@ test('12. on, warning: a failed send leaves a failure note, is tried once more, 
   assert.match(w.posted(1)[1], /Not-ready warning did not go out for 2026-12-20 14:00 — sendEmail failed \(test\)\. The app tries once more\./);
   r = await w.at(before(39.75)).run();
   assert.equal(w.count('sendEmail'), 2, 'tried once more');
+  // the SECOND failure note does not promise another try
+  const fails = w.posted(1).filter((n) => n.includes('Not-ready warning did not go out'));
+  assert.equal(fails.length, 2);
+  assert.ok(fails[1].endsWith('The app does not try again. The client was not warned, so this consultation will not be cancelled.'));
+  assert.ok(!fails[1].includes('tries once more'));
+  assert.match(r.unchecked[0].why, /The app does not try again/);
   r = await w.at(before(39.5)).run();
   assert.equal(w.count('sendEmail'), 2, 'given up after two tries');
   assert.deepEqual(ids(r.notWarnedInTime), ['1']); assert.equal(r.notWarnedInTime[0].code, 'warn-gave-up');
@@ -430,7 +436,7 @@ test('12. booked late: 40 hours ahead → warned at once; 29 hours ahead → nev
 /* ── 13-14. the cancel ── */
 
 const DONE_CALLS = ['leads', 'readLead', 'squareBooking', 'docStatus', 'lock-in', 'postNote', 'readLead', 'squareBooking', 'docStatus',
-  'cancelSquare', 'deleteMeeting', 'updateLead', 'postNote', 'postNote', 'sendEmail', 'lock-out'];
+  'cancelSquare', 'deleteMeeting', 'updateLead', 'postNote', 'postNote', 'readLead', 'sendEmail', 'lock-out'];   // the read before the email: two app instances never both send
 
 test('13. on, cancel: claim → read again → Square → Teams → Monday → the note → the email marker → the email, all inside the lead\'s lock', async () => {
   const w = world({ leads: [mkLead(1)], now: before(23.9) });
@@ -660,7 +666,8 @@ test('16. the breaker: 7 due at once → NONE is cancelled, it says so loudly an
   assert.ok(!w.calls.some((c) => c[0] === 'postNote' && c[2].includes('Automatic cancel started')), 'not even a claim');
   assert.equal(w.errors.filter((e) => /^\[ConsultCancel\] BREAKER — 7 consultations due to be cancelled at once; none was cancelled\./.test(e)).length, 1);
   assert.deepEqual(w.refreshed, ['consult auto-cancel stopped']);
-  assert.equal(r.capHits.length, 7); assert.match(r.words, /Stopped: too many consultations were due to be cancelled at once\./);
+  assert.equal(r.capHits.length, 7); assert.match(r.words, /Stopped: too many consultations were due to be cancelled\. Nothing more is cancelled until a named admin lets the app carry on\.$/);
+  assert.ok(r.heldByCap.every((x) => x.heldWhy === 'run' && x.why === 'The app stopped: more than 5 consultations were due to be cancelled at once. None was cancelled.'));
   // warnings keep going while it is stopped
   assert.deepEqual(ids(r.warned), ['300']);
 
@@ -674,6 +681,8 @@ test('16. the breaker: 7 due at once → NONE is cancelled, it says so loudly an
   const reads = w.count('readLead');
   r = await w.at(before(23.3)).run({ release: true });
   assert.equal(r.cancelled.length, 5); assert.equal(r.heldByCap.length, 2); assert.equal(r.tripped, null);
+  assert.ok(r.heldByCap.every((x) => x.heldWhy === 'next' && x.why === 'Held for the next run: the app cancels at most 5 at a time.'), 'never "none was cancelled" after five just were');
+  assert.deepEqual(r.capHits, [], 'a release clears the stopped lines; the two held ones are not a staff to-do');
   assert.ok(w.count('readLead') >= reads + 7 + 5, 'every one read again, and once more after its claim');
   // and the rest at the next ordinary run
   r = await w.at(before(23)).run();
@@ -689,6 +698,7 @@ test('16. the breaker: at most 8 cancels in one Toronto day; and never more than
   for (let i = 0; i < 4; i++) { const l = mkLead(400 + i); w.leads.set(l.id, l); w.square.set(l.squareBookingId, { status: 'ACCEPTED', start_at: new Date(SLOT_MS).toISOString() }); warned(w, l.id); }
   r = await w.at(before(23.6)).run();
   assert.deepEqual(r.cancelled, []); assert.equal(r.heldByCap.length, 4); assert.equal(r.tripped.why, 'day');
+  assert.ok(r.capHits.length === 4 && r.capHits.every((x) => x.heldWhy === 'day' && x.why === 'The app stopped: more than 8 consultations would be cancelled in one day. This one was not cancelled.'), 'the day limit has its own true words');
   assert.match(w.errors.find((e) => /BREAKER/.test(e)), /4 consultations due to be cancelled at once \(over the limit for one day\); none was cancelled/);
 
   // 13 at the 24-hour mark: the 13th is not even read
@@ -697,6 +707,7 @@ test('16. the breaker: at most 8 cancels in one Toronto day; and never more than
   r = await w.run();
   assert.equal(w.count('readLead'), 12); assert.equal(r.counts.read, 12);
   assert.deepEqual(r.cancelled, []); assert.equal(r.heldByCap.length, 13); assert.equal(r.tripped.why, 'reads'); assert.equal(r.tripped.due, 13);
+  assert.ok(r.capHits.every((x) => x.heldWhy === 'reads' && x.why === 'The app stopped: too many consultations reached the 24-hour mark at once. None was cancelled.'));
   assert.equal(w.count('cancelSquare'), 0);
 });
 
@@ -795,7 +806,17 @@ test('17. resume (f): 50 newer notes hide every trace of the cancel while the ap
   assert.deepEqual(ids(r.resumed), ['1']);
   assert.equal(w.leads.get('1').bookingStatus, 'Cancelled');
   assert.equal(w.emails.length, 0, 'the marker cannot be seen → no email');
-  assert.equal(r.resumed[0].told, 'no');
+  assert.equal(r.resumed[0].told, 'unknown');
+  // staff are told the truth: no "the app sends the email" promise, and a line that STAYS although the lead is no longer Booked
+  const note = w.posted(1).find((n) => n.includes('Consultation cancelled by the app'));
+  assert.ok(note.includes('The app cannot tell whether the client was emailed. Please tell the client the consultation is cancelled.'));
+  assert.ok(!note.includes('the app sends the email'));
+  assert.equal(r.attention.length, 1); assert.equal(r.attention[0].told, 'unknown'); assert.equal(r.attention[0].type, 'interrupted');
+  r = await w.at(before(23.3)).run();
+  assert.equal(r.attention.length, 1, 'still there at the next run');
+  assert.deepEqual(rules.sweepItemWords('interrupted', r.attention[0]), {
+    why: 'The consultation was cancelled, but the app cannot tell whether the client was emailed.',
+    todo: 'Please tell the client the consultation is cancelled. Read the notes on the record first.' });
 });
 
 /* ── 18. the meeting ── */
@@ -995,4 +1016,231 @@ test('21b. notes: "package email failed" and "the time needs a look" → never w
   w2.addNote(1, '📋 Pre-Consultation Form submitted', before(50));
   const r2 = await w2.run();
   assert.deepEqual(r2.wouldWarn, []); assert.equal(r2.skipped['form-in-notes'], 1); assert.deepEqual(w2.names(...WRITES), []);
+});
+
+
+/* ════════════════════════════════════════════════════════════════════════════
+   Review fixes (2026-12-15)
+   ════════════════════════════════════════════════════════════════════════════ */
+
+test('R1. two app instances: a cancel claim only minutes old that this process did not post is LEFT ALONE; it is taken over at the next run', async () => {
+  const w = world({ leads: [mkLead(1)], now: before(23.9) });
+  warned(w, 1);
+  w.addNote(1, rules.cancelClaimNote({ slot: SLOT }), w.now - 20e3);          // the other instance, 20 seconds ago
+  let r = await w.run();
+  assert.equal(w.count('cancelSquare'), 0); assert.equal(w.count('updateLead'), 0); assert.equal(w.emails.length, 0);
+  assert.deepEqual(w.names(...WRITES), [], 'nothing at all is written');
+  assert.deepEqual(r.unchecked.map((x) => [x.leadId, x.code]), [['1', 'cancel-in-progress']]);
+  assert.deepEqual(r.attention, [], 'not a "check by hand" line');
+  // 15 minutes later nobody finished it (that instance died): now it is taken over, once
+  r = await w.at(before(23.65)).run();
+  assert.deepEqual(ids(r.resumed), ['1']); assert.equal(w.count('cancelSquare'), 1); assert.equal(w.emails.length, 1);
+});
+
+test('R1. two app instances: the cancel email goes ONCE — an earlier email marker of the other instance wins', async () => {
+  const w = world({ leads: [mkLead(1)], now: before(23.9) });
+  warned(w, 1);
+  const real = svc.io.updateLead;
+  // the other instance posts its email marker while this one is still writing to Monday
+  svc.io.updateLead = async (...a) => { w.addNote(1, rules.cancelEmailNote({ slot: SLOT, email: 'c1@example.com' })); return real(...a); };
+  const r = await w.run();
+  assert.equal(w.emails.length, 0, 'this instance does not send');
+  assert.deepEqual(r.cancelled[0].steps.email, { ok: true, did: 'elsewhere' }); assert.equal(r.cancelled[0].told, 'yes');
+  assert.equal(w.leads.get('1').bookingStatus, 'Cancelled');
+  // the notes cannot be read back → the email still goes (our marker is on the lead)
+  const w2 = world({ leads: [mkLead(1)], now: before(23.9) });
+  warned(w2, 1);
+  let n = 0;
+  w2.fail.readLead = () => ++n === 3;                                          // the 3rd read is the one before the email
+  await w2.run();
+  assert.equal(w2.emails.length, 1);
+});
+
+test('R2. after a restart: Square cancelled + client told + status write lost, and the client got READY since → the lead is still found (one read) and the cancel is finished', async () => {
+  const w = world({ leads: [mkLead(1), mkLead(2, { preConsultSubmitted: 'Yes', consultAgreementSigned: '2026-12-19' })], now: before(23.9) });
+  warned(w, 1);
+  w.fail.updateLead = () => true;
+  let r = await w.run();
+  assert.equal(w.emails.length, 1); assert.deepEqual(ids(r.interrupted), ['1']);
+  assert.equal(w.square.get('bk_1').status, 'CANCELLED_BY_SELLER');
+  // restart; the client fills in the form and signs (both links stay open)
+  svc._resetForTests();
+  Object.assign(w.leads.get('1'), { preConsultSubmitted: 'Yes', consultAgreementSigned: '2026-12-19' });
+  w.fail.updateLead = 0;
+  const reads = w.count('readLead');
+  r = await w.at(before(23.5)).run();
+  assert.deepEqual(ids(r.resumed), ['1']);
+  assert.equal(w.leads.get('1').bookingStatus, 'Cancelled', 'no longer "Booked" for ever');
+  assert.equal(w.emails.length, 1, 'the client is not emailed twice');
+  assert.equal(w.leads.get('2').bookingStatus, 'Booked', 'a ready lead with no trace of a cancel is only read');
+  // each ready lead inside 24 hours is read ONCE per process (lead 1: + the read before... no email → none)
+  assert.equal(w.count('readLead'), reads + 2);
+  r = await w.at(before(23.25)).run(); r = await w.at(before(19)).run(); r = await w.at(before(10)).run();
+  assert.equal(w.count('readLead'), reads + 2, 'never again');
+  // not in a test run, and not before the 24-hour mark
+  const w3 = world({ leads: [mkLead(3, { preConsultSubmitted: 'Yes', consultAgreementSigned: '2026-12-19' })], now: before(23.9), mode: 'report' });
+  await w3.run(); assert.equal(w3.count('readLead'), 0);
+  const w4 = world({ leads: [mkLead(4, { preConsultSubmitted: 'Yes', consultAgreementSigned: '2026-12-19' })], now: before(30) });
+  await w4.run(); assert.equal(w4.count('readLead'), 0);
+  // a burst after a restart is spread out: at most 6 such reads in one run, and never a tripped breaker
+  const w5 = world({ leads: Array.from({ length: 9 }, (_, i) => mkLead(600 + i, { preConsultSubmitted: 'Yes', consultAgreementSigned: '2026-12-19' })), now: before(23.9) });
+  r = await w5.run(); assert.equal(w5.count('readLead'), 6); assert.equal(r.tripped, null);
+  r = await w5.at(before(23.65)).run(); assert.equal(w5.count('readLead'), 9); assert.equal(r.tripped, null);
+});
+
+test('R2. after a restart: only the claim is left and the client got ready → the claim is taken back, nothing is cancelled', async () => {
+  const w = world({ leads: [mkLead(1, { preConsultSubmitted: 'Yes', consultAgreementSigned: '2026-12-19' })], now: before(23) });
+  warned(w, 1);
+  const claim = w.addNote(1, rules.cancelClaimNote({ slot: SLOT }), before(23.9));
+  const r = await w.run();
+  assert.deepEqual(w.calls.filter((c) => c[0] === 'deleteNote'), [['deleteNote', claim]]);
+  assert.equal(w.count('cancelSquare'), 0); assert.equal(w.count('updateLead'), 0); assert.equal(w.emails.length, 0);
+  assert.deepEqual(ids(r.readyAtCutoff), ['1']);
+});
+
+test('R3. Square cancelled by somebody, a leftover claim, and nothing is missing any more → the cancel is recorded but NO "you were not ready" email; staff are told to tell the client', async () => {
+  const w = world({ leads: [mkLead(1, { preConsultSubmitted: 'Yes', consultAgreementSigned: '2026-12-19' })], now: before(22) });
+  warned(w, 1);
+  w.addNote(1, rules.cancelClaimNote({ slot: SLOT }), before(23.9));
+  w.square.get('bk_1').status = 'CANCELLED_BY_SELLER';
+  const r = await w.run();
+  assert.deepEqual(ids(r.resumed), ['1']); assert.equal(w.leads.get('1').bookingStatus, 'Cancelled');
+  assert.equal(w.emails.length, 0); assert.equal(r.resumed[0].told, 'unknown');
+  assert.ok(w.posted(1).some((n) => n.includes('Please tell the client the consultation is cancelled.')));
+  assert.equal(r.attention.length, 1);
+});
+
+test('R4. an agreement the client cannot sign (draft / cancelled / declined in Documenso) → never warned, never cancelled; listed to check by hand', async () => {
+  let w = world({ leads: [mkLead(1)], now: before(40) });
+  w.docs.set('env_1', rules.docStateOf({ status: 'CANCELLED' }));
+  let r = await w.run();
+  assert.equal(w.emails.length, 0); assert.deepEqual(r.warned, []);
+  assert.deepEqual(r.needsCheck.map((x) => [x.leadId, x.code]), [['1', 'agreement-not-signable']]);
+  assert.deepEqual(w.names(...WRITES), []);
+  // warned while it could be signed, voided afterwards → not cancelled
+  w = world({ leads: [mkLead(1)], now: before(23.9) });
+  warned(w, 1);
+  w.docs.set('env_1', rules.docStateOf({ document: { status: 'REJECTED' } }));
+  r = await w.run();
+  assert.deepEqual(r.cancelled, []); assert.equal(w.count('cancelSquare'), 0); assert.equal(w.emails.length, 0);
+  assert.deepEqual(r.needsCheck.map((x) => x.code), ['agreement-not-signable']);
+  assert.equal(r.attention[0].type, 'check');
+});
+
+test('R5. nothing could be cancelled (Square refused, Monday refused, no meeting to delete) → NO "cancelled by the app" note: the reminders keep going, and after the window the consultation goes ahead', async () => {
+  const w = world({ leads: [mkLead(1, { meetingType: 'In Person', meetingLink: '', zoomMeetingId: '' })], now: before(23.9) });
+  warned(w, 1);
+  w.fail.cancelSquare = () => true; w.fail.updateLead = () => true;
+  let r = await w.run();
+  assert.deepEqual(r.interrupted.map((x) => [x.leadId, x.code, x.told]), [['1', 'cancel-unfinished', 'no']]);
+  assert.match(r.interrupted[0].why, /nothing could be cancelled yet\. The consultation is still booked/);
+  assert.equal(w.emails.length, 0);
+  const all = () => w.posted(1).join('\n');
+  assert.ok(!all().includes('Consultation cancelled by the app'), 'no done note while nothing happened');
+  assert.equal(rules.clientToldCancelled(all(), SLOT), false, 'the 24-hour and 1-hour reminders and the form chase are not stopped');
+  assert.ok(all().includes('Automatic cancel started'), 'only the claim is on the lead');
+  // still failing through the whole window …
+  r = await w.at(before(22)).run(); r = await w.at(before(20.5)).run();
+  assert.ok(!all().includes('Consultation cancelled by the app'));
+  // … then the window passes: the claim is taken back, the consultation goes ahead
+  r = await w.at(before(19)).run();
+  assert.deepEqual(r.interrupted.map((x) => x.code), ['cancel-stopped']);
+  assert.ok(!all().includes('Automatic cancel started')); assert.ok(!all().includes('Consultation cancelled by the app'));
+  assert.equal(rules.clientToldCancelled(all(), SLOT), false);
+  assert.equal(w.leads.get('1').bookingStatus, 'Booked'); assert.equal(w.emails.length, 0);
+  // Square refused but the Teams meeting WAS deleted: that is something real → the note is posted
+  const w2 = world({ leads: [mkLead(1)], now: before(23.9) });
+  warned(w2, 1);
+  w2.fail.cancelSquare = () => true; w2.fail.updateLead = () => true;
+  await w2.run();
+  assert.ok(w2.posted(1).some((n) => n.includes('Consultation cancelled by the app') && n.includes('Teams meeting deleted')));
+});
+
+test('R6. our own claim is not in what Monday reads back → nothing is sent and nothing is cancelled (fail closed), the claim is taken back', async () => {
+  // the warning
+  let w = world({ leads: [mkLead(1)], now: before(40) });
+  let real = svc.io.readLead;
+  svc.io.readLead = async (id) => { const got = await real(id); return { ...got, notes: got.notes.filter((n) => !n.text.includes('is being emailed')) }; };
+  let r = await w.run();
+  assert.equal(w.emails.length, 0); assert.deepEqual(r.warned, []); assert.equal(r.unchecked[0].code, 'lead-unread');
+  assert.equal(w.posted(1).length, 0, 'the claim was taken back');
+  // the cancel
+  w = world({ leads: [mkLead(1)], now: before(23.9) });
+  warned(w, 1);
+  real = svc.io.readLead;
+  svc.io.readLead = async (id) => { const got = await real(id); return { ...got, notes: got.notes.filter((n) => !n.text.includes('Automatic cancel started')) }; };
+  r = await w.run();
+  assert.equal(w.count('cancelSquare'), 0); assert.equal(w.count('updateLead'), 0); assert.equal(w.emails.length, 0);
+  assert.equal(r.unchecked[0].code, 'lead-unread'); assert.deepEqual(r.cancelled, []);
+  assert.ok(!w.posted(1).some((n) => n.includes('Automatic cancel started')));
+});
+
+test('R7. a "check by hand" line leaves once a later look says the consultation is fine', async () => {
+  const w = world({ leads: [mkLead(1)], now: before(40) });
+  w.square.get('bk_1').start_at = new Date(SLOT_MS + HOUR).toISOString();
+  let r = await w.run();
+  assert.deepEqual(r.needsCheck.map((x) => x.code), ['square-time-differs']); assert.equal(r.attention.length, 1);
+  r = await w.at(before(39.75)).run();
+  assert.equal(r.attention.length, 1, 'still there while nothing changed');
+  Object.assign(w.leads.get('1'), { preConsultSubmitted: 'Yes', consultAgreementSigned: '2026-12-18' });
+  r = await w.at(before(39.5)).run();
+  assert.deepEqual(r.attention, [], 'the client is ready: the line is gone');
+});
+
+test('R8. Monday keeps failing: a lead is not read for ever — at most 16 tries in one phase; a post-claim check that keeps failing posts at most 3 claims', async () => {
+  let w = world({ leads: [mkLead(1)], now: before(47) });
+  w.fail.readLead = () => true;
+  for (let i = 0; i < 20; i++) await w.at(before(47) + i * 15 * MIN).run();
+  assert.equal(w.count('readLead'), 16);
+  // the claim is posted, then Square cannot be checked on the read after it
+  w = world({ leads: [mkLead(1)], now: before(23.9) });
+  warned(w, 1);
+  let n = 0;
+  w.fail.squareBooking = () => (++n % 2 === 0);                                // every second Square check (the one after the claim) fails
+  for (let i = 0; i < 6; i++) await w.at(before(23.9) + i * 15 * MIN).run();
+  assert.equal(w.posted(1).filter((x) => x.includes('Automatic cancel started')).length, 0, 'every claim was taken back');
+  assert.equal(w.calls.filter((c) => c[0] === 'postNote' && c[2].includes('Automatic cancel started')).length, 3);
+  assert.equal(w.count('cancelSquare'), 0);
+});
+
+test('R9. a warning\'s time read back from its note is never EARLIER than it was — the morning the clocks go back', () => {
+  const slot = '2027-11-08 14:00';
+  const read = (sentAtMs, noteAt = sentAtMs + 4000) => rules.readMarkers(
+    [{ id: '1', at: noteAt, text: rules.warnSentNote({ slot, sentAtMs, reasons: ['form'], cutoffMs: sentAtMs + 30 * HOUR }).replace(/<[^>]*>/g, '') }], slot).warn;
+  const floorMin = (ms) => Math.floor(ms / MIN) * MIN;
+  for (const isoAt of ['2027-11-07T09:40:30Z' /* 04:40 EST */, '2027-11-07T07:10:00Z' /* 02:10 EST */, '2027-11-07T12:00:00Z', '2027-11-06T20:00:00Z', '2027-03-14T08:30:00Z' /* 04:30 EDT, spring */]) {
+    const at = Date.parse(isoAt);
+    const got = read(at);
+    assert.equal(got.ok, true, isoAt); assert.ok(got.at >= floorMin(at), `${isoAt}: read back as ${new Date(got.at).toISOString()}`);
+    assert.ok(got.at - at <= HOUR, isoAt);
+  }
+  // 01:30 happens twice that morning: the LATER one counts
+  assert.equal(read(Date.parse('2027-11-07T05:30:00Z')).at, Date.parse('2027-11-07T06:30:00Z'));
+  // an ordinary day: exactly the written minute, whatever the note's own time
+  assert.equal(read(Date.parse('2026-12-18T19:10:00Z'), Date.parse('2026-12-18T19:40:00Z')).at, Date.parse('2026-12-18T19:10:00Z'));
+});
+
+test('R10. "Direct consultation is on for somebody" reads the switch exactly as its own gate does (off / 0 / no / a list with no email = off)', () => {
+  const dc = require('../src/utils/directConsult');
+  const gate = require('../src/services/directConsultService').gate;
+  const had = Object.prototype.hasOwnProperty.call(process.env, 'DIRECT_CONSULTATION'), old = process.env.DIRECT_CONSULTATION;
+  try {
+    for (const [v, want] of [['', false], ['off', false], ['OFF', false], ['0', false], ['false', false], ['no', false], ['junk', false], ['a,b', false],
+      ['1', true], ['on', true], ['true', true], ['yes', true], ['shafoli@office.example', true], ['x, melanie@office.example', true]]) {
+      assert.equal(dc.usableBySomebody(v), want, `"${v}"`);
+      process.env.DIRECT_CONSULTATION = v;
+      assert.equal(dc.usableBySomebody(), want, `env "${v}"`);
+      // the same answer as the real gate, asked as a signed-in person on the list (or anybody when it is on for all)
+      const email = (v.split(',').map((x) => x.trim()).find((x) => x.includes('@'))) || 'anybody@office.example';
+      assert.equal(gate({ email, verified: true }).ok, want, `gate "${v}"`);
+      assert.equal(REAL_IO.rebookOpen(), want, `the sweep's own test, "${v}"`);
+    }
+    delete process.env.DIRECT_CONSULTATION;
+    assert.equal(dc.usableBySomebody(), false); assert.equal(REAL_IO.rebookOpen(), false);
+    // switched "off" in words: the automatic cancel only reports, and says why
+    process.env.DIRECT_CONSULTATION = 'off';
+    world({ leads: [] }); svc.io.rebookOpen = REAL_IO.rebookOpen;
+    assert.deepEqual(svc.effectiveMode(), { mode: 'report', switch: 'on', blockedBy: ['rebook'] });
+    assert.equal(rules.rebookWords({ directOn: dc.usableBySomebody() }), 'To book again: book the new time in Square and tell the admin — the app cannot add it yet.');
+  } finally { if (had) process.env.DIRECT_CONSULTATION = old; else delete process.env.DIRECT_CONSULTATION; }
 });

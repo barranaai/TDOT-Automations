@@ -162,6 +162,8 @@ async function createTeamsMeeting(lead, slotStr, duration = 30) {
   return { meetingId: String(res.data.id), joinUrl, password: '', provider: 'teams' };
 }
 
+const DELETE_TIMEOUT_MS = 20000;   // Graph gets 20 seconds to answer a delete
+
 /**
  * Delete a Teams meeting = delete its calendar event on the organizer's calendar
  * (the same Graph call as the preflight clean-up below). The organizer deleting
@@ -183,7 +185,7 @@ async function deleteTeamsEvent(eventId, { http = axios, getToken } = {}) {
   try {
     await http.delete(
       `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(organizer)}/events/${encodeURIComponent(id)}`,
-      { headers: { Authorization: `Bearer ${token}` } }
+      { headers: { Authorization: `Bearer ${token}` }, timeout: DELETE_TIMEOUT_MS }   // never hang: the cancel runs inside the lead's lock
     );
     return { ok: true };
   } catch (err) {

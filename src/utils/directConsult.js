@@ -105,7 +105,20 @@ function packageAsked(lead) {
   return !!detail && detail.package === true;
 }
 
+/**
+ * Is "＋ Direct consultation" really usable by SOMEBODY right now? The same reading of the DIRECT_CONSULTATION
+ * switch as directConsultService.gate() (a test keeps them the same): unset, 0 / false / off / no, or a list
+ * with no email address = off; 1 / true / on / yes = everybody; a list of emails = those people. And the
+ * Lead Board column must be made (without it every add answers 503).
+ */
+function usableBySomebody(value = process.env.DIRECT_CONSULTATION) {
+  const v = s(value);
+  if (!v || /^(0|false|off|no)$/i.test(v)) return false;
+  const on = /^(1|true|on|yes)$/i.test(v) || v.split(',').some((x) => x.trim().includes('@'));
+  return on && isSetUp();
+}
+
 module.exports = {
-  KINDS, EXISTING, columnId, isSetUp, notSetUpError, assertSetUp,
+  KINDS, EXISTING, columnId, isSetUp, usableBySomebody, notSetUpError, assertSetUp,
   optionMarker, isDirectConsult, kindOf, clientRemindersAllowed, nudgeAllowed, packageAsked,
 };

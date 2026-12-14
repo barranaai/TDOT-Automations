@@ -26,6 +26,13 @@
  * is at most 20 minutes old); one lead is read only when it is about to be
  * warned, cancelled or finished, and what was learnt is remembered so it is not
  * read again in the same phase.
+ *
+ * Known limits (on purpose):
+ *   - only a lead's latest 50 notes are read. A form note, a "package email failed" note or a "time needs a
+ *     look" note older than that is not seen; a warning note out of range reads as "not warned" (never cancelled).
+ *   - the daily count, the breaker and every sticky list live in this process: they start again at a restart.
+ *   - a "check by hand" line stays until a later look at the lead says otherwise, the lead leaves Booked, or
+ *     7 days after its time; Needs attention reads the notes of each lead it lists at each of its checks.
  */
 
 const rules = require('./consultAutoCancelRules');
@@ -37,7 +44,12 @@ const LOCK_WAIT_MS = 10 * 1000;
 const RETRY_MS = 1500;
 const TRANSIENT = new Set(['agreement-unchecked', 'square-unchecked']);   // looked at again at the next run
 const TRANSIENT_MAX = 16;               // …at most this many times in one phase
-const CHECK_CODES = new Set(['square-time-differs', 'square-missing', 'square-already-cancelled', 'time-in-doubt', 'package-email-failed', 'warn-unconfirmed']);
+const CLAIM_RETRY_MAX = 3;              // a cancel claim posted and taken back (a check failed right after it): at most this often
+const SIGNED_RETRY_MAX = 3;             // a signature found in Documenso that could not be recorded: tried this often
+const CLAIM_FRESH_MS = 10 * 60 * 1000;  // a cancel claim of ANOTHER app instance younger than this is still being worked on
+const MAX_READY_READS_PER_RUN = 6;      // "ready" leads read once each after a restart, to find a cancel left half done
+const CHECK_CODES = new Set(['square-time-differs', 'square-missing', 'square-already-cancelled', 'time-in-doubt', 'package-email-failed', 'warn-unconfirmed', 'agreement-not-signable']);
+const SOFT_CODES = new Set(['lead-unread', 'lead-busy', 'cancel-in-progress']);   // "could not look just now" — like TRANSIENT, never a verdict
 const NOT_WARNED = new Set(['not-warned-in-time', 'warn-gave-up']);
 const SIM_WORDS = ' (test run: the app was not watching early enough to say)';
 
@@ -55,7 +67,7 @@ const io = {
   /** Is the "Cancel reason" column made on the Lead Board? (scripts/add-cancel-reason-column.js) */
   columnLive: () => !!s(require('../data/newLeadsBoard.json').columns.cancelReason),
   /** Can staff add a cancelled client's new time in the app? ("＋ Direct consultation" is on for somebody) */
-  rebookOpen: () => !!s(process.env.DIRECT_CONSULTATION),
+  rebookOpen: () => require('../utils/directConsult').usableBySomebody(),
   baseUrl: () => process.env.RENDER_URL || 'https://tdot-automations.onrender.com',
   sleep: (ms) => new Promise((resolve) => { const t = setTimeout(resolve, ms); if (t && typeof t.unref === 'function') t.unref(); }),
 
@@ -99,7 +111,7 @@ const io = {
   /** The live Square appointment ({ status, start_at }), or null when Square does not know it. Throws on a real failure. */
   squareBooking: (id) => require('./squareBookingsService').retrieveBooking(id),
   squareErrorText: (err) => require('./squareBookingsService').squareErrorText(err),
-  /** What Documenso says about the client's envelope: { state: 'signed' | 'pending' | 'unknown', createdAtMs? }. */
+  /** What Documenso says about the client's envelope: { state: 'signed' | 'pending' | 'not-signable' | 'unknown', createdAtMs? }. */
   async docStatus(envelopeId) {
     const documenso = require('./documensoService');
     if (!documenso.isEnabled()) return { state: 'unknown' };
@@ -188,7 +200,7 @@ const STATE_WORDS = {
   column: 'Switched on, but the Cancel reason column is not made on the Lead Board yet, so nothing is sent or changed.',
   rebook: 'Switched on, but staff cannot book a cancelled client again in the app while Direct consultation is switched off, so nothing is sent or changed.',
   on: 'Switched on.',
-  tripped: ' Stopped: too many consultations were due to be cancelled at once. None was cancelled. A named admin can let it carry on.',
+  tripped: ' Stopped: too many consultations were due to be cancelled. Nothing more is cancelled until a named admin lets the app carry on.',
 };
 /** One plain sentence for the state (the preview). */
 function stateWords(em, tripped) {
@@ -240,10 +252,24 @@ function warnFor(ctx, c, mem) {
   return { warn: null, simulated: false };
 }
 
+/** Count one more failed try of `what` in this phase → true once it has been tried `max` times. */
+function strike(mem, phase, what, max = TRANSIENT_MAX) {
+  mem.tries = mem.tries || {};
+  const k = `${what}:${phase}`;
+  mem.tries[k] = (mem.tries[k] || 0) + 1;
+  return mem.tries[k] >= max;
+}
+
 /** Put a decision that needs no action in the right list. */
 function place(ctx, c, lead, d, mem, { simulated = false, warnAt } = {}) {
   const R = ctx.result;
   const code = d.code;
+  // A real answer that is not "check by hand" takes an older "check by hand" / "held" line for this lead away.
+  if (ctx.acting && !CHECK_CODES.has(code) && !TRANSIENT.has(code) && !SOFT_CODES.has(code) && !mem.sentUnrecorded) {
+    const old = _attention.get(c.key);
+    if (old && old.type === 'check') _attention.delete(c.key);
+    if (code !== 'held') _capLog.delete(c.key);
+  }
   const extra = {};
   if (simulated) extra.simulated = true;
   if (Number.isFinite(warnAt)) extra.warnedAt = iso(warnAt);
@@ -256,7 +282,7 @@ function place(ctx, c, lead, d, mem, { simulated = false, warnAt } = {}) {
     return;
   }
   if (code === 'window-passed') { R.windowPassed.push(row); return; }
-  if (TRANSIENT.has(code) || code === 'lead-unread' || code === 'lead-busy') { R.unchecked.push(row); return; }
+  if (TRANSIENT.has(code) || SOFT_CODES.has(code)) { R.unchecked.push(row); return; }
   if (CHECK_CODES.has(code)) { R.needsCheck.push(row); needsAttention(ctx, c, row, { type: 'check', told: 'no' }); return; }
   count(R, code);
 }
@@ -298,6 +324,7 @@ async function signedLive(ctx, c, lead, mem, d) {
   if (ctx.acting && !mem.signedRecorded) {
     try { await io.recordSigned(s(rules.countersignOf(lead).clientEnvelopeId)); mem.signedRecorded = true; }
     catch (err) {
+      mem.signedTries = (mem.signedTries || 0) + 1;
       row.code = 'signed-live-not-recorded';
       row.why = 'The agreement is signed in Documenso, but the app could not record it just now. The consultation is not cancelled for the agreement.';
       io.warn(`[ConsultCancel] signed agreement could not be recorded for lead ${s(lead.id)}: ${msg(err)}`);
@@ -343,7 +370,12 @@ async function doWarn(ctx, c, lead, d, mem, mk) {
   // 1. The claim — before the email.
   let mine;
   try { mine = await io.postNote(id, rules.warnClaimNote({ slot: c.slot, email: lead.email })); }
-  catch (err) { R.unchecked.push(rowOf(c, lead, { ...d, code: 'warn-claim-failed', why: 'The warning note could not be posted, so no email was sent. The app tries again at the next run.' })); return; }
+  catch (err) {
+    const why = 'The warning note could not be posted, so no email was sent. The app tries again at the next run.';
+    if (strike(mem, 'warn', 'claim')) mem.resolved = { phase: 'warn', d: { action: 'none', code: 'lead-unread', reasons: d.reasons, why: 'The warning note could not be posted many times, so no email was sent. The client was not warned.' } };
+    R.unchecked.push(rowOf(c, lead, { ...d, code: 'warn-claim-failed', why }));
+    return;
+  }
   mem.warnTries = (mem.warnTries || 0) + 1;
   mem.warn = { at: ctx.now, ok: false, reasons: [], unconfirmed: true };
 
@@ -352,7 +384,9 @@ async function doWarn(ctx, c, lead, d, mem, mk) {
     const again = await io.readLead(id); R.counts.read++;
     const m2 = rules.readMarkers(again.notes, c.slot);
     const open = m2.warnClaimIds.filter((x) => !mk.warnClaimIds.includes(x)).sort((a, b) => (Number(a) || 0) - (Number(b) || 0));
-    const lost = (m2.warn && m2.warn.ok) || (open.length && open[0] !== mine && open.includes(mine));
+    // Our own claim must be in what was read back. If it is not (Monday is behind), nothing is sent now.
+    if (!(m2.warn && m2.warn.ok) && !open.includes(mine)) throw new Error('the claim is not on the lead yet');
+    const lost = (m2.warn && m2.warn.ok) || (open.length && open[0] !== mine);
     if (lost) {
       // The other instance's claim is what counts now: forget ours, and read the lead again at the next run.
       try {
@@ -371,9 +405,12 @@ async function doWarn(ctx, c, lead, d, mem, mk) {
   }
 
   const failed = async (error) => {
-    try { await io.postNote(id, rules.warnFailedNote({ slot: c.slot, error })); mem.warn = { at: ctx.now, ok: false, reasons: [] }; }
+    const last = mem.warnTries >= rules.WARN_MAX_TRIES;
+    try { await io.postNote(id, rules.warnFailedNote({ slot: c.slot, error, last })); mem.warn = { at: ctx.now, ok: false, reasons: [] }; }
     catch (_) { /* no failure note: the claim reads as "cannot tell" — no second email, no cancel */ }
-    R.unchecked.push(rowOf(c, lead, { ...d, code: 'warn-failed', why: 'The warning email did not go out. The app tries once more.' }));
+    R.unchecked.push(rowOf(c, lead, { ...d, code: 'warn-failed', why: last
+      ? 'The warning email did not go out. The app does not try again; the client was not warned, so this consultation will not be cancelled.'
+      : 'The warning email did not go out. The app tries once more.' }));
   };
 
   // 3. The email is built only here. A missing form needs the client's link; no link code → no email.
@@ -478,15 +515,20 @@ async function finishCancel(ctx, c, lead, mem, { reasons, warnAt, noEmail = fals
   // The client is told only when the cancel is recorded, or the Square appointment is really gone.
   const already = mem.cancel.emailed === true;
   const mayEmail = !noEmail && !already && (steps.monday.ok || mem.squareCancelled === true);
+  // Has anything really been cancelled yet? While nothing has (Square refused, Monday refused, no meeting
+  // deleted) NO "cancelled" note is posted: that note stops the client's reminders, and the consultation
+  // may still go ahead. Only the claim stays; the next run tries again, or stops when the window has passed.
+  const happened = steps.monday.ok || mem.squareCancelled === true || !!(steps.meeting && steps.meeting.ok) || already || mem.cancel.done === true;
+  const toldNote = already ? 'already' : mayEmail ? 'now' : noEmail ? 'unknown' : 'no';
   let paidCents = null;
   try { paidCents = require('./consultPaymentService').paidState(lead).paidCents; } catch (_) { /* the note says "see Square" */ }
 
   // 5. The note staff read — the first time, and once more when the status write worked on a later run.
-  if (!mem.cancel.done || (steps.monday.ok && !mem.cancel.recorded)) {
+  if (happened && (!mem.cancel.done || (steps.monday.ok && !mem.cancel.recorded))) {
     try {
       await io.postNote(id, rules.cancelDoneNote({
         slot: c.slot, consultant: s(lead.assignedConsultant), reasons, warnedAtMs: warnAt, paidCents,
-        directOn: io.rebookOpen(), steps, told: already ? 'already' : mayEmail ? 'now' : 'no',
+        directOn: io.rebookOpen(), steps, told: toldNote,
       }));
       mem.cancel.done = true;
       if (steps.monday.ok) mem.cancel.recorded = true;
@@ -495,9 +537,18 @@ async function finishCancel(ctx, c, lead, mem, { reasons, warnAt, noEmail = fals
 
   // 6. The client email — at most once for this booked time (the marker goes first).
   if (mayEmail) {
-    let marked = false;
-    try { await io.postNote(id, rules.cancelEmailNote({ slot: c.slot, email: lead.email })); marked = true; mem.cancel.emailed = true; }
+    let marked = false, mine = '';
+    try { mine = await io.postNote(id, rules.cancelEmailNote({ slot: c.slot, email: lead.email })); marked = true; mem.cancel.emailed = true; }
     catch (err) { steps.email = { ok: false, text: 'the email note could not be posted' }; }
+    // Two app instances (a deploy overlap): only the EARLIEST email marker sends. The notes are read once more;
+    // when they cannot be read the email still goes (our marker is on the lead — a client left untold is worse).
+    if (marked) {
+      try {
+        const again = await io.readLead(id); R.counts.read++;
+        const marks = rules.readMarkers(again && again.notes, c.slot).cancelEmailIds.slice().sort((a, b) => (Number(a) || 0) - (Number(b) || 0));
+        if (marks.length && marks.includes(mine) && marks[0] !== mine) { marked = false; steps.email = { ok: true, did: 'elsewhere' }; }
+      } catch (_) { /* cannot tell → send */ }
+    }
     if (marked) {
       try {
         await io.sendEmail({ ...rules.cancelEmail({ lead, reasons, times: c.times }), replyTo: require('../utils/clientContact').CLIENT_REPLY_TO, tag: { leadId: id, kind: 'consult-cancelled' } });
@@ -511,13 +562,18 @@ async function finishCancel(ctx, c, lead, mem, { reasons, warnAt, noEmail = fals
     }
   }
 
-  const told = (already || (steps.email && steps.email.ok)) ? 'yes' : 'no';
+  const told = (already || (steps.email && steps.email.ok)) ? 'yes' : noEmail ? 'unknown' : 'no';
   const row = rowOf(c, lead, { code: steps.monday.ok ? 'cancelled' : 'cancel-unfinished', reasons,
-    why: steps.monday.ok ? 'The consultation was cancelled.' : 'The automatic cancel started and did not finish.' },
+    why: steps.monday.ok ? 'The consultation was cancelled.'
+      : happened ? 'The automatic cancel started and did not finish.'
+      : 'The automatic cancel started, but nothing could be cancelled yet. The consultation is still booked; the app tries again at the next run.' },
     { steps: { ...steps }, told, paid: rules.paidWords(paidCents), ...(Number.isFinite(warnAt) ? { warnedAt: iso(warnAt) } : {}) });
   if (steps.monday.ok) {
     mem.finished = true;
-    _attention.delete(c.key);
+    // Cancelled without an email the app can vouch for: staff must tell the client — the line stays (keep)
+    // although the lead is no longer Booked, until 7 days after the consultation time.
+    if (told === 'unknown' && ctx.acting) _attention.set(c.key, { ...row, type: 'interrupted', told, keep: true, at: iso(ctx.now), slotMs: c.times.slotMs });
+    else _attention.delete(c.key);
     _capLog.delete(c.key);
     list.push(row);
     io.log(`[ConsultCancel] cancelled the consultation of lead ${id} on ${c.slot} (${reasons.join(' + ')})`);
@@ -539,7 +595,9 @@ async function doCancel(ctx, x) {
     let mine;
     try { mine = await io.postNote(id, rules.cancelClaimNote({ slot: c.slot })); }
     catch (err) {
-      R.unchecked.push(rowOf(c, x.lead, { ...x.d, code: 'cancel-claim-failed', why: 'The cancel note could not be posted, so nothing was done. The app tries again at the next run.' }));
+      const why = 'The cancel note could not be posted, so nothing was done. The app tries again at the next run.';
+      if (strike(mem, 'cancel', 'claim')) mem.resolved = { phase: 'cancel', d: { action: 'none', code: 'lead-unread', reasons: x.d.reasons, why: 'The cancel note could not be posted many times, so nothing was done. This consultation is not cancelled.' } };
+      R.unchecked.push(rowOf(c, x.lead, { ...x.d, code: 'cancel-claim-failed', why }));
       return 'no-claim';
     }
     // Read the lead again and decide again on THAT read.
@@ -553,7 +611,12 @@ async function doCancel(ctx, x) {
     const lead = again.lead;
     const m2 = rules.readMarkers(again.notes, c.slot);
     const claims = m2.cancelClaimIds.slice().sort((a, b) => (Number(a) || 0) - (Number(b) || 0));
-    if (claims.length && claims[0] !== mine && claims.includes(mine)) {     // another app instance was first
+    if (!claims.includes(mine)) {            // our own claim is not in what was read back (Monday is behind): nothing is done now
+      await dropNotes([mine]);
+      R.unchecked.push(rowOf(c, x.lead, { ...x.d, code: 'lead-unread', why: 'The cancel note was not on the lead when it was read again. Nothing was done; the app tries again at the next run.' }));
+      return 'unread';
+    }
+    if (claims[0] !== mine) {                // another app instance was first
       await dropNotes([mine]);
       count(R, 'cancel-claimed-elsewhere');
       return 'elsewhere';
@@ -563,13 +626,19 @@ async function doCancel(ctx, x) {
     if (d2.signedLive) await signedLive(ctx, c, lead, mem, d2);
     if (d2.action !== 'cancel' || !sameReasons(d2.reasons, x.d.reasons)) {
       await dropNotes([mine]);
-      if (TRANSIENT.has(d2.code)) { R.unchecked.push(rowOf(c, lead, d2)); return 'unchecked'; }
+      if (TRANSIENT.has(d2.code)) {
+        // Not again and again: each try posts a note and takes it back.
+        if (strike(mem, 'cancel', 'claim-check', CLAIM_RETRY_MAX)) mem.resolved = { phase: 'cancel', d: slim(d2) };
+        R.unchecked.push(rowOf(c, lead, d2));
+        return 'unchecked';
+      }
       const row = rowOf(c, lead, { ...d2, code: 'ready-at-cutoff', why: `Something changed just before the cancel, so nothing was cancelled. ${d2.why || rules.whyOf(d2.code)}`.trim() });
       R.readyAtCutoff.push(row);
       mem.resolved = { phase: 'cancel', d: slim({ ...d2, code: 'ready-at-cutoff', why: row.why }), list: 'readyAtCutoff' };
       return 'changed';
     }
     mem.cancel.claimed = true;
+    mem.claimIds = (mem.claimIds || []).concat(mine);
     _day.n++;
     await finishCancel(ctx, c, lead, mem, { reasons: d2.reasons, warnAt: mem.warn && mem.warn.at, list: R.cancelled });
     return 'done';
@@ -581,6 +650,15 @@ async function doCancel(ctx, x) {
 async function doResume(ctx, c, lead, d, mem, mk, fr) {
   const R = ctx.result;
   const id = s(lead.id);
+  // A claim this process did not post, only minutes old: another app instance (a deploy overlap) is working
+  // on this cancel right now. Left alone; looked at again at the next run.
+  if (!mem.steps && !(mem.claimIds && mem.claimIds.length)) {
+    const newest = Math.max(-Infinity, ...(mk.cancelClaims || []).map((x) => x.at).filter(Number.isFinite));
+    if (ctx.now - newest < CLAIM_FRESH_MS) {
+      R.unchecked.push(rowOf(c, lead, { ...d, code: 'cancel-in-progress', why: 'An automatic cancel started on this consultation a few minutes ago. The app looks again at the next run.' }));
+      return;
+    }
+  }
   const out = await io.withLeadLock(id, LOCK_WAIT_MS, async () => {
     const sq = await squareState(lead, c.times);
     const steps = mem.steps || {};
@@ -596,7 +674,10 @@ async function doResume(ctx, c, lead, d, mem, mk, fr) {
       if (!reasons.length) reasons = warnReasons.length ? warnReasons : d.reasons;
       // A long note list with no trace of the cancel in it: the email marker cannot be seen → no email.
       const blind = fr.notesFull && !mk.cancel.claimed && !mk.cancel.done && !mk.cancel.emailed;
-      await finishCancel(ctx, c, lead, mem, { reasons, warnAt, noEmail: blind || !reasons.length, list: R.resumed });
+      // Nothing is missing any more (the client got ready after the cancel started), and this process does not
+      // know what the cancel was for: no "you were not ready" email — staff tell the client.
+      const nothingMissing = !d.reasons.length && !mem.reasons;
+      await finishCancel(ctx, c, lead, mem, { reasons, warnAt, noEmail: blind || nothingMissing || !reasons.length, list: R.resumed });
       return 'finished';
     }
     if (sq.state === 'unknown') {
@@ -609,7 +690,7 @@ async function doResume(ctx, c, lead, d, mem, mk, fr) {
       const look = await decideFresh(ctx, c, lead, fr.notes, mem, { fromScratch: true });
       if (look.d.signedLive) await signedLive(ctx, c, lead, mem, look.d);
       if (look.d.action === 'cancel') {
-        if (_tripped) { hold(ctx, c, lead, look.d); return 'held'; }
+        if (_tripped) { hold(ctx, c, lead, look.d, _tripped.why); return 'held'; }
         _day.n++;
         await finishCancel(ctx, c, lead, mem, { reasons: look.d.reasons, warnAt, list: R.resumed });
         return 'finished';
@@ -639,11 +720,11 @@ async function doResume(ctx, c, lead, d, mem, mk, fr) {
 
 // ─── The breaker ─────────────────────────────────────────────────────────────
 
-const HELD_WHY = `The app stopped: more than ${rules.MAX_CANCELS_PER_RUN} consultations were due to be cancelled at once. None was cancelled.`;
-function hold(ctx, c, lead, d) {
-  const row = rowOf(c, lead, { ...d, code: 'held', why: HELD_WHY });
+/** heldWhy: 'run' | 'day' | 'reads' (the breaker, and which limit) | 'next' (the 6th+ of a run: looked at again in 15 minutes). */
+function hold(ctx, c, lead, d, heldWhy = 'run') {
+  const row = rowOf(c, lead, { ...d, code: 'held', why: rules.heldWords(heldWhy) }, { heldWhy });
   ctx.result.heldByCap.push(row);
-  if (ctx.acting) _capLog.set(c.key, { ...row, at: iso(ctx.now), slotMs: c.times.slotMs });
+  if (ctx.acting && heldWhy !== 'next') _capLog.set(c.key, { ...row, at: iso(ctx.now), slotMs: c.times.slotMs });
 }
 
 async function settleDue(ctx) {
@@ -674,11 +755,11 @@ async function settleDue(ctx) {
         + 'Nothing more is cancelled until a named admin lets it carry on (POST /admin/consult-auto-cancel/run with release).');
     }
   }
-  for (const x of ctx.unread) hold(ctx, x.c, x.c.lead, x.d);
-  if (_tripped) { for (const x of due) hold(ctx, x.c, x.lead, x.d); return; }
+  for (const x of ctx.unread) hold(ctx, x.c, x.c.lead, x.d, _tripped ? _tripped.why : 'next');
+  if (_tripped) { for (const x of due) hold(ctx, x.c, x.lead, x.d, _tripped.why); return; }
   let started = 0;
   for (const x of due) {
-    if (started >= rules.MAX_CANCELS_PER_RUN) { hold(ctx, x.c, x.lead, x.d); continue; }
+    if (started >= rules.MAX_CANCELS_PER_RUN) { hold(ctx, x.c, x.lead, x.d, 'next'); continue; }
     started++;
     try { await doCancel(ctx, x); }
     catch (err) { io.error(`[ConsultCancel] the cancel of lead ${s(x.lead.id)} failed: ${msg(err)}`); count(R, 'error'); }
@@ -694,17 +775,21 @@ function replay(ctx, c, mem) {
 }
 
 /** Stage B: read the lead and its notes, decide on that, and act (or list what would be done). */
-async function examine(ctx, c, mem, phase) {
+async function examine(ctx, c, mem, phase, { readyLook = false } = {}) {
   const R = ctx.result;
   const id = s(c.lead.id);
   let fr;
   try { fr = await io.readLead(id); R.counts.read++; }
   catch (err) {
     io.warn(`[ConsultCancel] lead ${id} could not be read: ${msg(err)}`);
-    R.unchecked.push(rowOf(c, c.lead, { code: 'lead-unread', reasons: [], why: 'The lead could not be read just now. Nothing was done; it is looked at again at the next run.' }));
+    const d = { action: 'none', code: 'lead-unread', reasons: [], why: 'The lead could not be read just now. Nothing was done; it is looked at again at the next run.' };
+    // Monday keeps failing: not read for ever (each try is one more call) — at most 16 times in one phase.
+    if (strike(mem, phase, 'unread')) { mem.resolved = { phase, d }; if (readyLook) mem.readyChecked = true; }
+    R.unchecked.push(rowOf(c, c.lead, d));
     return;
   }
   if (phase === 'late') mem.lateChecked = true;
+  if (readyLook) mem.readyChecked = true;
   if (!fr || !fr.lead) { count(R, 'gone'); mem.resolved = { phase, d: { action: 'none', code: 'gone', reasons: [], why: '' } }; return; }
   const lead = fr.lead;
   if (s(lead.bookedSlot) !== c.slot) { count(R, 'slot-changed'); return; }   // the new time is seen at the next run
@@ -751,7 +836,7 @@ async function examine(ctx, c, mem, phase) {
     mem.tries = mem.tries || {};
     mem.tries[phase] = (mem.tries[phase] || 0) + 1;
     if (mem.tries[phase] >= TRANSIENT_MAX) mem.resolved = { phase, d: slim(d), extra: { simulated: look.simulated, warnAt } };
-  } else if (d.code !== 'signed-live' || mem.signedRecorded || !ctx.acting) {
+  } else if (d.code !== 'signed-live' || mem.signedRecorded || !ctx.acting || (mem.signedTries || 0) >= SIGNED_RETRY_MAX) {
     mem.resolved = { phase, d: slim(d), extra: { simulated: look.simulated, warnAt } };
   }
   place(ctx, c, lead, d, mem, { simulated: look.simulated, warnAt });
@@ -769,11 +854,17 @@ async function lookAt(ctx, c) {
   const phase = rules.phaseOf(c.times, ctx.now);
   // After the window (effective on only): ONE read, to find a cancel that a restart left half done.
   const lateLook = ctx.acting && d.code === 'window-passed' && !mem.lateChecked;
-  if (d.needs !== 'fresh' && !lateLook) {
+  // The list copy says "ready" inside the last 24 hours (effective on only): ONE read per lead per process,
+  // a few a run. A cancel that reached Square or the client and then lost its Monday write — and whose
+  // client has since filled in the form or signed — is found only this way after a restart (the memory is gone).
+  const readyLook = ctx.acting && d.code === 'ready' && !mem.readyChecked && (phase === 'cancel' || phase === 'late')
+    && !(mem.resolved && mem.resolved.phase === phase) && ctx.readyReads < MAX_READY_READS_PER_RUN;
+  if (d.needs !== 'fresh' && !lateLook && !readyLook) {
     place(ctx, c, c.lead, d, mem, { simulated, warnAt: warn && warn.ok ? warn.at : undefined });
     return;
   }
   if (mem.resolved && mem.resolved.phase === phase && !(ctx.acting && mem.cancel.claimed)) { replay(ctx, c, mem); return; }
+  if (readyLook) { ctx.readyReads++; await examine(ctx, c, mem, phase, { readyLook: true }); return; }
   if (phase === 'cancel') {
     if (ctx.cancelReads >= rules.MAX_CANCEL_READS_PER_RUN) { ctx.unread.push({ c, d }); return; }   // no more reads in this run
     ctx.cancelReads++;
@@ -816,7 +907,7 @@ function finishResult(ctx) {
 async function sweep(ctx) {
   const R = ctx.result;
   prune(ctx.now);
-  if (ctx.acting && ctx.release && _tripped) { io.log('[ConsultCancel] the breaker was released by a named admin'); _tripped = null; }
+  if (ctx.acting && ctx.release && _tripped) { io.log('[ConsultCancel] the breaker was released by a named admin'); _tripped = null; _capLog.clear(); }
 
   const got = await io.leads({ person: ctx.dryRun });
   const all = (got && Array.isArray(got.leads)) ? got.leads : [];
@@ -825,7 +916,7 @@ async function sweep(ctx) {
   // A line about an unfinished cancel or a lead to check leaves once the lead is no longer Booked.
   if (!ctx.dryRun && (_attention.size || _capLog.size)) {
     const status = new Map(all.filter(Boolean).map((l) => [s(l.id), s(l.bookingStatus)]));
-    for (const log of [_attention, _capLog]) for (const [k, r] of log) if (status.get(r.leadId) !== 'Booked') log.delete(k);
+    for (const log of [_attention, _capLog]) for (const [k, r] of log) if (!r.keep && status.get(r.leadId) !== 'Booked') log.delete(k);
   }
 
   const cands = [];
@@ -866,7 +957,7 @@ async function runOnce({ dryRun = false, release = false, now } = {}) {
     const at = Number.isFinite(now) ? now : io.now();
     if (!dryRun && !_since[em.mode]) _since[em.mode] = at;
     ctx = { now: at, em, dryRun: !!dryRun, release: !!release && !dryRun, acting: !dryRun && em.mode === 'on',
-      warns: 0, cancelReads: 0, due: [], unread: [], refresh: '' };
+      warns: 0, cancelReads: 0, readyReads: 0, due: [], unread: [], refresh: '' };
     ctx.result = blankResult(ctx);
     try { await sweep(ctx); }
     catch (err) { ctx.result.error = msg(err); io.error(`[ConsultCancel] the run failed: ${msg(err)}`); }

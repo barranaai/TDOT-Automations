@@ -84,7 +84,7 @@ const withEnv = async (vars, fn) => {
   for (const [k, v] of Object.entries(vars)) { before[k] = process.env[k]; if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   try { return await fn(); } finally { for (const [k, v] of Object.entries(before)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
 };
-const REBOOK_ON  = 'To book again: book the time in Square, then add it with "＋ Direct consultation" (leave "Use this lead" off).';
+const REBOOK_ON  = 'To book again: book the time in Square, then add it with "＋ Direct consultation" (leave "Use this lead" off; for payment choose the Square one if the first payment is kept).';
 const REBOOK_OFF = 'To book again: book the new time in Square and tell the admin — the app cannot add it yet.';
 
 /* ── 22. the numbers ── */
@@ -250,13 +250,14 @@ test('25b. Lead plan, the glance strip and the weekly email: a cancelled lead is
   }
   assert.equal(planRules.isOpen(f.direct, null, false), false, 'a direct consultation row is never on the Leads list');
   const leads = Object.values(f);
-  const rows = leads.map((l) => ({ id: l.id, name: l.name, urgent: false, phase: LS.leadPhase(l, undefined, NOW), status: LS.leadStatus(l, undefined, NOW), createdAt: l.createdAt, createdDay: '2026-12-01', hasEmail: true }));
+  const rows = leads.map((l) => ({ id: l.id, name: l.name, urgent: true, phase: LS.leadPhase(l, undefined, NOW), status: LS.leadStatus(l, undefined, NOW), createdAt: l.createdAt, createdDay: '2026-12-01', hasEmail: true }));
   const g = glance.computeGlance(leads, rows, NOW, { notesState: () => ({ at: NOW - 60e3, needsFull: false, capped: false }), activityFor: () => null,
     classify: portal.classifyLead, upcomingConsults: portal.upcomingConsultRows });
   const flat = JSON.stringify(g);
   assert.ok(flat.length > 2);
   const num = (k) => { const m = new RegExp(`"${k}":(\\d+|null)`).exec(flat); return m ? m[1] : undefined; };
   assert.equal(num('consultsWeek'), '0'); assert.equal(num('consultsToday'), '0');
+  assert.equal(num('urgentNoInvite'), '0', 'every row was handed in as urgent — none is in the urgent box');
   assert.ok(['0', 'null'].includes(num('expiredAll')), 'not expired'); assert.ok(rows.every((r) => r.phase !== 'expired' && r.phase !== 'new'));
 });
 
@@ -793,7 +794,7 @@ test('31. Needs attention: the automatic cancel\'s own lines — stopped, did no
   }
   assert.equal(new Set(on.map((e) => e.key)).size, on.length);
   assert.equal(by(701)[0].why, 'The app stopped: more than 5 consultations were due to be cancelled at once. None was cancelled.');
-  assert.equal(by(701)[0].todo, 'Check why so many are not ready. An admin can let the app carry on from the automatic-cancel page.');
+  assert.equal(by(701)[0].todo, 'Check why so many are not ready, then tell the admin. Only a named admin can let the app carry on.');
   assert.equal(by(701)[0].since, '2026-12-18T15:08:00.000Z');
   assert.equal(by(702)[0].why, 'The automatic cancel started and did not finish. The client HAS been emailed that it is cancelled.');
   assert.equal(by(702)[0].todo, 'Read the notes on the record and finish by hand: Square, Teams, Booking Status.');
@@ -807,8 +808,17 @@ test('31. Needs attention: the automatic cancel\'s own lines — stopped, did no
   assert.match(by(707)[0].why, /unless the form is filled in\. The client got/); assert.match(by(708)[0].why, /unless the agreement is signed\. The client got/);
   // the "check by hand" words never double up
   assert.equal(rules.sweepItemWords('check', { why: 'The package email failed once on this lead. Check by hand.' }).why, 'The package email failed once on this lead. Check by hand.');
-  assert.equal(rules.sweepItemWords('check', { why: 'The app cannot tell whether the warning email went out, so this consultation is not cancelled.' }).why,
-    'The app cannot tell whether the warning email went out, so this consultation is not cancelled. Nothing was done. Check by hand.');
+  // "cannot tell whether the warning went out": an email MAY have gone, so never "Nothing was done."
+  assert.equal(rules.sweepItemWords('check', { code: 'warn-unconfirmed', why: rules.whyOf('warn-unconfirmed') }).why,
+    'The app cannot tell whether the warning email went out, so this consultation is not cancelled. Check by hand: ask the client whether the warning email arrived.');
+  assert.equal(rules.sweepItemWords('check', { code: 'agreement-not-signable', why: rules.whyOf('agreement-not-signable') }).why,
+    'The agreement cannot be signed as it is in Documenso (it is a draft, or it was cancelled or declined). That is not the client\'s fault. Nothing was done. Check by hand.');
+  // a stopped run says WHICH limit, in words that are true for it
+  assert.equal(rules.sweepItemWords('cap', { heldWhy: 'day' }).why, 'The app stopped: more than 8 consultations would be cancelled in one day. This one was not cancelled.');
+  assert.equal(rules.sweepItemWords('cap', { heldWhy: 'reads' }).why, 'The app stopped: too many consultations reached the 24-hour mark at once. None was cancelled.');
+  assert.deepEqual(rules.sweepItemWords('cap', { heldWhy: 'next' }), { why: 'Held for the next run: the app cancels at most 5 at a time.', todo: 'Nothing to do. The app looks at this one again at its next run (every 15 minutes).' });
+  assert.equal(rules.sweepItemWords('cap', { heldWhy: 'run' }).why, rules.sweepItemWords('cap', {}).why);
+  assert.equal(NA.kindInfo('consult-cancel-stopped').label, 'Automatic cancel — check by hand', 'one label that is true for stopped, unfinished and check-by-hand lines');
 
   // a test run: what it would have done — and no "will be cancelled soon" line (nothing will be)
   const rep = run({ mode: 'report', dueSoon: [row(705)],
