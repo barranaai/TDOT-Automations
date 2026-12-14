@@ -633,6 +633,7 @@ function reuseRefusal(lead, n, now = Date.now()) {
   if (s(lead.clientMasterItemId) || s(lead.conversionStatus) === 'Retained') return R('it already has a case.');
   if (s(lead.retainerSent) || s(lead.retainerSigned)) return R('a retainer is already under way.');
   if ([lead.retainerMilestones, lead.selectedTemplate, lead.retainerFee].some((x) => s(x))) return R('a retainer plan is in progress.');
+  if (s(lead.bookingStatus) === 'Cancelled') return R('its consultation was cancelled — add this as a new row instead (leave "Use this lead" off).');
   if (s(lead.squareConsultTxnId)) return R('it paid through the booking link — open its record instead.');
   // A fee record or a consultation package on it (review round 2): an old "send" or a waiting
   // package would otherwise go out later with the new booking, with no tick in the pop-up.

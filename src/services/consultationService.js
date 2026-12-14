@@ -1481,12 +1481,25 @@ async function getBookedLeads() {
   });
 }
 
+/**
+ * Was the client already told this consultation is cancelled? True when a note on the lead carries the
+ * cancel-email marker or the "cancelled by the app" marker for THIS booked time (consultAutoCancelRules).
+ * Covers a cancel whose email went out while the status write failed and the lead still reads Booked.
+ * A cancel that only started tells the client nothing, so it does not stop a reminder. No extra read:
+ * the notes come with the Booked-leads list.
+ */
+function toldCancelled(L) {
+  const told = require('./consultAutoCancelRules').clientToldCancelled;
+  return (L.updates || []).some((b) => told(b, L.bookedSlot));
+}
+
 async function sendReminderWindow(label, minH, maxH, markerTag) {
   const leads = await getBookedLeads();
   const now = Date.now();
   let sent = 0;
   for (const L of leads) {
     if (!L.clientReminders) continue;   // a direct consultation booked in Square (fail closed)
+    if (toldCancelled(L)) continue;     // the client was already emailed "cancelled" for this time (the status may still say Booked)
     const ts = torontoSlotToUTC(L.bookedSlot);
     if (isNaN(ts)) continue;
     const hoursOut = (ts - now) / 3600000;
@@ -1494,6 +1507,7 @@ async function sendReminderWindow(label, minH, maxH, markerTag) {
     if (L.updates.some((b) => b.includes(markerTag))) continue; // dedup via updates feed
     try {
       const lead = await leadService.getLead(L.id);
+      if (String(lead.bookingStatus || '').trim() === 'Cancelled') continue;   // cancelled since the list was read: no reminder
       if (lead.email) {
         // In-person → the office address; phone → we'll-call-you; virtual → the
         // join URL (Zoom/Teams). Older virtual bookings without a stored
@@ -1527,12 +1541,14 @@ async function sendPreConsultReminders() {
   let sent = 0;
   for (const L of leads) {
     if (L.preConsult === 'Yes' || L.packageSkipped || !L.clientReminders) continue;
+    if (toldCancelled(L)) continue;     // the client was already emailed "cancelled" for this time
     const ts = torontoSlotToUTC(L.bookedSlot);
     const hoursOut = (ts - now) / 3600000;
     if (hoursOut < 1 || hoursOut >= 24) continue;
     if (L.updates.some((b) => b.includes('📋 pre-consult chase sent'))) continue;
     try {
       const lead = await leadService.getLead(L.id);
+      if (String(lead.bookingStatus || '').trim() === 'Cancelled') continue;   // cancelled since the list was read: no chase
       // No link code (a lead added straight in Monday): make one, or skip — never a dead link.
       const tok = String(lead.leadToken || '').trim() || await require('./leadTokenService').ensureToken(L.id).catch(() => '');
       if (!tok) { console.warn(`[Consult] pre-consult chase skipped for ${L.id}: no link code could be made`); continue; }

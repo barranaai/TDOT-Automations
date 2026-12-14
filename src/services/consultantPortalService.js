@@ -717,7 +717,8 @@ function convertRefusal(lead, nowWall) {
   const now = nowWall || require('./consultPaymentService').torontoNowWall();
   const slotPast = /^\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?$/.test(slot) && slot.slice(0, 16) <= now;
   const booking = t(lead.bookingStatus);
-  if (!held && (booking === 'Slot Held' || (slot && !slotPast) || (booking === 'Booked' && !slot))) {
+  // A cancelled consultation keeps its time on the record, but nothing is booked: it does not hold the convert back.
+  if (!held && booking !== 'Cancelled' && (booking === 'Slot Held' || (slot && !slotPast) || (booking === 'Booked' && !slot))) {
     return { code: 'booked', message: (slot ? `That lead has a consultation booked for ${slot.slice(0, 16)} — you can convert once that time has passed.` : 'That lead has a consultation booked — you can convert once it has happened.') };
   }
   // An in-progress retainer plan: the old plan's template/annex/milestones would be stale under the new case type.
@@ -1906,6 +1907,11 @@ async function applyAction({ leadId, action, value, amend = false, staffName = '
         const e = new Error('This lead has already booked a consultation — no booking invite is needed.');
         e.badRequest = true; throw e;
       }
+      if ((lead.bookingStatus || '').trim() === 'Cancelled') {
+        const e = new Error('This consultation was cancelled, so the client\'s booking link is closed. '
+          + require('./consultAutoCancelRules').rebookWords({ directOn: !!String(process.env.DIRECT_CONSULTATION || '').trim() }));
+        e.badRequest = true; throw e;
+      }
       if (!String(lead.email || '').trim()) {
         const e = new Error('No client email on file — add an email address to the lead before sending the invite.');
         e.badRequest = true; throw e;
@@ -2091,7 +2097,8 @@ async function applyAction({ leadId, action, value, amend = false, staffName = '
       // move to an RCIC — Retain needs one, and the app holds no calendar booking for it.
       const directToRcic = isDirectConsult(lead) && !!v.normalized
         && require('../../config/consultantRouting').isUnknownConsultant(lead.assignedConsultant);
-      if (!directToRcic && ((lead.bookedSlot || '').trim() || (lead.bookingStatus || '').trim() === 'Booked')) {
+      // A cancelled consultation is on nobody's calendar (its time stays on the record): the consultant may change.
+      if (!directToRcic && (lead.bookingStatus || '').trim() !== 'Cancelled' && ((lead.bookedSlot || '').trim() || (lead.bookingStatus || '').trim() === 'Booked')) {
         const e = new Error('Already booked — the consultation is on the assigned consultant\'s calendar. Cancel/rebook to change it.');
         e.badRequest = true; throw e;
       }
@@ -3604,6 +3611,8 @@ function completedConsultation(l, today) {
   if (s(l.retainerSigned)) return { now: 'Retainer signed', tone: 'blue' };
   if (s(l.retainerSent)) return { now: 'Retainer sent', tone: 'blue' };
   if (kind === 'retainer') return { now: 'Retainer to send', tone: 'amber' };   // outcome Retain, or converted to a direct retainer client
+  // A cancelled consultation: kept in the Completed list with its own red pill — never in Booked or Needs outcome.
+  if (st === 'Cancelled') return { now: 'Cancelled', tone: 'red' };
   if (kind !== 'consultation' && !(kind === 'lead' && real)) return null;   // 'lead' + held: the status was never moved on to Booked
   // An outcome and nothing further: what happens next, in words that do not just repeat the Outcome column.
   const oc = canonicalOutcome(l.outcome);

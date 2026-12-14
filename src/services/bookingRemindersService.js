@@ -188,6 +188,7 @@ const maxAgeDaysFor = (inviteDay) => (r3Live() && s(inviteDay) >= require('../..
 function progressReason(lead, now) {
   if (!lead) return '';
   const status = s(lead.bookingStatus);
+  if (status === 'Cancelled') return 'the consultation was cancelled';   // never a "please book" reminder on the cancelled row itself
   if (status === 'Booked') return 'booked';
   if (status === 'Slot Held' && Date.parse(s(lead.slotHeldUntil)) > now) return 'holding a time while paying';
   // Booked by hand (by phone, cash) is often never set to "Booked" — the signs a
@@ -351,7 +352,13 @@ async function assessPerson(ids, now, preloaded = new Map()) {
       if (!Number.isFinite(slot) || slot >= now - BOOKED_RECENT_MS || rows.length === 1) return result(`booked${other(r)}`);
     }
     if (st === 'Slot Held' && Date.parse(s(r.lead.slotHeldUntil)) > now) return result(`holding a time while paying${other(r)}`);
-    if (st !== 'Booked' && st !== 'Slot Held' && st !== 'Abandoned' && s(r.lead.bookedSlot)) {   // booked by hand on another row
+    // A cancelled consultation stops the person like a booking does — while it is recent (or their only row).
+    // A new enquiry months later is reminded as usual.
+    if (st === 'Cancelled') {
+      const slot = torontoWallToUtc(r.lead.bookedSlot);
+      if (!Number.isFinite(slot) || slot >= now - BOOKED_RECENT_MS || rows.length === 1) return result(`the consultation was cancelled${other(r)}`);
+    }
+    if (st !== 'Booked' && st !== 'Slot Held' && st !== 'Abandoned' && st !== 'Cancelled' && s(r.lead.bookedSlot)) {   // booked by hand on another row
       const slot = torontoWallToUtc(r.lead.bookedSlot);
       if (!Number.isFinite(slot) || slot >= now - BOOKED_RECENT_MS || rows.length === 1) return result(`a consultation time is in Booked Slot${other(r)}`);
     }

@@ -209,6 +209,7 @@ const copyState = () => ({ at: _at, needsFull: _at > 0 && _fullAt === 0, capped:
 /** Was the lead booked by hand (status never set to "Booked")? The signs a booking leaves. */
 function bookedByHand(l) {
   const st = s(l.bookingStatus);
+  if (st === 'Cancelled') return false;   // a cancelled consultation keeps its time, payment and package facts: they are not a booking
   return !!((s(l.bookedSlot) && st !== 'Slot Held' && st !== 'Abandoned') || s(l.consultationHeld) || s(l.meetingLink)
     || s(l.squareBookingId) || s(l.consultAgreementSent) || s(l.preConsultSubmitted) === 'Yes');
 }
@@ -288,6 +289,9 @@ function leadStatus(l, act, now) {
       tone: { Retain: 'green', 'Follow-Up': 'amber', Newsletter: 'grey', 'Not Wanted': 'red', Webinar: 'blue' }[oc] || 'grey' };
   }
   const st = s(l.bookingStatus);
+  // A cancelled consultation (an Outcome, above, still wins). The key is the label's own words: the Leads
+  // filter and the export print a key they do not know as it is, so the pill, the filter and the sheet agree.
+  if (st === 'Cancelled') return { key: 'Consultation cancelled', label: 'Consultation cancelled', at: null, tone: 'red', slot: s(l.bookedSlot) };
   if (st === 'Booked' || bookedByHand(l)) return { key: 'booked', label: 'Booked', at: null, tone: 'green', slot: s(l.bookedSlot) };
   if (s(l.squareConsultTxnId)) return { key: 'paid', label: 'Paid — no time booked yet', at: null, tone: 'green' };
   if (s(l.consultPayment)) {
@@ -327,7 +331,8 @@ const PHASES = ['new', 'invite', 'reminder1', 'reminder2', 'expired'];   // 'rem
 function leadPhase(l, act, now) {
   const st = s(l.bookingStatus);
   // Booking under way or done (live hold, paid / fee recorded, booked by hand): in the booking, never New or Expired.
-  if (st === 'Booked' || bookedByHand(l) || s(l.squareConsultTxnId) || s(l.consultPayment)) return 'invite';
+  // A cancelled consultation stays here too (said on purpose: every lead is in exactly one tab).
+  if (st === 'Cancelled' || st === 'Booked' || bookedByHand(l) || s(l.squareConsultTxnId) || s(l.consultPayment)) return 'invite';
   if (st === 'Slot Held' && Date.parse(s(l.slotHeldUntil)) > now) return 'invite';
   const f = inviteFacts(l, act, now);
   // The latest invite step — picked exactly as the Current status picks it (same order, same ties), minus remarks

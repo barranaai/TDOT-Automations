@@ -176,7 +176,22 @@ const CLIENT_ID_KINDS = {
   'client-id-bad':   { order: 91, severity: 'medium', label: 'Client ID that needs checking' },
   'client-id-case':  { order: 92, severity: 'medium', label: 'Case not joined to a client record' },
 };
-const kindInfo = (kind) => KINDS[kind] || CLIENT_KINDS[kind] || CLIENT_ID_KINDS[kind] || null;
+// ─── Lines about a CANCELLED consultation (2026-12-14) ───────────────────────
+// A consultation that was cancelled because the client was not ready 24 hours before (the automatic
+// cancel, services/consultAutoCancelRules), or whose Booking Status staff set to "Cancelled" by hand.
+// Each is about a client record (a Lead Board row, never a case row): admins and staff who see every
+// case; "Mark handled" leaves its note on the client's record. `adminOnly` = admins only (the test-run
+// lines: no staff member should act on "would be cancelled"). Kept apart from KINDS like the tables
+// above: the staff guide gets these labels before the automatic cancel is switched on.
+//   consult-cancelled       worked out from Booking Status alone — NOT behind the switch
+//   the other three         come from the automatic cancel's own run (only while that is report or on)
+const CONSULT_CANCEL_KINDS = {
+  'consult-cancelled':      { order: 69,   severity: 'high',   label: 'Consultation cancelled — decide refund or rebook' },
+  'consult-cancel-stopped': { order: 69.5, severity: 'high',   label: 'Automatic cancel did not finish — check by hand' },
+  'consult-cancel-due':     { order: 69.7, severity: 'medium', label: 'Consultation will be cancelled soon — the client is not ready' },
+  'consult-cancel-report':  { order: 93,   severity: 'low',    label: 'Automatic cancel, test run: what it would do', adminOnly: true },
+};
+const kindInfo = (kind) => KINDS[kind] || CLIENT_KINDS[kind] || CLIENT_ID_KINDS[kind] || CONSULT_CANCEL_KINDS[kind] || null;
 /** An item every signed-in staff member sees (a CLIENT_KINDS item about a client record — it has no case row). */
 const isForAllStaff = (entry) => !!(entry && CLIENT_KINDS[entry.kind] && !entry.rows.length);
 /** Admins, the team key, and staff who see every case. */
@@ -364,6 +379,7 @@ function needsSecondParentCheck(c) {
 }
 
 function detect({ cases, checklist = new Map(), folders = null, workFolders = new Map(), checklistNewest = new Map(), family = new Map(), checklistFamily = new Map(), manifestFamily = new Map(), balances = new Map(), templateProblems = [], leads = [],
+  cancelReasons = null,   // Map(lead id → the "Cancel reason" text, '' = none) for the leads at "Cancelled"; a lead not in it = could not be read
   followUpNeedsDate = outcomes.followUpDateRequired(),   // the switch FOLLOWUP_DATE_REQUIRED, read when the check runs (never cached)
   now }) {
   const out = [];
@@ -778,6 +794,39 @@ function detect({ cases, checklist = new Map(), folders = null, workFolders = ne
         todo: `Choose the day to call ${who} back: open the client's record, type it in "Follow-up date" under Attribution & follow-up and press "Save attribution". If no call is planned, change the outcome under "Record outcome". ${leaves}`,
       });
     }
+  }
+
+  // ── 9d. A consultation that was cancelled (2026-12-14) ────────────────────
+  // Booking Status "Cancelled" on a client record that is still an open lead: someone decides the money
+  // (refund it, or keep it for a new time) and whether the client is booked again. NOT behind the
+  // automatic-cancel switch — it reads the status, whoever set it. It leaves the list by itself once the
+  // record has an Outcome, a retainer or a case; never a test record. ONE item per record and booked time.
+  // Who cancelled: the app writes its reason in the "Cancel reason" column when it cancels, so a reason on
+  // the record = the app did it and emailed the client; no reason = set by hand, and nobody told the client.
+  // (The shared lead list does not carry that column: the check reads it for these few records only.)
+  for (const lead of leads || []) {
+    if (!lead || !s(lead.id) || s(lead.bookingStatus) !== 'Cancelled') continue;
+    const name = s(lead.fullName || lead.name);
+    if (TEST_NAME_RE.test(name)) continue;
+    if (s(lead.outcome)) continue;                                        // an Outcome was recorded: the record moved on
+    if (!classifyLead) classifyLead = require('./consultantPortalService').classifyLead;
+    if (classifyLead(lead) !== 'lead') continue;                          // a retainer or a case: moved on
+    const id = s(lead.id);
+    const ownReason = Object.prototype.hasOwnProperty.call(lead, 'cancelReason');
+    let paid = null;
+    try { paid = require('./consultPaymentService').paidState(lead); } catch (_) { /* unreadable: nothing is said about money */ }
+    const w = require('./consultAutoCancelRules').cancelledItemWords({
+      lead, paid,
+      reasonKnown: ownReason || (cancelReasons instanceof Map && cancelReasons.has(id)),
+      reason: (ownReason && s(lead.cancelReason)) || (cancelReasons instanceof Map && s(cancelReasons.get(id))) || '',
+      directOn: !!s(process.env.DIRECT_CONSULTATION),
+    });
+    out.push({
+      key: keyOf(`consult-cancelled|${id}|${w.slot}`), kind: 'consult-cancelled',
+      itemIds: [], caseRef: '', client: name, stage: '', payment: '', manager: '', rows: [],
+      leadId: id, link: `/admin/consultation/${encodeURIComponent(id)}`, linkLabel: 'Client record',
+      since: iso(w.sinceMs), slot: w.slot, why: w.why, todo: w.todo,
+    });
   }
 
   // ── 10. The Reminder Templates board (block 2, §3b) ───────────────────────
@@ -1208,6 +1257,22 @@ const io = {
   leads: () => require('./leadSnapshot').leads(),
   /** When the list io.leads() just gave was read (ms), if it is an OLDER copy handed out because the Lead Board could not be re-read; 0 = current. */
   leadsOldCopyAt: (list) => require('./leadSnapshot').servedStale(list),
+  /**
+   * The "Cancel reason" text of these client records: Map(id → text, '' = none). Asked ONLY for records whose
+   * Booking Status is "Cancelled" (none on a normal day → no call). The column not made yet → every one is ''
+   * with no call (the app has never cancelled anything). A failed read throws.
+   */
+  async cancelReasons(ids) {
+    const out = new Map();
+    const col = s(require('../data/newLeadsBoard.json').columns.cancelReason);
+    if (!col) { for (const id of ids) out.set(s(id), ''); return out; }
+    for (let i = 0; i < ids.length; i += 25) {
+      const chunk = ids.slice(i, i + 25).map(String);
+      const d = await mondayApi.query(`query($ids:[ID!]){ items(ids:$ids, limit:${chunk.length}){ id column_values(ids:${JSON.stringify([col])}){ id text } } }`, { ids: chunk });
+      for (const it of (d && d.items) || []) out.set(s(it.id), s(((it.column_values || [])[0] || {}).text));
+    }
+    return out;
+  },
   /** The Reminder Templates board's problems: [{ row, reason, board }] — board: true = the board itself (not found / unreadable / no Subject or Body column), row = '' then. No read at all when the board env is unset; otherwise the templates' own cached load (half an hour; a few minutes after a read failure). */
   async reminderTemplateProblems() {
     if (!s(process.env.MONDAY_REMINDER_TEMPLATES_BOARD_ID)) return [];
@@ -1391,7 +1456,15 @@ async function buildSnapshot() {
     partialAlso.push('Follow-up dates could not be checked either, so a missed follow-up may be missing from the list.');
   }
 
-  const entries = detect({ cases, checklist, folders, workFolders, checklistNewest, family, checklistFamily, manifestFamily, balances, templateProblems, leads, now: io.now() });
+  // A cancelled consultation: who cancelled it is read off the record's "Cancel reason" — for those records only.
+  let cancelReasons = null;
+  const cancelledIds = leads.filter((l) => l && s(l.bookingStatus) === 'Cancelled' && s(l.id)).map((l) => s(l.id));
+  if (cancelledIds.length) {
+    try { cancelReasons = await io.cancelReasons(cancelledIds); }
+    catch (err) { partial.push(`Why ${cancelledIds.length === 1 ? 'a consultation was' : `${cancelledIds.length} consultations were`} cancelled could not be read (${oneLine(err.message, 120)}); the line${cancelledIds.length === 1 ? '' : 's'} say so.`); }
+  }
+
+  const entries = detect({ cases, checklist, folders, workFolders, checklistNewest, family, checklistFamily, manifestFamily, balances, templateProblems, leads, cancelReasons, now: io.now() });
 
   // The Client ID check (2026-11-25): its lines, while CLIENT_IDS is report or on.
   try { entries.push(...clientIdEntries(await io.clientIdProblems())); }
@@ -1520,6 +1593,8 @@ function shapeFor(entry, viewer, { opensRecords = false } = {}) {
     const { link: _link, ...noLink } = shaped;
     return { ...noLink, todo: followUpTodoWithoutRecord(entry) };
   }
+  // A line only admins see (the automatic cancel's test-run lines).
+  if ((CONSULT_CANCEL_KINDS[entry.kind] || {}).adminOnly && !(viewer && viewer.isAdmin)) return null;
   // An item about no case (a Reminder Templates board row): admins and viewers who see every case.
   if (!entry.rows.length) return viewer && (viewer.isAdmin || viewer.scope === 'all') ? out : null;
   const rows = visibleRows(entry, viewer);
@@ -1555,7 +1630,9 @@ function view(viewer, { ensure = false, opensRecords = false } = {}) {
     partial: _snap ? _snap.partial.concat(_snap.partialAlso || []) : [],
     error: _lastError,
     // The Client ID groups only while that check is on (report / on) or the list holds one of its lines.
-    kinds: { ...KINDS, ...CLIENT_KINDS, ...((require('../../config/features').clientIdsActive() || entries.some((e) => CLIENT_ID_KINDS[e.kind])) ? CLIENT_ID_KINDS : {}) },
+    kinds: { ...KINDS, ...CLIENT_KINDS, ...((require('../../config/features').clientIdsActive() || entries.some((e) => CLIENT_ID_KINDS[e.kind])) ? CLIENT_ID_KINDS : {}),
+      // The cancelled-consultation groups only when the list holds one of their lines (none = the answer is as it always was).
+      ...(entries.some((e) => CONSULT_CANCEL_KINDS[e.kind]) ? CONSULT_CANCEL_KINDS : {}) },
     entries,
   };
 }
@@ -1603,7 +1680,7 @@ const escHtml = (t) => s(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace
  */
 function handledNoteBody(entry, actor) {
   const label = (kindInfo(entry.kind) || {}).label || entry.kind;
-  const about = entry.caseRef || (CLIENT_KINDS[entry.kind] && entry.followUpDate) || '';   // the case number — or, for a follow-up line, the date it covers
+  const about = entry.caseRef || (CLIENT_KINDS[entry.kind] && entry.followUpDate) || (CONSULT_CANCEL_KINDS[entry.kind] && entry.slot) || '';   // the case number — or, for a follow-up line, the date it covers; for a cancelled consultation, its time
   return `✔ <b>Marked as handled</b> on the Summary page by ${escHtml(actor)} — ${escHtml(torontoTime(io.now()))} (Toronto). `
     + `Item: ${escHtml(label)}${about ? ` (${escHtml(about)})` : ''}. `
     + `It stays off the "Needs attention" list unless the problem comes back. Ref ${entry.key}`;
@@ -1667,5 +1744,5 @@ module.exports = {
   refresh, view, followUpCounts, requestRefresh, markHandled, isTorontoHour,
   detect, parseCase, caseNotes, newestPaymentNote, heldFor, handledKeys, handledNoteBody,   // pure
   refsNeedingChecklist, refsNeedingWorkFolders, buildSnapshot, trimOn, lookupBatched,
-  io, KINDS, CLIENT_KINDS, CLIENT_ID_KINDS, clientIdEntries, NOTE, COL, CLOSED_STAGES, BEFORE_DOCS, NOT_CASE_GROUPS, DEADLINE_SINCE, PAID_UNSIGNED_WORKING_DAYS, paidUnsignedGraceEnd, _resetForTests,
+  io, KINDS, CLIENT_KINDS, CLIENT_ID_KINDS, CONSULT_CANCEL_KINDS, kindInfo, shapeFor, clientIdEntries, NOTE, COL, CLOSED_STAGES, BEFORE_DOCS, NOT_CASE_GROUPS, DEADLINE_SINCE, PAID_UNSIGNED_WORKING_DAYS, paidUnsignedGraceEnd, _resetForTests,
 };

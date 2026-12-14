@@ -151,6 +151,18 @@ function buildErrorHtml(message) {
   <h1>Something went wrong</h1><p>Please try again, or email us at info@tdotimm.com.</p></body></html>`;
 }
 
+/**
+ * The consultation on this booking link was cancelled (Booking Status "Cancelled" — by the app
+ * when the client was not ready 24 hours before, or by staff by hand). The link books nothing
+ * and charges nothing: the client writes to the office. Fixed words — nothing of the lead is on it.
+ */
+function buildBookingCancelledHtml() {
+  return `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>This consultation was cancelled</title></head>
+  <body style="font-family:-apple-system,sans-serif;padding:48px 24px;color:${BRAND.textOnLight};max-width:560px;margin:0 auto;">
+  <h1 style="font-size:22px">This consultation was cancelled</h1><p>This consultation was cancelled. Please contact us at <a href="mailto:info@tdotimm.com">info@tdotimm.com</a> to book again.</p></body></html>`;
+}
+const isCancelledBooking = (lead) => !!lead && String(lead.bookingStatus || '').trim() === 'Cancelled';
+
 // ─── WS3 — Booking ────────────────────────────────────────────────────────────
 
 // GET /book/:leadId — show tier-filtered slots (token-protected)
@@ -161,6 +173,8 @@ router.get('/book/:leadId', async (req, res) => {
   }
   try {
     const lead  = await leadService.getLead(leadId);
+    // A cancelled consultation: the link is closed (no picker, nothing to pay) — the client writes to the office.
+    if (isCancelledBooking(lead)) return res.type('html').send(buildBookingCancelledHtml());
     // Already booked → show the confirmation, not the slot picker (avoids a
     // re-submit / re-charge path entirely).
     if (lead && lead.bookingStatus === 'Booked') {
@@ -221,6 +235,8 @@ router.post('/book/:leadId', express.urlencoded({ extended: true }), async (req,
     const meetingType = ['In-person', 'Phone Call'].includes(req.body.meetingType) ? req.body.meetingType : 'Virtual';
 
     const lead = await leadService.getLead(leadId);
+    // A cancelled consultation: nothing is held and nothing is charged (a page left open from before the cancel).
+    if (isCancelledBooking(lead)) return res.type('html').send(buildBookingCancelledHtml());
     // Double-submit guard: a lead that's already Booked must not be re-held or
     // re-charged (back button, retry, two tabs). Show their existing booking.
     if (lead && lead.bookingStatus === 'Booked') {
@@ -775,3 +791,5 @@ router.post('/webhook/documenso', express.json({ limit: '2mb' }), async (req, re
 
 module.exports = router;
 module.exports.buildBookingPageHtml = buildBookingPageHtml; // exported for tests / preview
+module.exports.buildBookingDoneHtml = buildBookingDoneHtml;           // for tests
+module.exports.buildBookingCancelledHtml = buildBookingCancelledHtml; // for tests

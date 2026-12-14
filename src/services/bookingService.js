@@ -916,6 +916,14 @@ async function postBookingNote(leadId, body) {
 }
 const escNote = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// A payment that arrived on a CANCELLED consultation, already said in a staff note: payment id → true.
+// In memory only (the note names no payment id, so it cannot be found again): the note is posted once per
+// payment while the app runs, and at most once more after a restart. The payment sweep asks this too.
+const _cancelledPaymentNoted = new Set();
+const cancelledPaymentNoted = (txnId) => _cancelledPaymentNoted.has(String(txnId || ''));
+/** How staff book a cancelled client again — the same words everywhere (consultAutoCancelRules.rebookWords). */
+const rebookWords = () => require('./consultAutoCancelRules').rebookWords({ directOn: !!String(process.env.DIRECT_CONSULTATION || '').trim() });
+
 /**
  * The consultation is paid (online, by invoice, or free by config): the person gets
  * their client account and Client ID (decision 6). In the background — the booking
@@ -937,6 +945,28 @@ async function confirmSlot(leadId, txnId, meetingType, amountCents) {
 
 async function _confirmSlot(leadId, txnId, meetingType, amountCents) {
   const lead = await leadService.getLead(leadId);
+  // A CANCELLED consultation is never booked again by a payment. The payment it was booked with, replayed
+  // (a webhook retry, the payment sweep) = nothing to do. A DIFFERENT payment (an old pay link, a second
+  // tab) is money for a consultation that does not exist: staff are told once, and nothing is booked.
+  if (lead && String(lead.bookingStatus || '').trim() === 'Cancelled') {
+    const mine = String(txnId || '');
+    const was = _recentConfirm.get(leadId);
+    if (!mine || mine === 'free-config' || mine === String(lead.squareConsultTxnId || '').trim() || (was && mine === String(was.txnId || ''))) {
+      console.log(`[Booking] Payment replay on cancelled consultation — lead ${leadId} left as it is`);
+      return;
+    }
+    if (_cancelledPaymentNoted.has(mine)) return;
+    const paid = Number.isFinite(amountCents) && amountCents > 0 ? ` of $${(amountCents / 100).toFixed(2)}` : '';
+    console.warn(`[Booking] Payment${paid} on CANCELLED consultation — lead ${leadId}; not booked again, telling staff`);
+    try {
+      await require('./mondayApi').query(
+        `mutation($i: ID!, $b: String!){ create_update(item_id: $i, body: $b){ id } }`,
+        { i: String(leadId), b: `🚨 <b>Payment received on a cancelled consultation</b> — a new payment${paid} arrived after this consultation was cancelled. The booking was NOT made again. Refund it in Square, or book the client again by hand. ${escNote(rebookWords())}` });
+      if (_cancelledPaymentNoted.size > 2000) _cancelledPaymentNoted.clear();   // bounded
+      _cancelledPaymentNoted.add(mine);   // said: not again for this payment (a failed note is tried again at the next sweep)
+    } catch (e) { console.error(`[Booking] cancelled-consultation payment note failed for ${leadId}: ${e.message}`); }
+    return;
+  }
   const recent = _recentConfirm.get(leadId);
   const recentTxn = (recent && (Date.now() - recent.at) < RECENT_CONFIRM_MS) ? recent.txnId : '';
   if ((lead && lead.bookingStatus === 'Booked') || recentTxn) {
@@ -1158,6 +1188,12 @@ async function sendBookingInvite(leadId, { force = false } = {}) {
     console.log(`[Booking] Invite skipped for ${leadId}: already booked`);
     return;
   }
+  if (String(lead.bookingStatus || '').trim() === 'Cancelled') {
+    // The booking link of a cancelled consultation is closed (/book): an invite would send the client to a dead end.
+    console.log(`[Booking] Invite skipped for ${leadId}: the consultation was cancelled`);
+    await postInviteNote(leadId, `⚠️ <b>Booking invite NOT sent</b> — this consultation was cancelled and the client's booking link is closed. ${escNote(rebookWords())}`);
+    return;
+  }
   if (!force && lead.bookingInvite === 'Sent') {
     console.log(`[Booking] Invite skipped for ${leadId}: already sent`);
     return;
@@ -1234,7 +1270,7 @@ module.exports = {
   getAvailableSlots, getSquareAvailableSlots, getStaticAvailableSlots, squareCalendarEnabled,
   bookingWeeksAhead, availabilityWindows,
   holdSlot, holdSlotIfFree, readSlotClaims, claimsOnSlot, takenSlotKeys, releaseExpiredSlots, createCheckout,
-  handleSquarePaymentWebhook, confirmSlot, verifySquareSignature, squareNotificationUrls, sendBookingInvite,
+  handleSquarePaymentWebhook, confirmSlot, cancelledPaymentNoted, verifySquareSignature, squareNotificationUrls, sendBookingInvite,
   bookingUrl, inviteFeeLine, bookingEmailHtml,
   dropBufferConflicts, reconcileConsultOptionWithPayment,
   CONSULT_FEE_CENTS, CONSULT_HST_PCT, consultTotalWithTax,

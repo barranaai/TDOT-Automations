@@ -171,6 +171,43 @@ function rebookWords({ directOn = true } = {}) {
     : 'To book again: book the new time in Square and tell the admin — the app cannot add it yet.';
 }
 
+/**
+ * The words of the Needs-attention line "Consultation cancelled — decide refund or rebook" (one per client
+ * record at Booking Status "Cancelled", whoever set it). Pure.
+ *
+ * @param {object} o
+ *   lead         the client record (bookedSlot, squareConsultTxnId)
+ *   paid         consultPaymentService.paidState(lead), or null when it could not be read
+ *   reason       the record's "Cancel reason" text ('' = none). The app writes one when IT cancels.
+ *   reasonKnown  false = the reason could not be read just now (nothing is claimed about who cancelled)
+ *   directOn     is "＋ Direct consultation" switched on (rebookWords)
+ * @returns {{ slot: string, sinceMs: number, why: string, todo: string, by: 'app'|'hand'|'unknown' }}
+ */
+function cancelledItemWords({ lead, paid = null, reason = '', reasonKnown = true, directOn = true } = {}) {
+  const l = lead || {};
+  const slot = s(l.bookedSlot).slice(0, 16);
+  const times = timesOf(slot);
+  const paidOnline = !!paid && paid.paid === 'app' && s(l.squareConsultTxnId) !== 'free-config';
+  const paidLine = paidOnline ? ` ${paidWords(paid.paidCents)}.` : '';
+  const when = slot ? `The consultation on ${slot}` : 'The consultation';
+  const rebook = rebookWords({ directOn });
+  const money = paidOnline ? 'Decide: refund in Square, or book the client again. ' : '';
+  const out = { slot, sinceMs: times ? times.cutoffMs : 0 };
+  if (s(reason)) {
+    return { ...out, by: 'app',
+      why: `${when} was cancelled because the client was not ready 24 hours before.${paidLine}`,
+      todo: `${money || 'Decide whether to book the client again. '}${rebook} The reason is in the note on the client's record. Then mark this handled.` };
+  }
+  if (reasonKnown) {
+    return { ...out, by: 'hand',
+      why: `Booking Status was set to Cancelled by hand. The client was not told by the app.${paidLine}`,
+      todo: `Check that the client was told. ${money}${rebook} Then mark this handled.` };
+  }
+  return { ...out, by: 'unknown',
+    why: `${when} is marked Cancelled. The app could not read why just now.${paidLine}`,
+    todo: `Read the notes on the client's record. ${money}${rebook} Then mark this handled.` };
+}
+
 /** One plain sentence per code — for the preview page and the report lines. */
 const WHY = Object.freeze({
   'not-booked':               'This lead has no booked consultation.',
@@ -735,7 +772,7 @@ module.exports = {
   MARKS, WARN_CLAIM_MARK, WARN_SENT_MARK, WARN_FAIL_MARK, CANCEL_CLAIM_MARK, CANCEL_EMAIL_MARK, CANCEL_DONE_MARK,
   readMarkers, clientToldCancelled,
   // words
-  REASON_WORDS, reasonWords, missingWords, rebookWords, paidWords,
+  REASON_WORDS, reasonWords, missingWords, rebookWords, paidWords, cancelledItemWords,
   warnClaimNote, warnSentNote, warnFailedNote, cancelClaimNote, cancelEmailNote, cancelEmailFailedNote, cancelStoppedNote,
   cancelDoneNote, cancelReasonText,
   // emails (DRAFT)

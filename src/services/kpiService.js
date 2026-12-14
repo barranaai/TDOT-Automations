@@ -27,6 +27,10 @@
  *     bookings: abandoned holds are their own number (consultations.abandonedHolds), holds
  *     still running are consultations.holdsInProgress. By consultant / by owner, the mode
  *     split, new/existing and the booking-link revenue use the same rule.
+ *     A CANCELLED consultation (Booking Status "Cancelled") is none of the three: not a
+ *     booking, not a hold, not an abandoned hold — and its booking-link fee leaves the
+ *     consultation revenue although nothing was refunded (it counts again when the client
+ *     is booked again). No "cancelled" number is reported.
  *   - Consulted / held = a consultation in the month that has already happened (its booked
  *     time — or, with none, its held date — on or before NOW). A later one is "Upcoming".
  *     NOW is injected (opts.now) so the numbers are testable.
@@ -241,6 +245,7 @@ function nowWall(now) { return torontoWallClock(new Date(now).toISOString()); }
 function bookingKind(l, now = Date.now()) {
   const s = (v) => String(v || '').trim();
   const st = s(l.bookingStatus);
+  if (st === 'Cancelled') return 'cancelled';   // a cancelled consultation is no booking, no hold and no abandoned hold
   if (st !== 'Abandoned' && st !== 'Slot Held') return 'booked';
   let paid = false;
   try { paid = !!consultPayment.paidState(l).paid; } catch (_) { /* unreadable: not paid */ }

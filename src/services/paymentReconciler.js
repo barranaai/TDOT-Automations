@@ -90,6 +90,11 @@ async function reconcilePayments() {
 
       if (kind === 'lead') {
         if (lead.bookingStatus === 'Booked') continue; // already registered
+        // A CANCELLED consultation: the payment it was booked with must never book it again (the cancel is
+        // only hours after that payment, inside this look-back). A NEW payment on it goes on to confirmSlot,
+        // which tells staff once and books nothing — once said, this sweep leaves it alone.
+        if (String(lead.bookingStatus || '').trim() === 'Cancelled'
+          && (String(lead.squareConsultTxnId || '').trim() === String(payment.id) || require('./bookingService').cancelledPaymentNoted(payment.id))) continue;
         console.warn(`[Reconciler] Recovering unregistered CONSULT payment ${payment.id} for lead ${leadId} (status was "${lead.bookingStatus}")`);
         // Pass the paid amount so the option reconcile records paidCents — the
         // consult agreement states the amount actually collected (incl. HST).
