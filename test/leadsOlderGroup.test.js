@@ -325,7 +325,7 @@ test('on: the cards, the tab numbers, the Due today number and the categories ar
   }
 });
 
-test('on: closed by default on every tab — Not classified yet, a card where groups start open, a search, a Stage filter, a glance box', async () => {
+test('on: closed by default on every tab — Not classified yet, a card where groups start open, a Stage filter, a glance box; a search that finds only older leads opens it', async () => {
   const p = await leadsPage({ glance: true });
   const homes = Object.fromEntries(p.rows.map((r) => [r.id, r.home]));
   for (const t of p.tabs().map((x) => x.getAttribute('data-quick'))) {
@@ -341,13 +341,20 @@ test('on: closed by default on every tab — Not classified yet, a card where gr
   assert.equal(homes['515'], 'none');
   p.tab('none').click();
   assert.equal(p.state().older, 'shut');
-  // a search that matches an older lead: the group is there, with its count, closed
+  // a search that matches only an older lead (review fix): New has no match, so the older group opens like any group and
+  // the lead is on screen; no greyed "New · 0" heading above it
   p.tab('').click();
   p.$('q-search').value = 'Person 515'; p.st().q = 'Person 515'; p.apply();
-  assert.equal(p.state().older, 'shut');
+  assert.equal(p.state().older, 'open');
+  assert.deepEqual(p.drawn().older, ['515'], 'the lead row is drawn');
+  assert.equal(p.head('new'), undefined, 'no empty New heading');
   assert.match(words(p.head('older')), /· 1 /);
   assert.deepEqual(p.SHOWN(), ['515'], 'Export still sends the match');
+  // closed by the person under this search: stays closed for it
+  p.head('older').onclick({ target: p.head('older') });
+  assert.equal(p.state().older, 'shut');
   p.sb.LeadsTable.clearFilters();
+  assert.equal(p.state().older, 'shut', 'no search: closed again');
   // the Stage filter New (what a glance box sets): New open, the older group closed, nothing hidden
   p.st().sel.phase = ['new']; p.apply();
   assert.equal(p.state().new, 'open');
@@ -383,6 +390,25 @@ test('on: the stage buttons — no new button; New\'s number is the whole New st
   assert.equal(q.state().older, 'open');
 });
 
+test('on, every New lead older with no search (review fix): no "New · 0" heading; the older group closed in New\'s place; the New button counts them and opens it', async () => {
+  // the board with every recent New lead taken out: New's leads are only the two older ones
+  const base = await leadsPage({ older: false });
+  const recentNew = base.rows.filter((r) => String(r.phase) === 'new' && !OLD.includes(String(r.id))).map((r) => String(r.id));
+  assert.ok(recentNew.length > 0);
+  const list = H.board().filter((l) => !recentNew.includes(String(l.id)));
+  const p = await leadsPage({ list }), off = await leadsPage({ older: false, list });
+  assert.equal(p.head('new'), undefined, 'no empty New heading');
+  const keys = p.heads().map((h) => h.getAttribute('data-gk')), offKeys = off.heads().map((h) => h.getAttribute('data-gk'));
+  assert.deepEqual(keys, offKeys.map((k) => (k === 'new' ? 'older' : k)), 'the older group where New was');
+  assert.equal(p.state().older, 'shut');
+  assert.deepEqual(p.strip().map(words), off.strip().map(words), 'the stage buttons as off (New 2)');
+  const nb = p.strip().find((b) => b.getAttribute('data-go') === 'new');
+  assert.equal(words(nb), 'New 2');
+  nb.onclick();
+  assert.equal(p.state().older, 'open');
+  assert.deepEqual(p.cards(), off.cards());
+});
+
 test('on: the heading\'s own Export sends that group only, named after the category and the group; the page Export sends every group', async () => {
   const p = await leadsPage();
   const x = p.head('older').querySelector('.lql-grp-x');
@@ -416,11 +442,15 @@ test('the older functions, run alone: split, default open, open map, strip, go',
   assert.deepEqual(O.lqlOlderSplit(plain, say), plain);
   // default open: never the older group; New empty on All → the next stage, not the older group
   const g2 = O.lqlOlderGroups(LQL.lqlGroups, rows.filter((r) => r.id !== 1), ['new', 'invite'], label, say);
+  assert.deepEqual(g2.map((x) => x.key), ['older', 'invite'], 'New with no row of its own: no New group');
   assert.deepEqual(O.lqlOlderDefaultOpen(LQL.lqlDefaultOpen, '', g2), ['invite']);
   assert.deepEqual(O.lqlOlderDefaultOpen(LQL.lqlDefaultOpen, 'urgent-unclear', g), ['new', 'invite']);
   const om = (tab, gs, o) => O.lqlOlderOpenMap(LQL.lqlOpenMap, tab, gs, o);
   assert.equal(om('urgent-unclear', g, {}).older, false);
-  assert.equal(om('', g, { filtered: true, temp: {} }).older, false, 'under a filter too');
+  assert.equal(om('', g, { filtered: true, temp: {} }).older, false, 'under a filter too, while New has a match');
+  assert.equal(om('', g2, { filtered: true, temp: {} }).older, true, 'under a filter that leaves New empty: opens like any group');
+  assert.equal(om('', g2, { filtered: true, temp: { older: false } }).older, false, '…unless closed under this search');
+  assert.equal(om('', g2, {}).older, false, 'no filter: closed even with New empty');
   assert.equal(om('', g, { filtered: true, temp: { older: true } }).older, true, 'opened under this search');
   assert.equal(om('', g, { kept: { older: true } }).older, true, 'kept open');
   assert.equal(om('', g, { kept: { older: false } }).older, false);
@@ -428,6 +458,8 @@ test('the older functions, run alone: split, default open, open map, strip, go',
   let seen = null;
   O.lqlOlderStrip((gs) => { seen = gs; return ''; }, g, 4, {}, false, say);
   assert.deepEqual(seen.map((x) => [x.key, x.rows.map((r) => r.id)]), [['new', [1, 2, 4]], ['invite', [3]]]);
+  O.lqlOlderStrip((gs) => { seen = gs; return ''; }, g2, 3, {}, false, say);
+  assert.deepEqual(seen.map((x) => [x.key, x.title, x.rows.map((r) => r.id)]), [['new', 'New', [2, 4]], ['invite', 'Invite sent', [3]]], 'New still a button when its heading is left out');
 });
 
 // ══ Engine Controls ══════════════════════════════════════════════════════════════════════════════════════════

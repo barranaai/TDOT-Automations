@@ -758,13 +758,17 @@ function lqlStart() {
 // ── "Older, never invited" (LEADS_OLDER_GROUP, 2026-12-14): on the page ONLY while that switch is on ─────────────────
 // The owner's option B: the leads leadPlanRules.oldUntouched picks (received before 1 Dec 2026, never invited, an empty
 // Lead plan cell — the server marks their rows older: true; the rule is not copied here) are shown in their own group,
-// directly under New, CLOSED until a person opens it (on every tab, also under a search, a filter or a glance box).
+// directly under New, CLOSED until a person opens it (on every tab; under a search, a filter or a glance box too while
+// New itself has a match on view — when the search or filter leaves New empty, it opens like any group, review 2026-12-14).
+// When every New lead on view is an older one, the empty New heading is left out (the stage button New still counts them
+// all and goes to the older group): never "New · 0" above leads that are only shown apart.
 // A display split of the New group only: the stage buttons (New's number is the whole stage; no new button), the cards,
 // the boxes, the filters, Export and each lead's category are unchanged. Nothing is saved or changed on any lead.
 // Each function takes the function it wraps as its first argument (base); lqlOlderInstall puts them in place on the page.
 
 /** The New group split in two: the rows marked older: true go to their own group (key 'older'), directly after New; New
-    keeps the rest. Stable. No such row (with the search and filters): the groups exactly as they were. */
+    keeps the rest. Stable. No such row (with the search and filters): the groups exactly as they were. Every New row an
+    older one: the older group in New's place, no New heading (it carries New's title for the stage button). */
 function lqlOlderSplit(groups, say) {
   var out = [], w = say || {};
   (groups || []).forEach(function (g) {
@@ -772,8 +776,8 @@ function lqlOlderSplit(groups, say) {
     var keep = [], old = [];
     g.rows.forEach(function (r) { if (r && r.older === true) old.push(r); else keep.push(r); });
     if (!old.length) { out.push(g); return; }
-    out.push({ key: g.key, title: g.title, rows: keep, known: g.known });
-    out.push({ key: 'older', title: String(w.olderTitle || ''), rows: old, known: true });
+    if (keep.length) out.push({ key: g.key, title: g.title, rows: keep, known: g.known });
+    out.push({ key: 'older', title: String(w.olderTitle || ''), rows: old, known: true, newTitle: g.title, newKnown: g.known });
   });
   return out;
 }
@@ -787,22 +791,25 @@ function lqlOlderDefaultOpen(base, tab, groups, newOnly) {
   return base(tab, (groups || []).filter(function (g) { return String(g.key) !== 'older'; }), newOnly);
 }
 
-/** Open / closed: the older group is open only when the person opened it (kept for the tab, or under this very search).
-    Everything else exactly as lqlOpenMap answers. */
+/** Open / closed: the older group is open only when the person opened it (kept for the tab, or under this very search) —
+    except under a search or filter that leaves New with no match on view: then it opens like any group (a name search
+    that finds only an older lead shows that lead). Everything else exactly as lqlOpenMap answers. */
 function lqlOlderOpenMap(base, tab, groups, o) {
-  var m = base(tab, groups, o), x = o || {}, pick = (x.filtered ? x.temp : x.kept) || {};
+  var m = base(tab, groups, o), x = o || {}, pick = (x.filtered ? x.temp : x.kept) || {}, newRows = 0;
+  (groups || []).forEach(function (g) { if (String(g.key) === 'new') newRows = g.rows.length; });
+  if (x.filtered && !newRows) return m;
   if (m.older === true && !(lqlHas(pick, 'older') && pick.older === true)) m.older = false;
   return m;
 }
 
 /** The stage buttons: no button for the older group; New's number is the whole New stage (its rows and the older ones). */
 function lqlOlderStrip(base, groups, total, stage, filtered, say) {
-  var old = null, list = [];
-  (groups || []).forEach(function (g) { if (String(g.key) === 'older') old = g; });
+  var old = null, hasNew = false, list = [];
+  (groups || []).forEach(function (g) { if (String(g.key) === 'older') old = g; if (String(g.key) === 'new') hasNew = true; });
   if (!old) return base(groups, total, stage, filtered, say);
   groups.forEach(function (g) {
     var id = String(g.key);
-    if (id === 'older') return;
+    if (id === 'older') { if (!hasNew) list.push({ key: 'new', title: old.newTitle, rows: old.rows.slice(), known: old.newKnown }); return; }
     list.push(id === 'new' ? { key: g.key, title: g.title, rows: g.rows.concat(old.rows), known: g.known } : g);
   });
   return base(list, total, stage, filtered, say);
