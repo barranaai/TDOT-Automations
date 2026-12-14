@@ -98,6 +98,22 @@
  *   shows one line while LEAD_QUALIFY is not off.
  *   Read on every call, like CLIENT_IDS.
  *
+ * And the switch for the old never-invited leads on the Leads list (2026-12-14,
+ * owner's option B — screen only, nothing is changed on any lead):
+ *
+ *   LEADS_OLDER_GROUP = off | on   (anything else, or unset, is off)
+ *     off — every page, answer, export and email exactly as before.
+ *     on  — only while LEAD_QUALIFY=on (and the Lead plan column is made):
+ *           on the Leads list the leads that leadPlanRules.oldUntouched picks
+ *           (received before TRIAGE_FROM_DAY, 1 Dec 2026, never invited, an
+ *           empty Lead plan cell — the rule that already keeps them off Needs
+ *           triage) are shown in their own group "Older, never invited",
+ *           directly under the New group, closed until opened. The rows of GET
+ *           /api/leads carry older: true for them. Card numbers, the at-a-glance
+ *           boxes, the filters and each lead's category are unchanged; nothing
+ *           is written to Monday. Engine Controls shows one line while it is on.
+ *   Read on every call, like CLIENT_IDS.
+ *
  * And three switches on the shared Monday caller (ops-admin workspace plan
  * v2, step 1, 2026-12-11). They live with the code they switch — read there,
  * not here — and all three are read on every call:
@@ -197,6 +213,12 @@ function leadCloseEnabled() {
   return leadQualifyMode() === 'on' && on(process.env.LEAD_CLOSE);
 }
 
+/** 'off' | 'on' — the LEADS_OLDER_GROUP switch (2026-12-14); anything else is off. */
+function leadsOlderGroupMode() {
+  const v = String(process.env.LEADS_OLDER_GROUP == null ? '' : process.env.LEADS_OLDER_GROUP).trim().toLowerCase();
+  return v === 'on' ? 'on' : 'off';
+}
+
 /** 'off' | 'on' — the BOOKING_REMINDER_3 switch (PB4-Q7 = B, 2026-12-09); anything else is off. */
 function bookingReminder3Mode() {
   const v = String(process.env.BOOKING_REMINDER_3 == null ? '' : process.env.BOOKING_REMINDER_3).trim().toLowerCase();
@@ -260,4 +282,8 @@ module.exports = {
   bookingReminder3Mode,
   bookingReminder3From,
   bookingReminder3On: () => bookingReminder3Mode() === 'on' && !!bookingReminder3From(),
+  // The old never-invited leads in their own closed group on the Leads list (2026-12-14). Default OFF. Counts only with
+  // LEAD_QUALIFY=on: ask services/leadPlanGate.olderGroupOn().
+  leadsOlderGroupMode,
+  leadsOlderGroupOn: () => leadsOlderGroupMode() === 'on',
 };

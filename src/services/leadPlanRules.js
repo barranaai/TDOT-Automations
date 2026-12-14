@@ -545,7 +545,8 @@ function actionKey(client, review, overdue, due, laneCode) {
  * @param {{ok:boolean, plan?:object}} parsed  parse(lead.leadPlan)
  * @param {string} today    today's Toronto day
  * @param {boolean} closeOn leadPlanGate.closeOn()
- * @param {{phase?:string, createdDay?:string}} [ctx]  the row's stage tab and received day (for PB4-Q13)
+ * @param {{phase?:string, createdDay?:string, older?:boolean}} [ctx]  the row's stage tab and received day (for PB4-Q13);
+ *   older: LEADS_OLDER_GROUP on — the row gets older: true when oldUntouched picks it
  *
  * A list row exists only with LEAD_QUALIFY=on (its one caller, consultantPortalService.loadLeadsQueue, is behind leadPlanGate.partB()), so the
  * lane here is always the list's lane: listOn is true (answer A1 = B, see lane()). The row's lane, its action order,
@@ -582,6 +583,9 @@ function listRow(lead, parsed, today, closeOn, ctx) {
     home: homeOf(l, d, ok),
   };
   if (d.review) row.reviewWhy = riskSignals(l, today).why[0] || '';
+  // LEADS_OLDER_GROUP (2026-12-14, screen only): with ctx.older true, a lead that oldUntouched picks (the same rule, the
+  // same facts as Needs triage reads above) is marked for the "Older, never invited" group under New. Without it: no key.
+  if (ctx && ctx.older === true && oldUntouched({ ...ctx, cellEmpty })) row.older = true;
   if (d.closed) {
     const c = plan.c || {};
     row.closeReason = s(c.reason);

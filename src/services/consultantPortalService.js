@@ -602,8 +602,10 @@ async function loadLeadsQueue() {
   // panel and off give the same rows.
   const gate = require('./leadPlanGate');
   const lqOn = gate.partB(), closeOn = gate.closeOn();
+  // LEADS_OLDER_GROUP (2026-12-14, screen only): the rows the "Older, never invited" group takes carry older: true.
+  const olderOn = lqOn && gate.olderGroupOn();
   if (_leadsQueueCache.rows && (Date.now() - _leadsQueueCache.at) < LEADS_QUEUE_CACHE_MS && _leadsQueueCache.glanceOn === glanceOn
-    && _leadsQueueCache.lqOn === lqOn && _leadsQueueCache.closeOn === closeOn) {
+    && _leadsQueueCache.lqOn === lqOn && _leadsQueueCache.closeOn === closeOn && (_leadsQueueCache.olderOn === true) === olderOn) {
     return _leadsQueueCache;
   }
   const leads = await require('./leadSnapshot').leads();
@@ -665,7 +667,8 @@ async function loadLeadsQueue() {
     const today = rules.torontoToday(urgentNow);
     for (let i = 0; i < rows.length; i++) {
       const l = onList[i];
-      Object.assign(rows[i], rules.listRow(l, rules.parse(l.leadPlan), today, closeOn, { phase: rows[i].phase, createdDay: rows[i].createdDay }));
+      Object.assign(rows[i], rules.listRow(l, rules.parse(l.leadPlan), today, closeOn,
+        olderOn ? { phase: rows[i].phase, createdDay: rows[i].createdDay, older: true } : { phase: rows[i].phase, createdDay: rows[i].createdDay }));
     }
   }
   rows.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || Number(b.id) - Number(a.id));
@@ -681,7 +684,7 @@ async function loadLeadsQueue() {
       });
     } catch (err) { console.warn(`[Leads] the at-a-glance numbers could not be counted: ${err.message}`); glance = null; }
   }
-  _leadsQueueCache = { at: Date.now(), rows, glance, glanceOn, lqOn, closeOn };
+  _leadsQueueCache = olderOn ? { at: Date.now(), rows, glance, glanceOn, lqOn, closeOn, olderOn } : { at: Date.now(), rows, glance, glanceOn, lqOn, closeOn };
   return _leadsQueueCache;
 }
 

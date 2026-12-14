@@ -50,4 +50,8 @@ function closeOn() { return CLOSE_BUILT && leadPlanLive() && features.leadCloseE
  */
 function closureKept() { return CLOSE_BUILT && leadPlanLive(); }
 
-module.exports = { leadPlanLive, partA, partB, closeOn, closureKept, CLOSE_BUILT };
+/** The old never-invited leads in their own closed group on the Leads list (LEADS_OLDER_GROUP, 2026-12-14): the switch on
+ *  AND Part B (LEAD_QUALIFY=on, the column made). Screen only — nothing is ever written for it. */
+function olderGroupOn() { return partB() && features.leadsOlderGroupOn(); }
+
+module.exports = { leadPlanLive, partA, partB, closeOn, closureKept, olderGroupOn, CLOSE_BUILT };

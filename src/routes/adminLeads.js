@@ -60,6 +60,9 @@ function buildLeadsQueueHTML() {
   const closeOn = lqOn && gate.closeOn();
   const LQL = lqOn ? require('./leadsPlanListUi') : null;
   const lqCfg = lqOn ? { owners: require('../services/leadSheetOwners').fromEnv().owners, close: closeOn, glance: lgOn } : null;
+  // "Older, never invited" (LEADS_OLDER_GROUP, 2026-12-14 — screen only): only with LEAD_QUALIFY=on. Off = not a byte.
+  const olderOn = lqOn && gate.olderGroupOn();
+  if (olderOn) lqCfg.older = true;
   // The 3rd booking reminder (PB4-Q7 = B): its stage tab, colour and words only while it is live (read on every page
   // build). Not live = '' = the page is exactly the old page.
   const BR3 = require('../services/bookingRemindersService');
@@ -121,7 +124,7 @@ function buildLeadsQueueHTML() {
   #q-phase .lt-tab[data-quick="new"], #q-phase .lt-tab[data-quick="invite"] { --tn-bg:var(--st-blue-bg); --tn-fg:var(--st-blue-fg); --tn-solid:var(--st-blue-solid); }
   #q-phase .lt-tab[data-quick="reminder1"], #q-phase .lt-tab[data-quick="reminder2"] { --tn-bg:var(--st-amber-bg); --tn-fg:var(--st-amber-fg); --tn-solid:var(--st-amber-solid); }
   #q-phase .lt-tab[data-quick="expired"] { --tn-bg:var(--st-red-bg); --tn-fg:var(--st-red-fg); --tn-solid:var(--st-red-solid); }${r3 ? `
-  #q-phase .lt-tab[data-quick="reminder3"] { --tn-bg:var(--st-amber-bg); --tn-fg:var(--st-amber-fg); --tn-solid:var(--st-amber-solid); }` : ''}${lqOn ? LQL.LEADS_PLAN_LIST_CSS : ''}
+  #q-phase .lt-tab[data-quick="reminder3"] { --tn-bg:var(--st-amber-bg); --tn-fg:var(--st-amber-fg); --tn-solid:var(--st-amber-solid); }` : ''}${lqOn ? LQL.LEADS_PLAN_LIST_CSS : ''}${olderOn ? LQL.OLDER_CSS : ''}
   ${DELETE_UI_CSS}
   ${BLACKLIST_UI_CSS}
   ${REFERRAL_CSS}

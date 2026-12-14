@@ -47,6 +47,10 @@ process.env.MONDAY_TRIM_NEEDS_ATTENTION = '';
 /* The readiness trim (MONDAY_TRIM_READINESS, 2026-12-14) is OFF for the whole suite: every older readiness test sees the
    daily check read Monday as before. Its own test sets it per test (test/mondayTrimReadiness.test.js). */
 process.env.MONDAY_TRIM_READINESS = '';
+/* The old never-invited leads' own group on the Leads list (LEADS_OLDER_GROUP, 2026-12-14) is OFF for the whole suite: the
+   older Leads list tests pin the page and the rows as they are with it off. Its own test sets it per test
+   (test/leadsOlderGroup.test.js). */
+process.env.LEADS_OLDER_GROUP = '';
 
 const DENY = /(^|\.)(squareup\.com|squareupsandbox\.com|monday\.com|microsoft\.com|microsoftonline\.com|live\.com|office\.com|documenso\.com|cloudconvert\.com|zoom\.us|sharepoint\.com|onedrive\.com|anthropic\.com|onrender\.com|googleapis\.com)$/i;
 

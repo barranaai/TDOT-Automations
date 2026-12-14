@@ -122,6 +122,14 @@ const LQL_SAY = {
   dueReview: 'Review open',
 };
 
+/** The words of the "Older, never invited" group (LEADS_OLDER_GROUP, 2026-12-14 — the owner's option B). They reach the
+    page ONLY while that switch is on (merged into LQL.words.say there; off = the words above, exactly). The note is the
+    group heading's muted line; the day in it is leadPlanRules.TRIAGE_FROM_DAY in words (a test pins the two together). */
+const LQL_OLDER_SAY = {
+  olderTitle: 'Older, never invited',
+  olderNote: 'Received before 1 Dec 2026 and never invited. Shown apart so New shows recent leads. Nothing is changed on these leads.',
+};
+
 /** The words the page needs (the Lead plan's own: leadPlanRules, never copied; this page's new ones: LQL_SAY). */
 const LQL_WORDS = {
   homes: rules.HOME_WORDS,
@@ -747,6 +755,78 @@ function lqlStart() {
   }
 }
 
+// ── "Older, never invited" (LEADS_OLDER_GROUP, 2026-12-14): on the page ONLY while that switch is on ─────────────────
+// The owner's option B: the leads leadPlanRules.oldUntouched picks (received before 1 Dec 2026, never invited, an empty
+// Lead plan cell — the server marks their rows older: true; the rule is not copied here) are shown in their own group,
+// directly under New, CLOSED until a person opens it (on every tab, also under a search, a filter or a glance box).
+// A display split of the New group only: the stage buttons (New's number is the whole stage; no new button), the cards,
+// the boxes, the filters, Export and each lead's category are unchanged. Nothing is saved or changed on any lead.
+// Each function takes the function it wraps as its first argument (base); lqlOlderInstall puts them in place on the page.
+
+/** The New group split in two: the rows marked older: true go to their own group (key 'older'), directly after New; New
+    keeps the rest. Stable. No such row (with the search and filters): the groups exactly as they were. */
+function lqlOlderSplit(groups, say) {
+  var out = [], w = say || {};
+  (groups || []).forEach(function (g) {
+    if (String(g.key) !== 'new') { out.push(g); return; }
+    var keep = [], old = [];
+    g.rows.forEach(function (r) { if (r && r.older === true) old.push(r); else keep.push(r); });
+    if (!old.length) { out.push(g); return; }
+    out.push({ key: g.key, title: g.title, rows: keep, known: g.known });
+    out.push({ key: 'older', title: String(w.olderTitle || ''), rows: old, known: true });
+  });
+  return out;
+}
+
+/** lqlGroups, then the split. */
+function lqlOlderGroups(base, rows, order, labelOf, say) { return lqlOlderSplit(base(rows, order, labelOf, say), say); }
+
+/** The groups a tab opens by itself, never the older group: chosen as if it were not there (on All with New empty, the
+    next stage with leads opens — not the older group). */
+function lqlOlderDefaultOpen(base, tab, groups, newOnly) {
+  return base(tab, (groups || []).filter(function (g) { return String(g.key) !== 'older'; }), newOnly);
+}
+
+/** Open / closed: the older group is open only when the person opened it (kept for the tab, or under this very search).
+    Everything else exactly as lqlOpenMap answers. */
+function lqlOlderOpenMap(base, tab, groups, o) {
+  var m = base(tab, groups, o), x = o || {}, pick = (x.filtered ? x.temp : x.kept) || {};
+  if (m.older === true && !(lqlHas(pick, 'older') && pick.older === true)) m.older = false;
+  return m;
+}
+
+/** The stage buttons: no button for the older group; New's number is the whole New stage (its rows and the older ones). */
+function lqlOlderStrip(base, groups, total, stage, filtered, say) {
+  var old = null, list = [];
+  (groups || []).forEach(function (g) { if (String(g.key) === 'older') old = g; });
+  if (!old) return base(groups, total, stage, filtered, say);
+  groups.forEach(function (g) {
+    var id = String(g.key);
+    if (id === 'older') return;
+    list.push(id === 'new' ? { key: g.key, title: g.title, rows: g.rows.concat(old.rows), known: g.known } : g);
+  });
+  return base(list, total, stage, filtered, say);
+}
+
+/** The New stage button: goes to New; when every New lead on view is in the older group, to that group. */
+function lqlOlderGo(base, id) {
+  var L = LQL.last;
+  id = String(id);
+  if (id === 'new' && L && !L.count['new'] && L.count.older) return base('older');
+  return base(id);
+}
+
+/** Put the five in place of lqlGroups, lqlDefaultOpen, lqlOpenMap, lqlStripHtml and lqlGo (the page's own globals: every
+    caller reads them by name when it runs). Runs once, right after the page functions. */
+function lqlOlderInstall() {
+  var b = { groups: lqlGroups, def: lqlDefaultOpen, open: lqlOpenMap, strip: lqlStripHtml, go: lqlGo };
+  lqlGroups = function (rows, order, labelOf, say) { return lqlOlderGroups(b.groups, rows, order, labelOf, say); };
+  lqlDefaultOpen = function (tab, groups, newOnly) { return lqlOlderDefaultOpen(b.def, tab, groups, newOnly); };
+  lqlOpenMap = function (tab, groups, o) { return lqlOlderOpenMap(b.open, tab, groups, o); };
+  lqlStripHtml = function (groups, total, stage, filtered, say) { return lqlOlderStrip(b.strip, groups, total, stage, filtered, say); };
+  lqlGo = function (id) { return lqlOlderGo(b.go, id); };
+}
+
 const NL = '\n';
 /** In the first page script, in place of the old renderRows block (it starts with the same globals line Export reads). */
 const LQL_ROW_FUNCTIONS = [
@@ -759,6 +839,9 @@ const LQL_ROW_FUNCTIONS = [
   lqlPickCols, lqlRowHtml, lqlDrawStrip, lqlDrawGroups, lqlOpenTab, lqlDrawLines, lqlToggleAll, lqlDueToggle, lqlRenderRows,
 ];
 
+/** The "Older, never invited" functions (LEADS_OLDER_GROUP on only), then their install. */
+const LQL_OLDER_FUNCTIONS = [lqlOlderSplit, lqlOlderGroups, lqlOlderDefaultOpen, lqlOlderOpenMap, lqlOlderStrip, lqlOlderGo, lqlOlderInstall];
+
 // ══ NODE SIDE: the page's settings, markup and CSS ════════════════════════════════════════════════════════════════
 
 const UNSAFE = /[<\\`]|\$\{/;
@@ -766,6 +849,9 @@ const WORDS_JSON = JSON.stringify(LQL_WORDS);
 // The words go into a page script: plain text only — checked here, once.
 if (UNSAFE.test(WORDS_JSON)) throw new Error('leadsPlanListUi: the page words must be plain text');
 if (/["<>\\`]|\$\{/.test(Object.keys(LQL_PAGE_WORDS).map((k) => LQL_PAGE_WORDS[k]).join(''))) throw new Error('leadsPlanListUi: the page-build words must be plain words');
+// With LEADS_OLDER_GROUP on: the same words, the older group's two added to say (off = WORDS_JSON, exactly).
+const OLDER_WORDS_JSON = JSON.stringify(Object.assign({}, LQL_WORDS, { say: Object.assign({}, LQL_SAY, LQL_OLDER_SAY) }));
+if (UNSAFE.test(OLDER_WORDS_JSON) || /["<>\\`]|\$\{/.test(LQL_OLDER_SAY.olderTitle + LQL_OLDER_SAY.olderNote)) throw new Error('leadsPlanListUi: the older group words must be plain words');
 // …and the words that sit inside a quoted sentence of the page script: no straight quote mark, one line.
 if (/['"\n\r]/.test(LQL_PAGE_WORDS.exportNarrow)) throw new Error('leadsPlanListUi: the Export words must carry no straight quote mark');
 
@@ -785,17 +871,20 @@ function stageCfg(r3) {
   return { hints, tones };
 }
 
-/** The page's settings as page-script JSON. cfg: { owners, close, glance, r3 }. The owners' names are already cleaned
+/** The page's settings as page-script JSON. cfg: { owners, close, glance, r3, older }. older (LEADS_OLDER_GROUP on): the
+    older group's words, its heading note (as its stage hint) and its grey colour are added — without it, not a byte. The owners' names are already cleaned
     (leadSheetOwners); a name that still is not plain text (it never is) drops the owner lines rather than the page.
     homes = every home id this page knows (the stale-page line reads it). */
 function cfgJson(cfg) {
   const c = cfg || {};
   let owners = JSON.stringify((c.owners && typeof c.owners === 'object') ? c.owners : {});
   if (UNSAFE.test(owners)) owners = '{}';
-  const rest = '"stage":' + JSON.stringify(stageCfg(c.r3)) + ',"how":' + JSON.stringify(rules.HOME_HOW)
+  const sc = stageCfg(c.r3);
+  if (c.older) { sc.hints.older = LQL_OLDER_SAY.olderNote; sc.tones.older = 'grey'; }
+  const rest = '"stage":' + JSON.stringify(sc) + ',"how":' + JSON.stringify(rules.HOME_HOW)
     + ',"homes":' + JSON.stringify(rules.HOME_ORDER.concat(c.close ? ['closed'] : [], ['not-wanted']));
   if (UNSAFE.test(rest)) throw new Error('leadsPlanListUi: the stage words and the category words must be plain text');
-  return '{"owners":' + owners + ',"close":' + !!c.close + ',"glance":' + !!c.glance + ',"words":' + WORDS_JSON + ',' + rest + '}';
+  return '{"owners":' + owners + ',"close":' + !!c.close + ',"glance":' + !!c.glance + ',"words":' + (c.older ? OLDER_WORDS_JSON : WORDS_JSON) + ',' + rest + '}';
 }
 
 /** The first script's piece (replaces the old renderRows block): the same globals line, the functions, the state, renderRows. */
@@ -803,6 +892,7 @@ function leadsPlanRowsJs(cfg) {
   return "var SHOWN=[], SHOWN_TAB='';   /* what the table is showing right now — what Export sends */" + NL
     + '/* ── The Leads list by category (leadsPlanListUi.js) ── */' + NL
     + LQL_ROW_FUNCTIONS.map(function (f) { return f.toString(); }).join(NL) + NL
+    + (cfg && cfg.older ? '/* ── Older, never invited (LEADS_OLDER_GROUP) ── */' + NL + LQL_OLDER_FUNCTIONS.map(function (f) { return f.toString(); }).join(NL) + NL + 'lqlOlderInstall();' + NL : '')
     + 'var LQL = lqlState(' + cfgJson(cfg) + ');' + NL
     + 'function renderRows(rows,why,st,h){ return lqlRenderRows(rows,why,st,h); }';
 }
@@ -1036,6 +1126,15 @@ ${leadsCardsCss()}${GROUPS_CSS}
 `;
 if (/[`\\]|\$\{/.test(LEADS_PLAN_LIST_CSS)) throw new Error('leadsPlanListUi: the page CSS must carry no backtick, backslash or dollar-brace');
 
+/** The "Older, never invited" heading (LEADS_OLDER_GROUP on only; adminLeads.js adds it after LEADS_PLAN_LIST_CSS): its
+    muted note stays on screen on a phone while the group is closed (every other closed heading hides its hint there) —
+    the note says nothing is changed on these leads. */
+const OLDER_CSS = `
+  /* Older, never invited (LEADS_OLDER_GROUP): the note under the name on a phone, also while the group is closed */
+  @media (max-width:760px) { tr.lql-grp.shut[data-gk="older"] .lql-grp-h { display:block; } }
+`;
+if (/[`\\]|\$\{/.test(OLDER_CSS)) throw new Error('leadsPlanListUi: the older group CSS must carry no backtick, backslash or dollar-brace');
+
 /**
  * The "at a glance" boxes, quieter (Faran's answer A2 = B, 2026-12-10: "Keep them above, but quieter: label and number
  * on one line, with a smaller number"). ONLY on the Leads list by category while the strip is on: adminLeads.js puts this
@@ -1076,6 +1175,9 @@ const GLANCE_QUIET_CSS = `
 if (/[`\\]|\$\{|!important/.test(GLANCE_QUIET_CSS)) throw new Error('leadsPlanListUi: the quieter at-a-glance CSS must carry no backtick, backslash, dollar-brace or !important');
 
 module.exports = {
+  // LEADS_OLDER_GROUP (2026-12-14): its words, page functions and CSS — kept off the lql* names below on purpose (those are
+  // every function of the page with the switch off; a test pins that list)
+  LQL_OLDER_SAY, LQL_OLDER_FUNCTIONS, OLDER_CSS, OLDER: { lqlOlderSplit, lqlOlderGroups, lqlOlderDefaultOpen, lqlOlderOpenMap, lqlOlderStrip, lqlOlderGo, lqlOlderInstall },
   LQL_PAGE_WORDS, LQL_SAY, LQL_WORDS, LQL_COL_IDS, NOFIT_NOTE, LQL_ROW_FUNCTIONS, STAGE_TONES, CARD_LOOK, CARDS, GROUPS_CSS, TOOLS_PHONE_CSS, LEADS_PLAN_LIST_CSS, GLANCE_QUIET_CSS,
   CAT_HTML, TOOLS_HTML, PAGE_SENTENCE, PAGE_STAGE_WORD, EXPORT_TIP, EXPORT_NARROW,
   stageCfg, cfgJson, iconUrl, leadsCardsCss, leadsPlanRowsJs, leadsPlanListScript,

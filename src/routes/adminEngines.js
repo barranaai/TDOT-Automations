@@ -194,6 +194,16 @@ function r3Line(now = Date.now()) {
   return R3_LINE_START + words + LQ_LINE_END;
 }
 
+// ── "Older, never invited" (LEADS_OLDER_GROUP, 2026-12-14): one fixed line, put into the page ONLY while the switch is on
+// AND LEAD_QUALIFY=on with the Lead plan column made (read when the page is built). Off: not a byte of it is sent. Fixed
+// words — nothing about any lead is read. Plain quotes only — no backticks, no backslashes.
+const OLDER_LINE = `
+
+  <!-- Older, never invited: the switch is on (fixed words, nothing read) -->
+  <div id="leads-older-line" role="status" style="margin:18px 0 0;padding:10px 14px;border:1px solid var(--border,#e2e8f0);border-radius:10px;background:#fff;font-size:13px;line-height:1.5;color:var(--muted,#64748b)">Older, never invited: switched on (LEADS_OLDER_GROUP). On the Leads list, leads received before 1 Dec 2026 that were never invited and have no Lead plan are shown in their own closed group under New. Nothing is changed on these leads.</div>`;
+/** The line while it is on; '' otherwise. */
+function olderLine() { return require('../services/leadPlanGate').olderGroupOn() ? OLDER_LINE : ''; }
+
 /** The line for the switches now; '' while LEAD_QUALIFY is off. */
 function leadPlanLine() {
   const features = require('../../config/features');
@@ -994,7 +1004,7 @@ ${buildNavHeader('engines')}
       </div>
     </div>
 
-  </div><!-- /board-utils-grid -->${lhOn ? LH_MARKUP : ''}${reOn ? RE_MARKUP : ''}${lgOn ? LG_MARKUP : ''}${leadPlanLine()}${r3Line()}
+  </div><!-- /board-utils-grid -->${lhOn ? LH_MARKUP : ''}${reOn ? RE_MARKUP : ''}${lgOn ? LG_MARKUP : ''}${leadPlanLine()}${olderLine()}${r3Line()}
 
   <!-- Activity Log -->
   <div class="sec-hd">
@@ -1429,5 +1439,6 @@ module.exports.buildEnginesHTML = buildEnginesHTML;   // tests parse the emitted
 module.exports._leadHistoryParts = { LH_MARKUP, LH_CALL, LH_SCRIPT };   // tests: the page without these is the page as it was
 module.exports._reportEmailParts = { RE_MARKUP, RE_CALL, RE_SCRIPT };   // tests: the same for the weekly report email's pieces
 module.exports._leadsGlanceParts = { LG_MARKUP };
+module.exports._leadsOlderParts = { OLDER_LINE };
 module.exports._r3Parts = { r3Line, R3_WORDS, R3_LINE_START };   // tests: the 3rd booking reminder's line   // tests: the same for the Leads "at a glance" line
 module.exports._leadPlanParts = { LQ_LINE_START, LQ_LINE_END, LQ_WORDS, leadPlanLine, sheetOwnersSentence };   // tests: the same for the Lead plan line
