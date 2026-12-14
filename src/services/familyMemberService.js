@@ -116,6 +116,33 @@ function splitByVariant(schemaRows, { caseType, subType }, registered = require(
   return { stale, current: rows.length - stale.length };
 }
 
+/**
+ * PURE: was the case's checklist built for ANOTHER variant than the case's
+ * Case Type + Sub Type now? (shape = io.checklistShape, state = { caseType,
+ * subType }). Every schema key starts with the Case Type + Sub Type it was
+ * built for (seedPlanner): rows of another variant would not match the
+ * re-seed's keys. Leftover rows the client already uploaded to are harmless
+ * (the Re-seed button keeps them too); OPEN ones mean a second checklist.
+ *   null                                              — the rows match (or none are schema rows)
+ *   { manual: 'template' }                            — built the old Template way (no variant in its keys)
+ *   { manual: 'casetype', from, to }                  — built for another Case Type
+ *   { manual: 'subtype', from, to[, noSchema: true] } — another Sub Type of the same Case Type
+ *                                                       (noSchema: the Sub Type now has no automatic checklist)
+ * Shared by the family add and the Sub Type change note (subtypeChangeNoteService).
+ */
+function checklistVariantMismatch(shape, state) {
+  const norm = (v) => String(v || '').trim().toLowerCase();
+  if (shape.templateRows > 0) return { manual: 'template' };
+  const { stale, current } = splitByVariant(shape.schema, state);
+  const staleOpen = stale.filter((r) => ['', 'missing'].includes(norm(r.status)));   // as the Re-seed clean-up (selectStaleRows) reads "not uploaded"
+  if (!(stale.length && (current === 0 || staleOpen.length > 0))) return null;
+  const sameType = stale.every((r) => r.owner && norm(r.owner.caseType) === norm(state.caseType));
+  if (!sameType) return { manual: 'casetype', from: [...new Set(stale.map((r) => (r.owner ? r.owner.caseType : '')).filter(Boolean))].join(', ') || '(another case type)', to: state.caseType };
+  // the move needs a checklist to move onto: a blank / unknown Sub Type has none (and the Re-seed button would fail on it too)
+  const noSchema = !require('./caseSchemaService').lookup(state.caseType, state.subType || null);
+  return { manual: 'subtype', from: [...new Set(stale.map((r) => (r.owner && r.owner.subType) || r.subType))].join(', ') || '(another variant)', to: state.subType, ...(noSchema ? { noSchema: true } : {}) };
+}
+
 /** PURE: the row's name when none was given — a placeholder the manifest never shows as a label. */
 function placeholderName(boardType, key, source) {
   const n = /-(\d+)$/.exec(key || '');
@@ -351,7 +378,6 @@ async function addOne({ caseRef, cmItemId, clientName, boardType, name = '', sou
   let state = null;
   try { state = await io.caseState(cmItemId); } catch (err) { console.warn(`[Family] case state unreadable for ${caseRef}: ${err.message}`); }
   const result = { ok: true, key: memberKey, boardType, portalType, rowId, rowName, label: sectionLabel || (isPlaceholderName(rowName) ? '' : rowName), manifest: manifestState, stage: (state && state.stage) || '', reseed: null, hint: '', carry: carry && { copied: carry.copied, total: carry.total, bySection: carry.bySection, unmapped: carry.unmapped, skippedSharedTable: carry.skippedSharedTable, ambiguousDependent: carry.ambiguousDependent || 0, givenName: carry.givenName || '', unmatched: !!carry.unmatched, childNames: carry.childNames || [], attributedBlock: !!carry.attributedBlock, skipped: carry.skipped || '', written: !!carry.written, crossForm: carry.crossForm && (carry.crossForm.written || carry.crossForm.skipped === 'legacy-edition') ? { copied: carry.crossForm.written ? carry.crossForm.copied : 0, unmapped: carry.crossForm.unmapped || [], skipped: carry.crossForm.skipped || '' } : null } };
-  const norm = (v) => String(v || '').trim().toLowerCase();
   const finish = async () => {
     // A questionnaire the board calls Done is not done any more: the new
     // member's section is not complete (the client's save keeps Done on
@@ -370,28 +396,16 @@ async function addOne({ caseRef, cmItemId, clientName, boardType, name = '', sou
     // a Monday automation used to reset the flag on cases whose rows were there.
     else if (state.checklistApplied !== 'Yes' && !(shape && (shape.schema.length + shape.templateRows) > 0)) result.reseed = { deferred: true };
     else {
-      // Every schema key starts with the Case Type + Sub Type it was built for
-      // (seedPlanner): rows of another variant would not match the re-seed's
-      // keys. Leftover rows the client already uploaded to are harmless (the
-      // Re-seed button keeps them too); OPEN ones mean a second checklist.
-      const { stale, current } = shape ? splitByVariant(shape.schema, state) : { stale: [], current: 0 };
-      const staleOpen = stale.filter((r) => ['', 'missing'].includes(norm(r.status)));   // as the Re-seed clean-up (selectStaleRows) reads "not uploaded"
       // Rows of another Sub Type of the SAME Case Type: the re-seed moves each
       // one that is the same document for the same person onto the current Sub
       // Type (uploads kept) — and writes nothing at all when an EMPTY old row
       // would be left over (only the Re-seed button removes rows).
       let moveFrom = null;
+      const mismatch = shape ? checklistVariantMismatch(shape, state) : null;
       if (!shape) result.reseed = { unknown: true };
-      else if (shape.templateRows > 0) result.reseed = { manual: 'template' };
-      else if (stale.length && (current === 0 || staleOpen.length > 0)) {
-        const sameType = stale.every((r) => r.owner && norm(r.owner.caseType) === norm(state.caseType));
-        // the move needs a checklist to move onto: a blank / unknown Sub Type has none (and the Re-seed button would fail on it too)
-        const noSchema = !require('./caseSchemaService').lookup(state.caseType, state.subType || null);
-        const subtype = { manual: 'subtype', from: [...new Set(stale.map((r) => (r.owner && r.owner.subType) || r.subType))].join(', ') || '(another variant)', to: state.subType, ...(noSchema ? { noSchema: true } : {}) };
-        if (!sameType) result.reseed = { manual: 'casetype', from: [...new Set(stale.map((r) => (r.owner ? r.owner.caseType : '')).filter(Boolean))].join(', ') || '(another case type)', to: state.caseType };
-        else if (!io.migrateOn() || noSchema) result.reseed = subtype;
-        else moveFrom = subtype;
-      }
+      else if (mismatch && mismatch.manual !== 'subtype') result.reseed = mismatch;
+      else if (mismatch && (!io.migrateOn() || mismatch.noSchema)) result.reseed = mismatch;
+      else if (mismatch) moveFrom = mismatch;
       if (!result.reseed) {
         try {
           const r = await io.reseed(caseRef, composition, { staleOpen: moveFrom ? 'refuse' : 'keep' });
@@ -408,7 +422,7 @@ async function addOne({ caseRef, cmItemId, clientName, boardType, name = '', sou
           if (schema && !covers(schema)) {
             const elsewhere = css.listForCaseType(state.caseType).some((s) => s !== schema && covers(s));
             result.hint = elsewhere
-              ? `The Case Sub Type "${state.subType || caseSubType}" has no documents for a ${shownRole.toLowerCase()} — change it to the variant with family and press Re-seed Checklist.`
+              ? `The Case Sub Type "${state.subType || caseSubType}" has no documents for a ${shownRole.toLowerCase()} — change it to the variant with family and set Re-seed Checklist to Run on the Client Master.`
               : `This case type's checklist has no documents for a ${shownRole.toLowerCase()} — add any they need by hand.`;
           }
         }
@@ -457,18 +471,18 @@ function note({ caseRef, boardType, rowName, who, manifestState, reseed, stage, 
           : 'questionnaire section added';
   const d = !reseed ? 'checklist not re-seeded'
           : reseed.manual === 'template' ? 'no document rows added — this case\'s checklist was built from the Template board (it uses different document keys, so an automatic re-seed would lay a second checklist beside it); check that the member\'s documents are on the checklist and add any missing ones by hand'
-          : reseed.manual === 'subtype' && reseed.noSchema ? `no document rows added — the checklist was built for Sub Type "${esc(reseed.from)}" and the case's Case Sub Type is ${reseed.to ? `"${esc(reseed.to)}", which has no automatic checklist` : 'blank'}; set the correct Case Sub Type first, then press Re-seed Checklist on the case (${io.migrateOn() ? 'it moves the old rows that match over and adds this member\'s' : 'it replaces the old variant\'s empty rows and adds this member\'s'})`
-          : reseed.manual === 'subtype' && reseed.refused === 'stale-open' ? `no document rows added — the checklist was built for Sub Type "${esc(reseed.from)}" and the case now says "${esc(reseed.to)}", and ${reseed.leftover} empty row(s) of the old Sub Type could not be moved over automatically; press Re-seed Checklist on the case (it moves the old rows that match over, keeping their uploads, removes the empty ones that are left, and adds this member\'s)`
-          : reseed.manual === 'subtype' ? `no document rows added — the checklist was built for Sub Type "${esc(reseed.from)}" and the case now says "${esc(reseed.to)}"; press Re-seed Checklist on the case (it replaces the old variant\'s empty rows and adds this member\'s)`
-          : reseed.manual === 'casetype' ? `no document rows added — the checklist was built for Case Type "${esc(reseed.from)}" and the case now says "${esc(reseed.to || 'nothing')}" (an automatic re-seed would lay a second checklist beside it); the member\'s Family Members row and questionnaire section are in place, so do not add them again; if the Case Type is wrong, correct it and press Re-seed Checklist on the case (it adds this member\'s documents), otherwise ask an admin to rebuild the checklist`
+          : reseed.manual === 'subtype' && reseed.noSchema ? `no document rows added — the checklist was built for Sub Type "${esc(reseed.from)}" and the case's Case Sub Type is ${reseed.to ? `"${esc(reseed.to)}", which has no automatic checklist` : 'blank'}; set the correct Case Sub Type first, then set Re-seed Checklist to Run on the Client Master (${io.migrateOn() ? 'it moves the old rows that match over and adds this member\'s' : 'it replaces the old variant\'s empty rows and adds this member\'s'})`
+          : reseed.manual === 'subtype' && reseed.refused === 'stale-open' ? `no document rows added — the checklist was built for Sub Type "${esc(reseed.from)}" and the case now says "${esc(reseed.to)}", and ${reseed.leftover} empty row(s) of the old Sub Type could not be moved over automatically; set Re-seed Checklist to Run on the Client Master (it moves the old rows that match over, keeping their uploads, removes the empty ones that are left, and adds this member\'s)`
+          : reseed.manual === 'subtype' ? `no document rows added — the checklist was built for Sub Type "${esc(reseed.from)}" and the case now says "${esc(reseed.to)}"; set Re-seed Checklist to Run on the Client Master (it replaces the old variant\'s empty rows and adds this member\'s)`
+          : reseed.manual === 'casetype' ? `no document rows added — the checklist was built for Case Type "${esc(reseed.from)}" and the case now says "${esc(reseed.to || 'nothing')}" (an automatic re-seed would lay a second checklist beside it); the member\'s Family Members row and questionnaire section are in place, so do not add them again; if the Case Type is wrong, correct it and set Re-seed Checklist to Run on the Client Master (it adds this member\'s documents), otherwise ask an admin to rebuild the checklist`
           : reseed.manual === 'no-schema' ? 'no document rows added — this case type has no automatic checklist; add the member\'s documents by hand'
-          : reseed.unknown ? 'the checklist state could not be read — press Re-seed Checklist on the case if its checklist exists'
+          : reseed.unknown ? 'the checklist state could not be read — set Re-seed Checklist to Run on the Client Master if its checklist exists'
           : reseed.deferred ? `no document rows yet — the checklist has not been created (the case is at "${esc(stage || 'Not Started')}"); they come with the checklist at Document Collection`
-          : reseed.error ? `checklist re-seed FAILED (${esc(reseed.error)}) — press Re-seed Checklist on the case`
-          : `checklist re-seeded (rows only added, never removed): ${reseed.created} new document row(s)${reseed.migrated ? `, ${reseed.migrated} moved over from Sub Type "${esc(reseed.from || 'the old one')}" (uploads kept)` : ''}${reseed.toCheck ? `, ${reseed.toCheck} document(s) of the old Sub Type to check (listed in the separate "Checklist moved" note)` : ''}, ${reseed.skipped} existing left as they were${reseed.failed ? `, ${reseed.failed} failed — press Re-seed Checklist` : ''}`;
+          : reseed.error ? `checklist re-seed FAILED (${esc(reseed.error)}) — set Re-seed Checklist to Run on the Client Master`
+          : `checklist re-seeded (rows only added, never removed): ${reseed.created} new document row(s)${reseed.migrated ? `, ${reseed.migrated} moved over from Sub Type "${esc(reseed.from || 'the old one')}" (uploads kept)` : ''}${reseed.toCheck ? `, ${reseed.toCheck} document(s) of the old Sub Type to check (listed in the separate "Checklist moved" note)` : ''}, ${reseed.skipped} existing left as they were${reseed.failed ? `, ${reseed.failed} failed — set Re-seed Checklist to Run on the Client Master` : ''}`;
   const reopened = qReopened === true ? ' Questionnaire Completion Status set back to Working on it — the new member\'s section is not complete yet.'
                  : qReopened === false ? ' Questionnaire Completion Status still says Done although the new member\'s section is not complete — the status write failed; set it to Working on it by hand.' : '';
   return `👪 <b>Family member added</b> — ${esc(boardType)} "${esc(rowName)}" — by ${esc(who)}, ${esc(require('../utils/torontoTime').torontoTime(Date.now()))} (Toronto). ${manifestState === 'completed' ? '' : 'Family Members row created; '}${q}; ${d}.${esc(carrySentence(carry))}${hint ? ' ' + esc(hint) : ''}${reopened} (${esc(caseRef)})`;
 }
 
-module.exports = { addFamilyMember, nextMemberKey, seedIndices, adoptableMember, splitByVariant, carrySentence, CARRY_TYPES, placeholderName, cleanName, PORTAL_TO_BOARD, BOARD_TO_PORTAL, ROLE_TO_BOARD, SINGLETON, NAME_MAX, RECENT_ROWS_MS, io, _inFlight, _recentRows };
+module.exports = { addFamilyMember, nextMemberKey, seedIndices, adoptableMember, splitByVariant, checklistVariantMismatch, carrySentence, CARRY_TYPES, placeholderName, cleanName, PORTAL_TO_BOARD, BOARD_TO_PORTAL, ROLE_TO_BOARD, SINGLETON, NAME_MAX, RECENT_ROWS_MS, io, _inFlight, _recentRows };

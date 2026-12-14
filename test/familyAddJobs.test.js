@@ -219,7 +219,7 @@ test('page: a 409 for THIS tab\'s own add (remembered after "lost contact") is f
   assert.equal(s.msgs.pop()[2], 'Your earlier add on this case is still running — its result shows here when it ends.');
   assert.equal(s.ctx.FAM_FOREIGN, '');
   await s.tick();
-  assert.equal(s.msgs.pop()[2], '✓ Added. Checklist re-seed failed — press Re-seed Checklist on the case. Questionnaire section added.', 'the add\'s own actionable outcome');
+  assert.equal(s.msgs.pop()[2], '✓ Added. Checklist re-seed failed — set Re-seed Checklist to Run on the Client Master. Questionnaire section added.', 'the add\'s own actionable outcome');
   assert.ok(!('tdot_fam_job:2026-CEC-PS-085' in s.store));
 });
 

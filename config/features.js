@@ -168,6 +168,16 @@
  *          run before) (services/caseReadinessService.js). Read once at the
  *          start of each run; the other callers (uploads, reviews, the
  *          admin numbers refresh) read as before.
+ *
+ * And one kill switch that is ON unless turned off (Faran chose A, 2026-12-14):
+ *
+ *   SUBTYPE_CHANGE_NOTE = on | off   (unset or anything but 0 / off / false / no is on)
+ *     on  — when the Case Sub Type really changes on a case whose document
+ *           checklist is already built for ANOTHER Sub Type, one note goes on
+ *           the Client Master item telling staff to set Re-seed Checklist to
+ *           Run (services/subtypeChangeNoteService.js). Nothing else is
+ *           written; nothing changes for the client.
+ *     off — no note and no extra Monday read: exactly as before.
  */
 
 const on = (v) => /^(1|true|yes|on)$/i.test(String(v || '').trim());
@@ -217,6 +227,11 @@ function leadCloseEnabled() {
 function leadsOlderGroupMode() {
   const v = String(process.env.LEADS_OLDER_GROUP == null ? '' : process.env.LEADS_OLDER_GROUP).trim().toLowerCase();
   return v === 'on' ? 'on' : 'off';
+}
+
+/** The SUBTYPE_CHANGE_NOTE kill switch (2026-12-14): ON unless 0 / off / false / no. */
+function subtypeChangeNoteOn() {
+  return !/^(0|off|false|no)$/i.test(String(process.env.SUBTYPE_CHANGE_NOTE == null ? '' : process.env.SUBTYPE_CHANGE_NOTE).trim());
 }
 
 /** 'off' | 'on' — the BOOKING_REMINDER_3 switch (PB4-Q7 = B, 2026-12-09); anything else is off. */
@@ -286,4 +301,7 @@ module.exports = {
   // LEAD_QUALIFY=on: ask services/leadPlanGate.olderGroupOn().
   leadsOlderGroupMode,
   leadsOlderGroupOn: () => leadsOlderGroupMode() === 'on',
+  // The note on a Case Sub Type change after the checklist was built (2026-SOWP-025, Faran chose A 2026-12-14).
+  // Default ON; SUBTYPE_CHANGE_NOTE=off turns it off.
+  subtypeChangeNoteOn,
 };

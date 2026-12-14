@@ -208,7 +208,7 @@ router.post('/', async (req, res) => {
       // Only a REAL arrival acts: a clear (blank) or a same-value re-save
       // (Monday fires change_column_value for those too) must not re-trigger.
       if (newSub && newSub !== prevSub) {
-        require('../services/checklistService').resumeSeedingAfterSubType({ itemId: pulseId }).catch(err =>
+        const subResume = require('../services/checklistService').resumeSeedingAfterSubType({ itemId: pulseId }).catch(err =>
           console.error('[Checklist] Sub-type resume failed:', err.message));
         // The sponsor's document list depends on the sub type, so a case that
         // was Paid + DCS with the sub type blank had no sponsor email either.
@@ -221,6 +221,12 @@ router.post('/', async (req, res) => {
         // intake's family rows) creates the row.
         require('../services/sponsorOnboardingService').ensureSponsor({ itemId: pulseId, mode: 'onboard', trigger: 'sub-type' }).catch(err =>
           console.error('[Sponsor] sub-type onboarding failed:', err.message));
+        // The Sub Type changed on a case whose checklist is ALREADY built for
+        // another Sub Type (2026-SOWP-025): nothing changes for the client, so
+        // tell staff once on the case how to update it (SUBTYPE_CHANGE_NOTE).
+        // Runs after the resume above has settled — a case it seeded is skipped.
+        // Never blocks and never throws (its own .catch).
+        require('../services/subtypeChangeNoteService').afterResume(subResume, { itemId: pulseId, newSub, prevSub });
       }
     }
 

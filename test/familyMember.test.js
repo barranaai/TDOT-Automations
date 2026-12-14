@@ -268,12 +268,12 @@ test('no checklist yet (Checklist Template Applied ≠ Yes, whatever the stage):
   try { await fam.addFamilyMember({ ...BASE, boardType: 'Spouse', source: 'staff' }); assert.equal(h.calls.reseeds.length, 1); } finally { h.restore(); }
 });
 
-test('the case state cannot be read: row + section are kept, nothing is seeded, the note and result say to press Re-seed Checklist — never a false "rows come later"', async () => {
+test('the case state cannot be read: row + section are kept, nothing is seeded, the note and result say to set Re-seed Checklist to Run on the Client Master — never a false "rows come later"', async () => {
   const h = harness({ stateFails: true });
   try {
     const r = await fam.addFamilyMember({ ...BASE, boardType: 'Spouse', source: 'staff', actor: { name: 'G' } });
     assert.deepEqual(r.reseed, { unknown: true }); assert.equal(h.calls.reseeds.length, 0); assert.equal(h.calls.rows.length, 1);
-    assert.match(h.calls.notes[0].body, /the checklist state could not be read — press Re-seed Checklist on the case if its checklist exists/);
+    assert.match(h.calls.notes[0].body, /the checklist state could not be read — set Re-seed Checklist to Run on the Client Master if its checklist exists/);
     assert.doesNotMatch(h.calls.notes[0].body, /come with the checklist at Document Collection/);
   } finally { h.restore(); }
 });
@@ -283,7 +283,7 @@ test('the "change the Sub Type" hint appears only when the case\'s schema has no
   const h = harness({ reseed: { created: 0, skipped: 6, failed: 0, pruned: 0 }, caseState: single, shape: shapeOf(codes('PGWP', 'Single Applicant', 6)) });
   try {
     const r = await fam.addFamilyMember({ ...BASE, boardType: 'Spouse', source: 'staff', actor: { name: 'G' }, caseSubType: 'Single Applicant' });
-    assert.match(r.hint, /The Case Sub Type "Single Applicant" has no documents for a spouse — change it to the variant with family and press Re-seed Checklist/);
+    assert.match(r.hint, /The Case Sub Type "Single Applicant" has no documents for a spouse — change it to the variant with family and set Re-seed Checklist to Run on the Client Master/);
     assert.match(h.calls.notes[0].body, /has no documents for a spouse/);
   } finally { h.restore(); }
   // a CEC single-applicant schema DOES have a place for a spouse (non-accompanying): no hint
@@ -310,7 +310,7 @@ test('NO re-seed on a checklist built the old Template way, or under an earlier 
   try {
     const r = await fam.addFamilyMember({ ...BASE, boardType: 'Spouse', source: 'staff' });
     assert.deepEqual(r.reseed, { manual: 'subtype', from: 'CEC Single Applicant', to: ACC }); assert.equal(st.calls.reseeds.length, 0, 'the Sub Type move switched off (CHECKLIST_VARIANT_MIGRATE=0): as before');
-    assert.match(st.calls.notes[0].body, /the checklist was built for Sub Type "CEC Single Applicant" and the case now says "CEC Accompanying Spouse &amp; Child"; press Re-seed Checklist on the case/);
+    assert.match(st.calls.notes[0].body, /the checklist was built for Sub Type "CEC Single Applicant" and the case now says "CEC Accompanying Spouse &amp; Child"; set Re-seed Checklist to Run on the Client Master/);
   } finally { st.restore(); }
   const caseDiff = harness({ caseState: { stage: 'Document Collection Started', payment: 'Paid', checklistApplied: 'Yes', caseType: ' canadian experience class (ee after ita) ', subType: ' cec accompanying spouse & child ' } });
   try { await fam.addFamilyMember({ ...BASE, boardType: 'Spouse', source: 'staff' }); assert.equal(caseDiff.calls.reseeds.length, 1, 'spacing / letter case never count as a different variant'); } finally { caseDiff.restore(); }
@@ -338,7 +338,7 @@ test('leftover rows of an earlier variant: all uploaded / reviewed → the re-se
     const r = await fam.addFamilyMember({ ...BASE, boardType: 'Spouse', source: 'staff' });
     assert.equal(refused.calls.reseeds.length, 1); assert.equal(refused.calls.reseeds[0].opts.staleOpen, 'refuse');
     assert.deepEqual(r.reseed, { manual: 'subtype', from: 'CEC Single Applicant', to: ACC, refused: 'stale-open', leftover: 1 });
-    assert.match(refused.calls.notes[0].body, /and 1 empty row\(s\) of the old Sub Type could not be moved over automatically; press Re-seed Checklist on the case \(it moves the old rows that match over, keeping their uploads, removes the empty ones that are left, and adds this member's\)/);
+    assert.match(refused.calls.notes[0].body, /and 1 empty row\(s\) of the old Sub Type could not be moved over automatically; set Re-seed Checklist to Run on the Client Master \(it moves the old rows that match over, keeping their uploads, removes the empty ones that are left, and adds this member's\)/);
   } finally { refused.restore(); }
 });
 
@@ -359,14 +359,14 @@ test('the Sub Type move on a family add: every old row matched → the re-seed m
       assert.equal(h.calls.reseeds.length, 0, `Sub Type "${subType}": nothing to move onto`);
       assert.deepEqual(r.reseed, { manual: 'subtype', from: 'CEC Single Applicant', to: subType, noSchema: true });
       assert.doesNotMatch(h.calls.notes[0].body, /this case type has no automatic checklist/);
-      assert.match(h.calls.notes[0].body, subType ? /the case's Case Sub Type is "Not A Real Sub Type", which has no automatic checklist; set the correct Case Sub Type first, then press Re-seed Checklist/ : /the case's Case Sub Type is blank; set the correct Case Sub Type first, then press Re-seed Checklist/);
+      assert.match(h.calls.notes[0].body, subType ? /the case's Case Sub Type is "Not A Real Sub Type", which has no automatic checklist; set the correct Case Sub Type first, then set Re-seed Checklist to Run on the Client Master/ : /the case's Case Sub Type is blank; set the correct Case Sub Type first, then set Re-seed Checklist to Run on the Client Master/);
     } finally { h.restore(); }
   }
   // the move switched off: the note never promises a move the Re-seed will not make
   const off = harness({ shape: old11, migrateOn: false, caseState: { stage: 'Document Collection Started', payment: 'Paid', checklistApplied: 'Yes', caseType: CEC_EE, subType: '' } });
   try {
     await fam.addFamilyMember({ ...BASE, boardType: 'Spouse', source: 'staff' });
-    assert.match(off.calls.notes[0].body, /set the correct Case Sub Type first, then press Re-seed Checklist on the case \(it replaces the old variant's empty rows and adds this member's\)/);
+    assert.match(off.calls.notes[0].body, /set the correct Case Sub Type first, then set Re-seed Checklist to Run on the Client Master \(it replaces the old variant's empty rows and adds this member's\)/);
   } finally { off.restore(); }
   // the schema vanishes between the check and the re-seed: still the Sub Type note
   const race = harness({ shape: old11, reseedError: Object.assign(new Error('No code schema registered'), { code: 'NO_SCHEMA' }) });
@@ -380,7 +380,7 @@ test('a checklist built for another CASE TYPE is never re-seeded (the re-seed wo
     const r = await fam.addFamilyMember({ ...BASE, boardType: 'Spouse', source: 'staff' });
     assert.deepEqual(r.reseed, { manual: 'casetype', from: CEC_EE, to: 'PGWP' }); assert.equal(h.calls.reseeds.length, 0);
     assert.match(h.calls.notes[0].body, /the checklist was built for Case Type "Canadian Experience Class \(EE after ITA\)" and the case now says "PGWP"/);
-    assert.match(h.calls.notes[0].body, /row and questionnaire section are in place, so do not add them again; if the Case Type is wrong, correct it and press Re-seed Checklist on the case \(it adds this member's documents\), otherwise ask an admin to rebuild the checklist/);
+    assert.match(h.calls.notes[0].body, /row and questionnaire section are in place, so do not add them again; if the Case Type is wrong, correct it and set Re-seed Checklist to Run on the Client Master \(it adds this member's documents\), otherwise ask an admin to rebuild the checklist/);
     assert.doesNotMatch(h.calls.notes[0].body, /add the member again/);
   } finally { h.restore(); }
   const blank = harness({ caseState: { ...pgwp, caseType: '', subType: '' }, shape: shapeOf(codes('NB WP Extension', '', 6)) });
@@ -556,17 +556,17 @@ test('rows this process wrote count as on the board even while Monday\'s search 
   } finally { h.restore(); }
 });
 
-test('a failed re-seed, or rows that failed, never lose the row or the section: the note says to press Re-seed Checklist', async () => {
+test('a failed re-seed, or rows that failed, never lose the row or the section: the note says to set Re-seed Checklist to Run on the Client Master', async () => {
   const h = harness({ reseedFails: true });
   try {
     const r = await fam.addFamilyMember({ ...BASE, boardType: 'Spouse', source: 'staff', actor: { name: 'G' } });
     assert.deepEqual(r.reseed, { error: 'No code schema registered' }); assert.equal(r.ok, true);
-    assert.match(h.calls.notes[0].body, /checklist re-seed FAILED \(No code schema registered\) — press Re-seed Checklist on the case/);
+    assert.match(h.calls.notes[0].body, /checklist re-seed FAILED \(No code schema registered\) — set Re-seed Checklist to Run on the Client Master/);
   } finally { h.restore(); }
   const h2 = harness({ reseed: { created: 3, skipped: 11, failed: 2, pruned: 0 } });
   try {
     await fam.addFamilyMember({ ...BASE, boardType: 'Spouse', source: 'staff', actor: { name: 'G' } });
-    assert.match(h2.calls.notes[0].body, /3 new document row\(s\), 11 existing left as they were, 2 failed — press Re-seed Checklist/);
+    assert.match(h2.calls.notes[0].body, /3 new document row\(s\), 11 existing left as they were, 2 failed — set Re-seed Checklist to Run on the Client Master/);
   } finally { h2.restore(); }
 });
 
@@ -823,7 +823,7 @@ test('cockpit page: the form offers the questionnaire\'s types, the message elem
   assert.match(html, /function famFinish\(res\)/);
   assert.match(html, /\/family\/add/);
   assert.match(html, /rs\.deferred \? 'Document rows come with the checklist at Document Collection/);
-  assert.match(html, /rs\.failed \? ' ' \+ rs\.failed \+ ' row\(s\) failed — press Re-seed Checklist\.' : ''/);
+  assert.match(html, /rs\.failed \? ' ' \+ rs\.failed \+ ' row\(s\) failed — set Re-seed Checklist to Run on the Client Master\.' : ''/);
   assert.match(html, /rs\.unknown \? 'The checklist state could not be read/);
   assert.match(html, /res\.j\.hint \? ' ' \+ res\.j\.hint : ''/);
   assert.ok(!/\\u20/.test(html), 'no escape sequences in the template-literal script');

@@ -384,7 +384,7 @@ test('staff see it: the Re-seed note names the moved rows and the removed empty 
   const page = fs.readFileSync(require.resolve('../src/routes/adminCase.js'), 'utf8');
   assert.match(page, /row\(s\) moved over from the old Sub Type \(uploads kept\)\./);
   assert.match(page, /document\(s\) of the old Sub Type need a check — see the Checklist moved note on the case\./);
-  assert.match(page, /rs\.manual === 'subtype' && rs\.noSchema \? 'No document rows added: the Case Sub Type is blank or has no automatic checklist — set the correct Sub Type first, then press Re-seed Checklist on the case\.'/);
+  assert.match(page, /rs\.manual === 'subtype' && rs\.noSchema \? 'No document rows added: the Case Sub Type is blank or has no automatic checklist — set the correct Sub Type first, then set Re-seed Checklist to Run on the Client Master\.'/);
   const cl = fs.readFileSync(require.resolve('../src/services/checklistService.js'), 'utf8');
   assert.match(cl, /caseType:\s+schema\.caseType,/, 'every schema seed passes its Case Type — the move runs on every re-seed');
   assert.match(cl, /migrated: result\.migrated \|\| 0/);
