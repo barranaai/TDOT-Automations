@@ -54,6 +54,13 @@ function withTimeout(label, fn, timeout = ENGINE_TIMEOUT_MS) {
  */
 let _running = false;
 
+/** The 15-minute automatic-cancel job. Switched off: returns at once, and the sweep's file is not even loaded. */
+function consultAutoCancelJob() {
+  if (!require('../../config/features').consultAutoCancelActive()) return undefined;
+  return require('./consultAutoCancelService').runOnce().catch((err) =>
+    console.error('[Scheduler] Consultation auto-cancel failed:', err.message));
+}
+
 function startScheduler() {
   cron.schedule('0 7 * * *', async () => {
     if (_running) {
@@ -234,6 +241,12 @@ function startScheduler() {
       console.error('[Scheduler] Booking reminders failed:', err.message)));
   console.log('[Scheduler] Job registered — booking-invite reminders hourly (:19)');
 
+  // ── Automatic cancel of consultations that are not ready (Faran 2026-12-14): one warning email about 48 hours
+  // before, the cancel 24 hours before. Every 15 minutes at :08 :23 :38 :53 (no other job runs then).
+  // CONSULT_AUTO_CANCEL unset / off: the job returns at once — nothing is loaded, nothing is read.
+  cron.schedule('8,23,38,53 * * * *', consultAutoCancelJob);
+  console.log('[Scheduler] Job registered — consultation auto-cancel every 15 min (:08) — CONSULT_AUTO_CANCEL off = nothing');
+
   // ── Otter recordings (Faran 2026-11-14): the Zap's files in "Otter Recordings" file themselves on the
   // consultation they belong to; the ones that cannot be placed wait on the Consultations page. Every 10
   // minutes (:01, :11, …) — and ONLY when OTTER_READER=on (unset/off: nothing; report: the admin preview only).
@@ -322,4 +335,4 @@ function startScheduler() {
   if (require('./reportEmailService').mode() !== 'off') console.log('[Scheduler] Job registered — weekly report email, Monday from 08:00 Toronto (hourly check)');
 }
 
-module.exports = { startScheduler };
+module.exports = { startScheduler, _consultAutoCancelJob: consultAutoCancelJob };

@@ -502,7 +502,7 @@ test('28. "＋ Direct consultation" for a cancelled client: a NEW row is made �
 
 /* ── 29. the client reminders (the parts that read the status and the notes) ── */
 
-function reminderRun({ leads, notes = {}, freshOver = {} }) {
+function reminderRun({ leads, notes = {}, freshOver = {}, at = NOW }) {
   const sends = [], marks = [];
   const byId = new Map(leads.map((l) => [l.id, l]));
   const restore = [quiet(),
@@ -516,7 +516,7 @@ function reminderRun({ leads, notes = {}, freshOver = {} }) {
     stub(mondayApi, 'query', async (q, v) => { marks.push({ item: String(v && v.itemId), body: String(v && v.body) }); return { create_update: { id: '1' } }; }),
   ];
   const RealDate = global.Date;
-  class Frozen extends RealDate { constructor(...a) { if (a.length) super(...a); else super(NOW); } static now() { return NOW; } }
+  class Frozen extends RealDate { constructor(...a) { if (a.length) super(...a); else super(at); } static now() { return at; } }
   global.Date = Frozen;
   return { sends, marks, restore: () => { global.Date = RealDate; restore.reverse().forEach((r) => r()); } };
 }
@@ -551,6 +551,59 @@ test('29. client reminders: cancelled since the list was read → no reminder an
     rules.cancelEmailNote({ slot: '2026-12-01 10:00', email: day.email })];
   w = reminderRun({ leads: [day, hour], notes: { 610: others } });
   try { await all3(); assert.deepEqual(kinds(w), expected); } finally { w.restore(); }
+});
+
+/** The automatic cancel really ON (switch on, texts approved, column made, Direct consultation on) for the length of fn. */
+async function cancelActing(fn, { mode = 'on', gates = {} } = {}) {
+  const svc = require('../src/services/consultAutoCancelService');
+  const restore = [stub(svc.io, 'warnTextApproved', () => gates.texts !== false), stub(svc.io, 'cancelTextApproved', () => gates.texts !== false),
+    stub(svc.io, 'columnLive', () => true), stub(svc.io, 'rebookOpen', () => true)];
+  try { return await withEnv({ CONSULT_AUTO_CANCEL: mode }, fn); } finally { restore.reverse().forEach((r) => r()); }
+}
+
+test('29. the 24-hour reminder and the automatic cancel: a WARNED client who is still not ready gets the reminder held back until the cancel is decided — never lost; off or a test run = exactly as today', async () => {
+  const slot = '2026-12-19 12:00';                                         // exactly 24.0 hours after NOW
+  const lead = { ...pick(10), id: '620', email: 'c620@example.com', bookedSlot: slot };   // package sent, nothing done
+  const warnNote = rules.warnSentNote({ slot, sentAtMs: NOW - 16 * HOUR, reasons: ['form', 'agreement'], cutoffMs: NOW });
+  const run24 = async (o) => { const w = reminderRun(o); try { await consultation.send24hReminders(); return { sends: w.sends.map((s) => s.to), marks: w.marks }; } finally { w.restore(); } };
+  const SENT = { sends: ['c620@example.com'], marks: [{ item: '620', body: '⏰ 24h reminder sent' }] };
+  const HELD = { sends: [], marks: [] };
+
+  // as today (switch off): sent at 24.0h, whatever the notes say; and the window is 23-25 hours
+  assert.deepEqual(await run24({ leads: [lead], notes: { 620: [warnNote] } }), SENT);
+  assert.deepEqual(await run24({ leads: [lead], notes: { 620: [warnNote] }, at: NOW + 1.1 * HOUR }), HELD, '22.9 hours out: outside today\'s window');
+  // a test run, or "on" that is not allowed to act yet: exactly as today too
+  await cancelActing(async () => {
+    assert.deepEqual(await run24({ leads: [lead], notes: { 620: [warnNote] } }), SENT);
+    assert.deepEqual(await run24({ leads: [lead], notes: { 620: [warnNote] }, at: NOW + 1.1 * HOUR }), HELD);
+  }, { mode: 'report' });
+  await cancelActing(async () => { assert.deepEqual(await run24({ leads: [lead], notes: { 620: [warnNote] } }), SENT); }, { gates: { texts: false } });
+
+  await cancelActing(async () => {
+    // really on, warned, not ready, at the 24-hour mark: held — no email and NO marker, so the next hourly run looks again
+    assert.deepEqual(await run24({ leads: [lead], notes: { 620: [warnNote] } }), HELD);
+    // the same lead still Booked half an hour later (it was not cancelled): the reminder goes
+    assert.deepEqual(await run24({ leads: [lead], notes: { 620: [warnNote] }, at: NOW + 0.5 * HOUR }), SENT);
+    // …and is not sent twice
+    assert.deepEqual(await run24({ leads: [lead], notes: { 620: [warnNote, '⏰ 24h reminder sent'] }, at: NOW + 0.5 * HOUR }), HELD);
+    // cancelled in the meantime: nothing
+    assert.deepEqual(await run24({ leads: [lead], notes: { 620: [warnNote] }, at: NOW + 0.5 * HOUR, freshOver: { 620: { bookingStatus: 'Cancelled' } } }), HELD);
+    // ready (the fresh read says so): sent at 24 hours as always
+    assert.deepEqual(await run24({ leads: [lead], notes: { 620: [warnNote] }, freshOver: { 620: { preConsultSubmitted: 'Yes', consultAgreementSigned: '2026-12-18' } } }), SENT);
+    // never warned: not held, and the window is today's
+    assert.deepEqual(await run24({ leads: [lead] }), SENT);
+    assert.deepEqual(await run24({ leads: [lead], at: NOW + 1.1 * HOUR }), HELD);
+    // a warning for ANOTHER time does not count
+    assert.deepEqual(await run24({ leads: [lead], notes: { 620: [rules.warnSentNote({ slot: '2026-12-01 10:00', sentAtMs: NOW, reasons: ['form'], cutoffMs: NOW })] } }), SENT);
+
+    // a consultation at :55 — the hourly reminder job runs at :00, the cancel is decided at :08
+    const odd = { ...lead, bookedSlot: '2026-12-19 11:55' };               // its 24-hour mark is 5 minutes before NOW
+    const oddNote = rules.warnSentNote({ slot: odd.bookedSlot, sentAtMs: NOW - 16 * HOUR, reasons: ['form'], cutoffMs: NOW - 5 * 60e3 });
+    assert.deepEqual(await run24({ leads: [odd], notes: { 620: [oddNote] }, at: NOW - HOUR }), HELD, '24.9 hours out: held');
+    assert.deepEqual(await run24({ leads: [odd], notes: { 620: [oddNote] } }), HELD, '23.9 hours out, 5 minutes after the mark: still held (the cancel is not decided yet)');
+    assert.deepEqual(await run24({ leads: [odd], notes: { 620: [oddNote] }, at: NOW + HOUR }), SENT, '22.9 hours out: sent — a warned client\'s window reaches down to 22 hours');
+    assert.deepEqual(await run24({ leads: [odd], notes: { 620: [oddNote] }, at: NOW + 2 * HOUR }), HELD, '21.9 hours out: outside');
+  });
 });
 
 /* ── 30. the lead history ── */
@@ -713,6 +766,92 @@ test('31. Needs attention: who sees each kind — the test-run kind is for admin
   }
   // a kind without the mark is shaped exactly as before
   assert.ok(NA.shapeFor(line('reminder-template-invalid'), everyCase));
+});
+
+test('31. Needs attention: the automatic cancel\'s own lines — stopped, did not finish (told / not told), check by hand, will be cancelled soon, and the test-run lines', () => {
+  const row = (id, over = {}) => ({ leadId: String(id), name: `Client ${id}`, slot: SLOT, consultant: 'Shafoli', reasons: ['form', 'agreement'], reasonWords: 'x', code: 'c', why: '', cutoffAt: '2026-12-18T15:00:00.000Z', ...over });
+  const run = (consultCancel) => naRun([], { consultCancel });
+  // nothing handed in (switched off, or no run yet): no line
+  assert.deepEqual(run(null), []);
+  assert.deepEqual(naRun([]), []);
+  assert.deepEqual(run({ mode: 'on' }), []);
+
+  // a run in "on"
+  const on = run({ mode: 'on',
+    capHits: [row(701, { at: '2026-12-18T15:08:00.000Z' })],
+    attention: [row(702, { type: 'interrupted', told: 'yes', at: '2026-12-18T15:08:00.000Z' }), row(703, { type: 'interrupted', told: 'no' }), row(706, { type: 'interrupted', told: 'no', stopped: true }),
+      row(704, { type: 'check', told: 'no', code: 'square-time-differs', why: 'The time in Square is not the time on the lead. Nothing was done.' })],
+    dueSoon: [row(705, { warnedAt: '2026-12-17T01:00:00.000Z' }), row(707, { reasons: ['form'] }), row(708, { reasons: ['agreement'] })],
+    reported: [row(799, { would: 'cancel' })] });
+  const by = (id) => on.filter((e) => e.leadId === String(id));
+  assert.deepEqual(on.map((e) => e.kind).sort(), ['consult-cancel-due', 'consult-cancel-due', 'consult-cancel-due', 'consult-cancel-stopped', 'consult-cancel-stopped', 'consult-cancel-stopped', 'consult-cancel-stopped', 'consult-cancel-stopped']);
+  assert.deepEqual(by(799), [], 'test-run lines only come from a test run');
+  for (const e of on) {
+    assert.match(e.key, /^NA-/); assert.deepEqual([e.rows, e.itemIds, e.caseRef], [[], [], '']);
+    assert.equal(e.link, `/admin/consultation/${e.leadId}`); assert.equal(e.linkLabel, 'Client record'); assert.equal(e.slot, SLOT);
+    assert.ok(NA.kindInfo(e.kind));
+  }
+  assert.equal(new Set(on.map((e) => e.key)).size, on.length);
+  assert.equal(by(701)[0].why, 'The app stopped: more than 5 consultations were due to be cancelled at once. None was cancelled.');
+  assert.equal(by(701)[0].todo, 'Check why so many are not ready. An admin can let the app carry on from the automatic-cancel page.');
+  assert.equal(by(701)[0].since, '2026-12-18T15:08:00.000Z');
+  assert.equal(by(702)[0].why, 'The automatic cancel started and did not finish. The client HAS been emailed that it is cancelled.');
+  assert.equal(by(702)[0].todo, 'Read the notes on the record and finish by hand: Square, Teams, Booking Status.');
+  assert.equal(by(703)[0].why, 'The automatic cancel started and did not finish. The client has NOT been told.');
+  assert.equal(by(703)[0].todo, 'Do not cancel by hand without telling the client. Read the notes on the record first.');
+  assert.equal(by(706)[0].why, 'The automatic cancel started and was stopped before anything was cancelled. The consultation goes ahead. The client has NOT been told.');
+  assert.equal(by(704)[0].why, 'The time in Square is not the time on the lead. Nothing was done. Check by hand.');
+  assert.equal(by(705)[0].why, 'Will be cancelled on Fri, Dec 18 at 10:00 a.m. unless the form is filled in and the agreement is signed. The client got one warning email.');
+  assert.equal(by(705)[0].todo, 'A call helps — the warning email may not have been seen.');
+  assert.equal(by(705)[0].since, '2026-12-17T01:00:00.000Z');
+  assert.match(by(707)[0].why, /unless the form is filled in\. The client got/); assert.match(by(708)[0].why, /unless the agreement is signed\. The client got/);
+  // the "check by hand" words never double up
+  assert.equal(rules.sweepItemWords('check', { why: 'The package email failed once on this lead. Check by hand.' }).why, 'The package email failed once on this lead. Check by hand.');
+  assert.equal(rules.sweepItemWords('check', { why: 'The app cannot tell whether the warning email went out, so this consultation is not cancelled.' }).why,
+    'The app cannot tell whether the warning email went out, so this consultation is not cancelled. Nothing was done. Check by hand.');
+
+  // a test run: what it would have done — and no "will be cancelled soon" line (nothing will be)
+  const rep = run({ mode: 'report', dueSoon: [row(705)],
+    reported: [row(711, { would: 'warn', firstSeenAt: '2026-12-17T01:00:00.000Z' }), row(711, { would: 'cancel' }), row(712, { would: 'none', reasons: ['form'] })] });
+  assert.deepEqual(rep.map((e) => e.kind), ['consult-cancel-report', 'consult-cancel-report', 'consult-cancel-report']);
+  assert.equal(new Set(rep.map((e) => e.key)).size, 3, 'the warning line and the cancel line of one lead are two lines');
+  assert.equal(rep[0].why, 'Test run, nothing was done. The app would have emailed a warning. Missing: the pre-consultation form was not filled in, and the consultation agreement was not signed.');
+  assert.equal(rep[1].why, 'Test run, nothing was done. The app would have cancelled this consultation. Missing: the pre-consultation form was not filled in, and the consultation agreement was not signed.');
+  assert.equal(rep[2].why, 'Test run, nothing was done. The app would have left this alone: no warning in time. Missing: the pre-consultation form was not filled in.');
+  assert.equal(rep[0].todo, 'Nothing to do. This shows what switching on would do.');
+  assert.equal(rep[0].since, '2026-12-17T01:00:00.000Z');
+  // who sees them: the test-run lines admins only; the others admins and staff who see every case
+  const admin = { isAdmin: true, scope: 'all' }, everyCase = { userId: '7', teamIds: [], isAdmin: false, scope: 'all' }, own = { userId: '1', teamIds: [], isAdmin: false, scope: 'assigned' };
+  for (const e of rep) { assert.ok(NA.shapeFor(e, admin)); assert.equal(NA.shapeFor(e, everyCase), null); assert.equal(NA.shapeFor(e, own), null); }
+  for (const e of on) { assert.ok(NA.shapeFor(e, admin)); assert.ok(NA.shapeFor(e, everyCase)); assert.equal(NA.shapeFor(e, own), null); }
+  // no id but the lead's, no address, nothing about "credits"
+  for (const e of on.concat(rep)) assert.ok(!/@|bk_|evt_|env_|credit/i.test(e.why + e.todo));
+  // rubbish handed in never throws
+  assert.deepEqual(run({ mode: 'on', capHits: 'x', attention: [null, {}], dueSoon: null }), []);
+});
+
+test('31. Needs attention: the check reads the automatic cancel\'s memory only while it is report or on — a real run\'s lines reach the list', async () => {
+  const svc = require('../src/services/consultAutoCancelService');
+  // off: null, nothing asked of the sweep
+  assert.equal(NA.io.consultCancelRun(), null);
+  await withEnv({ CONSULT_AUTO_CANCEL: 'report' }, async () => {
+    svc._resetForTests();
+    assert.equal(NA.io.consultCancelRun(), null, 'no run yet');
+    const lead = { ...pick(10), id: '630', name: 'Would Be Warned', fullName: 'Would Be Warned', bookedSlot: '2026-12-20 10:00', leadToken: 'tok630', email: 'c630@example.com' };   // 46 hours ahead
+    const restore = [stub(svc.io, 'now', () => NOW), stub(svc.io, 'leads', async () => ({ leads: [lead], ageMs: 0, from: 'copy' })),
+      stub(svc.io, 'readLead', async () => ({ lead, notes: [], notesFull: false })),
+      stub(svc.io, 'squareBooking', async () => ({ status: 'ACCEPTED', start_at: new Date(rules.torontoSlotToUTC(lead.bookedSlot)).toISOString() })),
+      stub(svc.io, 'docStatus', async () => ({ state: 'pending' })), stub(svc.io, 'log', () => {}), stub(svc.io, 'warn', () => {}), stub(svc.io, 'error', () => {})];
+    try {
+      const r = await svc.runOnce();
+      assert.deepEqual(r.wouldWarn.map((x) => x.leadId), ['630']);
+      const got = NA.io.consultCancelRun();
+      assert.equal(got.mode, 'report'); assert.deepEqual(got.reported.map((x) => [x.leadId, x.would]), [['630', 'warn']]);
+      const out = naRun([], { consultCancel: got });
+      assert.deepEqual(out.map((e) => [e.kind, e.client, e.leadId]), [['consult-cancel-report', 'Would Be Warned', '630']]);
+    } finally { restore.reverse().forEach((x) => x()); svc._resetForTests(); }
+  });
+  assert.equal(NA.io.consultCancelRun(), null, 'off again: null');
 });
 
 /* ── 32. careful delete ── */

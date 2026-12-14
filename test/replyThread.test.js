@@ -175,7 +175,8 @@ test('every CLIENT send site passes replyTo: CLIENT_REPLY_TO (info@); the staff-
   assert.deepEqual(missing, [], 'client send sites without replyTo: CLIENT_REPLY_TO');
   assert.deepEqual(staff, STAFF_ONLY, 'the staff-only senders (exact counts)');
   const client = sites.filter((s) => !STAFF_ONLY[s.file]);
-  assert.equal(client.length, 28, `the client send sites (25 live + 3 retired): ${client.map((s) => `${s.file}:${s.line}`).join(', ')}`);
+  // 27 live since 2026-12-14: the automatic cancel's two emails (the one warning, and "your consultation was cancelled")
+  assert.equal(client.length, 30, `the client send sites (27 live + 3 retired): ${client.map((s) => `${s.file}:${s.line}`).join(', ')}`);
   // no default Reply-To inside sendEmail itself, and no client email reads EMAIL_REPLY_TO
   const mail = read('src/services/microsoftMailService.js');
   assert.doesNotMatch(mail, /CLIENT_REPLY_TO|info@tdotimm\.com/, 'sendEmail sets a Reply-To only when the caller passes one');
@@ -213,6 +214,8 @@ const TAGS = {
   'src/services/consultationService.js': ["tag: { leadId, kind: 'consult-links' }", "tag: { leadId, kind: 'consult-package' }", "tag: { leadId: lead.id, kind: 'consult-reminder' }", "tag: { leadId: lead.id, kind: 'preconsult-chase' }"],
   'src/services/consultAgreementService.js': ["tag: { leadId, kind: 'consult-agreement-signed' }", "tag: { leadId: lead.id, kind: 'consult-agreement' }"],
   'src/services/retainerService2.js': ["tag: { leadId, kind: 'retainer' }"],
+  // the automatic cancel of consultations that are not ready (2026-12-14; off unless CONSULT_AUTO_CANCEL is on)
+  'src/services/consultAutoCancelService.js': ["tag: { leadId: id, kind: 'consult-cancel-warning' }", "tag: { leadId: id, kind: 'consult-cancelled' }"],
 };
 
 test('Stage 1: every LIVE client send passes its case stamp (tag:) — exactly the design table; the 3 retired senders and the staff-only senders pass none', () => {
@@ -220,7 +223,7 @@ test('Stage 1: every LIVE client send passes its case stamp (tag:) — exactly t
   const live = sites.filter((s) => !STAFF_ONLY[s.file] && !isRetired(s));
   const retired = sites.filter(isRetired);
   assert.equal(retired.length, 3, 'the three retired senders are still found by their text');
-  assert.equal(live.length, 25, `the live client sends: ${live.map((s) => `${s.file}:${s.line}`).join(', ')}`);
+  assert.equal(live.length, 27, `the live client sends: ${live.map((s) => `${s.file}:${s.line}`).join(', ')}`);
   const got = {};
   for (const s of live) {
     const m = s.args.match(/\btag:\s*\{[^}]*\}/g) || [];

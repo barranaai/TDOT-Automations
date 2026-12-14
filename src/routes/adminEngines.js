@@ -194,6 +194,35 @@ function r3Line(now = Date.now()) {
   return R3_LINE_START + words + LQ_LINE_END;
 }
 
+// ── Automatic cancel of consultations that are not ready (CONSULT_AUTO_CANCEL, 2026-12-14): one fixed line, put into
+// the page ONLY while the switch is report or on (read when the page is built). Off: not a byte of it is sent, and the
+// sweep's file is not loaded. Fixed words chosen from the switch and what is still missing before "on" may act —
+// nothing about any lead is read. Plain quotes only — no backticks, no backslashes.
+const CC_LINE_START = `
+
+  <!-- Automatic cancel of consultations that are not ready: the switch is report or on (fixed words, nothing read) -->
+  <div id="consult-auto-cancel-line" role="status" style="margin:18px 0 0;padding:10px 14px;border:1px solid var(--border,#e2e8f0);border-radius:10px;background:#fff;font-size:13px;line-height:1.5;color:var(--muted,#64748b)">`;
+const CC_WORDS = {
+  report: 'Automatic cancel of consultations that are not ready: test run (CONSULT_AUTO_CANCEL=report). Nothing is emailed, cancelled or changed. The list of who would be warned or cancelled is in Needs attention (admins) and at /admin/consult-auto-cancel/preview.',
+  texts: 'Automatic cancel: switched on (CONSULT_AUTO_CANCEL=on), but the warning and cancel emails are not approved in this version yet, so it only lists what it would do. Nothing is emailed, cancelled or changed.',
+  column: 'Automatic cancel: switched on (CONSULT_AUTO_CANCEL=on), but the "Cancel reason" column is not made on the Lead Board yet, so it only lists what it would do.',
+  rebook: 'Automatic cancel: switched on (CONSULT_AUTO_CANCEL=on), but staff cannot book a cancelled client again in the app while Direct consultation is switched off, so it only lists what it would do.',
+  on: 'Automatic cancel: switched on (CONSULT_AUTO_CANCEL=on). A client who has not filled in the form or signed the agreement gets one warning email about 48 hours before, and the consultation is cancelled 24 hours before if it is still not done. A client who booked later than 30 hours before is not warned and not cancelled. No refund is made by the app.',
+};
+/** The automatic cancel's line for the switch now; '' while CONSULT_AUTO_CANCEL is off. Checked in this order: the test
+    run, then the texts not approved, the column not made, Direct consultation off, then the "on" line. */
+function consultCancelLine() {
+  if (!require('../../config/features').consultAutoCancelActive()) return '';
+  const em = require('../services/consultAutoCancelService').effectiveMode();
+  if (em.mode === 'off') return '';
+  const words = em.switch === 'report' ? CC_WORDS.report
+    : em.blockedBy.includes('texts') ? CC_WORDS.texts
+    : em.blockedBy.includes('column') ? CC_WORDS.column
+    : em.blockedBy.includes('rebook') ? CC_WORDS.rebook
+    : CC_WORDS.on;
+  return CC_LINE_START + words + LQ_LINE_END;
+}
+
 // ── "Older, never invited" (LEADS_OLDER_GROUP, 2026-12-14): one fixed line, put into the page ONLY while the switch is on
 // AND LEAD_QUALIFY=on with the Lead plan column made (read when the page is built). Off: not a byte of it is sent. Fixed
 // words — nothing about any lead is read. Plain quotes only — no backticks, no backslashes.
@@ -1004,7 +1033,7 @@ ${buildNavHeader('engines')}
       </div>
     </div>
 
-  </div><!-- /board-utils-grid -->${lhOn ? LH_MARKUP : ''}${reOn ? RE_MARKUP : ''}${lgOn ? LG_MARKUP : ''}${leadPlanLine()}${olderLine()}${r3Line()}
+  </div><!-- /board-utils-grid -->${lhOn ? LH_MARKUP : ''}${reOn ? RE_MARKUP : ''}${lgOn ? LG_MARKUP : ''}${leadPlanLine()}${olderLine()}${r3Line()}${consultCancelLine()}
 
   <!-- Activity Log -->
   <div class="sec-hd">
@@ -1440,5 +1469,6 @@ module.exports._leadHistoryParts = { LH_MARKUP, LH_CALL, LH_SCRIPT };   // tests
 module.exports._reportEmailParts = { RE_MARKUP, RE_CALL, RE_SCRIPT };   // tests: the same for the weekly report email's pieces
 module.exports._leadsGlanceParts = { LG_MARKUP };
 module.exports._leadsOlderParts = { OLDER_LINE };
+module.exports._ccParts = { consultCancelLine, CC_WORDS, CC_LINE_START };   // tests: the automatic cancel's line
 module.exports._r3Parts = { r3Line, R3_WORDS, R3_LINE_START };   // tests: the 3rd booking reminder's line   // tests: the same for the Leads "at a glance" line
 module.exports._leadPlanParts = { LQ_LINE_START, LQ_LINE_END, LQ_WORDS, leadPlanLine, sheetOwnersSentence };   // tests: the same for the Lead plan line

@@ -208,6 +208,61 @@ function cancelledItemWords({ lead, paid = null, reason = '', reasonKnown = true
     todo: `Read the notes on the client's record. ${money}${rebook} Then mark this handled.` };
 }
 
+/**
+ * The words of a Needs-attention line that comes from the automatic cancel's own run (the three kinds beside
+ * "Consultation cancelled"): a run the app stopped, a cancel that did not finish, a lead to check by hand,
+ * a consultation that will be cancelled soon, and a test-run line. Pure.
+ *
+ * @param {'cap'|'interrupted'|'check'|'due'|'report'} type
+ * @param {object} row  one line of the run's result (reasons, why, told, cutoffAt, would, stopped)
+ * @returns {{ why: string, todo: string }}
+ */
+function sweepItemWords(type, row) {
+  const r = (row && typeof row === 'object') ? row : {};
+  const reasons = cleanReasons(r.reasons);
+  if (type === 'cap') {
+    return {
+      why: `The app stopped: more than ${MAX_CANCELS_PER_RUN} consultations were due to be cancelled at once. None was cancelled.`,
+      todo: 'Check why so many are not ready. An admin can let the app carry on from the automatic-cancel page.',
+    };
+  }
+  if (type === 'interrupted') {
+    if (r.stopped) {
+      return {
+        why: 'The automatic cancel started and was stopped before anything was cancelled. The consultation goes ahead. The client has NOT been told.',
+        todo: 'Do not cancel by hand without telling the client. Read the notes on the record first.',
+      };
+    }
+    const told = r.told === 'yes';
+    return {
+      why: `The automatic cancel started and did not finish. ${told ? 'The client HAS been emailed that it is cancelled.' : 'The client has NOT been told.'}`,
+      todo: told ? 'Read the notes on the record and finish by hand: Square, Teams, Booking Status.'
+        : 'Do not cancel by hand without telling the client. Read the notes on the record first.',
+    };
+  }
+  if (type === 'check') {
+    const why = s(r.why) || 'This consultation needs a look.';
+    return {
+      why: /Check by hand\.$/.test(why) ? why : /Nothing was done\.$/.test(why) ? `${why} Check by hand.` : `${why} Nothing was done. Check by hand.`,
+      todo: 'Open the client record and check the booking by hand. The app does not warn or cancel this consultation.',
+    };
+  }
+  if (type === 'due') {
+    const unless = reasons.length === 2 ? 'the form is filled in and the agreement is signed'
+      : reasons[0] === 'form' ? 'the form is filled in' : reasons[0] === 'agreement' ? 'the agreement is signed' : 'the client gets ready';
+    const when = shortWhen(Date.parse(s(r.cutoffAt)));
+    return {
+      why: `Will be cancelled${when ? ` on ${when}` : ' 24 hours before'} unless ${unless}. The client got one warning email.`,
+      todo: 'A call helps — the warning email may not have been seen.',
+    };
+  }
+  const would = r.would === 'warn' ? 'emailed a warning' : r.would === 'cancel' ? 'cancelled this consultation' : 'left this alone: no warning in time';
+  return {
+    why: `Test run, nothing was done. The app would have ${would}.${reasons.length ? ` Missing: ${reasonWords(reasons)}.` : ''}`,
+    todo: 'Nothing to do. This shows what switching on would do.',
+  };
+}
+
 /** One plain sentence per code — for the preview page and the report lines. */
 const WHY = Object.freeze({
   'not-booked':               'This lead has no booked consultation.',
@@ -772,7 +827,7 @@ module.exports = {
   MARKS, WARN_CLAIM_MARK, WARN_SENT_MARK, WARN_FAIL_MARK, CANCEL_CLAIM_MARK, CANCEL_EMAIL_MARK, CANCEL_DONE_MARK,
   readMarkers, clientToldCancelled,
   // words
-  REASON_WORDS, reasonWords, missingWords, rebookWords, paidWords, cancelledItemWords,
+  REASON_WORDS, reasonWords, missingWords, rebookWords, paidWords, cancelledItemWords, sweepItemWords,
   warnClaimNote, warnSentNote, warnFailedNote, cancelClaimNote, cancelEmailNote, cancelEmailFailedNote, cancelStoppedNote,
   cancelDoneNote, cancelReasonText,
   // emails (DRAFT)

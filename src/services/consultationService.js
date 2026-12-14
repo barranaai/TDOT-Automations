@@ -1493,21 +1493,50 @@ function toldCancelled(L) {
   return (L.updates || []).some((b) => told(b, L.bookedSlot));
 }
 
+/**
+ * The 24-hour reminder and the automatic cancel (2026-12-14). A client who got the "not ready" warning is
+ * cancelled 24 hours before if still not ready — so "Reminder: your consultation" must not go out minutes
+ * before "your consultation was cancelled". Only while the automatic cancel is really ON (switch on, texts
+ * approved, column made, Direct consultation on): off or a test run → false, and its file is not loaded.
+ */
+function autoCancelActing() {
+  try {
+    if (!require('../../config/features').consultAutoCancelOn()) return false;
+    return require('./consultAutoCancelService').effectiveMode().mode === 'on';
+  } catch (_) { return false; }
+}
+/** Does a note on the lead say the "not ready" warning WAS SENT for this booked time? (the notes come with the list) */
+function warnedNotReady(L) {
+  const rules = require('./consultAutoCancelRules');
+  if (!rules.SLOT_RE.test(String(L.bookedSlot || '').trim())) return false;
+  const mark = rules.WARN_SENT_MARK(L.bookedSlot);
+  return (L.updates || []).some((b) => String(b || '').replace(/<[^>]*>/g, '').includes(mark));
+}
+
 async function sendReminderWindow(label, minH, maxH, markerTag) {
   const leads = await getBookedLeads();
   const now = Date.now();
   let sent = 0;
+  // The hold-back below is for the 24-hour reminder only, and only while the automatic cancel acts.
+  const holding = label === '24h' && autoCancelActing();
   for (const L of leads) {
     if (!L.clientReminders) continue;   // a direct consultation booked in Square (fail closed)
     if (toldCancelled(L)) continue;     // the client was already emailed "cancelled" for this time (the status may still say Booked)
     const ts = torontoSlotToUTC(L.bookedSlot);
     if (isNaN(ts)) continue;
     const hoursOut = (ts - now) / 3600000;
-    if (hoursOut < minH || hoursOut >= maxH) continue;
+    // A warned client's reminder may have been held back at the hourly run just before the cancel was decided:
+    // their window reaches one hour further down (22 hours), so the reminder still goes at the next hourly run.
+    const warned = holding && warnedNotReady(L);
+    if (hoursOut < (warned ? minH - 1 : minH) || hoursOut >= maxH) continue;
     if (L.updates.some((b) => b.includes(markerTag))) continue; // dedup via updates feed
     try {
       const lead = await leadService.getLead(L.id);
       if (String(lead.bookingStatus || '').trim() === 'Cancelled') continue;   // cancelled since the list was read: no reminder
+      // Held back, never lost: warned, still not ready, and the cancel has not been decided yet (it is decided
+      // within 20 minutes of the 24-hour mark). No marker is posted, so the next hourly run looks again.
+      if (warned && require('../utils/consultReady').consultReady(lead) !== 'ready'
+        && now < ts - 24 * 3600000 + require('./consultAutoCancelRules').REMINDER_HOLD_MS) continue;
       if (lead.email) {
         // In-person → the office address; phone → we'll-call-you; virtual → the
         // join URL (Zoom/Teams). Older virtual bookings without a stored

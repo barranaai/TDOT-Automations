@@ -380,6 +380,7 @@ function needsSecondParentCheck(c) {
 
 function detect({ cases, checklist = new Map(), folders = null, workFolders = new Map(), checklistNewest = new Map(), family = new Map(), checklistFamily = new Map(), manifestFamily = new Map(), balances = new Map(), templateProblems = [], leads = [],
   cancelReasons = null,   // Map(lead id → the "Cancel reason" text, '' = none) for the leads at "Cancelled"; a lead not in it = could not be read
+  consultCancel = null,   // the automatic cancel's last run (its sticky lists); null = switched off, or no run yet → no line from it
   followUpNeedsDate = outcomes.followUpDateRequired(),   // the switch FOLLOWUP_DATE_REQUIRED, read when the check runs (never cached)
   now }) {
   const out = [];
@@ -829,6 +830,34 @@ function detect({ cases, checklist = new Map(), folders = null, workFolders = ne
     });
   }
 
+  // ── 9e. The automatic cancel's own run (2026-12-14) ───────────────────────
+  // Only while that feature is report or on (the caller hands in null otherwise): a run the app stopped,
+  // a cancel that did not finish, a consultation to check by hand, one that will be cancelled soon (on),
+  // and what a test run would have done (report; admins only). Each is about a client record. The lists
+  // are the run's own memory — nothing is read here.
+  if (consultCancel && typeof consultCancel === 'object') {
+    const words = require('./consultAutoCancelRules').sweepItemWords;
+    const line = (kind, r, suffix, type, since) => {
+      const id = s(r && r.leadId), slot = s(r && r.slot);
+      if (!id) return;
+      const w = words(type, r);
+      out.push({
+        key: keyOf(`${kind}|${id}|${slot}|${suffix}`), kind,
+        itemIds: [], caseRef: '', client: s(r.name), stage: '', payment: '', manager: '', rows: [],
+        leadId: id, link: `/admin/consultation/${encodeURIComponent(id)}`, linkLabel: 'Client record',
+        since: s(since), slot, why: w.why, todo: w.todo,
+      });
+    };
+    const list = (v) => (Array.isArray(v) ? v : []);
+    for (const r of list(consultCancel.capHits)) line('consult-cancel-stopped', r, 'cap', 'cap', r.at);
+    for (const r of list(consultCancel.attention)) {
+      if (r && r.type === 'check') line('consult-cancel-stopped', r, 'check', 'check', r.at);
+      else line('consult-cancel-stopped', r, 'interrupted', 'interrupted', r && r.at);
+    }
+    if (consultCancel.mode === 'on') for (const r of list(consultCancel.dueSoon)) line('consult-cancel-due', r, 'due', 'due', r.warnedAt);
+    if (consultCancel.mode === 'report') for (const r of list(consultCancel.reported)) line('consult-cancel-report', r, s(r && r.would) || 'none', 'report', r.firstSeenAt);
+  }
+
   // ── 10. The Reminder Templates board (block 2, §3b) ───────────────────────
   // A row the reminders could not use: the built-in text is used instead, and nobody
   // would know (review 2026-11-07 [23]). Not a case — no row, no case number, no
@@ -1273,6 +1302,11 @@ const io = {
     }
     return out;
   },
+  /**
+   * The automatic cancel's last run, with its lists of what is unfinished / due / would be done — while that
+   * feature is report or on. Switched off: null, and its file is not even loaded. Nothing is read: it is memory.
+   */
+  consultCancelRun: () => (require('../../config/features').consultAutoCancelActive() ? require('./consultAutoCancelService').lastRun() : null),
   /** The Reminder Templates board's problems: [{ row, reason, board }] — board: true = the board itself (not found / unreadable / no Subject or Body column), row = '' then. No read at all when the board env is unset; otherwise the templates' own cached load (half an hour; a few minutes after a read failure). */
   async reminderTemplateProblems() {
     if (!s(process.env.MONDAY_REMINDER_TEMPLATES_BOARD_ID)) return [];
@@ -1464,7 +1498,12 @@ async function buildSnapshot() {
     catch (err) { partial.push(`Why ${cancelledIds.length === 1 ? 'a consultation was' : `${cancelledIds.length} consultations were`} cancelled could not be read (${oneLine(err.message, 120)}); the line${cancelledIds.length === 1 ? '' : 's'} say so.`); }
   }
 
-  const entries = detect({ cases, checklist, folders, workFolders, checklistNewest, family, checklistFamily, manifestFamily, balances, templateProblems, leads, cancelReasons, now: io.now() });
+  // The automatic cancel's own lines (null while it is switched off — nothing is loaded or read).
+  let consultCancel = null;
+  try { consultCancel = io.consultCancelRun(); }
+  catch (err) { partial.push(`The automatic cancel's list could not be read (${oneLine(err.message, 120)}).`); }
+
+  const entries = detect({ cases, checklist, folders, workFolders, checklistNewest, family, checklistFamily, manifestFamily, balances, templateProblems, leads, cancelReasons, consultCancel, now: io.now() });
 
   // The Client ID check (2026-11-25): its lines, while CLIENT_IDS is report or on.
   try { entries.push(...clientIdEntries(await io.clientIdProblems())); }

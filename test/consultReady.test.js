@@ -101,7 +101,9 @@ test('consultReady: reads only what the list copy holds and makes no Monday call
   // ready (CONSULT_AUTO_CANCEL, off unless switched on). It reads the same word so the "Ready" column and the cancel can
   // never disagree about what is missing. The rules file is pure — it reaches nothing; the word from the list copy only
   // picks who is READ again: a warning or a cancel is decided on a fresh read of the lead, its notes, Square and Documenso.
-  assert.deepEqual(users.sort(), ['routes/adminConsultation.js', 'routes/listSpecs.js', 'services/consultAutoCancelRules.js', 'services/consultantPortalService.js', 'services/kpiService.js', 'services/leadHistoryService.js', 'utils/consultReady.js']);
+  // …and the 24-hour reminder (2026-12-14): while the automatic cancel is really on, a WARNED client who is still not
+  // ready gets the reminder held back until the cancel is decided (never lost). Off or a test run: not read at all.
+  assert.deepEqual(users.sort(), ['routes/adminConsultation.js', 'routes/listSpecs.js', 'services/consultAutoCancelRules.js', 'services/consultantPortalService.js', 'services/consultationService.js', 'services/kpiService.js', 'services/leadHistoryService.js', 'utils/consultReady.js']);
   const cancelRules = fs.readFileSync(require.resolve('../src/services/consultAutoCancelRules'), 'utf8');
   for (const banned of ['mondayApi', 'leadService', 'updateLead', 'create_update', 'change_column', 'sendEmail(', 'axios', 'fetch(', 'process.env']) assert.ok(!cancelRules.includes(banned), 'the cancel rules reach nothing: ' + banned);
   const kpi = fs.readFileSync(require.resolve('../src/services/kpiService'), 'utf8');
