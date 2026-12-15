@@ -1,0 +1,1735 @@
+{
+ "retain-send-documenso-one": {
+  "ret": {
+   "status": "sent",
+   "via": "documenso",
+   "envelopeId": "env-9"
+  },
+  "out": [
+   {
+    "kind": "documenso",
+    "title": "TDOT Retainer Agreement — Asha Client",
+    "externalId": "retainer-777001",
+    "signers": [
+     {
+      "email": "asha@example.com",
+      "name": "Asha Client"
+     }
+    ],
+    "subject": "Your TDOT Immigration retainer agreement — please sign",
+    "message": "Please review and sign your retainer agreement. Once signed, we’ll email you the first payment details. Thank you — TDOT Immigration."
+   },
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "retainerSent": "<TODAY>",
+     "conversionStatus": "Consulted",
+     "retainerCountersign": "{\"clientEnvelopeId\":\"env-9\",\"clientItemId\":\"item-9\"}"
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($itemId: ID!, $body: String!){ create_update(item_id: $itemId, body: $body){ id } }",
+    "v": {
+     "itemId": "777001",
+     "body": "📤 <b>Retainer agreement sent for e-signature (Documenso)</b> to Asha Client &lt;asha@example.com&gt; (envelope <code>env-9</code>). It auto-captures and opens the case the moment the client signs. If a signer can't find the signing email, check their spam folder or resend it from the Documenso dashboard."
+    }
+   },
+   {
+    "kind": "console.log",
+    "line": "[Retainer2] Retainer sent via Documenso for lead 777001 (envelope env-9)"
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "retainerSent": "<TODAY>",
+   "conversionStatus": "Consulted",
+   "retainerCountersign": "{\"clientEnvelopeId\":\"env-9\",\"clientItemId\":\"item-9\"}"
+  }
+ },
+ "retain-send-documenso-two": {
+  "ret": {
+   "status": "sent",
+   "via": "documenso",
+   "envelopeId": "env-9"
+  },
+  "out": [
+   {
+    "kind": "documenso",
+    "title": "TDOT Retainer Agreement — Asha Client",
+    "externalId": "retainer-777001",
+    "signers": [
+     {
+      "email": "asha@example.com",
+      "name": "Asha Client"
+     },
+     {
+      "email": "ravi@example.com",
+      "name": "Ravi Sponsor"
+     }
+    ],
+    "subject": "Your TDOT Immigration retainer agreement — please sign",
+    "message": "Please review and sign your retainer agreement. Once signed, we’ll email you the first payment details. Thank you — TDOT Immigration."
+   },
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "retainerSent": "<TODAY>",
+     "conversionStatus": "Consulted",
+     "retainerCountersign": "{\"clientEnvelopeId\":\"env-9\",\"clientItemId\":\"item-9\"}"
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($itemId: ID!, $body: String!){ create_update(item_id: $itemId, body: $body){ id } }",
+    "v": {
+     "itemId": "777001",
+     "body": "📤 <b>Retainer agreement sent for e-signature (Documenso)</b> to Asha Client &lt;asha@example.com&gt; and Ravi Sponsor &lt;ravi@example.com&gt; (envelope <code>env-9</code>). Both signers were emailed at once; the agreement auto-captures and opens the case when ALL of them have signed. If a signer can't find the signing email, check their spam folder or resend it from the Documenso dashboard."
+    }
+   },
+   {
+    "kind": "console.log",
+    "line": "[Retainer2] Retainer sent via Documenso for lead 777001 (envelope env-9)"
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "inviterName": "Ravi Sponsor",
+   "inviterEmail": "ravi@example.com",
+   "inviterAddress": "2 Main",
+   "inviterPhone": "555",
+   "retainerSent": "<TODAY>",
+   "conversionStatus": "Consulted",
+   "retainerCountersign": "{\"clientEnvelopeId\":\"env-9\",\"clientItemId\":\"item-9\"}"
+  }
+ },
+ "retain-send-documenso-paid-at-desk": {
+  "ret": {
+   "status": "sent",
+   "via": "documenso",
+   "envelopeId": "env-9"
+  },
+  "out": [
+   {
+    "kind": "documenso",
+    "title": "TDOT Retainer Agreement — Asha Client",
+    "externalId": "retainer-777001",
+    "signers": [
+     {
+      "email": "asha@example.com",
+      "name": "Asha Client"
+     }
+    ],
+    "subject": "Your TDOT Immigration retainer agreement — please sign",
+    "message": "Please review and sign your retainer agreement. Once signed, we’ll email you the first payment details. Thank you — TDOT Immigration."
+   },
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "retainerSent": "<TODAY>",
+     "conversionStatus": "Consulted",
+     "retainerCountersign": "{\"clientEnvelopeId\":\"env-9\",\"clientItemId\":\"item-9\"}"
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($itemId: ID!, $body: String!){ create_update(item_id: $itemId, body: $body){ id } }",
+    "v": {
+     "itemId": "777001",
+     "body": "📤 <b>Retainer agreement sent for e-signature (Documenso)</b> to Asha Client &lt;asha@example.com&gt; (envelope <code>env-9</code>). It auto-captures and opens the case the moment the client signs. If a signer can't find the signing email, check their spam folder or resend it from the Documenso dashboard."
+    }
+   },
+   {
+    "kind": "console.log",
+    "line": "[Retainer2] Retainer sent via Documenso for lead 777001 (envelope env-9)"
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{\"0\":{\"status\":\"paid\",\"paidAt\":\"2026-12-01\",\"method\":\"e-transfer\"}}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "retainerPaid": "2026-12-01",
+   "retainerSent": "<TODAY>",
+   "conversionStatus": "Consulted",
+   "retainerCountersign": "{\"clientEnvelopeId\":\"env-9\",\"clientItemId\":\"item-9\"}"
+  }
+ },
+ "retain-send-fallback-ok": {
+  "ret": {
+   "status": "sent"
+  },
+  "out": [
+   {
+    "kind": "email",
+    "to": "asha@example.com",
+    "subject": "Your TDOT Immigration retainer agreement",
+    "html": "<div style=\"font-family:-apple-system,sans-serif;max-width:560px;margin:0 auto;color:#1F2937\">\n      <div style=\"background:#0B1D32;padding:24px;border-radius:12px 12px 0 0;text-align:center\"><img src=\"https://example.test/assets/tdot-logo.png\" alt=\"TDOT Immigration\" style=\"height:36px;background:#fff;padding:5px 9px;border-radius:7px;object-fit:contain;display:inline-block\">\n        <h1 style=\"color:#FFFFFF;margin:12px 0 0;font-size:20px\">Your retainer agreement</h1></div>\n      <div style=\"background:#FFFFFF;padding:28px;border-radius:0 0 12px 12px;border:1px solid #E7E2D6\">\n        <p>Hi Asha,</p>\n        <p>Thank you for choosing TDOT Immigration. Please review your retainer agreement, which sets out the professional fee for your matter:</p>\n        <p><a href=\"https://example.test/retainer/777001?t=tok777\" style=\"display:inline-block;background:#8B0000;color:#fff;padding:12px 22px;border-radius:8px;text-decoration:none\">View &amp; download your retainer (PDF)</a></p>\n        <div style=\"background:#eef3fb;border:1px solid #E7E2D6;border-radius:8px;padding:14px 16px;margin:20px 0 6px\">\n          <p style=\"margin:0 0 8px\"><b>Your next steps</b></p>\n          <p style=\"margin:6px 0\"><b>1. Review &amp; sign</b> your retainer agreement (above).</p>\n          <p style=\"margin:6px 0\"><b>2. Reply to this email</b> with the signed agreement attached.</p>\n          <p style=\"margin:6px 0\"><b>3. Make your payment by Interac e-Transfer</b> to <b>admstdot@gmail.com</b>, as set out in the \"Method of Payment\" section of your agreement. We will email you the exact amount and reference for your first payment.</p>\n        </div>\n        <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"width:100%;border-collapse:separate;margin:20px 0 0;\">\n  <tr><td bgcolor=\"#FFF7E0\" style=\"background:#FFF7E0;border:1px solid #E8C96A;border-left:4px solid #C9A84C;border-radius:6px;padding:12px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;font-size:14px;line-height:1.55;color:#3D2E00;text-align:left;\">\n    <strong>Important:</strong> If you need to contact us about this email, please reply directly to it rather than starting a new one, so that all correspondence stays on your file. Writing to us in a separate email may delay our response.\n  </td></tr>\n</table>\n      </div></div>",
+    "replyTo": "info@tdotimm.com",
+    "tag": {
+     "leadId": "777001",
+     "kind": "retainer"
+    }
+   },
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "retainerSent": "<TODAY>",
+     "conversionStatus": "Consulted"
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "console.log",
+    "line": "[Retainer2] Retainer agreement sent to lead 777001 (asha@example.com) — fee included"
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "retainerSent": "<TODAY>",
+   "conversionStatus": "Consulted"
+  }
+ },
+ "retain-send-fallback-fail": {
+  "ret": {
+   "status": "failed",
+   "reason": "mail down"
+  },
+  "out": [
+   {
+    "kind": "email",
+    "to": "asha@example.com",
+    "subject": "Your TDOT Immigration retainer agreement",
+    "html": "<div style=\"font-family:-apple-system,sans-serif;max-width:560px;margin:0 auto;color:#1F2937\">\n      <div style=\"background:#0B1D32;padding:24px;border-radius:12px 12px 0 0;text-align:center\"><img src=\"https://example.test/assets/tdot-logo.png\" alt=\"TDOT Immigration\" style=\"height:36px;background:#fff;padding:5px 9px;border-radius:7px;object-fit:contain;display:inline-block\">\n        <h1 style=\"color:#FFFFFF;margin:12px 0 0;font-size:20px\">Your retainer agreement</h1></div>\n      <div style=\"background:#FFFFFF;padding:28px;border-radius:0 0 12px 12px;border:1px solid #E7E2D6\">\n        <p>Hi Asha,</p>\n        <p>Thank you for choosing TDOT Immigration. Please review your retainer agreement, which sets out the professional fee for your matter:</p>\n        <p><a href=\"https://example.test/retainer/777001?t=tok777\" style=\"display:inline-block;background:#8B0000;color:#fff;padding:12px 22px;border-radius:8px;text-decoration:none\">View &amp; download your retainer (PDF)</a></p>\n        <div style=\"background:#eef3fb;border:1px solid #E7E2D6;border-radius:8px;padding:14px 16px;margin:20px 0 6px\">\n          <p style=\"margin:0 0 8px\"><b>Your next steps</b></p>\n          <p style=\"margin:6px 0\"><b>1. Review &amp; sign</b> your retainer agreement (above).</p>\n          <p style=\"margin:6px 0\"><b>2. Reply to this email</b> with the signed agreement attached.</p>\n          <p style=\"margin:6px 0\"><b>3. Make your payment by Interac e-Transfer</b> to <b>admstdot@gmail.com</b>, as set out in the \"Method of Payment\" section of your agreement. We will email you the exact amount and reference for your first payment.</p>\n        </div>\n        <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"width:100%;border-collapse:separate;margin:20px 0 0;\">\n  <tr><td bgcolor=\"#FFF7E0\" style=\"background:#FFF7E0;border:1px solid #E8C96A;border-left:4px solid #C9A84C;border-radius:6px;padding:12px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;font-size:14px;line-height:1.55;color:#3D2E00;text-align:left;\">\n    <strong>Important:</strong> If you need to contact us about this email, please reply directly to it rather than starting a new one, so that all correspondence stays on your file. Writing to us in a separate email may delay our response.\n  </td></tr>\n</table>\n      </div></div>",
+    "replyTo": "info@tdotimm.com",
+    "tag": {
+     "leadId": "777001",
+     "kind": "retainer"
+    }
+   },
+   {
+    "kind": "console.warn",
+    "line": "[Retainer2] Retainer email FAILED for lead 777001: mail down"
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($itemId: ID!, $body: String!){ create_update(item_id: $itemId, body: $body){ id } }",
+    "v": {
+     "itemId": "777001",
+     "body": "⚠ <b>Retainer agreement email FAILED to send</b> — the client has NOT received it. The lead was left un-sent so it retries automatically; to resend now, switch the Outcome away from \"Retain\" and back. The agreement link is valid: <a href=\"https://example.test/retainer/777001?t=tok777\">https://example.test/retainer/777001?t=tok777</a><br>(error: mail down)"
+    }
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00"
+  }
+ },
+ "retain-send-not-retain": {
+  "ret": {
+   "status": "not-retain"
+  },
+  "out": [],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Follow-Up",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00"
+  }
+ },
+ "retain-send-no-fee": {
+  "ret": {
+   "status": "no-fee"
+  },
+  "out": [
+   {
+    "kind": "console.log",
+    "line": "[Retainer2] Outcome is Retain but no Retainer Fee set for lead 777001 — agreement HELD"
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($itemId: ID!, $body: String!){ create_update(item_id: $itemId, body: $body){ id } }",
+    "v": {
+     "itemId": "777001",
+     "body": "⚠ Outcome is set to \"Retain\", but no Retainer Fee is set. The retainer agreement states the fee, so it has NOT been emailed yet — enter the \"Retainer Fee (CAD)\" on this lead and the agreement is emailed to the client automatically."
+    }
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00"
+  }
+ },
+ "retain-send-already-sent": {
+  "ret": {
+   "status": "already"
+  },
+  "out": [
+   {
+    "kind": "console.log",
+    "line": "[Retainer2] Retainer already sent for lead 777001 — skipping"
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "retainerSent": "2026-12-02"
+  }
+ },
+ "retain-send-documenso-fails-then-email": {
+  "ret": {
+   "status": "sent"
+  },
+  "out": [
+   {
+    "kind": "console.error",
+    "line": "[Retainer2] Documenso send FAILED for lead 777001 — falling back to email: documenso down"
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($itemId: ID!, $body: String!){ create_update(item_id: $itemId, body: $body){ id } }",
+    "v": {
+     "itemId": "777001",
+     "body": "⚠ <b>E-signature send (Documenso) failed — fell back to emailing the PDF link.</b> (error: documenso down)"
+    }
+   },
+   {
+    "kind": "email",
+    "to": "asha@example.com",
+    "subject": "Your TDOT Immigration retainer agreement",
+    "html": "<div style=\"font-family:-apple-system,sans-serif;max-width:560px;margin:0 auto;color:#1F2937\">\n      <div style=\"background:#0B1D32;padding:24px;border-radius:12px 12px 0 0;text-align:center\"><img src=\"https://example.test/assets/tdot-logo.png\" alt=\"TDOT Immigration\" style=\"height:36px;background:#fff;padding:5px 9px;border-radius:7px;object-fit:contain;display:inline-block\">\n        <h1 style=\"color:#FFFFFF;margin:12px 0 0;font-size:20px\">Your retainer agreement</h1></div>\n      <div style=\"background:#FFFFFF;padding:28px;border-radius:0 0 12px 12px;border:1px solid #E7E2D6\">\n        <p>Hi Asha,</p>\n        <p>Thank you for choosing TDOT Immigration. Please review your retainer agreement, which sets out the professional fee for your matter:</p>\n        <p><a href=\"https://example.test/retainer/777001?t=tok777\" style=\"display:inline-block;background:#8B0000;color:#fff;padding:12px 22px;border-radius:8px;text-decoration:none\">View &amp; download your retainer (PDF)</a></p>\n        <div style=\"background:#eef3fb;border:1px solid #E7E2D6;border-radius:8px;padding:14px 16px;margin:20px 0 6px\">\n          <p style=\"margin:0 0 8px\"><b>Your next steps</b></p>\n          <p style=\"margin:6px 0\"><b>1. Review &amp; sign</b> your retainer agreement (above).</p>\n          <p style=\"margin:6px 0\"><b>2. Reply to this email</b> with the signed agreement attached.</p>\n          <p style=\"margin:6px 0\"><b>3. Make your payment by Interac e-Transfer</b> to <b>admstdot@gmail.com</b>, as set out in the \"Method of Payment\" section of your agreement. We will email you the exact amount and reference for your first payment.</p>\n        </div>\n        <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"width:100%;border-collapse:separate;margin:20px 0 0;\">\n  <tr><td bgcolor=\"#FFF7E0\" style=\"background:#FFF7E0;border:1px solid #E8C96A;border-left:4px solid #C9A84C;border-radius:6px;padding:12px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;font-size:14px;line-height:1.55;color:#3D2E00;text-align:left;\">\n    <strong>Important:</strong> If you need to contact us about this email, please reply directly to it rather than starting a new one, so that all correspondence stays on your file. Writing to us in a separate email may delay our response.\n  </td></tr>\n</table>\n      </div></div>",
+    "replyTo": "info@tdotimm.com",
+    "tag": {
+     "leadId": "777001",
+     "kind": "retainer"
+    }
+   },
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "retainerSent": "<TODAY>",
+     "conversionStatus": "Consulted"
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "console.log",
+    "line": "[Retainer2] Retainer agreement sent to lead 777001 (asha@example.com) — fee included"
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "retainerSent": "<TODAY>",
+   "conversionStatus": "Consulted"
+  }
+ },
+ "request-ok": {
+  "ret": {
+   "ok": true,
+   "amount": 113000,
+   "label": "M1 admin",
+   "reference": "TDOT-77001-M1",
+   "emailed": true,
+   "etransferTo": "admstdot@gmail.com"
+  },
+  "out": [
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "milestonePayments": "{\"0\":{\"status\":\"requested\",\"amountCents\":113000,\"reference\":\"TDOT-77001-M1\",\"method\":\"e-transfer\",\"requestedAt\":\"<TODAY>\"}}"
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "email",
+    "to": "asha@example.com",
+    "subject": "Your TDOT Immigration payment — M1 admin",
+    "html": "<div style=\"font-family:-apple-system,sans-serif;max-width:560px;margin:0 auto;color:#1F2937\">\n    <div style=\"background:#0B1D32;padding:24px;border-radius:12px 12px 0 0;text-align:center\"><img src=\"https://example.test/assets/tdot-logo.png\" alt=\"TDOT Immigration\" style=\"height:36px;background:#fff;padding:5px 9px;border-radius:7px;object-fit:contain;display:inline-block\">\n      <h1 style=\"color:#FFFFFF;margin:12px 0 0;font-size:20px\">Payment due — M1 admin</h1></div>\n    <div style=\"background:#FFFFFF;padding:28px;border-radius:0 0 12px 12px;border:1px solid #E7E2D6\">\n      <p>Hi Asha,</p>\n      <p>Your payment on your file — <b>M1 admin</b> — is now due: <strong>$1,130.00</strong> (incl. HST).</p>\n      <div style=\"background:#eef3fb;border:1px solid #E7E2D6;border-radius:8px;padding:14px 16px;margin:16px 0\">\n        <p style=\"margin:0 0 8px\"><b>How to pay — Interac e-Transfer</b></p>\n        <p style=\"margin:4px 0\">Send an Interac e-Transfer of <b>$1,130.00</b> to:</p>\n        <p style=\"margin:4px 0;font-size:16px\"><b>admstdot@gmail.com</b></p>\n        <p style=\"margin:10px 0 0\">In the e-transfer <b>message/memo</b>, please include this reference so we can match your payment:</p>\n        <p style=\"margin:4px 0;font-size:15px\"><b>TDOT-77001-M1</b></p>\n      </div>\n      <p style=\"font-size:13px;color:#6B7280\">Once we receive your e-transfer we'll confirm it and send your receipt.</p>\n      <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"width:100%;border-collapse:separate;margin:16px 0 0;\">\n  <tr><td bgcolor=\"#FFF7E0\" style=\"background:#FFF7E0;border:1px solid #E8C96A;border-left:4px solid #C9A84C;border-radius:6px;padding:12px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;font-size:14px;line-height:1.55;color:#3D2E00;text-align:left;\">\n    <strong>Important:</strong> If you need to contact us about this email, please reply directly to it rather than starting a new one, so that all correspondence stays on your file. Writing to us in a separate email may delay your case.\n  </td></tr>\n</table>\n    </div></div>",
+    "replyTo": "info@tdotimm.com",
+    "tag": {
+     "leadId": "777001",
+     "kind": "payment-request"
+    }
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($i: ID!, $b: String!){ create_update(item_id: $i, body: $b){ id } }",
+    "v": {
+     "i": "777001",
+     "b": "📧 <b>E-transfer request sent</b> — M1 admin ($1,130.00)<br>Client asked to e-transfer to <b>admstdot@gmail.com</b>, reference <b>TDOT-77001-M1</b>. Emailed to asha@example.com. Record it as paid here once the e-transfer arrives."
+    }
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{\"0\":{\"status\":\"requested\",\"amountCents\":113000,\"reference\":\"TDOT-77001-M1\",\"method\":\"e-transfer\",\"requestedAt\":\"<TODAY>\"}}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00"
+  }
+ },
+ "request-email-fails": {
+  "ret": {
+   "ok": true,
+   "amount": 113000,
+   "label": "M1 admin",
+   "reference": "TDOT-77001-M1",
+   "emailed": false,
+   "etransferTo": "admstdot@gmail.com"
+  },
+  "out": [
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "milestonePayments": "{\"0\":{\"status\":\"requested\",\"amountCents\":113000,\"reference\":\"TDOT-77001-M1\",\"method\":\"e-transfer\",\"requestedAt\":\"<TODAY>\"}}"
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "email",
+    "to": "asha@example.com",
+    "subject": "Your TDOT Immigration payment — M1 admin",
+    "html": "<div style=\"font-family:-apple-system,sans-serif;max-width:560px;margin:0 auto;color:#1F2937\">\n    <div style=\"background:#0B1D32;padding:24px;border-radius:12px 12px 0 0;text-align:center\"><img src=\"https://example.test/assets/tdot-logo.png\" alt=\"TDOT Immigration\" style=\"height:36px;background:#fff;padding:5px 9px;border-radius:7px;object-fit:contain;display:inline-block\">\n      <h1 style=\"color:#FFFFFF;margin:12px 0 0;font-size:20px\">Payment due — M1 admin</h1></div>\n    <div style=\"background:#FFFFFF;padding:28px;border-radius:0 0 12px 12px;border:1px solid #E7E2D6\">\n      <p>Hi Asha,</p>\n      <p>Your payment on your file — <b>M1 admin</b> — is now due: <strong>$1,130.00</strong> (incl. HST).</p>\n      <div style=\"background:#eef3fb;border:1px solid #E7E2D6;border-radius:8px;padding:14px 16px;margin:16px 0\">\n        <p style=\"margin:0 0 8px\"><b>How to pay — Interac e-Transfer</b></p>\n        <p style=\"margin:4px 0\">Send an Interac e-Transfer of <b>$1,130.00</b> to:</p>\n        <p style=\"margin:4px 0;font-size:16px\"><b>admstdot@gmail.com</b></p>\n        <p style=\"margin:10px 0 0\">In the e-transfer <b>message/memo</b>, please include this reference so we can match your payment:</p>\n        <p style=\"margin:4px 0;font-size:15px\"><b>TDOT-77001-M1</b></p>\n      </div>\n      <p style=\"font-size:13px;color:#6B7280\">Once we receive your e-transfer we'll confirm it and send your receipt.</p>\n      <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"width:100%;border-collapse:separate;margin:16px 0 0;\">\n  <tr><td bgcolor=\"#FFF7E0\" style=\"background:#FFF7E0;border:1px solid #E8C96A;border-left:4px solid #C9A84C;border-radius:6px;padding:12px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;font-size:14px;line-height:1.55;color:#3D2E00;text-align:left;\">\n    <strong>Important:</strong> If you need to contact us about this email, please reply directly to it rather than starting a new one, so that all correspondence stays on your file. Writing to us in a separate email may delay your case.\n  </td></tr>\n</table>\n    </div></div>",
+    "replyTo": "info@tdotimm.com",
+    "tag": {
+     "leadId": "777001",
+     "kind": "payment-request"
+    }
+   },
+   {
+    "kind": "console.warn",
+    "line": "[Milestone] e-transfer request email failed for 777001#0: mail down"
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($i: ID!, $b: String!){ create_update(item_id: $i, body: $b){ id } }",
+    "v": {
+     "i": "777001",
+     "b": "📧 <b>E-transfer request sent</b> — M1 admin ($1,130.00)<br>Client asked to e-transfer to <b>admstdot@gmail.com</b>, reference <b>TDOT-77001-M1</b>. Emailed to asha@example.com. Record it as paid here once the e-transfer arrives."
+    }
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{\"0\":{\"status\":\"requested\",\"amountCents\":113000,\"reference\":\"TDOT-77001-M1\",\"method\":\"e-transfer\",\"requestedAt\":\"<TODAY>\"}}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00"
+  }
+ },
+ "request-no-email": {
+  "ret": {
+   "ok": true,
+   "amount": 113000,
+   "label": "M1 admin",
+   "reference": "TDOT-77001-M1",
+   "emailed": false,
+   "etransferTo": "admstdot@gmail.com"
+  },
+  "out": [
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "milestonePayments": "{\"0\":{\"status\":\"requested\",\"amountCents\":113000,\"reference\":\"TDOT-77001-M1\",\"method\":\"e-transfer\",\"requestedAt\":\"<TODAY>\"}}"
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($i: ID!, $b: String!){ create_update(item_id: $i, body: $b){ id } }",
+    "v": {
+     "i": "777001",
+     "b": "📧 <b>E-transfer request sent</b> — M1 admin ($1,130.00)<br>Client asked to e-transfer to <b>admstdot@gmail.com</b>, reference <b>TDOT-77001-M1</b>. <b>NOT emailed — there is no client email.</b> Give the client these e-transfer details yourself, then record it as paid here once it arrives."
+    }
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{\"0\":{\"status\":\"requested\",\"amountCents\":113000,\"reference\":\"TDOT-77001-M1\",\"method\":\"e-transfer\",\"requestedAt\":\"<TODAY>\"}}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00"
+  }
+ },
+ "request-receipts-on": {
+  "ret": {
+   "ok": true,
+   "amount": 113000,
+   "label": "M1 admin",
+   "reference": "TDOT-77001-M1",
+   "emailed": true,
+   "etransferTo": "admstdot@gmail.com"
+  },
+  "out": [
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "milestonePayments": "{\"0\":{\"status\":\"requested\",\"amountCents\":113000,\"reference\":\"TDOT-77001-M1\",\"method\":\"e-transfer\",\"requestedAt\":\"<TODAY>\"}}"
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "email",
+    "to": "asha@example.com",
+    "subject": "Your TDOT Immigration payment — M1 admin",
+    "html": "<div style=\"font-family:-apple-system,sans-serif;max-width:560px;margin:0 auto;color:#1F2937\">\n    <div style=\"background:#0B1D32;padding:24px;border-radius:12px 12px 0 0;text-align:center\"><img src=\"https://example.test/assets/tdot-logo.png\" alt=\"TDOT Immigration\" style=\"height:36px;background:#fff;padding:5px 9px;border-radius:7px;object-fit:contain;display:inline-block\">\n      <h1 style=\"color:#FFFFFF;margin:12px 0 0;font-size:20px\">Payment due — M1 admin</h1></div>\n    <div style=\"background:#FFFFFF;padding:28px;border-radius:0 0 12px 12px;border:1px solid #E7E2D6\">\n      <p>Hi Asha,</p>\n      <p>Your payment on your file — <b>M1 admin</b> — is now due: <strong>$1,130.00</strong> (incl. HST).</p>\n      <div style=\"background:#eef3fb;border:1px solid #E7E2D6;border-radius:8px;padding:14px 16px;margin:16px 0\">\n        <p style=\"margin:0 0 8px\"><b>How to pay — Interac e-Transfer</b></p>\n        <p style=\"margin:4px 0\">Send an Interac e-Transfer of <b>$1,130.00</b> to:</p>\n        <p style=\"margin:4px 0;font-size:16px\"><b>admstdot@gmail.com</b></p>\n        <p style=\"margin:10px 0 0\">In the e-transfer <b>message/memo</b>, please include this reference so we can match your payment:</p>\n        <p style=\"margin:4px 0;font-size:15px\"><b>TDOT-77001-M1</b></p>\n      </div>\n      <p style=\"font-size:13px;color:#6B7280\">Once we receive your e-transfer we'll confirm it and send your receipt.</p>\n      <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"width:100%;border-collapse:separate;margin:16px 0 0;\">\n  <tr><td bgcolor=\"#FFF7E0\" style=\"background:#FFF7E0;border:1px solid #E8C96A;border-left:4px solid #C9A84C;border-radius:6px;padding:12px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;font-size:14px;line-height:1.55;color:#3D2E00;text-align:left;\">\n    <strong>Important:</strong> If you need to contact us about this email, please reply directly to it rather than starting a new one, so that all correspondence stays on your file. Writing to us in a separate email may delay your case.\n  </td></tr>\n</table>\n    </div></div>",
+    "replyTo": "info@tdotimm.com",
+    "tag": {
+     "leadId": "777001",
+     "kind": "payment-request"
+    }
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($i: ID!, $b: String!){ create_update(item_id: $i, body: $b){ id } }",
+    "v": {
+     "i": "777001",
+     "b": "📧 <b>E-transfer request sent</b> — M1 admin ($1,130.00)<br>Client asked to e-transfer to <b>admstdot@gmail.com</b>, reference <b>TDOT-77001-M1</b>. Emailed to asha@example.com. Record it as paid here once the e-transfer arrives."
+    }
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{\"0\":{\"status\":\"requested\",\"amountCents\":113000,\"reference\":\"TDOT-77001-M1\",\"method\":\"e-transfer\",\"requestedAt\":\"<TODAY>\"}}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00"
+  }
+ },
+ "request-already-requested": {
+  "ret": {
+   "error": "An e-transfer request for that milestone was already sent to the client.",
+   "code": ""
+  },
+  "out": [],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{\"0\":{\"status\":\"requested\",\"amountCents\":113000,\"reference\":\"TDOT-77001-M1\",\"method\":\"e-transfer\",\"requestedAt\":\"2026-12-02\"}}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00"
+  }
+ },
+ "request-partial": {
+  "ret": {
+   "error": "A part-payment is already on file for that milestone ($500.00 of $1,130.00) — the client owes the balance, not the full amount, so no request was sent. Record the balance when it arrives.",
+   "code": "PART_PAID"
+  },
+  "out": [],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{\"0\":{\"status\":\"partial\",\"l\":[{\"a\":50000,\"d\":\"2026-12-01\",\"r\":\"\",\"b\":\"X\",\"v\":false,\"t\":\"<ISO>\"}]}}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00"
+  }
+ },
+ "request-already-paid": {
+  "ret": {
+   "error": "The retainer is already recorded as paid (2026-12-01), so no request was sent. If that date is wrong, an admin can remove it first.",
+   "code": "ALREADY_PAID"
+  },
+  "out": [],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "retainerPaid": "2026-12-01"
+  }
+ },
+ "request-second-milestone": {
+  "ret": {
+   "ok": true,
+   "amount": 113000,
+   "label": "M2 filing",
+   "reference": "TDOT-77001-M2",
+   "emailed": true,
+   "etransferTo": "admstdot@gmail.com"
+  },
+  "out": [
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "milestonePayments": "{\"1\":{\"status\":\"requested\",\"amountCents\":113000,\"reference\":\"TDOT-77001-M2\",\"method\":\"e-transfer\",\"requestedAt\":\"<TODAY>\"}}"
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "email",
+    "to": "asha@example.com",
+    "subject": "Your TDOT Immigration payment — M2 filing",
+    "html": "<div style=\"font-family:-apple-system,sans-serif;max-width:560px;margin:0 auto;color:#1F2937\">\n    <div style=\"background:#0B1D32;padding:24px;border-radius:12px 12px 0 0;text-align:center\"><img src=\"https://example.test/assets/tdot-logo.png\" alt=\"TDOT Immigration\" style=\"height:36px;background:#fff;padding:5px 9px;border-radius:7px;object-fit:contain;display:inline-block\">\n      <h1 style=\"color:#FFFFFF;margin:12px 0 0;font-size:20px\">Payment due — M2 filing</h1></div>\n    <div style=\"background:#FFFFFF;padding:28px;border-radius:0 0 12px 12px;border:1px solid #E7E2D6\">\n      <p>Hi Asha,</p>\n      <p>Your payment on your file — <b>M2 filing</b> — is now due: <strong>$1,130.00</strong> (incl. HST).</p>\n      <div style=\"background:#eef3fb;border:1px solid #E7E2D6;border-radius:8px;padding:14px 16px;margin:16px 0\">\n        <p style=\"margin:0 0 8px\"><b>How to pay — Interac e-Transfer</b></p>\n        <p style=\"margin:4px 0\">Send an Interac e-Transfer of <b>$1,130.00</b> to:</p>\n        <p style=\"margin:4px 0;font-size:16px\"><b>admstdot@gmail.com</b></p>\n        <p style=\"margin:10px 0 0\">In the e-transfer <b>message/memo</b>, please include this reference so we can match your payment:</p>\n        <p style=\"margin:4px 0;font-size:15px\"><b>TDOT-77001-M2</b></p>\n      </div>\n      <p style=\"font-size:13px;color:#6B7280\">Once we receive your e-transfer we'll confirm it and send your receipt.</p>\n      <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"width:100%;border-collapse:separate;margin:16px 0 0;\">\n  <tr><td bgcolor=\"#FFF7E0\" style=\"background:#FFF7E0;border:1px solid #E8C96A;border-left:4px solid #C9A84C;border-radius:6px;padding:12px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;font-size:14px;line-height:1.55;color:#3D2E00;text-align:left;\">\n    <strong>Important:</strong> If you need to contact us about this email, please reply directly to it rather than starting a new one, so that all correspondence stays on your file. Writing to us in a separate email may delay your case.\n  </td></tr>\n</table>\n    </div></div>",
+    "replyTo": "info@tdotimm.com",
+    "tag": {
+     "leadId": "777001",
+     "kind": "payment-request"
+    }
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($i: ID!, $b: String!){ create_update(item_id: $i, body: $b){ id } }",
+    "v": {
+     "i": "777001",
+     "b": "📧 <b>E-transfer request sent</b> — M2 filing ($1,130.00)<br>Client asked to e-transfer to <b>admstdot@gmail.com</b>, reference <b>TDOT-77001-M2</b>. Emailed to asha@example.com. Record it as paid here once the e-transfer arrives."
+    }
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{\"1\":{\"status\":\"requested\",\"amountCents\":113000,\"reference\":\"TDOT-77001-M2\",\"method\":\"e-transfer\",\"requestedAt\":\"<TODAY>\"}}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00"
+  }
+ },
+ "signed-pending": {
+  "ret": null,
+  "out": [
+   {
+    "kind": "handoff",
+    "leadId": "777001"
+   },
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "milestonePayments": "{\"0\":{\"status\":\"requested\",\"amountCents\":113000,\"reference\":\"TDOT-77001-M1\",\"method\":\"e-transfer\",\"requestedAt\":\"<TODAY>\"}}"
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "email",
+    "to": "asha@example.com",
+    "subject": "Your TDOT Immigration payment — M1 admin",
+    "html": "<div style=\"font-family:-apple-system,sans-serif;max-width:560px;margin:0 auto;color:#1F2937\">\n    <div style=\"background:#0B1D32;padding:24px;border-radius:12px 12px 0 0;text-align:center\"><img src=\"https://example.test/assets/tdot-logo.png\" alt=\"TDOT Immigration\" style=\"height:36px;background:#fff;padding:5px 9px;border-radius:7px;object-fit:contain;display:inline-block\">\n      <h1 style=\"color:#FFFFFF;margin:12px 0 0;font-size:20px\">Payment due — M1 admin</h1></div>\n    <div style=\"background:#FFFFFF;padding:28px;border-radius:0 0 12px 12px;border:1px solid #E7E2D6\">\n      <p>Hi Asha,</p>\n      <p>Your payment on your file — <b>M1 admin</b> — is now due: <strong>$1,130.00</strong> (incl. HST).</p>\n      <div style=\"background:#eef3fb;border:1px solid #E7E2D6;border-radius:8px;padding:14px 16px;margin:16px 0\">\n        <p style=\"margin:0 0 8px\"><b>How to pay — Interac e-Transfer</b></p>\n        <p style=\"margin:4px 0\">Send an Interac e-Transfer of <b>$1,130.00</b> to:</p>\n        <p style=\"margin:4px 0;font-size:16px\"><b>admstdot@gmail.com</b></p>\n        <p style=\"margin:10px 0 0\">In the e-transfer <b>message/memo</b>, please include this reference so we can match your payment:</p>\n        <p style=\"margin:4px 0;font-size:15px\"><b>TDOT-77001-M1</b></p>\n      </div>\n      <p style=\"font-size:13px;color:#6B7280\">Once we receive your e-transfer we'll confirm it and send your receipt.</p>\n      <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"width:100%;border-collapse:separate;margin:16px 0 0;\">\n  <tr><td bgcolor=\"#FFF7E0\" style=\"background:#FFF7E0;border:1px solid #E8C96A;border-left:4px solid #C9A84C;border-radius:6px;padding:12px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;font-size:14px;line-height:1.55;color:#3D2E00;text-align:left;\">\n    <strong>Important:</strong> If you need to contact us about this email, please reply directly to it rather than starting a new one, so that all correspondence stays on your file. Writing to us in a separate email may delay your case.\n  </td></tr>\n</table>\n    </div></div>",
+    "replyTo": "info@tdotimm.com",
+    "tag": {
+     "leadId": "777001",
+     "kind": "payment-request"
+    }
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($i: ID!, $b: String!){ create_update(item_id: $i, body: $b){ id } }",
+    "v": {
+     "i": "777001",
+     "b": "📧 <b>E-transfer request sent</b> — M1 admin ($1,130.00)<br>Client asked to e-transfer to <b>admstdot@gmail.com</b>, reference <b>TDOT-77001-M1</b>. Emailed to asha@example.com. Record it as paid here once the e-transfer arrives."
+    }
+   },
+   {
+    "kind": "maybeMarkRetained",
+    "id": "777001"
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{\"0\":{\"status\":\"requested\",\"amountCents\":113000,\"reference\":\"TDOT-77001-M1\",\"method\":\"e-transfer\",\"requestedAt\":\"<TODAY>\"}}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "retainerSent": "2026-12-02",
+   "retainerSigned": "2026-12-03"
+  }
+ },
+ "signed-requested": {
+  "ret": null,
+  "out": [
+   {
+    "kind": "handoff",
+    "leadId": "777001"
+   },
+   {
+    "kind": "console.log",
+    "line": "[Retainer2] First-milestone e-transfer request already handled for lead 777001: An e-transfer request for that milestone was already sent to the client."
+   },
+   {
+    "kind": "maybeMarkRetained",
+    "id": "777001"
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{\"0\":{\"status\":\"requested\",\"amountCents\":113000,\"reference\":\"TDOT-77001-M1\",\"method\":\"e-transfer\",\"requestedAt\":\"2026-12-02\"}}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "retainerSent": "2026-12-02",
+   "retainerSigned": "2026-12-03"
+  }
+ },
+ "signed-already-paid": {
+  "ret": null,
+  "out": [
+   {
+    "kind": "handoff",
+    "leadId": "777001"
+   },
+   {
+    "kind": "console.log",
+    "line": "[Retainer2] First-milestone e-transfer request already handled for lead 777001: An e-transfer request for that milestone was already sent to the client."
+   },
+   {
+    "kind": "maybeMarkRetained",
+    "id": "777001"
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{\"0\":{\"status\":\"requested\",\"amountCents\":113000,\"reference\":\"TDOT-77001-M1\",\"requestedAt\":\"2026-12-02\"}}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "retainerSent": "2026-12-02",
+   "retainerSigned": "2026-12-03",
+   "retainerPaid": "2026-12-02"
+  }
+ },
+ "signed-part-paid": {
+  "ret": null,
+  "out": [
+   {
+    "kind": "handoff",
+    "leadId": "777001"
+   },
+   {
+    "kind": "console.log",
+    "line": "[Retainer2] First-milestone e-transfer request already handled for lead 777001: A part-payment is already on file for that milestone ($500.00 of $1,130.00) — the client owes the balance, not the full amount, so no request was sent. Record the balance when it arrives."
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($itemId: ID!, $body: String!){ create_update(item_id: $itemId, body: $body){ id } }",
+    "v": {
+     "itemId": "777001",
+     "body": "ℹ First-milestone e-transfer request NOT sent — A part-payment is already on file for that milestone ($500.00 of $1,130.00) — the client owes the balance, not the full amount, so no request was sent. Record the balance when it arrives."
+    }
+   },
+   {
+    "kind": "maybeMarkRetained",
+    "id": "777001"
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{\"0\":{\"status\":\"partial\",\"l\":[{\"a\":50000,\"d\":\"2026-12-01\",\"r\":\"\",\"b\":\"X\",\"v\":false,\"t\":\"<ISO>\"}]}}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "retainerSent": "2026-12-02",
+   "retainerSigned": "2026-12-03"
+  }
+ },
+ "fee-webhook-unsigned-requested": {
+  "ret": [
+   {
+    "status": "already"
+   },
+   null
+  ],
+  "out": [
+   {
+    "kind": "console.log",
+    "line": "[Retainer2] Retainer already sent for lead 777001 — skipping"
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "3000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{\"0\":{\"status\":\"requested\",\"amountCents\":90000,\"reference\":\"TDOT-77001-M1\",\"method\":\"e-transfer\",\"requestedAt\":\"2026-12-02\"}}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "retainerSent": "2026-12-02"
+  }
+ },
+ "fee-webhook-unsent-race": {
+  "ret": [
+   {
+    "status": "sent",
+    "via": "documenso",
+    "envelopeId": "env-9"
+   },
+   null
+  ],
+  "out": [
+   {
+    "kind": "documenso",
+    "title": "TDOT Retainer Agreement — Asha Client",
+    "externalId": "retainer-777001",
+    "signers": [
+     {
+      "email": "asha@example.com",
+      "name": "Asha Client"
+     }
+    ],
+    "subject": "Your TDOT Immigration retainer agreement — please sign",
+    "message": "Please review and sign your retainer agreement. Once signed, we’ll email you the first payment details. Thank you — TDOT Immigration."
+   },
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "retainerSent": "<TODAY>",
+     "conversionStatus": "Consulted",
+     "retainerCountersign": "{\"clientEnvelopeId\":\"env-9\",\"clientItemId\":\"item-9\"}"
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($itemId: ID!, $body: String!){ create_update(item_id: $itemId, body: $body){ id } }",
+    "v": {
+     "itemId": "777001",
+     "body": "📤 <b>Retainer agreement sent for e-signature (Documenso)</b> to Asha Client &lt;asha@example.com&gt; (envelope <code>env-9</code>). It auto-captures and opens the case the moment the client signs. If a signer can't find the signing email, check their spam folder or resend it from the Documenso dashboard."
+    }
+   },
+   {
+    "kind": "console.log",
+    "line": "[Retainer2] Retainer sent via Documenso for lead 777001 (envelope env-9)"
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "3000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "retainerSent": "<TODAY>",
+   "conversionStatus": "Consulted",
+   "retainerCountersign": "{\"clientEnvelopeId\":\"env-9\",\"clientItemId\":\"item-9\"}"
+  }
+ },
+ "fee-webhook-signed-requested": {
+  "ret": null,
+  "out": [
+   {
+    "kind": "console.log",
+    "line": "[Retainer2] First-milestone e-transfer request already handled for lead 777001: An e-transfer request for that milestone was already sent to the client."
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($itemId: ID!, $body: String!){ create_update(item_id: $itemId, body: $body){ id } }",
+    "v": {
+     "itemId": "777001",
+     "body": "ℹ The first-milestone e-transfer request was already emailed to this client — changing the Retainer Fee does not resend it."
+    }
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{\"0\":{\"status\":\"requested\",\"amountCents\":90000,\"reference\":\"TDOT-77001-M1\",\"method\":\"e-transfer\",\"requestedAt\":\"2026-12-02\"}}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "retainerSent": "2026-12-02",
+   "retainerSigned": "2026-12-03"
+  }
+ },
+ "reissue-requested": {
+  "ret": {
+   "status": "sent",
+   "via": "documenso",
+   "envelopeId": "env-9",
+   "reissued": true,
+   "oldEnvelopeActive": false,
+   "voided": true
+  },
+  "out": [
+   {
+    "kind": "documensoDelete",
+    "id": "env-old"
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($itemId: ID!, $body: String!){ create_update(item_id: $itemId, body: $body){ id } }",
+    "v": {
+     "itemId": "777001",
+     "body": "🔄 <b>Retainer agreement voided for re-issue</b> — envelope env-old cancelled; its signing links no longer work. A fresh agreement with the current fee, milestones and signer details follows if the lead is ready."
+    }
+   },
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "retainerSent": "",
+     "retainerCountersign": "{}"
+    },
+    "clearKeys": [
+     "retainerSent"
+    ]
+   },
+   {
+    "kind": "documenso",
+    "title": "TDOT Retainer Agreement — Asha Client",
+    "externalId": "retainer-777001",
+    "signers": [
+     {
+      "email": "asha@example.com",
+      "name": "Asha Client"
+     }
+    ],
+    "subject": "Your TDOT Immigration retainer agreement — please sign",
+    "message": "Please review and sign your retainer agreement. Once signed, we’ll email you the first payment details. Thank you — TDOT Immigration."
+   },
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "retainerSent": "<TODAY>",
+     "conversionStatus": "Consulted",
+     "retainerCountersign": "{\"clientEnvelopeId\":\"env-9\",\"clientItemId\":\"item-9\"}"
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($itemId: ID!, $body: String!){ create_update(item_id: $itemId, body: $body){ id } }",
+    "v": {
+     "itemId": "777001",
+     "body": "📤 <b>Retainer agreement sent for e-signature (Documenso)</b> to Asha Client &lt;asha@example.com&gt; (envelope <code>env-9</code>). It auto-captures and opens the case the moment the client signs. If a signer can't find the signing email, check their spam folder or resend it from the Documenso dashboard."
+    }
+   },
+   {
+    "kind": "console.log",
+    "line": "[Retainer2] Retainer sent via Documenso for lead 777001 (envelope env-9)"
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{\"0\":{\"status\":\"requested\",\"amountCents\":90000,\"reference\":\"TDOT-77001-M1\",\"method\":\"e-transfer\",\"requestedAt\":\"2026-12-02\"}}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "retainerSent": "<TODAY>",
+   "retainerCountersign": "{\"clientEnvelopeId\":\"env-9\",\"clientItemId\":\"item-9\"}",
+   "conversionStatus": "Consulted"
+  }
+ },
+ "reissue-paid": {
+  "ret": {
+   "status": "sent",
+   "via": "documenso",
+   "envelopeId": "env-9",
+   "reissued": true,
+   "oldEnvelopeActive": false,
+   "voided": true
+  },
+  "out": [
+   {
+    "kind": "documensoDelete",
+    "id": "env-old"
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($itemId: ID!, $body: String!){ create_update(item_id: $itemId, body: $body){ id } }",
+    "v": {
+     "itemId": "777001",
+     "body": "🔄 <b>Retainer agreement voided for re-issue</b> — envelope env-old cancelled; its signing links no longer work. A fresh agreement with the current fee, milestones and signer details follows if the lead is ready."
+    }
+   },
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "retainerSent": "",
+     "retainerCountersign": "{}"
+    },
+    "clearKeys": [
+     "retainerSent"
+    ]
+   },
+   {
+    "kind": "documenso",
+    "title": "TDOT Retainer Agreement — Asha Client",
+    "externalId": "retainer-777001",
+    "signers": [
+     {
+      "email": "asha@example.com",
+      "name": "Asha Client"
+     }
+    ],
+    "subject": "Your TDOT Immigration retainer agreement — please sign",
+    "message": "Please review and sign your retainer agreement. Once signed, we’ll email you the first payment details. Thank you — TDOT Immigration."
+   },
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "retainerSent": "<TODAY>",
+     "conversionStatus": "Consulted",
+     "retainerCountersign": "{\"clientEnvelopeId\":\"env-9\",\"clientItemId\":\"item-9\"}"
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($itemId: ID!, $body: String!){ create_update(item_id: $itemId, body: $body){ id } }",
+    "v": {
+     "itemId": "777001",
+     "body": "📤 <b>Retainer agreement sent for e-signature (Documenso)</b> to Asha Client &lt;asha@example.com&gt; (envelope <code>env-9</code>). It auto-captures and opens the case the moment the client signs. If a signer can't find the signing email, check their spam folder or resend it from the Documenso dashboard."
+    }
+   },
+   {
+    "kind": "console.log",
+    "line": "[Retainer2] Retainer sent via Documenso for lead 777001 (envelope env-9)"
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{\"0\":{\"status\":\"paid\",\"amountCents\":90000,\"reference\":\"TDOT-77001-M1\",\"paidAt\":\"2026-12-02\"}}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "retainerSent": "<TODAY>",
+   "retainerPaid": "2026-12-02",
+   "retainerCountersign": "{\"clientEnvelopeId\":\"env-9\",\"clientItemId\":\"item-9\"}",
+   "conversionStatus": "Consulted"
+  }
+ },
+ "record-paid-no-case-unsigned": {
+  "ret": null,
+  "out": [
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "retainerPaid": "2026-12-04"
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "console.log",
+    "line": "[Payment] Lead 777001 retainer paid (e-transfer ref R1)"
+   },
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "milestonePayments": "{\"0\":{\"status\":\"paid\",\"paidAt\":\"2026-12-04\",\"reference\":\"R1\",\"method\":\"e-transfer\"}}"
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "console.warn",
+    "line": "[Payment] Lead 777001 paid but has no clientMasterItemId — Phase 1 NOT triggered. Run the handoff (mark Retainer Signed) first, then re-trigger payment."
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{\"0\":{\"status\":\"paid\",\"paidAt\":\"2026-12-04\",\"reference\":\"R1\",\"method\":\"e-transfer\"}}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "retainerSent": "2026-12-02",
+   "retainerPaid": "2026-12-04"
+  }
+ },
+ "portal-fee-message-unsent": {
+  "ret": {
+   "ok": true,
+   "message": "Retainer fee set to $2500. The retainer agreement (once Outcome is Retain) and the payment link (once signed) are emailed automatically."
+  },
+  "out": [
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "retainerFee": 2500
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($id: ID!, $b: String!) { create_update(item_id: $id, body: $b) { id } }",
+    "v": {
+     "id": "777001",
+     "b": "🧑‍💼 <b>[Consultant portal]</b> Retainer fee set to $2500 CAD."
+    }
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "",
+   "retainerFee": 2500,
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00"
+  }
+ },
+ "portal-fee-message-amend": {
+  "ret": {
+   "ok": true,
+   "message": "Retainer fee amended to $2500. A staff note was recorded — the agreement was NOT re-sent."
+  },
+  "out": [
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "retainerFee": 2500
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($id: ID!, $b: String!) { create_update(item_id: $id, body: $b) { id } }",
+    "v": {
+     "id": "777001",
+     "b": "🧑‍💼 <b>[Consultant portal]</b> ⚠ <b>Retainer fee AMENDED after the agreement was sent</b> — now $2500 CAD. The client may hold an agreement stating a different fee; re-issue it if the change is material."
+    }
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": 2500,
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "retainerSent": "2026-12-02"
+  }
+ },
+ "portal-request-action": {
+  "ret": {
+   "ok": true,
+   "message": "E-transfer request for M1 admin emailed to the client (ref TDOT-77001-M1)."
+  },
+  "out": [
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "milestonePayments": "{\"0\":{\"status\":\"requested\",\"amountCents\":113000,\"reference\":\"TDOT-77001-M1\",\"method\":\"e-transfer\",\"requestedAt\":\"<TODAY>\"}}"
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "email",
+    "to": "asha@example.com",
+    "subject": "Your TDOT Immigration payment — M1 admin",
+    "html": "<div style=\"font-family:-apple-system,sans-serif;max-width:560px;margin:0 auto;color:#1F2937\">\n    <div style=\"background:#0B1D32;padding:24px;border-radius:12px 12px 0 0;text-align:center\"><img src=\"https://example.test/assets/tdot-logo.png\" alt=\"TDOT Immigration\" style=\"height:36px;background:#fff;padding:5px 9px;border-radius:7px;object-fit:contain;display:inline-block\">\n      <h1 style=\"color:#FFFFFF;margin:12px 0 0;font-size:20px\">Payment due — M1 admin</h1></div>\n    <div style=\"background:#FFFFFF;padding:28px;border-radius:0 0 12px 12px;border:1px solid #E7E2D6\">\n      <p>Hi Asha,</p>\n      <p>Your payment on your file — <b>M1 admin</b> — is now due: <strong>$1,130.00</strong> (incl. HST).</p>\n      <div style=\"background:#eef3fb;border:1px solid #E7E2D6;border-radius:8px;padding:14px 16px;margin:16px 0\">\n        <p style=\"margin:0 0 8px\"><b>How to pay — Interac e-Transfer</b></p>\n        <p style=\"margin:4px 0\">Send an Interac e-Transfer of <b>$1,130.00</b> to:</p>\n        <p style=\"margin:4px 0;font-size:16px\"><b>admstdot@gmail.com</b></p>\n        <p style=\"margin:10px 0 0\">In the e-transfer <b>message/memo</b>, please include this reference so we can match your payment:</p>\n        <p style=\"margin:4px 0;font-size:15px\"><b>TDOT-77001-M1</b></p>\n      </div>\n      <p style=\"font-size:13px;color:#6B7280\">Once we receive your e-transfer we'll confirm it and send your receipt.</p>\n      <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"width:100%;border-collapse:separate;margin:16px 0 0;\">\n  <tr><td bgcolor=\"#FFF7E0\" style=\"background:#FFF7E0;border:1px solid #E8C96A;border-left:4px solid #C9A84C;border-radius:6px;padding:12px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;font-size:14px;line-height:1.55;color:#3D2E00;text-align:left;\">\n    <strong>Important:</strong> If you need to contact us about this email, please reply directly to it rather than starting a new one, so that all correspondence stays on your file. Writing to us in a separate email may delay your case.\n  </td></tr>\n</table>\n    </div></div>",
+    "replyTo": "info@tdotimm.com",
+    "tag": {
+     "leadId": "777001",
+     "kind": "payment-request"
+    }
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($i: ID!, $b: String!){ create_update(item_id: $i, body: $b){ id } }",
+    "v": {
+     "i": "777001",
+     "b": "📧 <b>E-transfer request sent</b> — M1 admin ($1,130.00)<br>Client asked to e-transfer to <b>admstdot@gmail.com</b>, reference <b>TDOT-77001-M1</b>. Emailed to asha@example.com. Record it as paid here once the e-transfer arrives."
+    }
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{\"0\":{\"status\":\"requested\",\"amountCents\":113000,\"reference\":\"TDOT-77001-M1\",\"method\":\"e-transfer\",\"requestedAt\":\"<TODAY>\"}}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "retainerSent": "2026-12-02",
+   "retainerSigned": "2026-12-03"
+  }
+ },
+ "direct-sign-texts": {
+  "ret": {
+   "pending": {
+    "message": "Retainer marked signed. The first payment request ($1,130.00 by e-transfer) is being emailed to the client. Their case starts once you record that payment.",
+    "preview": "No payment is recorded, so the first payment request ($1,130.00 by e-transfer) will be emailed to asha@example.com. If they already paid (for example at the desk), press Cancel and record the payment first."
+   },
+   "noEmail": {
+    "message": "Retainer marked signed. There is no client email, so the first payment request ($1,130.00 by e-transfer) is NOT emailed — the e-transfer details will be in a note on the lead; give them to the client yourself. Their case starts once you record that payment.",
+    "preview": "No payment is recorded. There is no client email, so the first payment request ($1,130.00 by e-transfer) goes in a note on the lead for you to pass on. If they already paid (for example at the desk), press Cancel and record the payment first."
+   },
+   "requested": {
+    "message": "Retainer marked signed. The first payment request was already emailed to the client, so no new email goes out. Their case starts once you record that payment.",
+    "preview": "The first payment request was already emailed, so no new email goes out. The case starts once you record that payment. If they already paid (for example at the desk), press Cancel and record the payment first."
+   },
+   "partial": {
+    "message": "Retainer marked signed. Part of the first payment is already recorded, so no payment request is sent — record the balance when it arrives. Their case starts once the first payment is fully recorded.",
+    "preview": "Part of the first payment is recorded, so no payment request is sent. The case starts once the first payment is fully recorded."
+   },
+   "paid": {
+    "message": "Retainer marked signed. The payment is already recorded, so onboarding starts: the case moves to Document Collection and the client gets the “Your case is ready” email (checklist + questionnaire) in a minute or two. No payment request is sent.",
+    "preview": "The payment is already recorded, so onboarding starts: the case moves to Document Collection and the client gets the “Your case is ready” email. No payment request is sent."
+   },
+   "noFee": {
+    "message": "Retainer marked signed. No retainer fee is set, so no payment request was sent — enter the “Retainer Fee (CAD)” and the first payment request is emailed to the client automatically. Their case starts once you record that payment.",
+    "preview": "No payment is recorded and no retainer fee is set, so no payment request is sent now. If they already paid (for example at the desk), press Cancel and record the payment first."
+   }
+  },
+  "out": [],
+  "final": null
+ },
+ "milestone-states": {
+  "ret": {
+   "pending": [
+    {
+     "index": 0,
+     "label": "M1 admin",
+     "amountCents": 100000,
+     "totalCents": 113000,
+     "trigger": "Retainer Confirmed",
+     "status": "pending",
+     "legacySent": false,
+     "requestedAt": "",
+     "paidAt": "",
+     "reference": "",
+     "method": "",
+     "due": false,
+     "markedBy": "",
+     "markedAt": "",
+     "markedVerified": false,
+     "undoneBy": "",
+     "undoneAt": "",
+     "fixedBy": "",
+     "fixedAt": "",
+     "fixedFrom": null,
+     "fixedTo": null,
+     "paidCents": 0,
+     "balanceCents": 113000,
+     "payments": [],
+     "settlingIndex": -1
+    },
+    {
+     "index": 1,
+     "label": "M2 filing",
+     "amountCents": 100000,
+     "totalCents": 113000,
+     "trigger": "Internal Review",
+     "status": "pending",
+     "legacySent": false,
+     "requestedAt": "",
+     "paidAt": "",
+     "reference": "",
+     "method": "",
+     "due": false,
+     "markedBy": "",
+     "markedAt": "",
+     "markedVerified": false,
+     "undoneBy": "",
+     "undoneAt": "",
+     "fixedBy": "",
+     "fixedAt": "",
+     "fixedFrom": null,
+     "fixedTo": null,
+     "paidCents": 0,
+     "balanceCents": 113000,
+     "payments": [],
+     "settlingIndex": -1
+    }
+   ],
+   "requested": [
+    {
+     "index": 0,
+     "label": "M1 admin",
+     "amountCents": 100000,
+     "totalCents": 113000,
+     "trigger": "Retainer Confirmed",
+     "status": "requested",
+     "legacySent": false,
+     "requestedAt": "2026-12-02",
+     "paidAt": "",
+     "reference": "TDOT-77001-M1",
+     "method": "",
+     "due": false,
+     "markedBy": "",
+     "markedAt": "",
+     "markedVerified": false,
+     "undoneBy": "",
+     "undoneAt": "",
+     "fixedBy": "",
+     "fixedAt": "",
+     "fixedFrom": null,
+     "fixedTo": null,
+     "paidCents": 0,
+     "balanceCents": 113000,
+     "payments": [],
+     "settlingIndex": -1
+    },
+    {
+     "index": 1,
+     "label": "M2 filing",
+     "amountCents": 100000,
+     "totalCents": 113000,
+     "trigger": "Internal Review",
+     "status": "pending",
+     "legacySent": false,
+     "requestedAt": "",
+     "paidAt": "",
+     "reference": "",
+     "method": "",
+     "due": false,
+     "markedBy": "",
+     "markedAt": "",
+     "markedVerified": false,
+     "undoneBy": "",
+     "undoneAt": "",
+     "fixedBy": "",
+     "fixedAt": "",
+     "fixedFrom": null,
+     "fixedTo": null,
+     "paidCents": 0,
+     "balanceCents": 113000,
+     "payments": [],
+     "settlingIndex": -1
+    }
+   ],
+   "signed": [
+    {
+     "index": 0,
+     "label": "M1 admin",
+     "amountCents": 100000,
+     "totalCents": 113000,
+     "trigger": "Retainer Confirmed",
+     "status": "pending",
+     "legacySent": false,
+     "requestedAt": "",
+     "paidAt": "",
+     "reference": "",
+     "method": "",
+     "due": false,
+     "markedBy": "",
+     "markedAt": "",
+     "markedVerified": false,
+     "undoneBy": "",
+     "undoneAt": "",
+     "fixedBy": "",
+     "fixedAt": "",
+     "fixedFrom": null,
+     "fixedTo": null,
+     "paidCents": 0,
+     "balanceCents": 113000,
+     "payments": [],
+     "settlingIndex": -1
+    },
+    {
+     "index": 1,
+     "label": "M2 filing",
+     "amountCents": 100000,
+     "totalCents": 113000,
+     "trigger": "Internal Review",
+     "status": "pending",
+     "legacySent": false,
+     "requestedAt": "",
+     "paidAt": "",
+     "reference": "",
+     "method": "",
+     "due": false,
+     "markedBy": "",
+     "markedAt": "",
+     "markedVerified": false,
+     "undoneBy": "",
+     "undoneAt": "",
+     "fixedBy": "",
+     "fixedAt": "",
+     "fixedFrom": null,
+     "fixedTo": null,
+     "paidCents": 0,
+     "balanceCents": 113000,
+     "payments": [],
+     "settlingIndex": -1
+    }
+   ]
+  },
+  "out": [],
+  "final": null
+ },
+ "portal-pages": {
+  "ret": {
+   "requested-client": {
+    "sha256": "c88335d4df0b50e585d517f3ae078197c9d65842f2055b15b1a10330eae6aa89",
+    "length": 15730
+   },
+   "requested-staff": {
+    "sha256": "388dd67ae7a69f97d264b4dcfc04397d2293d2ddae3bca6e411e48ea4a7c2002",
+    "length": 18654
+   },
+   "pending-client": {
+    "sha256": "aea68b81c1dbe76e29859d01a201545fb481b96e90ed19afb017f812480d6171",
+    "length": 15449
+   },
+   "pending-staff": {
+    "sha256": "0155068de59fb2413ea8562c3ad12b13b84a44990f212337519382cc95acff17",
+    "length": 18558
+   },
+   "due-client": {
+    "sha256": "ad2ac263a04eed5e23e1d7fb3633535400500b1c17cecb6fb4b99460f1b2fc37",
+    "length": 15665
+   }
+  },
+  "out": [],
+  "final": null
+ },
+ "needs-attention": {
+  "ret": [
+   {
+    "key": "NA-57dd5f05d3",
+    "kind": "paid-not-signed",
+    "itemIds": [],
+    "caseRef": "",
+    "client": "Past Window",
+    "stage": "",
+    "payment": "",
+    "manager": "",
+    "rows": [],
+    "since": "<ISO>",
+    "why": "The client's record has a Retainer Paid date (21 Nov) but no Retainer Signed date — the agreement was sent on 20 Nov. Until the signed date is there, the client is not counted as retained in the reports, and their case may not have started (the welcome email and the document checklist wait for the signature). No case is linked to this record.",
+    "todo": "Check the signed agreement. If the client has signed (on paper, or a scanned copy by email): open the client's record (Retainers → Past Window) and press \"Mark retainer signed\" — or set the Retainer Signed date on the client's row on the Lead Board in Monday. A case still waiting at Document Collection Started then starts by itself; a case already moved on by hand is not restarted. If the agreement was never signed, use \"Void & re-issue\" on the same page to send a fresh one. A signed date typed only on the Cases board does not count — it has to be on the client's record.",
+    "leadId": "9002",
+    "link": "/admin/consultation/9002?from=retainers",
+    "linkedCaseId": ""
+   },
+   {
+    "key": "NA-b8169e3e1d",
+    "kind": "paid-not-signed",
+    "itemIds": [],
+    "caseRef": "",
+    "client": "Grace Over",
+    "stage": "",
+    "payment": "",
+    "manager": "",
+    "rows": [],
+    "since": "<ISO>",
+    "why": "The client's record has a Retainer Paid date (9 Dec) but no Retainer Signed date — the agreement was sent on 9 Dec. Until the signed date is there, the client is not counted as retained in the reports, and their case may not have started (the welcome email and the document checklist wait for the signature). No case is linked to this record.",
+    "todo": "Check the signed agreement. If the client has signed (on paper, or a scanned copy by email): open the client's record (Retainers → Grace Over) and press \"Mark retainer signed\" — or set the Retainer Signed date on the client's row on the Lead Board in Monday. A case still waiting at Document Collection Started then starts by itself; a case already moved on by hand is not restarted. If the agreement was never signed, use \"Void & re-issue\" on the same page to send a fresh one. A signed date typed only on the Cases board does not count — it has to be on the client's record.",
+    "leadId": "9005",
+    "link": "/admin/consultation/9005?from=retainers",
+    "linkedCaseId": ""
+   },
+   {
+    "key": "NA-f535547617",
+    "kind": "paid-not-signed",
+    "itemIds": [],
+    "caseRef": "",
+    "client": "Paper Paid",
+    "stage": "",
+    "payment": "",
+    "manager": "",
+    "rows": [],
+    "since": "<ISO>",
+    "why": "The client's record has a Retainer Paid date (21 Nov) but no Retainer Signed date — the agreement was sent on 20 Nov. Until the signed date is there, the client is not counted as retained in the reports, and their case may not have started (the welcome email and the document checklist wait for the signature). No case is linked to this record.",
+    "todo": "Check the signed agreement. If the client has signed (on paper, or a scanned copy by email): open the client's record (Retainers → Paper Paid) and press \"Mark retainer signed\" — or set the Retainer Signed date on the client's row on the Lead Board in Monday. A case still waiting at Document Collection Started then starts by itself; a case already moved on by hand is not restarted. If the agreement was never signed, use \"Void & re-issue\" on the same page to send a fresh one. A signed date typed only on the Cases board does not count — it has to be on the client's record.",
+    "leadId": "9003",
+    "link": "/admin/consultation/9003?from=retainers",
+    "linkedCaseId": ""
+   }
+  ],
+  "out": [],
+  "final": null
+ },
+ "undo-restored-entry": {
+  "ret": {
+   "requested": {
+    "status": "requested",
+    "reference": "TDOT-77001-M1",
+    "method": "e-transfer",
+    "requestedAt": "2026-12-02",
+    "amountCents": 113000
+   },
+   "plain": {
+    "status": "pending"
+   }
+  },
+  "out": [],
+  "final": null
+ },
+ "admin-pages": {
+  "ret": {
+   "consultation": {
+    "sha256": "9a2647c9f83cf900ce99d0ed999a333ea01f3e7cc509ce55a2c0afd398d6cb86",
+    "length": 296066
+   },
+   "consultationFromRetainers": {
+    "sha256": "ba8f41d2e8f704715904e3cc6cab4bfc6942cf6b3468cd5627f50cabb218c95a",
+    "length": 296071
+   },
+   "casePage": {
+    "sha256": "0a43b3e739e01b9cce172fb5fefdb33c874170d3a84bd7f90ffd07dc0364a7ad",
+    "length": 230153
+   }
+  },
+  "out": [],
+  "final": null
+ }
+}
