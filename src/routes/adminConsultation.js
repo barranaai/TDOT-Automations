@@ -2458,7 +2458,9 @@ function renderMilestonePayments(list){
         ? '<span class="ms-meta">paid '+payDollars(m.paidCents)+' of '+amt+' · <b>balance '+payDollars(m.balanceCents)+'</b>'+(lastPart?(' · last '+escHtml(lastPart.paidAt||'')+(lastPart.reference?(' ref '+escHtml(lastPart.reference)):'')):'')+(m.reference?(' · ref '+escHtml(m.reference)):'')+'</span>'
         : (m.status==='requested'&&m.reference ? '<span class="ms-meta">ref '+escHtml(m.reference)+'</span>' : '')) + tdotPayAuditHtml(m);
     // Milestone 1 is due at signing even while the case is still Pre-Onboarding.
-    var reqBtn=${pasOn ? '(' : ''}(((m.status==='pending'&&(m.due||(m.index===0&&signed)))||m.legacySent)&&!(m.index===0&&D.retainerPaid))${pasOn ? '||m.sendDetails)' : ''}?'<button class="btn" type="button" data-msp-req="'+m.index+'">'+ICONS.mail+' '+(m.legacySent${pasOn ? '||m.sendDetails' : ''}?'Send e-transfer details':'Send e-transfer request')+'</button>':'';
+    var reqBtn=(((m.status==='pending'&&(m.due||(m.index===0&&signed)))||m.legacySent)&&!(m.index===0&&D.retainerPaid))?'<button class="btn" type="button" data-msp-req="'+m.index+'">'+ICONS.mail+' '+(m.legacySent?'Send e-transfer details':'Send e-transfer request')+'</button>':'';${pasOn ? `
+    /* pay-with-agreement: the server marks the row (agreement out before signing, or an email that did not go out) */
+    if(!reqBtn&&m.sendDetails) reqBtn='<button class="btn" type="button" data-msp-req="'+m.index+'">'+ICONS.mail+' Send e-transfer details</button>';` : ''}
     var paidBtn=(m.status!=='paid')?'<button class="btn primary" type="button" data-msp-paid="'+m.index+'">'+ICONS.check+' '+(m.status==='partial'?'Record balance / part-payment':'Record payment')+'</button>':'';
     var fixBtn=TDOT_PAY.viewer?tdotPayRowActions(m,{ retainerPaid: D.retainerPaid },'btn'):'';
     return '<div class="ms-row"><span class="ms-label">'+escHtml(m.label||('Milestone '+(m.index+1)))+'</span><span class="ms-amt">'+amt+'</span>'+badge+meta+reqBtn+paidBtn+fixBtn+'</div>';
