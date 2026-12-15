@@ -2656,7 +2656,7 @@ const server = app.listen(PORT, () => {
   );
   startScheduler();
   require('./services/mondayCallMeter').start();   // MONDAY_CALL_METER=count: read the counts back; off: nothing
-  require('./services/payAtSend').logBootOnce();   // PAYMENT_REQUEST_AT_SEND on but texts not approved: one line; unset: nothing
+  require('./services/payAtSend').logBootOnce();   // pay-with-agreement: the client texts are approved (2026-12-16), so this prints nothing in this version (the line is only for a version whose texts are not approved)
 });
 // A client document may be 50 MB on a slow phone connection: allow the request
 // 15 minutes to arrive (Node's default is 5). The 60-second limit on receiving

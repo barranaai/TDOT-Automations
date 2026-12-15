@@ -11,8 +11,10 @@
  *         email goes out too. The case still opens only once the client has BOTH signed AND paid.
  *
  * THE TEXT GATE  PAY_AT_SEND_TEXT_APPROVED (below) — the new client words (payAtSendTexts.js) need
- *   the owner's yes. While it is false, "on" behaves exactly like "off" for everyone, and the
- *   server logs once at boot why (logBootOnce).
+ *   the owner's yes. They have it: approved by Faran 2026-12-16, all of them as written, so the gate
+ *   is open in this version and only the switch decides. The gate itself stays for a future text:
+ *   in a version where it is false, "on" behaves exactly like "off" for everyone, and the server
+ *   logs once at boot why (logBootOnce) — that line cannot print in this version.
  *
  * What it never does: send to a client whose agreement did not go out (failed, held, refused),
  * whose case was deleted, who is not Retain, who already paid or part-paid. A fee or milestone
@@ -23,7 +25,7 @@
 const T = require('./payAtSendTexts');
 
 /** The owner's approval of the new client texts (payAtSendTexts.js, CLIENT section). Set to true only on their yes. */
-const PAY_AT_SEND_TEXT_APPROVED = false;
+const PAY_AT_SEND_TEXT_APPROVED = true;   // approved by Faran 2026-12-16
 let _approvedOverride = null;   // tests only (_setTextApprovedForTests)
 
 function switchOn() { return String(process.env.PAYMENT_REQUEST_AT_SEND || '').trim().toLowerCase() === 'on'; }
@@ -32,7 +34,8 @@ function textApproved() { return _approvedOverride === null ? PAY_AT_SEND_TEXT_A
 function enabled() { return switchOn() && textApproved(); }
 
 let _bootLogged = false;
-/** One line at boot, only while the switch is on but the texts are not approved (unset switch: not a byte). */
+/** One line at boot, only while the switch is on but the texts are not approved (unset switch: not a byte).
+ *  The texts are approved since 2026-12-16, so in this version it never prints; kept for a future gated text. */
 function logBootOnce() {
   if (_bootLogged) return;
   _bootLogged = true;

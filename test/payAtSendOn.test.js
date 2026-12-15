@@ -436,7 +436,7 @@ test('12b. the case cockpit tells the portal whether the client signed — only 
     assert.equal(r.payments.signed, true);
     PAS._setTextApprovedForTests(false);
     r = await cc.getLeadExtras('cm1', 'REF');
-    assert.ok(!('signed' in r.payments), 'on but texts not approved: as off');
+    assert.ok(!('signed' in r.payments), 'on, the text gate stubbed closed (a version whose texts are not approved): as off');
   } finally { ls.findByColumnValue = o1; cps.getRetainerPlan = o2; process.env.PAYMENT_REQUEST_AT_SEND = ''; PAS._setTextApprovedForTests(null); }
 });
 

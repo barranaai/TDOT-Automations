@@ -8,7 +8,10 @@
  * Void & re-issue, a payment before signing, the record-page messages, the direct-client texts, the
  * milestone rows, the client portal pages, the Needs attention lines, undo-paid and the staff pages.
  * The same capture on this tree must give exactly the same — with the switch unset, with any value
- * that is not "on", and with "on" while the client texts are not approved (the text gate).
+ * that is not "on", and with "on" in a version whose client texts are not approved (the text gate).
+ *
+ * The client texts were approved by Faran on 2026-12-16 (PAY_AT_SEND_TEXT_APPROVED = true), so the gate is
+ * open in this version; the gate logic is still tested here through its test seam, stubbed to false.
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -51,17 +54,31 @@ test('switch set to anything but "on" (off / true / 1 / yes): exactly as on the 
   } finally { PAS._setTextApprovedForTests(null); process.env.PAYMENT_REQUEST_AT_SEND = ''; }
 });
 
-test('THE TEXT GATE: switch "on" while PAY_AT_SEND_TEXT_APPROVED is false behaves exactly like off', async () => {
-  assert.equal(PAS.PAY_AT_SEND_TEXT_APPROVED, false, 'ships unapproved: the owner approves the client texts first');
+/** Runs fn as in a version whose client texts are NOT approved (the gate stubbed closed), then puts the real value back. */
+async function notApproved(fn) {
+  PAS._setTextApprovedForTests(false);
+  try { return await fn(); } finally { PAS._setTextApprovedForTests(null); }
+}
+
+test('the client texts are approved in this version (Faran, 2026-12-16): the gate is open, the switch alone decides', () => {
+  assert.equal(PAS.PAY_AT_SEND_TEXT_APPROVED, true);
+  assert.equal(PAS.textApproved(), true, 'nothing stubbed: approved');
+  process.env.PAYMENT_REQUEST_AT_SEND = 'on';
+  try { assert.equal(PAS.enabled(), true, 'on + approved: live'); } finally { process.env.PAYMENT_REQUEST_AT_SEND = ''; }
+  assert.equal(PAS.enabled(), false, 'unset: off, approved or not');
+});
+
+test('THE TEXT GATE (stubbed closed): switch "on" in a version whose texts are not approved behaves exactly like off', () => notApproved(async () => {
+  assert.equal(PAS.textApproved(), false);
   process.env.PAYMENT_REQUEST_AT_SEND = 'on';
   try {
     assert.equal(PAS.switchOn(), true);
     assert.equal(PAS.enabled(), false);
     await assertMatchesGolden('on, texts not approved');
   } finally { process.env.PAYMENT_REQUEST_AT_SEND = ''; }
-});
+}));
 
-test('boot line: nothing while the switch is unset; ONE line (and only once) while on but not approved', () => {
+test('boot line: nothing while the switch is unset, and nothing while on in this version (texts approved); ONE line (and only once) while on with the gate stubbed closed', () => {
   const lines = [];
   const orig = console.log;
   console.log = (...a) => lines.push(a.join(' '));
@@ -72,6 +89,10 @@ test('boot line: nothing while the switch is unset; ONE line (and only once) whi
     assert.deepEqual(lines, [], 'unset: not a byte');
     PAS._resetBootLogForTests();
     process.env.PAYMENT_REQUEST_AT_SEND = 'on';
+    PAS.logBootOnce(); PAS.logBootOnce();
+    assert.deepEqual(lines, [], 'on, nothing stubbed: the texts are approved, nothing to explain');
+    PAS._resetBootLogForTests();
+    PAS._setTextApprovedForTests(false);
     PAS.logBootOnce(); PAS.logBootOnce();
     assert.equal(lines.length, 1);
     assert.match(lines[0], /PAYMENT_REQUEST_AT_SEND is on, but the new client texts are not approved yet/);
