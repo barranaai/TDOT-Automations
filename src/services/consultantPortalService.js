@@ -1845,8 +1845,10 @@ async function applyAction({ leadId, action, value, amend = false, staffName = '
         // Pay-with-agreement: say what happened to the first payment email that went with it.
         const PT = require('./payAtSendTexts');
         if (r.firstPayment === 'sent' || r.firstPayment === 'replaced') return { ok: true, message: PT.RETAIN_SENT_WITH_PAYMENT };
-        if (r.firstPayment === 'not-emailed') return { ok: true, message: PT.RETAIN_SENT_PAYMENT_NOT_EMAILED };
+        if (r.firstPayment === 'not-emailed' || r.firstPayment === 'error') return { ok: true, message: PT.RETAIN_SENT_PAYMENT_NOT_EMAILED };
         if (r.firstPayment === 'paid') return { ok: true, message: PT.RETAIN_SENT_ALREADY_PAID };
+        if (r.firstPayment === 'already') return { ok: true, message: PT.RETAIN_SENT_PAYMENT_EARLIER };
+        if (r.firstPayment === 'amount-changed') return { ok: true, message: PT.RETAIN_SENT_AMOUNT_CHANGED };
       }
       switch (r.status) {
         case 'sent':     return { ok: true, message: '✓ Retainer agreement emailed to the client.' };

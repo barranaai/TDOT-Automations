@@ -94,7 +94,8 @@ function restoredEntry(leadId, index, before) {
   for (const k of ['amountCents', 'orderId', 'url']) if (before && before[k] != null && before[k] !== '') keep[k] = before[k];
   // A request WITHDRAWN on our records (pay-with-agreement, the auto-cancel branch): never revived — the
   // client was told not to pay it. The row goes back to pending and keeps its withdrawn mark.
-  if (before && before.withdrawn && typeof before.withdrawn === 'object') return { status: 'pending', withdrawn: before.withdrawn };
+  // (Only when no later request was made over it — a row asked again carries a requestedAt and is restored as requested.)
+  if (before && before.withdrawn && typeof before.withdrawn === 'object' && !s(before.requestedAt)) return { status: 'pending', withdrawn: before.withdrawn };
   if (before && s(before.requestedAt)) {
     return { status: 'requested', reference: ms.paymentReference(leadId, index), method: 'e-transfer', requestedAt: before.requestedAt, ...keep, ...(s(before.sentAt) ? { sentAt: before.sentAt } : {}),
       // Pay-with-agreement: whether the request email really went (a row written while the switch was on).

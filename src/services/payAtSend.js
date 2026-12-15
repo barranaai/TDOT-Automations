@@ -66,11 +66,32 @@ function willRequestFirst(lead) {
   return st !== 'paid' && st !== 'partial';
 }
 
-/** C1/C2/C3 — the Documenso message for this send (only called while enabled()). */
-function documensoMessage(lead, signers) {
+/** The client holds a payment email for the first payment that is not paid (a 'requested' row whose email went). */
+function heldRequest(lead) {
+  const row = firstRow(lead);
+  return row.status === 'requested' && row.emailed !== false;
+}
+
+/**
+ * C1/C2/C3 — the Documenso message for this send (only called while enabled()). reissue: a Void & re-issue —
+ * when the client holds an earlier payment email, the message says the new one replaces it (C1r/C2r).
+ */
+function documensoMessage(lead, signers, { reissue = false } = {}) {
   if (!willRequestFirst(lead)) return T.DOCUMENSO_MESSAGE_NO_PAYMENT_EMAIL;
-  if (Array.isArray(signers) && signers.length > 1) return T.documensoMessageTwoSigners(s(lead.fullName).split(/\s+/)[0]);
-  return T.DOCUMENSO_MESSAGE_ONE_SIGNER;
+  const replacing = reissue && heldRequest(lead);
+  if (Array.isArray(signers) && signers.length > 1) {
+    const first = s(lead.fullName).split(/\s+/)[0];
+    return replacing ? T.documensoMessageTwoSignersReissue(first) : T.documensoMessageTwoSigners(first);
+  }
+  return replacing ? T.DOCUMENSO_MESSAGE_ONE_SIGNER_REISSUE : T.DOCUMENSO_MESSAGE_ONE_SIGNER;
+}
+
+/** The first payment (cents) the agreement is built with — from the lead the agreement is made from (0 = none). */
+function agreedFirstCents(lead) {
+  try {
+    const row = require('./milestonePaymentService').scheduleRows(lead)[0];
+    return row && row.totalCents > 0 ? Math.round(row.totalCents) : 0;
+  } catch (_) { return 0; }
 }
 
 /**
@@ -78,11 +99,15 @@ function documensoMessage(lead, signers) {
  * Runs inside the agreement's own one-at-a-time guard (and, on a re-issue, inside the lead lock
  * _doVoidAndReissue holds — no nested lock here). Never throws: its failure never changes the
  * agreement's result. Returns what happened, for the staff message:
- *   'sent' | 'not-emailed' | 'replaced' | 'already' | 'paid' | 'part-paid' | 'no-row' | 'skipped' | 'error' | null (off)
+ *   'sent' | 'not-emailed' | 'replaced' | 'already' | 'paid' | 'part-paid' | 'no-row' | 'amount-changed' | 'skipped' | null (off)
+ *   ('not-emailed' also when the step itself failed: staff get a note — the client was told an email comes.)
  * replace: the agreement was RE-ISSUED — a 'requested' row is replaced with the current amount
  *   (same reference): the email may have gone to a wrong address, or the fee changed (P12, D2).
+ * agreedCents: the first payment the agreement was BUILT with (agreedFirstCents of the lead the PDF came
+ *   from). A fee changed while the agreement was being sent → no email (it would ask for an amount the
+ *   agreement does not state); staff get a note to re-issue.
  */
-async function requestFirstAtSend(leadId, { replace = false } = {}) {
+async function requestFirstAtSend(leadId, { replace = false, agreedCents } = {}) {
   if (!enabled()) return null;
   try {
     const lead = await require('./leadService').getLead(leadId);
@@ -92,16 +117,31 @@ async function requestFirstAtSend(leadId, { replace = false } = {}) {
     if (s(lead.retainerSigned)) return 'skipped';   // signed: the signing step sends it (safety net)
     const ms = require('./milestonePaymentService');
     const row = ms.scheduleRows(lead)[0];
-    if (!row || !(row.totalCents > 0)) { await postLeadNote(leadId, T.NOTE_NO_FIRST_PAYMENT); return 'no-row'; }
     const existing = firstRow(lead);
+    if (!row || !(row.totalCents > 0)) {
+      // A re-issue whose new plan has no first payment: the earlier payment email is still in the client's hands.
+      await postLeadNote(leadId, (replace && heldRequest(lead) && !s(lead.retainerPaid))
+        ? T.noteNoFirstPaymentStale(heldOf(existing)) : T.NOTE_NO_FIRST_PAYMENT);
+      return 'no-row';
+    }
     const newCents = Math.round(row.totalCents);
     if (replace && (existing.status === 'paid' || existing.status === 'partial')) {
-      // P11: money is on file — never a second request; say so when the amount changed.
-      const old = Number(existing.amountCents);
-      if (Number.isFinite(old) && old > 0 && Math.round(old) !== newCents) {
-        await postLeadNote(leadId, T.noteReissuePaidDiffers({ oldDollars: dollarsCAD(old), newDollars: dollarsCAD(newCents) }));
+      // P11: money is on file — never a second request; say so when the amount changed (or is not known).
+      let old = Number(existing.amountCents);
+      if (!(Number.isFinite(old) && old > 0) && existing.status === 'paid') old = ms.paidCentsOf(existing, 0);
+      if (Number.isFinite(old) && old > 0) {
+        if (Math.round(old) !== newCents) await postLeadNote(leadId, T.noteReissuePaidDiffers({ oldDollars: dollarsCAD(old), newDollars: dollarsCAD(newCents) }));
+      } else {
+        await postLeadNote(leadId, T.noteReissuePaidUnknown({ newDollars: dollarsCAD(newCents) }));
       }
       return existing.status === 'paid' ? 'paid' : 'part-paid';
+    }
+    if (agreedCents !== undefined && agreedCents !== null && Math.round(Number(agreedCents) || 0) !== newCents
+        && existing.status !== 'paid' && existing.status !== 'partial' && !s(lead.retainerPaid)) {
+      // The fee changed while the agreement was being sent: the agreement states another amount — no email.
+      console.log(`[PayAtSend] lead ${leadId}: the fee changed while the agreement was being sent — no payment email`);
+      await postLeadNote(leadId, T.noteAmountChangedDuringSend({ agreedDollars: dollarsCAD(Number(agreedCents) || 0), nowDollars: dollarsCAD(newCents) }));
+      return 'amount-changed';
     }
     const useReplace = replace && existing.status === 'requested';
     try {
@@ -117,8 +157,35 @@ async function requestFirstAtSend(leadId, { replace = false } = {}) {
     }
   } catch (err) {
     console.warn(`[PayAtSend] first payment email at send failed for lead ${leadId}: ${err.message}`);
-    return 'error';
+    // Did the email go anyway (only the note or a later write failed)? Otherwise staff must know.
+    try {
+      const after = await require('./leadService').getLead(leadId);
+      const r0 = after ? firstRow(after) : {};
+      if (r0.status === 'requested' && r0.emailed === true) return replace ? 'replaced' : 'sent';
+    } catch (_) { /* unknown — say so */ }
+    await postLeadNote(leadId, T.NOTE_AT_SEND_ERROR);
+    return 'not-emailed';
   }
+}
+
+/** { dollars, reference } of a held payment row, for the notes. */
+function heldOf(row) {
+  const c = Number(row && row.amountCents);
+  return { dollars: Number.isFinite(c) && c > 0 ? dollarsCAD(c) : '', reference: s(row && row.reference) };
+}
+
+/**
+ * Void & re-issue whose new agreement did NOT go out (held, failed, …), while the client still holds the
+ * earlier payment email for the voided agreement and has not paid → one staff note. Only while enabled().
+ */
+async function noteIfVoidedRequestStillOut(leadId) {
+  if (!enabled()) return false;
+  try {
+    const lead = await require('./leadService').getLead(leadId);
+    if (!lead || !requestOutUnpaid(lead) || !heldRequest(lead)) return false;
+    await postLeadNote(leadId, T.noteVoidedRequestStillOut(heldOf(firstRow(lead))));
+    return true;
+  } catch (err) { console.warn(`[PayAtSend] voided-request check failed for lead ${leadId}: ${err.message}`); return false; }
 }
 
 /**
@@ -154,10 +221,29 @@ async function onOutcomeLeftRetain(leadId) {
   const lead = await require('./leadService').getLead(leadId);
   if (!lead) return false;
   const outcome = s(lead.outcome);
-  if (!outcome || outcome === 'Retain' || !requestOutUnpaid(lead)) return false;
+  if (!leftRetainWithRequestOut(lead)) return false;
   if (s(lead.caseDeleted) && !s(lead.clientMasterItemId)) return false;
   const row0 = firstRow(lead);
-  await postLeadNote(leadId, T.noteOutcomeLeftRetain({ outcome, dollars: Number(row0.amountCents) > 0 ? dollarsCAD(row0.amountCents) : '', reference: row0.reference || '' }));
+  await postLeadNote(leadId, T.noteOutcomeLeftRetain({ outcome: outcome || T.OUTCOME_BLANK_WORD, dollars: Number(row0.amountCents) > 0 ? dollarsCAD(row0.amountCents) : '', reference: row0.reference || '' }));
+  return true;
+}
+
+/**
+ * D4's condition on a lead as read: not Retain (a CLEARED outcome counts once the agreement went out — it was
+ * Retain then), unsigned, unpaid, and the first payment email out. (m1Requested: the fact when already known.)
+ */
+function leftRetainWithRequestOut(lead, m1Requested) {
+  if (!lead || s(lead.retainerSigned) || s(lead.retainerPaid)) return false;
+  const outcome = s(lead.outcome);
+  if (outcome === 'Retain') return false;
+  if (!outcome && !s(lead.retainerSent)) return false;
+  return m1Requested === undefined ? firstRow(lead).status === 'requested' : !!m1Requested;
+}
+
+/** The Lead Board webhook's Outcome change (phase2 /webhook/lead): D4, only while enabled(). Never throws. */
+function onOutcomeWebhook(leadId, outcome) {
+  if (s(outcome) === 'Retain' || !enabled()) return false;
+  onOutcomeLeftRetain(String(leadId)).catch((e) => console.error('[Lead Webhook] payment details out check:', e.message));
   return true;
 }
 
@@ -236,7 +322,8 @@ async function withdrawFirstRequest(leadId) {
 
 module.exports = {
   PAY_AT_SEND_TEXT_APPROVED, switchOn, textApproved, enabled, logBootOnce,
-  willRequestFirst, documensoMessage, requestFirstAtSend, noteIfHeldAmountStale, requestOutUnpaid, onOutcomeLeftRetain,
+  willRequestFirst, documensoMessage, agreedFirstCents, requestFirstAtSend, noteIfHeldAmountStale, noteIfVoidedRequestStillOut,
+  requestOutUnpaid, onOutcomeLeftRetain, leftRetainWithRequestOut, onOutcomeWebhook,
   paidBeforeSigning, payFactsOf, payFactsFromRaw, SIGN_WINDOW_DAYS, signWindowEnd,
   requestProvenFromRow, withdrawFirstRequest,
   _setTextApprovedForTests(v) { _approvedOverride = v === null ? null : !!v; },

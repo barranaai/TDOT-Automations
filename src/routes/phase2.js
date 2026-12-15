@@ -717,10 +717,7 @@ router.post('/webhook/lead', express.json(), async (req, res) => {
       const outcome = (event.value?.label?.text || '').trim();
       // Pay-with-agreement (D4, switch PAYMENT_REQUEST_AT_SEND): the outcome left Retain while the first payment
       // email is out and unpaid → a staff note (re-read first; the client is sent nothing).
-      if (outcome !== 'Retain' && require('../services/payAtSend').enabled()) {
-        require('../services/payAtSend').onOutcomeLeftRetain(String(event.pulseId)).catch((e) =>
-          console.error('[Lead Webhook] payment details out check:', e.message));
-      }
+      require('../services/payAtSend').onOutcomeWebhook(String(event.pulseId), outcome);
       if (outcome === 'Retain') {
         retainerService2.onOutcomeRetain(String(event.pulseId)).catch((e) =>
           console.error('[Lead Webhook] onOutcomeRetain:', e.message));

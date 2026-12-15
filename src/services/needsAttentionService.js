@@ -759,8 +759,9 @@ function detect({ cases, checklist = new Map(), folders = null, workFolders = ne
     for (const lead of leads || []) {
       if (!lead) continue;
       const outcome = s(lead.outcome);
-      if (!outcome || outcome === 'Retain' || s(lead.retainerSigned) || s(lead.retainerPaid) || s(lead.caseDeleted)) continue;
-      if (!PAS.payFactsOf(lead).m1Requested) continue;
+      if (s(lead.caseDeleted)) continue;
+      // Not Retain, unsigned, unpaid, the payment email out (a cleared outcome counts once the agreement went out).
+      if (!PAS.leftRetainWithRequestOut(lead, PAS.payFactsOf(lead).m1Requested)) continue;
       const name = s(lead.fullName || lead.name);
       if (/\btest client\b|\be2e\b/i.test(name)) continue;
       const fingerprint = `${s(lead.id)}|${outcome}`;
@@ -768,7 +769,7 @@ function detect({ cases, checklist = new Map(), folders = null, workFolders = ne
         key: keyOf(`pay-out-not-retain|${fingerprint}`), kind: 'pay-out-not-retain',
         itemIds: [], caseRef: '', client: name, stage: '', payment: '', manager: '', rows: [],
         since: iso(tms(s(lead.outcomeChangedAt)) || (isDayText(s(lead.retainerSent).slice(0, 10)) ? tms(`${s(lead.retainerSent).slice(0, 10)}T12:00:00Z`) : now)),
-        why: require('./payAtSendTexts').naOutNotRetainWhy(outcome), todo: require('./payAtSendTexts').NA_OUT_NOT_RETAIN_TODO,
+        why: require('./payAtSendTexts').naOutNotRetainWhy(outcome || require('./payAtSendTexts').OUTCOME_BLANK_WORD), todo: require('./payAtSendTexts').NA_OUT_NOT_RETAIN_TODO,
         leadId: s(lead.id), link: `/admin/consultation/${encodeURIComponent(s(lead.id))}?from=retainers`,
         linkedCaseId: s(lead.clientMasterItemId),
       });

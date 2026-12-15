@@ -293,6 +293,81 @@ const SCENARIOS = {
     };
   },
 
+  // ── added with the review fixes: the remaining changed paths (all base functions) ──
+  async 'retain-and-send-action'(W) {
+    const reg = W.R('src/services/caseTypeRegistryService');
+    const cps = W.R('src/services/consultantPortalService');
+    const o1 = reg.getCaseTypes, o2 = cps.notifyOutcomeChange;
+    reg.getCaseTypes = async () => ['Study permit'];
+    cps.notifyOutcomeChange = async () => ({ sent: false });
+    try {
+      W.put({ outcome: '' });
+      return await cps.applyAction({ leadId: '777001', action: 'retainAndSend', staffName: 'G' }).catch((e) => ({ error: e.message }));
+    } finally { reg.getCaseTypes = o1; cps.notifyOutcomeChange = o2; }
+  },
+  async 'retain-and-send-walk-in'(W) {
+    const reg = W.R('src/services/caseTypeRegistryService');
+    const cps = W.R('src/services/consultantPortalService');
+    const o1 = reg.getCaseTypes, o2 = cps.notifyOutcomeChange;
+    reg.getCaseTypes = async () => ['Study permit'];
+    cps.notifyOutcomeChange = async () => ({ sent: false });
+    try {
+      W.put({ outcome: '', directClient: 'Yes' });
+      return await cps.applyAction({ leadId: '777001', action: 'retainAndSend', staffName: 'G' }).catch((e) => ({ error: e.message }));
+    } finally { reg.getCaseTypes = o1; cps.notifyOutcomeChange = o2; }
+  },
+  async 'consultation-detail-walk-in'(W) {
+    W.put({ outcome: '', directClient: 'Yes' });
+    const cps = W.R('src/services/consultantPortalService');
+    const d = await cps.getConsultationDetail('777001').catch((e) => ({ threw: e.message }));
+    return d && typeof d === 'object' ? { keys: Object.keys(d).sort(), json: hash(JSON.stringify(d)) } : d;
+  },
+  async 'save-retainer-selections-sent'(W) {
+    const reg = W.R('src/services/caseTypeRegistryService');
+    const o1 = reg.getCaseTypes;
+    reg.getCaseTypes = async () => ['Study permit'];
+    try {
+      W.put({ retainerSent: '2026-12-02', milestonePayments: PAYS({ 0: { status: 'requested', amountCents: 90000, reference: 'TDOT-77001-M1', method: 'e-transfer', requestedAt: '2026-12-02', emailed: true } }) });
+      const cps = W.R('src/services/consultantPortalService');
+      const value = { template: 'pa', annexCode: 'A1', feeCents: 200000, hstRate: 13,
+        milestones: [{ label: 'M1 admin (Non-Refundable)', amountCents: 150000, trigger: 'Retainer Confirmed', locked: true }, { label: 'M2 filing', amountCents: 50000, trigger: 'Internal Review' }] };
+      return await cps.applyAction({ leadId: '777001', action: 'saveRetainerSelections', value, amend: true, staffName: 'G' }).catch((e) => ({ error: e.message }));
+    } finally { reg.getCaseTypes = o1; }
+  },
+  async 'lead-webhook-outcome'(W) {
+    const express = require('express');
+    const http = require('http');
+    const C = W.R('src/data/newLeadsBoard.json').columns;
+    const rs = W.R('src/services/retainerService2');
+    const oRetain = rs.onOutcomeRetain;
+    rs.onOutcomeRetain = async (id) => { W.out.push({ kind: 'onOutcomeRetain', id: String(id) }); };
+    const app = express(); app.use(W.R('src/routes/phase2'));
+    const srv = http.createServer(app); await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    const post = (label) => new Promise((resolve, reject) => {
+      const body = JSON.stringify({ event: { columnId: C.outcome, pulseId: 777001, value: label == null ? null : { label: { text: label } } } });
+      const req = http.request({ host: '127.0.0.1', port: srv.address().port, path: '/webhook/lead', method: 'POST', headers: { 'content-type': 'application/json' } }, (res) => { res.resume(); res.on('end', resolve); });
+      req.on('error', reject); req.end(body);
+    });
+    try {
+      W.put({ outcome: 'Follow-Up', retainerSent: '2026-12-02', milestonePayments: PAYS({ 0: { status: 'requested', amountCents: 113000, reference: 'TDOT-77001-M1', requestedAt: '2026-12-02', emailed: true } }) });
+      await post('Follow-Up'); await new Promise((r) => setTimeout(r, 40));
+      W.put({ outcome: '', retainerSent: '2026-12-02', milestonePayments: PAYS({ 0: { status: 'requested', amountCents: 113000, reference: 'TDOT-77001-M1', requestedAt: '2026-12-02', emailed: true } }) });
+      await post(null); await new Promise((r) => setTimeout(r, 40));
+      W.put({ outcome: 'Retain' });
+      await post('Retain'); await new Promise((r) => setTimeout(r, 40));
+      return null;
+    } finally { rs.onOutcomeRetain = oRetain; await new Promise((r) => srv.close(r)); }
+  },
+  async 'cockpit-lead-extras'(W) {
+    const cps = W.R('src/services/consultantPortalService');
+    const cc = W.R('src/services/caseCockpitService');
+    const o1 = W.mods.leadService.findByColumnValue, o2 = cps.getRetainerPlan;
+    W.mods.leadService.findByColumnValue = async () => ({ ...BASE_LEAD(), retainerSent: '2026-12-02' });
+    cps.getRetainerPlan = async () => ({ retainerFee: '2000', feeSet: true, saved: true, milestonePayments: [], currentCaseStage: '' });
+    try { return await cc.getLeadExtras('cm1', 'REF'); }
+    finally { W.mods.leadService.findByColumnValue = o1; cps.getRetainerPlan = o2; }
+  },
+
   async 'admin-pages'(W) {
     const ac = W.R('src/routes/adminConsultation');
     const cs = W.R('src/routes/adminCase');

@@ -349,6 +349,8 @@ async function _doVoidAndReissue(leadId) {
     await postLeadNote(leadId,
       `⚠️ Re-issue: the fresh agreement was <b>not</b> sent (${esc(send.status || 'unknown')}${send.reason ? ` — ${esc(send.reason)}` : ''}). ` +
       'Fix what it names, then click “Retain & send agreement”.');
+    // Pay-with-agreement: the client may still hold the payment email of the voided agreement — say so.
+    if (PAS.enabled()) await PAS.noteIfVoidedRequestStillOut(leadId);
   }
   return { ...send, reissued: true, oldEnvelopeActive, voided };
 }
@@ -586,7 +588,7 @@ async function _doMaybeSendRetainerAgreement(leadId, { notifyIfMissing = false, 
         signers: signerPlan.signers,
         subject: 'Your TDOT Immigration retainer agreement — please sign',
         // Pay-with-agreement (payAtSend, switch PAYMENT_REQUEST_AT_SEND): the message says the payment details come too.
-        message: PAS.enabled() ? PAS.documensoMessage(lead, signerPlan.signers)
+        message: PAS.enabled() ? PAS.documensoMessage(lead, signerPlan.signers, { reissue: assumeUnsent })
           : 'Please review and sign your retainer agreement. Once signed, we’ll email you the first payment details. Thank you — TDOT Immigration.',
       });
       await leadService.updateLead(leadId, {
@@ -614,7 +616,8 @@ async function _doMaybeSendRetainerAgreement(leadId, { notifyIfMissing = false, 
       console.log(`[Retainer2] Retainer sent via Documenso for lead ${leadId} (envelope ${env.envelopeId})`);
       if (PAS.enabled()) {
         // The first payment email goes right after the agreement (a re-issue replaces the earlier one). Never throws.
-        const firstPayment = await PAS.requestFirstAtSend(leadId, { replace: assumeUnsent });
+        // agreedCents: the first payment the agreement was built with — a fee changed meanwhile sends no email.
+        const firstPayment = await PAS.requestFirstAtSend(leadId, { replace: assumeUnsent, agreedCents: PAS.agreedFirstCents(lead) });
         return { status: 'sent', via: 'documenso', envelopeId: env.envelopeId, firstPayment };
       }
       return { status: 'sent', via: 'documenso', envelopeId: env.envelopeId };
@@ -660,7 +663,7 @@ async function _doMaybeSendRetainerAgreement(leadId, { notifyIfMissing = false, 
   });
   console.log(`[Retainer2] Retainer agreement sent to lead ${leadId} (${lead.email}) — fee included`);
   if (PAS.enabled()) {
-    const firstPayment = await PAS.requestFirstAtSend(leadId, { replace: assumeUnsent });
+    const firstPayment = await PAS.requestFirstAtSend(leadId, { replace: assumeUnsent, agreedCents: PAS.agreedFirstCents(lead) });
     return { status: 'sent', firstPayment };
   }
   return { status: 'sent' };

@@ -241,9 +241,20 @@ test('6c / D2. a milestone amend while unsigned: noteIfHeldAmountStale posts the
   assert.equal(emails(W).length, 0);
   assert.equal(await PAS.noteIfHeldAmountStale({ ...lead, retainerSigned: '2026-12-03' }), false, 'signed: the old amend note covers it');
   assert.equal(await PAS.noteIfHeldAmountStale({ ...lead, milestonePayments: PAYS({ 0: REQ({ amountCents: 90000, emailed: false }) }) }), false, 'an email that never went: nothing is held');
-  const src = require('fs').readFileSync(path.join(ROOT, 'src/services/consultantPortalService.js'), 'utf8');
-  const save = src.slice(src.indexOf("case 'saveRetainerSelections': {", src.indexOf('async function applyAction')));
-  assert.match(save.slice(0, save.indexOf("case 'setConsultant'")), /noteIfHeldAmountStale/);
+  // saveRetainerSelections (an amend after the agreement went out) posts it — behaviour, not source
+  const reg = R('src/services/caseTypeRegistryService');
+  const o1 = reg.getCaseTypes;
+  reg.getCaseTypes = async () => ['Study permit'];
+  try {
+    W.out.length = 0;
+    W.put({ retainerSent: '2026-12-02', milestonePayments: PAYS({ 0: REQ({ amountCents: 90000, emailed: true }) }) });
+    const value = { template: 'pa', annexCode: 'A1', feeCents: 200000, hstRate: 13,
+      milestones: [{ label: 'M1 admin (Non-Refundable)', amountCents: 150000, trigger: 'Retainer Confirmed', locked: true }, { label: 'M2 filing', amountCents: 50000, trigger: 'Internal Review' }] };
+    const r = await R('src/services/consultantPortalService').applyAction({ leadId: '777001', action: 'saveRetainerSelections', value, amend: true, staffName: 'G' });
+    assert.equal(r.ok, true);
+    assert.ok(notes(W).includes(PT.noteHeldAmountStale({ oldDollars: '$900.00', newDollars: '$1,695.00', reference: 'TDOT-77001-M1' })), JSON.stringify(notes(W)));
+    assert.equal(emails(W).length, 0);
+  } finally { reg.getCaseTypes = o1; }
 }));
 
 test('THE FEE WEBHOOK RACE on an unsent Retain lead: one payment email, no misleading "already emailed" note', () => on(async (W) => {
@@ -331,7 +342,7 @@ test('10 / D6. two signers: the sign message names the main client; the payment 
   const doc = W.out.find((o) => o.kind === 'documenso');
   assert.equal(doc.signers.length, 2);
   assert.equal(doc.message, PT.documensoMessageTwoSigners('Asha'));
-  assert.match(doc.message, /We’ve also emailed Asha the first payment details/);
+  assert.match(doc.message, /Asha will also get a separate email from us with the first payment details/);
   assert.ok(!/emailed you/.test(doc.message), 'never "you" — the sponsor reads it too');
   assert.deepEqual(payEmails(W).map((e) => e.to), ['asha@example.com']);
 }));
@@ -406,10 +417,28 @@ test('12. portal before signing: "First payment — you can pay now or after you
   assert.ok(!wd.includes('Due now'));
 });
 
-test('12b. the case cockpit tells the portal whether the client signed — only while on', () => on(async () => {
-  const src = require('fs').readFileSync(path.join(ROOT, 'src/services/caseCockpitService.js'), 'utf8');
-  assert.match(src, /require\('\.\/payAtSend'\)\.enabled\(\) \? \{ signed: !!String\(lead\.retainerSigned \|\| ''\)\.trim\(\) \} : \{\}/);
-}));
+test('12b. the case cockpit tells the portal whether the client signed — only while on (behaviour, not source)', async () => {
+  const ls = R('src/services/leadService');
+  const cps = R('src/services/consultantPortalService');
+  const cc = R('src/services/caseCockpitService');
+  const o1 = ls.findByColumnValue, o2 = cps.getRetainerPlan;
+  let signedCol = '';
+  ls.findByColumnValue = async () => ({ ...BASE_LEAD(), retainerSigned: signedCol });
+  cps.getRetainerPlan = async () => ({ retainerFee: '2000', feeSet: true, saved: true, milestonePayments: [], currentCaseStage: '' });
+  try {
+    let r = await cc.getLeadExtras('cm1', 'REF');
+    assert.ok(!('signed' in r.payments), 'off: the key is not there at all');
+    process.env.PAYMENT_REQUEST_AT_SEND = 'on'; PAS._setTextApprovedForTests(true);
+    r = await cc.getLeadExtras('cm1', 'REF');
+    assert.equal(r.payments.signed, false);
+    signedCol = '2026-12-03';
+    r = await cc.getLeadExtras('cm1', 'REF');
+    assert.equal(r.payments.signed, true);
+    PAS._setTextApprovedForTests(false);
+    r = await cc.getLeadExtras('cm1', 'REF');
+    assert.ok(!('signed' in r.payments), 'on but texts not approved: as off');
+  } finally { ls.findByColumnValue = o1; cps.getRetainerPlan = o2; process.env.PAYMENT_REQUEST_AT_SEND = ''; PAS._setTextApprovedForTests(null); }
+});
 
 test('15. both-gated: paid before signing never opens the case or marks Retained; staff get the note (G2)', () => on(async (W) => {
   W.put({ retainerSent: '2026-12-02' });
@@ -436,8 +465,60 @@ test('D4. the outcome leaves Retain while the payment email is out and unpaid: o
     W.put({ outcome: 'Not Wanted', retainerSent: '2026-12-02', milestonePayments: PAYS({ 0: REQ() }), ...over });
     assert.equal(await PAS.onOutcomeLeftRetain('777001'), false, JSON.stringify(over));
   }
-  const src = require('fs').readFileSync(path.join(ROOT, 'src/routes/phase2.js'), 'utf8');
-  assert.match(src, /outcome !== 'Retain' && require\('\.\.\/services\/payAtSend'\)\.enabled\(\)\) \{\s*require\('\.\.\/services\/payAtSend'\)\.onOutcomeLeftRetain/);
+}));
+
+test('D4 via the Lead Board webhook: an Outcome change posts the note only while on; Retain posts nothing; a CLEARED outcome counts once the agreement went out', async () => {
+  const express = require('express');
+  const http = require('http');
+  const C = require('../src/data/newLeadsBoard.json').columns;
+  const rs = R('src/services/retainerService2');
+  const oRetain = rs.onOutcomeRetain;
+  rs.onOutcomeRetain = async () => {};
+  const app = express(); app.use(R('src/routes/phase2'));
+  const srv = http.createServer(app); await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const post = (label) => new Promise((resolve, reject) => {
+    const body = JSON.stringify({ event: { columnId: C.outcome, pulseId: 777001, value: label == null ? null : { label: { text: label } } } });
+    const req = http.request({ host: '127.0.0.1', port: srv.address().port, path: '/webhook/lead', method: 'POST', headers: { 'content-type': 'application/json' } }, (res) => { res.resume(); res.on('end', resolve); });
+    req.on('error', reject); req.end(body);
+  });
+  const run = async (W, outcome, label) => {
+    W.put({ outcome, retainerSent: '2026-12-02', milestonePayments: PAYS({ 0: REQ({ emailed: true }) }) });
+    await post(label);
+    await new Promise((r) => setTimeout(r, 60));
+    return notes(W).filter((n) => /Payment details are out/.test(n));
+  };
+  try {
+    // off: not a note
+    process.env.PAYMENT_REQUEST_AT_SEND = '';
+    let W = makeWorld(ROOT);
+    try { assert.deepEqual(await run(W, 'Follow-Up', 'Follow-Up'), []); } finally { W.restore(); }
+    await on(async (W2) => {
+      assert.equal((await run(W2, 'Follow-Up', 'Follow-Up')).length, 1, 'on: one note');
+    });
+    await on(async (W2) => {
+      assert.deepEqual(await run(W2, 'Retain', 'Retain'), [], 'Retain: nothing');
+    });
+    await on(async (W2) => {
+      const n = await run(W2, '', null);
+      assert.equal(n.length, 1, 'a cleared outcome after the agreement went out counts');
+      assert.ok(n[0].includes('“(blank)”'));
+    });
+  } finally { rs.onOutcomeRetain = oRetain; await new Promise((r) => srv.close(r)); }
+});
+
+test('D4: a blank outcome with NO agreement sent (a direct client asked by hand) is not "left Retain"', () => on(async (W) => {
+  W.put({ outcome: '', retainerSent: '', milestonePayments: PAYS({ 0: REQ() }) });
+  assert.equal(await PAS.onOutcomeLeftRetain('777001'), false);
+  const na = require('../src/services/needsAttentionService');
+  const L = BASE_LEAD();
+  const entries = na.detect({ cases: [], now: Date.parse('2026-12-15T15:00:00Z'), leads: [
+    { ...L, id: '9101', fullName: 'Blank Unsent', outcome: '', milestonePayments: PAYS({ 0: REQ() }) },
+    { ...L, id: '9102', fullName: 'Blank Sent', outcome: '', retainerSent: '2026-12-10', milestonePayments: PAYS({ 0: REQ() }) },
+  ] });
+  assert.equal(entries.filter((e) => e.client === 'Blank Unsent').length, 0);
+  const e = entries.find((x) => x.client === 'Blank Sent');
+  assert.equal(e.kind, 'pay-out-not-retain');
+  assert.ok(e.why.includes('“(blank)”'));
 }));
 
 test('D4 + D5 on Needs attention: payment out / outcome not Retain is listed; paid first inside the 7-day window is NOT; after it, "Paid first, still not signed"', () => on(async () => {
@@ -527,8 +608,11 @@ test('staff pages: "Send e-transfer details" once the agreement is out / when th
   process.env.PAYMENT_REQUEST_AT_SEND = 'on'; PAS._setTextApprovedForTests(true);
   try {
     const onp = build();
-    assert.ok(onp.consult.includes("if(!reqBtn&&m.sendDetails) reqBtn='<button class=\"btn\" type=\"button\" data-msp-req=\"'+m.index+'\">'+ICONS.mail+' Send e-transfer details</button>';"));
+    assert.ok(onp.consult.includes("if(!reqBtn&&m.sendDetails) reqBtn='<button class=\"btn\" type=\"button\" data-msp-req=\"'+m.index+'\">'+ICONS.mail+' '+escHtml(" + JSON.stringify(PT.BUTTON_SEND_DETAILS) + ")+'</button>';"),
+      'the button name comes from the one text module');
     assert.ok(onp.cockpit.includes('|| m.legacySent || m.sendDetails) && !(m.index === 0 && L.retainerPaid)'));
+    assert.ok(onp.cockpit.includes("(m.legacySent ? 'Send e-Transfer details' : m.sendDetails ? escHtml(" + JSON.stringify(PT.BUTTON_SEND_DETAILS) + ") : 'Send e-Transfer request')"),
+      'the case page: the same button name from the text module (the legacy label stays as it was)');
     assert.ok(onp.consult.includes("confirmMsg+((LAST_DETAIL&&LAST_DETAIL.payAtSendConfirm)?'\\n\\n'+LAST_DETAIL.payAtSendConfirm:'')"));
     // the milestone rows carry the flag: pending + agreement out, unsigned → the button
     const rows = ms().milestoneStates({ ...BASE_LEAD(), retainerSent: '2026-12-02' }, '', []);
@@ -544,6 +628,179 @@ test('the request email before signing is the first-payment wording; milestones 
   assert.match(payEmails(W)[0].html, /Payment due — M2 filing/);
   assert.match(payEmails(W)[0].html, /is now due/);
 }));
+
+// ─── review fixes (money / off / spec reviews of 927bdc9) ─────────────────────
+
+const M1_150 = JSON.stringify([
+  { label: 'M1 admin', amountCents: 150000, trigger: 'Retainer Confirmed', locked: true },
+  { label: 'M2 filing', amountCents: 50000, trigger: 'Internal Review' },
+]);
+const REISSUE_LEAD = (over = {}) => ({ retainerSent: '2026-12-02', retainerCountersign: JSON.stringify({ clientEnvelopeId: 'env-old' }),
+  milestonePayments: PAYS({ 0: REQ({ amountCents: 90000, emailed: true }) }), ...over });
+
+test('money HIGH 1. a re-issued payment email says it REPLACES the earlier one (and its amount); the sign message says so too', () => on(async (W) => {
+  W.put(REISSUE_LEAD());
+  await rs2().voidAndReissueRetainer('777001');
+  const pe = payEmails(W);
+  assert.equal(pe.length, 1);
+  assert.ok(pe[0].html.includes(PT.firstPaymentReplacesHtml('$900.00')), 'names the earlier amount');
+  assert.match(pe[0].html, /This replaces our earlier payment email for \$900\.00\.<\/b> Please pay this amount only\./);
+  assert.equal(W.out.find((o) => o.kind === 'documenso').message, PT.DOCUMENSO_MESSAGE_ONE_SIGNER_REISSUE);
+  // same amount (a wrong email fixed): the same-amount wording
+  W.out.length = 0;
+  W.put(REISSUE_LEAD({ milestonePayments: PAYS({ 0: REQ({ emailed: true }) }) }));
+  await rs2().voidAndReissueRetainer('777001');
+  assert.ok(payEmails(W)[0].html.includes(PT.firstPaymentReplacesHtml('')));
+  assert.match(payEmails(W)[0].html, /The amount and reference are the same\./);
+  // two signers on a re-issue: the two-signer replace wording
+  W.out.length = 0;
+  process.env.RETAINER_ENGINE = 'v2'; W.twoSigners = true;
+  W.put(REISSUE_LEAD({ inviterName: 'Ravi Sponsor', inviterEmail: 'ravi@example.com', inviterAddress: '2 Main', inviterPhone: '555' }));
+  await rs2().voidAndReissueRetainer('777001');
+  assert.equal(W.out.find((o) => o.kind === 'documenso').message, PT.documensoMessageTwoSignersReissue('Asha'));
+}));
+
+test('money HIGH 1. a first send has no "replaces" paragraph; a re-issue over a row never requested gets the plain sign message', () => on(async (W) => {
+  W.put();
+  await rs2().maybeSendRetainerAgreement('777001', { notifyIfMissing: true });
+  assert.ok(!/This replaces our earlier payment email/.test(payEmails(W)[0].html));
+  W.out.length = 0;
+  W.put(REISSUE_LEAD({ milestonePayments: '{}' }));
+  await rs2().voidAndReissueRetainer('777001');
+  assert.equal(W.out.find((o) => o.kind === 'documenso').message, PT.DOCUMENSO_MESSAGE_ONE_SIGNER);
+  assert.ok(!/This replaces our earlier payment email/.test(payEmails(W)[0].html));
+}));
+
+test('money MEDIUM 2. Void & re-issue whose new agreement did NOT go out: staff are told the client still holds the earlier payment email', () => on(async (W) => {
+  W.put(REISSUE_LEAD({ retainerFee: '' }));   // the new send is held (no fee)
+  const r = await rs2().voidAndReissueRetainer('777001');
+  assert.notEqual(r.status, 'sent');
+  assert.ok(notes(W).includes(PT.noteVoidedRequestStillOut({ dollars: '$900.00', reference: 'TDOT-77001-M1' })));
+  assert.equal(payEmails(W).length, 0);
+  // the earlier email never went (emailed:false) or it is paid: no such note
+  for (const over of [{ milestonePayments: PAYS({ 0: REQ({ amountCents: 90000, emailed: false }) }) }, { retainerPaid: '2026-12-03' }]) {
+    W.out.length = 0;
+    W.put(REISSUE_LEAD({ retainerFee: '', ...over }));
+    await rs2().voidAndReissueRetainer('777001');
+    assert.equal(notes(W).filter((n) => /still holds the earlier payment email/.test(n)).length, 0, JSON.stringify(over));
+  }
+}));
+
+test('money MEDIUM 2. re-issue whose new plan has no first payment: the note says the earlier payment email is still out', () => on(async (W) => {
+  W.put(REISSUE_LEAD());
+  const realRows = W.mods.planBuilder.buildRetainerPlan;
+  W.mods.planBuilder.buildRetainerPlan = (l, o) => ({ ...realRows(l, o), schedule: { rows: [] } });
+  const r = await rs2().voidAndReissueRetainer('777001');
+  assert.equal(r.firstPayment, 'no-row');
+  assert.ok(notes(W).includes(PT.noteNoFirstPaymentStale({ dollars: '$900.00', reference: 'TDOT-77001-M1' })));
+  assert.ok(!notes(W).includes(PT.NOTE_NO_FIRST_PAYMENT));
+}));
+
+test('money MEDIUM 3. a fee/milestone change WHILE the agreement is being sent: no payment email for an amount the agreement does not state; staff note to re-issue', () => on(async (W) => {
+  W.put();
+  const orig = W.mods.documenso.sendForSignature;
+  W.mods.documenso.sendForSignature = async (p) => { W.store.get('777001').retainerMilestones = M1_150; return orig(p); };
+  const r = await rs2().maybeSendRetainerAgreement('777001', { notifyIfMissing: true });
+  assert.equal(r.status, 'sent'); assert.equal(r.firstPayment, 'amount-changed');
+  assert.equal(payEmails(W).length, 0);
+  assert.ok(notes(W).includes(PT.noteAmountChangedDuringSend({ agreedDollars: '$1,130.00', nowDollars: '$1,695.00' })));
+  assert.notEqual(row0(W).status, 'requested');
+  // no change during the send: sent as usual (agreedCents matches)
+  W.out.length = 0; W.mods.documenso.sendForSignature = orig;
+  W.put();
+  assert.equal((await rs2().maybeSendRetainerAgreement('777001', { notifyIfMissing: true })).firstPayment, 'sent');
+}));
+
+test('money LOW 4. a payment date written meanwhile (Square) stops the request at the fresh read: no "please pay" email', () => on(async (W) => {
+  W.put();
+  const get = W.mods.leadService.getLead;
+  let n = 0;
+  W.mods.leadService.getLead = async (id) => { const l = await get(id); if (++n === 1) W.store.get('777001').retainerPaid = '2026-12-04'; return l; };
+  await assert.rejects(ms().sendMilestoneEtransferRequest('777001', 0), (e) => e.code === 'ALREADY_PAID' && e.badRequest === true);
+  W.mods.leadService.getLead = get;
+  assert.equal(payEmails(W).length, 0);
+  assert.notEqual(row0(W).status, 'requested');
+}));
+
+test('money LOW 5. a withdrawn mark under a LATER request never hides it: undo-paid restores "requested"; milestoneStates shows withdrawn only on a pending row', () => {
+  const u = require('../src/services/paymentUndoService');
+  const w = { at: '2026-12-08T10:00Z', requestedAt: '2026-12-02' };
+  const back = u.restoredEntry('777001', 0, { status: 'paid', requestedAt: '2026-12-10', amountCents: 113000, withdrawn: w });
+  assert.equal(back.status, 'requested'); assert.equal(back.requestedAt, '2026-12-10');
+  assert.deepEqual(u.restoredEntry('777001', 0, { status: 'paid', withdrawn: w }), { status: 'pending', withdrawn: w }, 'no later request: stays withdrawn');
+  const st = (row) => ms().milestoneStates({ ...BASE_LEAD(), milestonePayments: PAYS({ 0: row }) }, '', [])[0];
+  assert.equal(st({ status: 'requested', requestedAt: '2026-12-10', withdrawn: w }).withdrawn, undefined);
+  assert.equal(st({ status: 'paid', withdrawn: w }).withdrawn, undefined);
+  assert.equal(st({ status: 'pending', withdrawn: w }).withdrawn, true);
+});
+
+test('money LOW 6 / spec MEDIUM 1. the at-send step FAILS: staff get a note and the Retain & send message says the payment email did not go', () => on(async (W) => {
+  W.put();
+  const upd = W.mods.leadService.updateLead;
+  W.mods.leadService.updateLead = async (id, f, o) => { if (f && /"requested"/.test(String(f.milestonePayments || ''))) throw new Error('Monday rate limit'); return upd(id, f, o); };
+  const r = await rs2().maybeSendRetainerAgreement('777001', { notifyIfMissing: true });
+  W.mods.leadService.updateLead = upd;
+  assert.equal(r.status, 'sent'); assert.equal(r.firstPayment, 'not-emailed');
+  assert.ok(notes(W).includes(PT.NOTE_AT_SEND_ERROR));
+  assert.equal(payEmails(W).length, 0);
+  // the email went but the request NOTE failed: counted as sent, no false alarm
+  W.out.length = 0; W.put();
+  const q = W.mods.mondayApi.query;
+  W.mods.mondayApi.query = async (qq, v) => { if (v && /E-transfer request/.test(String(v.b || ''))) throw new Error('Monday down'); return q(qq, v); };
+  const r2 = await rs2().maybeSendRetainerAgreement('777001', { notifyIfMissing: true });
+  W.mods.mondayApi.query = q;
+  assert.equal(r2.firstPayment, 'sent');
+  assert.equal(payEmails(W).length, 1);
+  assert.ok(!notes(W).includes(PT.NOTE_AT_SEND_ERROR));
+}));
+
+test('money LOW 6. Retain & send maps every at-send outcome to a staff message (error, already, amount-changed)', () => on(async (W) => {
+  const reg = R('src/services/caseTypeRegistryService');
+  const cps = R('src/services/consultantPortalService');
+  const o1 = reg.getCaseTypes, o2 = cps.notifyOutcomeChange, o3 = PAS.requestFirstAtSend;
+  reg.getCaseTypes = async () => ['Study permit'];
+  cps.notifyOutcomeChange = async () => ({ sent: false });
+  try {
+    const expect = { error: PT.RETAIN_SENT_PAYMENT_NOT_EMAILED, already: PT.RETAIN_SENT_PAYMENT_EARLIER, 'amount-changed': PT.RETAIN_SENT_AMOUNT_CHANGED };
+    for (const [fp, msg] of Object.entries(expect)) {
+      W.put({ outcome: '' });
+      PAS.requestFirstAtSend = async () => fp;
+      const r = await cps.applyAction({ leadId: '777001', action: 'retainAndSend', staffName: 'G' });
+      assert.equal(r.message, msg, fp);
+    }
+  } finally { reg.getCaseTypes = o1; cps.notifyOutcomeChange = o2; PAS.requestFirstAtSend = o3; }
+}));
+
+test('spec MEDIUM 2. re-issue over a first payment PAID without a request (no amount on the row): the P11 note still comes', () => on(async (W) => {
+  W.put(REISSUE_LEAD({ retainerPaid: '2026-12-02', milestonePayments: PAYS({ 0: { status: 'paid', paidAt: '2026-12-02', method: 'e-transfer' } }) }));
+  const r = await rs2().voidAndReissueRetainer('777001');
+  assert.equal(r.firstPayment, 'paid');
+  assert.ok(notes(W).includes(PT.noteReissuePaidUnknown({ newDollars: '$1,130.00' })));
+  assert.equal(payEmails(W).length, 0);
+  // a ledger-paid row (desk payment recorded with an amount): the amount is known → the "changed from" note
+  W.out.length = 0;
+  W.put(REISSUE_LEAD({ retainerPaid: '2026-12-02', milestonePayments: PAYS({ 0: { status: 'paid', paidAt: '2026-12-02', marked: { at: '2026-12-02T10:00Z' }, l: [{ a: 90000, d: '2026-12-02', r: '', b: 'X', v: false, t: '2026-12-02T10:00Z' }] } }) }));
+  await rs2().voidAndReissueRetainer('777001');
+  assert.ok(notes(W).includes(PT.noteReissuePaidDiffers({ oldDollars: '$900.00', newDollars: '$1,130.00' })), JSON.stringify(notes(W)));
+}));
+
+test('spec LOW 6. the "Along with your retainer agreement" wording only once an agreement went out', () => on(async (W) => {
+  W.put();   // no retainerSent
+  await ms().sendMilestoneEtransferRequest('777001', 0);
+  assert.match(payEmails(W)[0].html, /Payment due — M1 admin/);
+  assert.ok(!/Along with your retainer agreement/.test(payEmails(W)[0].html));
+  W.out.length = 0;
+  W.put({ retainerSent: '2026-12-02' });
+  await ms().sendMilestoneEtransferRequest('777001', 0);
+  assert.match(payEmails(W)[0].html, /Along with your retainer agreement/);
+}));
+
+test('spec LOW 4. the client words never claim the payment email already went (it is sent after the agreement)', () => {
+  for (const t of [PT.DOCUMENSO_MESSAGE_ONE_SIGNER, PT.DOCUMENSO_MESSAGE_ONE_SIGNER_REISSUE, PT.documensoMessageTwoSigners('Asha'), PT.documensoMessageTwoSignersReissue('Asha'), PT.fallbackStep3Html('e@x')]) {
+    assert.ok(!/We’ve (also )?emailed/.test(t), t);
+    assert.match(t, /will also get a separate email|You’ll also get a separate email/);
+  }
+});
 
 test('every new text: plain words — never "credits"', () => {
   const all = JSON.stringify(Object.values(PT).map((v) => (typeof v === 'function' ? v('X', 'Y') + v({ oldDollars: '1', newDollars: '2', reference: 'R', outcome: 'O', dollars: '3' }) : v)));

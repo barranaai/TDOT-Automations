@@ -196,7 +196,8 @@ function milestoneStates(lead, currentCaseStage, orderedStages = []) {
       // The entry that settled a paid row (-1: none — a plain full payment, or paid by Square over part-payments).
       settlingIndex: settlingIndexOf(p),
       // A request withdrawn on our records (the auto-cancel branch): the portal shows no payment ask for it.
-      ...(p.withdrawn ? { withdrawn: true } : {}),
+      // Only on a row still pending: a later request (or payment) over a withdrawn row is what counts.
+      ...(p.withdrawn && (p.status || 'pending') === 'pending' ? { withdrawn: true } : {}),
       // Pay-with-agreement (only while payAtSend.enabled()): whether the request email really went, and
       // whether staff may send the e-transfer details by hand now (D8): the first milestone once the
       // agreement is out (before signing too), or any request whose email did not go out.
@@ -263,7 +264,8 @@ function etransferInstructionsHtml({ firstName, label, dollars, reference }, var
       <h1 style="color:${BRAND.textOnDark};margin:12px 0 0;font-size:20px">${variant && variant.preSign ? esc(PT.firstPaymentHeading(label)) : `Payment due — ${esc(label)}`}</h1></div>
     <div style="background:${BRAND.lightCard};padding:28px;border-radius:0 0 12px 12px;border:1px solid ${BRAND.border}">
       <p>Hi ${esc(firstName)},</p>
-      ${variant && variant.preSign ? PT.firstPaymentIntroHtml(label, dollars) : `<p>Your payment on your file — <b>${esc(label)}</b> — is now due: <strong>${esc(dollars)}</strong> (incl. HST).</p>`}
+      ${variant && variant.preSign ? PT.firstPaymentIntroHtml(label, dollars) : `<p>Your payment on your file — <b>${esc(label)}</b> — is now due: <strong>${esc(dollars)}</strong> (incl. HST).</p>`}${variant && variant.replaced ? `
+      ${PT.firstPaymentReplacesHtml(variant.oldDollars || '')}` : ''}
       <div style="background:#eef3fb;border:1px solid ${BRAND.border};border-radius:8px;padding:14px 16px;margin:16px 0">
         <p style="margin:0 0 8px"><b>How to pay — Interac e-Transfer</b></p>
         <p style="margin:4px 0">Send an Interac e-Transfer of <b>${esc(dollars)}</b> to:</p>
@@ -331,6 +333,10 @@ async function _claimRequestRow(leadId, index, { amount, reference, replace, res
     if (cur.status === 'paid') refuse('That milestone is already paid.');
     if (cur.status === 'partial') refuse('A part-payment is already on file for that milestone — the client owes the balance, not the full amount, so no request was sent. Record the balance when it arrives.', 'PART_PAID');
     if (cur.status === 'requested' && !replace && !(resend && cur.emailed === false)) refuse('An e-transfer request for that milestone was already sent to the client.');
+    // A payment recorded meanwhile on the client's record (Square writes the date before its row patch).
+    if (Number(index) === 0 && String((fresh && fresh.retainerPaid) || '').trim()) {
+      refuse(`The retainer is already recorded as paid (${String(fresh.retainerPaid).trim()}), so no request was sent.`, 'ALREADY_PAID');
+    }
     const replacedFromCents = (replace && cur.status === 'requested' && Number.isFinite(Number(cur.amountCents))) ? Math.round(Number(cur.amountCents)) : null;
     const { withdrawn: _w, ...keep } = cur;
     pay[index] = { ...keep, status: 'requested', amountCents: amount, reference, method: 'e-transfer', requestedAt: todayISO(), emailed: false,
@@ -417,7 +423,10 @@ async function sendMilestoneEtransferRequest(leadId, index, opts = {}) {
           to: lead.email, subject,
           html: pas
             ? etransferInstructionsHtml({ firstName: (lead.fullName || 'there').split(' ')[0], label: row.label, dollars, reference },
-              { preSign: !String(lead.retainerSigned || '').trim() && Number(index) === 0, receiptLine: paymentReceiptsEnabled() })
+              { preSign: !String(lead.retainerSigned || '').trim() && Number(index) === 0 && !!String(lead.retainerSent || '').trim(),
+                receiptLine: paymentReceiptsEnabled(),
+                // A re-issued agreement's email says it replaces the earlier one (and its amount, when different).
+                ...(replace ? { replaced: true, oldDollars: (replacedFromCents != null && replacedFromCents !== amount) ? dollarsCAD(replacedFromCents) : '' } : {}) })
             : etransferInstructionsHtml({ firstName: (lead.fullName || 'there').split(' ')[0], label: row.label, dollars, reference }),
           replyTo: CLIENT_REPLY_TO,
           tag: { leadId, caseRef: onCase.caseRef, caseItemId: onCase.caseItemId, kind: 'payment-request' },

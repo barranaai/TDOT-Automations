@@ -1549,7 +1549,7 @@ function renderPaymentsTab(d) {
         // Never for a retainer already recorded as paid (the server refuses it too).
         if (((m.status === 'pending' && (m.due || (m.index === 0 && L.retainerSigned))) || m.legacySent${pasOn ? ' || m.sendDetails' : ''}) && !(m.index === 0 && L.retainerPaid)) {
           acts += '<button class="sbtn" data-ms-act="request" data-ms-i="' + m.index + '">' +
-                  (m.legacySent${pasOn ? ' || m.sendDetails' : ''} ? 'Send e-Transfer details' : 'Send e-Transfer request') + '</button>';
+                  (m.legacySent ? 'Send e-Transfer details' : ${pasOn ? `m.sendDetails ? escHtml(${JSON.stringify(require('../services/payAtSendTexts').BUTTON_SEND_DETAILS).replace(/</g, '\\u003c')}) : ` : ''}'Send e-Transfer request') + '</button>';
         }
         acts += '<button class="sbtn primary" data-ms-act="paid" data-ms-i="' + m.index + '">' + (m.status === 'partial' ? 'Record balance / part-payment' : 'Record payment') + '</button>';
       }

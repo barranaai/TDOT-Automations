@@ -1714,6 +1714,407 @@
   "out": [],
   "final": null
  },
+ "retain-and-send-action": {
+  "ret": {
+   "ok": true,
+   "message": "✓ Retainer agreement emailed to the client."
+  },
+  "out": [
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "outcome": "Retain"
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "documenso",
+    "title": "TDOT Retainer Agreement — Asha Client",
+    "externalId": "retainer-777001",
+    "signers": [
+     {
+      "email": "asha@example.com",
+      "name": "Asha Client"
+     }
+    ],
+    "subject": "Your TDOT Immigration retainer agreement — please sign",
+    "message": "Please review and sign your retainer agreement. Once signed, we’ll email you the first payment details. Thank you — TDOT Immigration."
+   },
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "retainerSent": "<TODAY>",
+     "conversionStatus": "Consulted",
+     "retainerCountersign": "{\"clientEnvelopeId\":\"env-9\",\"clientItemId\":\"item-9\"}"
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($itemId: ID!, $body: String!){ create_update(item_id: $itemId, body: $body){ id } }",
+    "v": {
+     "itemId": "777001",
+     "body": "📤 <b>Retainer agreement sent for e-signature (Documenso)</b> to Asha Client &lt;asha@example.com&gt; (envelope <code>env-9</code>). It auto-captures and opens the case the moment the client signs. If a signer can't find the signing email, check their spam folder or resend it from the Documenso dashboard."
+    }
+   },
+   {
+    "kind": "console.log",
+    "line": "[Retainer2] Retainer sent via Documenso for lead 777001 (envelope env-9)"
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($id: ID!, $b: String!) { create_update(item_id: $id, body: $b) { id } }",
+    "v": {
+     "id": "777001",
+     "b": "🧑‍💼 <b>[Consultant portal]</b> Outcome set to “Retain” — retainer agreement emailed to the client."
+    }
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "retainerSent": "<TODAY>",
+   "conversionStatus": "Consulted",
+   "retainerCountersign": "{\"clientEnvelopeId\":\"env-9\",\"clientItemId\":\"item-9\"}"
+  }
+ },
+ "retain-and-send-walk-in": {
+  "ret": {
+   "ok": true,
+   "message": "✓ Retainer agreement emailed to the client."
+  },
+  "out": [
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "outcome": "Retain"
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "documenso",
+    "title": "TDOT Retainer Agreement — Asha Client",
+    "externalId": "retainer-777001",
+    "signers": [
+     {
+      "email": "asha@example.com",
+      "name": "Asha Client"
+     }
+    ],
+    "subject": "Your TDOT Immigration retainer agreement — please sign",
+    "message": "Please review and sign your retainer agreement. Once signed, we’ll email you the first payment details. Thank you — TDOT Immigration."
+   },
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "retainerSent": "<TODAY>",
+     "conversionStatus": "Consulted",
+     "retainerCountersign": "{\"clientEnvelopeId\":\"env-9\",\"clientItemId\":\"item-9\"}"
+    },
+    "clearKeys": []
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($itemId: ID!, $body: String!){ create_update(item_id: $itemId, body: $body){ id } }",
+    "v": {
+     "itemId": "777001",
+     "body": "📤 <b>Retainer agreement sent for e-signature (Documenso)</b> to Asha Client &lt;asha@example.com&gt; (envelope <code>env-9</code>). It auto-captures and opens the case the moment the client signs. If a signer can't find the signing email, check their spam folder or resend it from the Documenso dashboard."
+    }
+   },
+   {
+    "kind": "console.log",
+    "line": "[Retainer2] Retainer sent via Documenso for lead 777001 (envelope env-9)"
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($id: ID!, $b: String!) { create_update(item_id: $id, body: $b) { id } }",
+    "v": {
+     "id": "777001",
+     "b": "🧑‍💼 <b>[Consultant portal]</b> Outcome set to “Retain” — retainer agreement emailed to the client."
+    }
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "directClient": "Yes",
+   "retainerSent": "<TODAY>",
+   "conversionStatus": "Consulted",
+   "retainerCountersign": "{\"clientEnvelopeId\":\"env-9\",\"clientItemId\":\"item-9\"}"
+  }
+ },
+ "consultation-detail-walk-in": {
+  "ret": {
+   "keys": [
+    "aiComplianceFlags",
+    "aiTalkingPoints",
+    "assignedConsultant",
+    "blacklist",
+    "bookedBy",
+    "bookedSlot",
+    "bookingStatus",
+    "caseDeleted",
+    "childrenCount",
+    "clientId",
+    "clientMasterItemId",
+    "consultAgreement",
+    "consultPayment",
+    "consultationHeld",
+    "conversionStatus",
+    "country",
+    "currentStatus",
+    "deadline",
+    "direct",
+    "directSignNoRetain",
+    "directSignPreview",
+    "eligibility",
+    "email",
+    "followUpDate",
+    "followUpDateRequired",
+    "hasSpouse",
+    "insideCanada",
+    "leadId",
+    "leadOwner",
+    "leadToken",
+    "meetingLink",
+    "name",
+    "onList",
+    "onListTab",
+    "outcome",
+    "paymentReviewedBy",
+    "phone",
+    "preConsultPdf",
+    "preConsultSubmitted",
+    "priority",
+    "priorityReasons",
+    "recordingCode",
+    "recordingLink",
+    "residentialAddress",
+    "retainerCountersign",
+    "retainerFee",
+    "retainerPaid",
+    "retainerPlan",
+    "retainerSent",
+    "retainerSigned",
+    "serviceRequired",
+    "situationDescription",
+    "tier",
+    "transcriptLink"
+   ],
+   "json": {
+    "sha256": "1407ff2f551d5daa37cefeacfdbd9bfefe87bd6133bf0687dcb7ed7586662f5d",
+    "length": 7205
+   }
+  },
+  "out": [
+   {
+    "kind": "monday",
+    "q": "query($boardId: ID!, $cursor: String) { boards(ids: [$boardId]) { items_page(limit: 500, cursor: $cursor) { cursor items { id name column_values(ids: [\"text_mm856k54\", \"text_mm85mdxp\", \"long_text_mm85wgp8\", \"color_mm85yhkm\", \"text_mm85q7w5\", \"text_mm854jsk\", \"date_mm85ekz5\", \"text_mm85tnk1\", \"text_mm85wmr6\", \"date_mm85cgy2\", \"long_text_mm85r9xt\"]) { id text value } } } } }",
+    "v": {
+     "boardId": "18435601112",
+     "cursor": null
+    }
+   },
+   {
+    "kind": "console.warn",
+    "line": "[Consultant] pre-consult-submission.json unavailable for lead 777001: OneDrive read failed: OneDrive folder-by-ref lookup failed: Microsoft Mail: MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET must all be set in .env"
+   },
+   {
+    "kind": "console.warn",
+    "line": "[Consultant] intake-submission.json unavailable for lead 777001: OneDrive read failed: OneDrive folder-by-ref lookup failed: Microsoft Mail: MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET must all be set in .env"
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "directClient": "Yes"
+  }
+ },
+ "save-retainer-selections-sent": {
+  "ret": {
+   "ok": true,
+   "message": "Retainer plan amended — a staff note was recorded."
+  },
+  "out": [
+   {
+    "kind": "updateLead",
+    "id": "777001",
+    "fields": {
+     "selectedTemplate": "pa",
+     "selectedScopeAnnex": "A1",
+     "govFee": "",
+     "advertisementFee": "",
+     "retainerHstRate": "13",
+     "retainerWithRprf": "No",
+     "retainerMilestones": "[{\"label\":\"M1 admin (Non-Refundable)\",\"amountCents\":150000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":50000,\"trigger\":\"Internal Review\",\"locked\":false}]",
+     "retainerFamilyMembers": "[]",
+     "inviterName": "",
+     "inviterAddress": "",
+     "inviterPhone": "",
+     "inviterEmail": "",
+     "empRepName": "",
+     "empCompanyName": "",
+     "empCompanyAddress": "",
+     "empCompanyPhone": "",
+     "empRepPhone": "",
+     "empRepEmail": ""
+    },
+    "clearKeys": [
+     "govFee",
+     "advertisementFee",
+     "inviterName",
+     "inviterAddress",
+     "inviterPhone",
+     "inviterEmail",
+     "empRepName",
+     "empCompanyName",
+     "empCompanyAddress",
+     "empCompanyPhone",
+     "empRepPhone",
+     "empRepEmail"
+    ]
+   },
+   {
+    "kind": "monday",
+    "q": "mutation($id: ID!, $b: String!) { create_update(item_id: $id, body: $b) { id } }",
+    "v": {
+     "id": "777001",
+     "b": "🧑‍💼 <b>[Consultant portal]</b> ⚠ <b>Retainer plan AMENDED after the agreement was sent</b> — template pa, scope annex A1, fee $2,000.00. The sent agreement may state different terms."
+    }
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin (Non-Refundable)\",\"amountCents\":150000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":50000,\"trigger\":\"Internal Review\",\"locked\":false}]",
+   "milestonePayments": "{\"0\":{\"status\":\"requested\",\"amountCents\":90000,\"reference\":\"TDOT-77001-M1\",\"method\":\"e-transfer\",\"requestedAt\":\"2026-12-02\",\"emailed\":true}}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00",
+   "retainerSent": "2026-12-02",
+   "selectedTemplate": "pa",
+   "selectedScopeAnnex": "A1",
+   "retainerWithRprf": "No",
+   "retainerFamilyMembers": "[]",
+   "govFee": "",
+   "advertisementFee": "",
+   "inviterName": "",
+   "inviterAddress": "",
+   "inviterPhone": "",
+   "inviterEmail": "",
+   "empRepName": "",
+   "empCompanyName": "",
+   "empCompanyAddress": "",
+   "empCompanyPhone": "",
+   "empRepPhone": "",
+   "empRepEmail": ""
+  }
+ },
+ "lead-webhook-outcome": {
+  "ret": null,
+  "out": [
+   {
+    "kind": "console.log",
+    "line": "[Lead Webhook] Outcome 'Follow-Up' for lead 777001 — no Phase 2 v1 action"
+   },
+   {
+    "kind": "console.log",
+    "line": "[Lead Webhook] Outcome '' for lead 777001 — no Phase 2 v1 action"
+   },
+   {
+    "kind": "onOutcomeRetain",
+    "id": "777001"
+   }
+  ],
+  "final": {
+   "id": "777001",
+   "fullName": "Asha Client",
+   "email": "asha@example.com",
+   "outcome": "Retain",
+   "retainerFee": "2000",
+   "retainerHstRate": "13",
+   "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+   "milestonePayments": "{}",
+   "confirmedCaseType": "Study permit",
+   "leadToken": "tok777",
+   "residentialAddress": "1 Main St, Toronto",
+   "bookingStatus": "Booked",
+   "bookedSlot": "2026-12-01 10:00"
+  }
+ },
+ "cockpit-lead-extras": {
+  "ret": {
+   "lead": {
+    "id": "777001",
+    "fullName": "Asha Client",
+    "email": "asha@example.com",
+    "outcome": "Retain",
+    "retainerFee": "2000",
+    "retainerHstRate": "13",
+    "retainerMilestones": "[{\"label\":\"M1 admin\",\"amountCents\":100000,\"trigger\":\"Retainer Confirmed\",\"locked\":true},{\"label\":\"M2 filing\",\"amountCents\":100000,\"trigger\":\"Internal Review\"}]",
+    "milestonePayments": "{}",
+    "confirmedCaseType": "Study permit",
+    "leadToken": "tok777",
+    "residentialAddress": "1 Main St, Toronto",
+    "bookingStatus": "Booked",
+    "bookedSlot": "2026-12-01 10:00",
+    "retainerSent": "2026-12-02"
+   },
+   "payments": {
+    "retainerFee": "2000",
+    "feeSet": true,
+    "planSaved": true,
+    "etransferEmail": "admstdot@gmail.com",
+    "milestones": [],
+    "currentCaseStage": ""
+   }
+  },
+  "out": [],
+  "final": null
+ },
  "admin-pages": {
   "ret": {
    "consultation": {
