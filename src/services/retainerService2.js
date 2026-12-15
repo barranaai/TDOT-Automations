@@ -24,6 +24,7 @@ const microsoftMail = require('./microsoftMailService');
 const { BRAND, TDOT_LOGO_LIGHT_HTML } = require('../branding');
 const { feeToCents } = require('../utils/money');
 const { OFFICE_ADDRESS } = require('../config/office');
+const PAS           = require('./payAtSend');   // the first payment request WITH the agreement (switch PAYMENT_REQUEST_AT_SEND)
 
 const RENDER_URL = process.env.RENDER_URL || 'https://tdot-automations.onrender.com';
 
@@ -584,7 +585,9 @@ async function _doMaybeSendRetainerAgreement(leadId, { notifyIfMissing = false, 
         // 2026-07-31): the execution block shifts with how much text precedes it.
         signers: signerPlan.signers,
         subject: 'Your TDOT Immigration retainer agreement — please sign',
-        message: 'Please review and sign your retainer agreement. Once signed, we’ll email you the first payment details. Thank you — TDOT Immigration.',
+        // Pay-with-agreement (payAtSend, switch PAYMENT_REQUEST_AT_SEND): the message says the payment details come too.
+        message: PAS.enabled() ? PAS.documensoMessage(lead, signerPlan.signers)
+          : 'Please review and sign your retainer agreement. Once signed, we’ll email you the first payment details. Thank you — TDOT Immigration.',
       });
       await leadService.updateLead(leadId, {
         retainerSent:         stampToday(),
@@ -609,6 +612,11 @@ async function _doMaybeSendRetainerAgreement(leadId, { notifyIfMissing = false, 
           : `It auto-captures and opens the case the moment the client signs. `) +
         `If a signer can't find the signing email, check their spam folder or resend it from the Documenso dashboard.`);
       console.log(`[Retainer2] Retainer sent via Documenso for lead ${leadId} (envelope ${env.envelopeId})`);
+      if (PAS.enabled()) {
+        // The first payment email goes right after the agreement (a re-issue replaces the earlier one). Never throws.
+        const firstPayment = await PAS.requestFirstAtSend(leadId, { replace: assumeUnsent });
+        return { status: 'sent', via: 'documenso', envelopeId: env.envelopeId, firstPayment };
+      }
       return { status: 'sent', via: 'documenso', envelopeId: env.envelopeId };
     } catch (err) {
       console.error(`[Retainer2] Documenso send FAILED for lead ${leadId} — falling back to email: ${err.message}`);
@@ -630,7 +638,7 @@ async function _doMaybeSendRetainerAgreement(leadId, { notifyIfMissing = false, 
           <p style="margin:0 0 8px"><b>Your next steps</b></p>
           <p style="margin:6px 0"><b>1. Review &amp; sign</b> your retainer agreement (above).</p>
           <p style="margin:6px 0"><b>2. Reply to this email</b> with the signed agreement attached.</p>
-          <p style="margin:6px 0"><b>3. Make your payment by Interac e-Transfer</b> to <b>${esc(etransferEmail)}</b>, as set out in the "Method of Payment" section of your agreement. We will email you the exact amount and reference for your first payment.</p>
+          ${PAS.enabled() && PAS.willRequestFirst(lead) ? require('./payAtSendTexts').fallbackStep3Html(etransferEmail) : `<p style="margin:6px 0"><b>3. Make your payment by Interac e-Transfer</b> to <b>${esc(etransferEmail)}</b>, as set out in the "Method of Payment" section of your agreement. We will email you the exact amount and reference for your first payment.</p>`}
         </div>
         ${require('../utils/clientContact').replyNoticeHtml('lead', { margin: '20px 0 0' })}
       </div></div>`;
@@ -651,6 +659,10 @@ async function _doMaybeSendRetainerAgreement(leadId, { notifyIfMissing = false, 
     ...(hadConsultation(lead) ? { conversionStatus: 'Consulted' } : {}),
   });
   console.log(`[Retainer2] Retainer agreement sent to lead ${leadId} (${lead.email}) — fee included`);
+  if (PAS.enabled()) {
+    const firstPayment = await PAS.requestFirstAtSend(leadId, { replace: assumeUnsent });
+    return { status: 'sent', firstPayment };
+  }
   return { status: 'sent' };
 }
 
@@ -847,7 +859,12 @@ async function maybeSendRetainerPaymentLink(leadId, opts = {}) {
 async function _doMaybeSendRetainerPaymentLink(leadId, { notifyIfMissing = false, warnIfSent = false } = {}) {
   const lead = await leadService.getLead(leadId);
   if (!lead) return;
-  if (!lead.retainerSigned) return; // fee set early — wait for signing
+  if (!lead.retainerSigned) {
+    // Pay-with-agreement (D2): a fee edit while the client holds a payment email for another amount
+    // sends the client nothing — staff get a note to re-issue. The gate itself stays signed-only.
+    if (warnIfSent && PAS.enabled()) await PAS.noteIfHeldAmountStale(lead);
+    return; // fee set early — wait for signing
+  }
   // Its case was deleted and this consultation record kept (point 8): no payment request goes out by itself.
   if (String(lead.caseDeleted || '').trim() && !String(lead.clientMasterItemId || '').trim()) {
     console.log(`[Retainer2] Payment request for lead ${leadId} not sent — its case was deleted (${String(lead.caseDeleted).trim()})`);
@@ -887,7 +904,11 @@ async function _doMaybeSendRetainerPaymentLink(leadId, { notifyIfMissing = false
       // paid. Say so on the lead: a paid date the sync backstamped from a case
       // set to Paid by hand is not cleared when the case is corrected, so a
       // client who has NOT paid would otherwise be skipped in silence.
-      if (notifyIfMissing && e.code === 'ALREADY_PAID') {
+      if (notifyIfMissing && PAS.enabled() && PAS.paidBeforeSigning(lead)
+          && (e.code === 'ALREADY_PAID' || (ms.parsePayments(lead)[0] || {}).status === 'paid')) {
+        // Pay-with-agreement: paying first is normal now — a calm note, not "the date may be wrong".
+        await postLeadNote(leadId, require('./payAtSendTexts').noteCalmPaidFirst(String(lead.retainerPaid || '').trim()));
+      } else if (notifyIfMissing && e.code === 'ALREADY_PAID') {
         await postLeadNote(leadId,
           `ℹ First-milestone e-transfer request NOT sent — the retainer is already recorded as paid on ${String(lead.retainerPaid || '').trim() || 'an earlier date'}. ` +
           'If that date is wrong, an admin can undo it (Payments → Undo…) and re-send the request from the panel.');

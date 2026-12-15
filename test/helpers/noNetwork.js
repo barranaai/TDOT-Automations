@@ -26,6 +26,9 @@ process.env.REPORTS = '';
    local .env says — the older Leads / Consultations tests pin the pages and the urgent rule as they are with it off. A
    test that wants it on sets it itself (test/leadsGlance*.test.js). */
 process.env.LEADS_GLANCE = '';
+/* The pay-with-agreement switch (PAYMENT_REQUEST_AT_SEND, 2026-12-16) is OFF for the whole suite: the older send-path tests
+   pin the payment email going out at signing. Its own tests set it per test (test/payAtSend*.test.js). */
+process.env.PAYMENT_REQUEST_AT_SEND = '';
 /* The three switches on the shared Monday caller (plan v2 step 1, 2026-12-11) are OFF for the whole suite: the call
    meter (MONDAY_CALL_METER), the retry fix (MONDAY_RETRY_FIX) and the version header (MONDAY_API_VERSION) — every
    older test sees query() send, retry and log as before. Their own tests set them per test

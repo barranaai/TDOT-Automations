@@ -87,6 +87,8 @@ const CONTACT = Symbol('leadContact');
  * payments record could not be read (no claim is made from it).
  */
 const GATE = Symbol('leadGate');
+/** Where a snapshot lead keeps the pay-with-agreement facts (server only): { m1Requested, clientEnvelopePending }. */
+const PAY = Symbol('leadPay');
 
 /** PURE. The gate facts out of the two raw column values — nothing else of them is kept. */
 function gateFactsOf(lead) {
@@ -167,6 +169,8 @@ const io = {
         // The case-gate facts (the Client Master "Waiting for" label): reduced here, server only;
         // the signing link, envelope ids, bank references and staff names never stay on the copy.
         Object.defineProperty(lead, GATE, { value: Object.freeze(gateFactsOf(lead)), enumerable: false });
+        // The pay-with-agreement facts for Needs attention (payAtSend.payFactsOf): whether, never what.
+        Object.defineProperty(lead, PAY, { value: Object.freeze(require('./payAtSend').payFactsFromRaw(lead)), enumerable: false });
         for (const k of SERVER_ONLY_KEYS) delete lead[k];
         out.push(lead);
       }
@@ -414,4 +418,4 @@ async function contactIndex(opts) {
 function _reset() { _copy = null; _inFlight = null; _gen = 0; _invalidatedAt = 0; _staleGen = 0; _lastViewAt = 0; _patches = []; }
 function _state() { return { gen: _gen, invalidatedAt: _invalidatedAt, copyGen: _copy ? _copy.gen : null, inFlight: !!_inFlight, staleGen: _staleGen, lastViewAt: _lastViewAt }; }
 
-module.exports = { getLeadSnapshot, leads, warmTrimOn, servedStale, peek, copyForJobs, contactIndex, invalidate, patchLead, runInBackground, warm, io, CONTACT, GATE, gateFactsOf, SERVER_ONLY_KEYS, FETCH_IDS, SNAPSHOT_KEYS, SNAPSHOT_IDS, TTL_MS, HARD_MAX_MS, JOIN_MS, IDLE_MS, _reset, _state };
+module.exports = { getLeadSnapshot, leads, warmTrimOn, servedStale, peek, copyForJobs, contactIndex, invalidate, patchLead, runInBackground, warm, io, CONTACT, GATE, PAY, gateFactsOf, SERVER_ONLY_KEYS, FETCH_IDS, SNAPSHOT_KEYS, SNAPSHOT_IDS, TTL_MS, HARD_MAX_MS, JOIN_MS, IDLE_MS, _reset, _state };

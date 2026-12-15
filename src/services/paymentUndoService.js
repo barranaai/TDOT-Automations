@@ -92,8 +92,13 @@ function entryFingerprint(entry) {
 function restoredEntry(leadId, index, before) {
   const keep = {};
   for (const k of ['amountCents', 'orderId', 'url']) if (before && before[k] != null && before[k] !== '') keep[k] = before[k];
+  // A request WITHDRAWN on our records (pay-with-agreement, the auto-cancel branch): never revived — the
+  // client was told not to pay it. The row goes back to pending and keeps its withdrawn mark.
+  if (before && before.withdrawn && typeof before.withdrawn === 'object') return { status: 'pending', withdrawn: before.withdrawn };
   if (before && s(before.requestedAt)) {
-    return { status: 'requested', reference: ms.paymentReference(leadId, index), method: 'e-transfer', requestedAt: before.requestedAt, ...keep, ...(s(before.sentAt) ? { sentAt: before.sentAt } : {}) };
+    return { status: 'requested', reference: ms.paymentReference(leadId, index), method: 'e-transfer', requestedAt: before.requestedAt, ...keep, ...(s(before.sentAt) ? { sentAt: before.sentAt } : {}),
+      // Pay-with-agreement: whether the request email really went (a row written while the switch was on).
+      ...(typeof before.emailed === 'boolean' ? { emailed: before.emailed } : {}) };
   }
   if (before && s(before.sentAt)) return { status: 'sent', sentAt: before.sentAt, ...keep };   // legacy Square-era request
   return { status: 'pending' };

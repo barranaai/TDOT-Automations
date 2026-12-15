@@ -132,6 +132,14 @@ async function recordRetainerPaid(leadOrId, { txnId = '', reference = '', paidAt
   if (!lead.clientMasterItemId) {
     console.warn(`[Payment] Lead ${lead.id} paid but has no clientMasterItemId — Phase 1 NOT triggered. ` +
       `Run the handoff (mark Retainer Signed) first, then re-trigger payment.`);
+    // Pay-with-agreement (switch PAYMENT_REQUEST_AT_SEND): paying before signing is normal now — tell staff
+    // the case opens at signing (today they get nothing). Only for a client who has not signed yet.
+    if (require('./payAtSend').enabled() && !String(lead.retainerSigned || '').trim()) {
+      try {
+        await mondayApi.query(`mutation($i: ID!, $b: String!){ create_update(item_id: $i, body: $b){ id } }`,
+          { i: String(lead.id), b: require('./payAtSendTexts').NOTE_PAID_BEFORE_SIGNING });
+      } catch (e) { console.warn(`[Payment] paid-before-signing note failed for lead ${lead.id}: ${e.message}`); }
+    }
     return null;
   }
   // ACTIVATION GATE (meeting 2026-08-13): onboarding (Paid → Document

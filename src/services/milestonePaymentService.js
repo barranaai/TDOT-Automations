@@ -153,6 +153,7 @@ function milestoneStates(lead, currentCaseStage, orderedStages = []) {
   const pay  = parsePayments(lead);
   let milestones = []; try { milestones = JSON.parse((lead && lead.retainerMilestones) || '[]'); } catch (_) {}
   const curIdx = orderedStages.indexOf(currentCaseStage);
+  const pas = require('./payAtSend').enabled();
   return rows.map((r, i) => {
     const p = pay[i] || {};
     const trigger = (milestones[i] && milestones[i].trigger) || '';
@@ -194,8 +195,26 @@ function milestoneStates(lead, currentCaseStage, orderedStages = []) {
       payments: ledgerOf(p),
       // The entry that settled a paid row (-1: none — a plain full payment, or paid by Square over part-payments).
       settlingIndex: settlingIndexOf(p),
+      // A request withdrawn on our records (the auto-cancel branch): the portal shows no payment ask for it.
+      ...(p.withdrawn ? { withdrawn: true } : {}),
+      // Pay-with-agreement (only while payAtSend.enabled()): whether the request email really went, and
+      // whether staff may send the e-transfer details by hand now (D8): the first milestone once the
+      // agreement is out (before signing too), or any request whose email did not go out.
+      ...(pas ? sendDetailsFields(lead, i, p) : {}),
     };
   });
+}
+
+/** Pay-with-agreement: the row's { emailed, sendDetails } for the staff pages. */
+function sendDetailsFields(lead, i, p) {
+  const L = lead || {};
+  const hasEmail = !!String(L.email || '').trim();
+  const status = p.status || 'pending';
+  const firstPaid = i === 0 && !!String(L.retainerPaid || '').trim();
+  const beforeSigning = i === 0 && status === 'pending' && !!String(L.retainerSent || '').trim() && !String(L.retainerSigned || '').trim()
+    && String(L.outcome || '').trim() === 'Retain' && !p.withdrawn;
+  const notEmailed = status === 'requested' && p.emailed === false && hasEmail;
+  return { emailed: !(status === 'requested' && p.emailed === false), sendDetails: !firstPaid && (beforeSigning || notEmailed) };
 }
 
 // Serialize all payment-JSON writes per lead so concurrent patches (e.g. a
@@ -233,14 +252,18 @@ async function _doPatchPayment(leadId, index, patch, opts = {}) {
   return pay;
 }
 
-function etransferInstructionsHtml({ firstName, label, dollars, reference }) {
+// variant (pay-with-agreement, only while payAtSend.enabled()): { preSign, receiptLine } — preSign: the
+// client has not signed yet (the "first payment" wording); receiptLine: the receipt sentence shows only
+// while receipts are switched on (D8). Without a variant the email is exactly as it always was.
+function etransferInstructionsHtml({ firstName, label, dollars, reference }, variant = null) {
   const { BRAND, TDOT_LOGO_LIGHT_HTML } = require('../branding');
+  const PT = variant ? require('./payAtSendTexts') : null;
   return `<div style="font-family:-apple-system,sans-serif;max-width:560px;margin:0 auto;color:${BRAND.textOnLight}">
     <div style="background:${BRAND.darkPanel};padding:24px;border-radius:12px 12px 0 0;text-align:center">${TDOT_LOGO_LIGHT_HTML}
-      <h1 style="color:${BRAND.textOnDark};margin:12px 0 0;font-size:20px">Payment due — ${esc(label)}</h1></div>
+      <h1 style="color:${BRAND.textOnDark};margin:12px 0 0;font-size:20px">${variant && variant.preSign ? esc(PT.firstPaymentHeading(label)) : `Payment due — ${esc(label)}`}</h1></div>
     <div style="background:${BRAND.lightCard};padding:28px;border-radius:0 0 12px 12px;border:1px solid ${BRAND.border}">
       <p>Hi ${esc(firstName)},</p>
-      <p>Your payment on your file — <b>${esc(label)}</b> — is now due: <strong>${esc(dollars)}</strong> (incl. HST).</p>
+      ${variant && variant.preSign ? PT.firstPaymentIntroHtml(label, dollars) : `<p>Your payment on your file — <b>${esc(label)}</b> — is now due: <strong>${esc(dollars)}</strong> (incl. HST).</p>`}
       <div style="background:#eef3fb;border:1px solid ${BRAND.border};border-radius:8px;padding:14px 16px;margin:16px 0">
         <p style="margin:0 0 8px"><b>How to pay — Interac e-Transfer</b></p>
         <p style="margin:4px 0">Send an Interac e-Transfer of <b>${esc(dollars)}</b> to:</p>
@@ -248,7 +271,7 @@ function etransferInstructionsHtml({ firstName, label, dollars, reference }) {
         <p style="margin:10px 0 0">In the e-transfer <b>message/memo</b>, please include this reference so we can match your payment:</p>
         <p style="margin:4px 0;font-size:15px"><b>${esc(reference)}</b></p>
       </div>
-      <p style="font-size:13px;color:${BRAND.mutedOnLight}">Once we receive your e-transfer we'll confirm it and send your receipt.</p>
+      ${variant && !variant.receiptLine ? '' : `<p style="font-size:13px;color:${BRAND.mutedOnLight}">Once we receive your e-transfer we'll confirm it and send your receipt.</p>`}
       ${require('../utils/clientContact').replyNoticeHtml('case', { margin: '16px 0 0' })}
     </div></div>`;
 }
@@ -291,7 +314,51 @@ function paymentReceiptHtml({ firstName, label, amountCents, paidCents, totalCen
 // Serialize concurrent requests for the same milestone in this process so a
 // double-click can't send two emails / two 'requested' patches.
 const _reqInFlight = new Set();
-async function sendMilestoneEtransferRequest(leadId, index) {
+
+/**
+ * Pay-with-agreement only: write the 'requested' row from a FRESH read inside the payment-write queue.
+ * Refuses (badRequest) when the row was paid / part-paid / requested by someone else meanwhile. A
+ * replace keeps the reference and records the amount it replaced. Returns the replaced amount (cents)
+ * or null. A row withdrawn earlier (auto-cancel branch) loses its withdrawn mark: it is asked again.
+ */
+async function _claimRequestRow(leadId, index, { amount, reference, replace, resend }) {
+  return withPaymentWriteQueue(leadId, async () => {
+    const fresh = await leadService.getLead(leadId);
+    const { pay, unreadable } = readPayments(fresh);
+    if (unreadable) throw paymentsUnreadableError(leadId);
+    const cur = pay[index] || {};
+    const refuse = (msg, code) => { const e = new Error(msg); e.badRequest = true; if (code) e.code = code; throw e; };
+    if (cur.status === 'paid') refuse('That milestone is already paid.');
+    if (cur.status === 'partial') refuse('A part-payment is already on file for that milestone — the client owes the balance, not the full amount, so no request was sent. Record the balance when it arrives.', 'PART_PAID');
+    if (cur.status === 'requested' && !replace && !(resend && cur.emailed === false)) refuse('An e-transfer request for that milestone was already sent to the client.');
+    const replacedFromCents = (replace && cur.status === 'requested' && Number.isFinite(Number(cur.amountCents))) ? Math.round(Number(cur.amountCents)) : null;
+    const { withdrawn: _w, ...keep } = cur;
+    pay[index] = { ...keep, status: 'requested', amountCents: amount, reference, method: 'e-transfer', requestedAt: todayISO(), emailed: false,
+      ...(replacedFromCents != null ? { replacedFromCents } : {}) };
+    await leadService.updateLead(leadId, { milestonePayments: serializePayments(leadId, pay) });
+    return replacedFromCents;
+  });
+}
+
+/** Pay-with-agreement only: the staff note for a request — "Emailed to" only when the email really went. */
+function _requestNoteOn({ lead, row, dollars, reference, reIssue, replace, replacedFromCents, emailed, atSend }) {
+  const PT = require('./payAtSendTexts');
+  return `📧 <b>E-transfer request ${reIssue || replace ? 're-issued' : 'sent'}</b>${atSend ? PT.NOTE_SENT_WITH_AGREEMENT : ''} — ${esc(row.label)} (${esc(dollars)})<br>` +
+    (reIssue ? `This milestone originally went out via the old Square flow with no e-Transfer details — this replaces it. ` : '') +
+    (replace ? PT.noteReplacedHtml(replacedFromCents != null ? dollarsCAD(replacedFromCents) : '', replacedFromCents == null || replacedFromCents === Math.round(row.totalCents)) : '') +
+    `Client asked to e-transfer to <b>${esc(ETRANSFER_EMAIL)}</b>, reference <b>${esc(reference)}</b>. ` +
+    (emailed
+      ? `Emailed to ${esc(lead.email)}. Record it as paid here once the e-transfer arrives.`
+      : String(lead.email || '').trim()
+        ? PT.NOTE_NOT_EMAILED_FAILED
+        : `<b>NOT emailed — there is no client email.</b> Give the client these e-transfer details yourself, then record it as paid here once it arrives.`);
+}
+// opts (pay-with-agreement — honoured only while payAtSend.enabled(); every caller of old passes none):
+//   context: 'at-send' — sent right after the retainer agreement (the note says so)
+//   replace: true — a re-issued agreement replaces a 'requested' row: current amount, same reference
+// Also only while enabled(): a 'requested' row whose email FAILED (emailed:false) may be sent again (P2),
+// and the row records emailed:true|false.
+async function sendMilestoneEtransferRequest(leadId, index, opts = {}) {
   const key = `${leadId}:${index}`;
   if (_reqInFlight.has(key)) { const e = new Error('An e-transfer request for that milestone is already being sent — please wait.'); e.badRequest = true; throw e; }
   _reqInFlight.add(key);
@@ -301,9 +368,13 @@ async function sendMilestoneEtransferRequest(leadId, index) {
     const row = scheduleRows(lead)[index];
     if (!row) { const e = new Error('That milestone does not exist.'); e.badRequest = true; throw e; }
 
+    const pas = require('./payAtSend').enabled();
     const existing = parsePayments(lead)[index] || {};
     if (existing.status === 'paid') { const e = new Error('That milestone is already paid.'); e.badRequest = true; throw e; }
-    if (existing.status === 'requested') { const e = new Error('An e-transfer request for that milestone was already sent to the client.'); e.badRequest = true; throw e; }
+    // Pay-with-agreement: a re-issue replaces the request; an email that never went out may go again.
+    const replace = pas && existing.status === 'requested' && !!(opts && opts.replace === true);
+    const resend = pas && !replace && existing.status === 'requested' && existing.emailed === false && !!String(lead.email || '').trim();
+    if (existing.status === 'requested' && !replace && !resend) { const e = new Error('An e-transfer request for that milestone was already sent to the client.'); e.badRequest = true; throw e; }
     // Money is already on file: the client owes the balance, never the full amount
     // again. (The signing / fee-edit auto-request lands here too — it logs and skips.)
     if (existing.status === 'partial') {
@@ -326,7 +397,15 @@ async function sendMilestoneEtransferRequest(leadId, index) {
     const reference = paymentReference(leadId, index);
     const dollars = dollarsCAD(amount);
 
-    await patchPayment(leadId, index, { status: 'requested', amountCents: amount, reference, method: 'e-transfer', requestedAt: todayISO() });
+    let replacedFromCents = null;
+    if (!pas) {
+      await patchPayment(leadId, index, { status: 'requested', amountCents: amount, reference, method: 'e-transfer', requestedAt: todayISO() });
+    } else {
+      // Pay-with-agreement: claim the row from a FRESH read inside the payment-write queue — a payment
+      // recorded meanwhile (Square, the reconciler, a staff click) is never written over, and a replace
+      // touches only a row that still reads 'requested'. emailed:false until the email really went.
+      replacedFromCents = await _claimRequestRow(leadId, index, { amount, reference, replace, resend });
+    }
 
     let emailed = false;   // the page says what really happened (2026-11-04: phone-only clients exist)
     if (lead.email) {
@@ -336,25 +415,36 @@ async function sendMilestoneEtransferRequest(leadId, index) {
         const subject = await require('./clientMasterService').leadCaseSubject(lead, `Your TDOT Immigration payment — ${row.label}`, '[Milestone]', onCase);
         await require('./microsoftMailService').sendEmail({
           to: lead.email, subject,
-          html: etransferInstructionsHtml({ firstName: (lead.fullName || 'there').split(' ')[0], label: row.label, dollars, reference }),
+          html: pas
+            ? etransferInstructionsHtml({ firstName: (lead.fullName || 'there').split(' ')[0], label: row.label, dollars, reference },
+              { preSign: !String(lead.retainerSigned || '').trim() && Number(index) === 0, receiptLine: paymentReceiptsEnabled() })
+            : etransferInstructionsHtml({ firstName: (lead.fullName || 'there').split(' ')[0], label: row.label, dollars, reference }),
           replyTo: CLIENT_REPLY_TO,
           tag: { leadId, caseRef: onCase.caseRef, caseItemId: onCase.caseItemId, kind: 'payment-request' },
         });
         emailed = true;
       } catch (err) { console.warn(`[Milestone] e-transfer request email failed for ${leadId}#${index}: ${err.message}`); }
     }
+    if (pas && emailed) {
+      try { await patchPayment(leadId, index, { emailed: true }); }
+      catch (err) { console.warn(`[Milestone] could not record that the request email went for ${leadId}#${index}: ${err.message}`); }
+    }
     // The variable MUST be named b — it was sent as "body", Monday rejected the
     // note, and the button reported an error AFTER the client had been emailed.
     await mondayApi.query(`mutation($i: ID!, $b: String!){ create_update(item_id: $i, body: $b){ id } }`,
       { i: String(leadId),
-        b: `📧 <b>E-transfer request ${reIssue ? 're-issued' : 'sent'}</b> — ${esc(row.label)} (${esc(dollars)})<br>` +
+        b: pas
+          ? _requestNoteOn({ lead, row, dollars, reference, reIssue, replace, replacedFromCents, emailed, atSend: !!(opts && opts.context === 'at-send') })
+          : `📧 <b>E-transfer request ${reIssue ? 're-issued' : 'sent'}</b> — ${esc(row.label)} (${esc(dollars)})<br>` +
               (reIssue ? `This milestone originally went out via the old Square flow with no e-Transfer details — this replaces it. ` : '') +
               `Client asked to e-transfer to <b>${esc(ETRANSFER_EMAIL)}</b>, reference <b>${esc(reference)}</b>. ` +
               (String(lead.email || '').trim()
                 ? `Emailed to ${esc(lead.email)}. Record it as paid here once the e-transfer arrives.`
                 : `<b>NOT emailed — there is no client email.</b> Give the client these e-transfer details yourself, then record it as paid here once it arrives.`) });
 
-    return { ok: true, amount, label: row.label, reference, emailed, etransferTo: ETRANSFER_EMAIL };
+    return pas
+      ? { ok: true, amount, label: row.label, reference, emailed, etransferTo: ETRANSFER_EMAIL, ...(replace ? { replaced: true } : {}), ...(resend ? { resent: true } : {}) }
+      : { ok: true, amount, label: row.label, reference, emailed, etransferTo: ETRANSFER_EMAIL };
   } finally { _reqInFlight.delete(key); }
 }
 
