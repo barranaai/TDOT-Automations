@@ -66,6 +66,12 @@ const PIN_1BF4213 = {
   off: '4404fd19fe07f98d6d87b267280fb98618c0c53458991bea9fda68d51c47db5d',
   live: '9b164ee59819b4afa5994c98e4c327ae3e49df794bb7aa5d615365f5a471d5ea',
 };
+// The fee line's words changed on 2026-12-16 (Faran's answer A: a refund of a cancelled consultation IS taken off now).
+// The pins stay those of 1bf4213: the one changed line is put back to its old words before hashing, so the test
+// still proves that nothing ELSE in the email moved.
+const FEE_OLD = 'Before HST, refunds not deducted: ';
+const FEE_NEW = 'Before HST. Refunds are not deducted, except for cancelled consultations: ';
+const pinForm = (mail) => { const j = JSON.stringify(mail); assert.ok(!j.includes(FEE_OLD), 'the old fee words are gone'); return j.split(FEE_NEW).join(FEE_OLD); };
 const NOT_ON = [null, '', 'off', 'panel', 'Panel', 'junk', 'yes', '1'];
 const ON = ['on', ' ON '];
 
@@ -85,7 +91,7 @@ test('switch unset, off or panel: the weekly email is byte for byte the email of
       assert.ok(!('expiredClosedOut' in F), what + ': closing is never on without LEAD_QUALIFY=on');
       const mail = email(F);
       assert.deepEqual(Object.keys(mail), ['subject', 'html', 'text'], what);
-      assert.equal(sha(JSON.stringify(mail)), PIN_1BF4213[r3 === 'live' ? 'live' : 'off'], what + ': the email object of 1bf4213');
+      assert.equal(sha(pinForm(mail)), PIN_1BF4213[r3 === 'live' ? 'live' : 'off'], what + ': the email object of 1bf4213');
       assert.equal(count(mail.text, OLD), 1, what); assert.equal(count(mail.html, OLD), 1, what);
       assert.ok(!mail.text.includes('Expired group') && !mail.html.includes('Expired group'), what);
       n++;
@@ -117,7 +123,7 @@ test('LEAD_QUALIFY=on: the figures gain expiredGroups: true and nothing else; th
       assert.equal(on.text.split(NEW).join(OLD), was.text, what + ': the text is the same but for the place');
       assert.equal(on.html.split(NEW).join(OLD), was.html, what + ': the HTML is the same but for the place');
       // … and with closing off that "was" email is the email of 1bf4213 itself
-      if (!(close === 'on' && deps === DEPS_CLOSE)) assert.equal(sha(JSON.stringify(was)), PIN_1BF4213[r3 === 'live' ? 'live' : 'off'], what);
+      if (!(close === 'on' && deps === DEPS_CLOSE)) assert.equal(sha(pinForm(was)), PIN_1BF4213[r3 === 'live' ? 'live' : 'off'], what);
       n++;
     });
   }

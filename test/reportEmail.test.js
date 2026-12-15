@@ -465,7 +465,7 @@ test('the email: subject, the lines, the footer with how each number is counted,
     'Retainers — each step dated in the week (can be other clients)',
     '- Sent: 3', '- Signed: 2', '- First payment: 1',
     'Consultation fees',
-    `- Before HST, refunds not deducted: about $${F.fees} — 1 of them counted at the standard fee (no fee on the record)`,
+    `- Before HST. Refunds are not deducted, except for cancelled consultations: about $${F.fees} — 1 of them counted at the standard fee (no fee on the record)`,
     'Open now — from any week, counted today',
     '- Waiting for an outcome: 1',
     '- Follow-up date passed: 4 — Needs attention list, checked 7 Dec 2026, 7:00 am (Toronto)',
@@ -506,7 +506,7 @@ test('the email: subject, the lines, the footer with how each number is counted,
   assert.ok(m.text.includes('- The last source count holds the leads marked “Other”, every older label and the leads with no source recorded.\n'));
   assert.doesNotMatch(m.html, /<script|<img|<form|javascript:/i);
   // Money over a thousand reads with a comma; an unreadable date is said only when there is one.
-  assert.match(RE.buildEmail({ ...F, fees: 12340 }, { asOf: MON_8 }).text, /- Before HST, refunds not deducted: about \$12,340 — 1 of them counted at the standard fee \(no fee on the record\)\n/);
+  assert.match(RE.buildEmail({ ...F, fees: 12340 }, { asOf: MON_8 }).text, /- Before HST. Refunds are not deducted, except for cancelled consultations: about \$12,340 — 1 of them counted at the standard fee \(no fee on the record\)\n/);
   assert.doesNotMatch(m.text, /no readable day/);
   assert.match(RE.buildEmail({ ...F, unreadable: 2 }, { asOf: MON_8 }).text, /- 2 records have a date with no readable day: counted under the month on the Reporting page, not in this week\./);
   assert.match(await withEnvs({ RENDER_URL: undefined }, () => RE.buildEmail(F, { asOf: MON_8 }).text), /https:\/\/app\.tdotimm\.com\/admin\/dashboard\/summary#reporting$/);
@@ -563,7 +563,7 @@ test('every figure is bold in the HTML — label, then the number — and the pl
     'Signed so far: <b>2 of 6 (33.3%)</b>',
     'Booked for the week now starting (7 Dec – 13 Dec 2026): <b>3</b>',
     'Sent: <b>3</b>', 'Signed: <b>2</b>', 'First payment: <b>1</b>',
-    `Before HST, refunds not deducted: <b>about $${F.fees}</b> — <b>1</b> of them counted at the standard fee (no fee on the record)`,
+    `Before HST. Refunds are not deducted, except for cancelled consultations: <b>about $${F.fees}</b> — <b>1</b> of them counted at the standard fee (no fee on the record)`,
     'Waiting for an outcome: <b>1</b>',
     'Follow-up date passed: <b>4</b> — Needs attention list, checked 7 Dec 2026, 7:00 am (Toronto)',
     'Invites expired, no booking and no outcome: <b>2</b> records',
@@ -591,12 +591,12 @@ test('the fee line: no "0 at the flat estimate" — the standard-fee count is sa
   const F = RE.figures(BOARD, MON_8, DEPS);
   assert.equal(F.flatEstimate, 1);
   const zero = RE.buildEmail({ ...F, flatEstimate: 0, fees: 2210 }, { asOf: MON_8 });
-  assert.ok(zero.text.split('\n').includes('- Before HST, refunds not deducted: about $2,210'));
-  assert.ok(zero.html.includes('<li style="margin:0 0 4px">Before HST, refunds not deducted: <b>about $2,210</b></li>'));
+  assert.ok(zero.text.split('\n').includes('- Before HST. Refunds are not deducted, except for cancelled consultations: about $2,210'));
+  assert.ok(zero.html.includes('<li style="margin:0 0 4px">Before HST. Refunds are not deducted, except for cancelled consultations: <b>about $2,210</b></li>'));
   const numbersOf = (m) => m.text.split('How each number is counted')[0];
   assert.doesNotMatch(numbersOf(zero), /standard fee|no fee on the record/);
   const two = RE.buildEmail({ ...F, flatEstimate: 2, fees: 2210 }, { asOf: MON_8 });
-  assert.ok(two.text.split('\n').includes('- Before HST, refunds not deducted: about $2,210 — 2 of them counted at the standard fee (no fee on the record)'));
+  assert.ok(two.text.split('\n').includes('- Before HST. Refunds are not deducted, except for cancelled consultations: about $2,210 — 2 of them counted at the standard fee (no fee on the record)'));
   // The block keeps its title, so the small print's "Consultation fees:" still points at it; only the quoted label moved.
   for (const m of [zero, two]) {
     assert.ok(m.text.split('\n').includes('Consultation fees'));
@@ -2722,7 +2722,7 @@ test('a week whose only consultation is about an existing client\'s current file
   const m = RE.buildEmail(F, { asOf: TUE });
   const lines = m.text.split('\n'), at = lines.indexOf('Consultations with their day in the week');
   assert.deepEqual(lines.slice(at, at + 3), ['Consultations with their day in the week', '- No consultations counted here had their day in the week of 30 Nov – 6 Dec 2026.', '- Booked for this week (7 Dec – 13 Dec 2026): 3']);
-  assert.ok(lines.includes('- Before HST, refunds not deducted: about $200'), 'a fee is said two lines down: a consultation did have its day in the week');
+  assert.ok(lines.includes('- Before HST. Refunds are not deducted, except for cancelled consultations: about $200'), 'a fee is said two lines down: a consultation did have its day in the week');
   for (const part of [m.text, m.html.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ')]) {
     assert.doesNotMatch(part, /No consultations had their day/, 'never said without "counted here": it would be untrue this week');
     assert.equal(part.split('How each number is counted')[0].split('this week').length - 1, 1, '"this week" above the small print is the week under way, once');

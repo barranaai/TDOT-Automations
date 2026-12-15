@@ -429,7 +429,7 @@ function buildEmail(F, o = {}) {
     { title: 'Retainers — each step dated in the week (can be other clients)', items: [['Sent: ', B(F.sent)], ['Signed: ', B(F.signed)], ['First payment: ', B(F.paid)]] },
     { title: 'Consultation fees', items: [
       // The standard-fee count is said only when there is one: "0 at the flat estimate" every week was noise.
-      ['Before HST, refunds not deducted: ', B(`about ${money(F.fees)}`), ...(F.flatEstimate > 0 ? [' — ', B(F.flatEstimate), ' of them counted at the standard fee (no fee on the record)'] : [])],
+      ['Before HST. Refunds are not deducted, except for cancelled consultations: ', B(`about ${money(F.fees)}`), ...(F.flatEstimate > 0 ? [' — ', B(F.flatEstimate), ' of them counted at the standard fee (no fee on the record)'] : [])],
     ] },
     { title: 'Open now — from any week, counted today', items: [
       ['Waiting for an outcome: ', B(F.waiting)],
