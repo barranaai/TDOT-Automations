@@ -41,7 +41,9 @@
  *     Square): no Square call is ever made from this file. A fact that is missing or cannot
  *     be read means "not refunded". And the money counts ONCE: when the client is booked
  *     again and that new "＋ Direct consultation" row is recorded "Paid in Square" (same
- *     email or phone, added from 1 day before to 90 days after the cancelled time), the
+ *     email or phone; added within 90 days of the cancelled time, before or after, and
+ *     not before the cancelled record itself was made; of two cancelled payments of one
+ *     person the one nearest to the day the new row was added is the one taken over), the
  *     cancelled row counts nothing and the money counts on the new row only, as that row
  *     always did. A fee staff recorded on a cancelled row (cash, e-transfer, …) stays out,
  *     as before: there is no Square payment to ask about.
@@ -250,8 +252,15 @@ function isPreviousClient(lead) {
 // ─── A cancelled consultation's fee: kept until it is refunded, counted once ─────────────────────
 
 const FREE_BOOKING_WORD = 'free-config';   // = FREE_BOOKING_ID below: what a free booking leaves in the payment-id cell
-const REBOOK_FROM_DAYS = -1;               // a rebook row is looked for from 1 day before the cancelled day …
-const REBOOK_TO_DAYS = 90;                 // … to 90 days after it (both ends in)
+// A rebook row is looked for among the rows ADDED from 90 days before the cancelled consultation's day to 90 days
+// after it (both ends in), and never before the cancelled record itself was made. The early end is wide on
+// purpose: staff can set "Cancelled" by hand days ahead (the client asks to move the time) and add the new time
+// at once — the app's own cancel is never earlier than 24 hours before the time, a cancel by hand has no such
+// limit, and the record does not say when it was cancelled. 90 days is more than the 12 weeks a client can book
+// ahead. A cancelled record whose own "made on" day cannot be read keeps the narrow start: 1 day before.
+const REBOOK_FROM_DAYS = -90;
+const REBOOK_FROM_DAYS_UNDATED = -1;
+const REBOOK_TO_DAYS = 90;
 
 /**
  * The refund Square reported for this record's booking-page payment: { cents, of } — refunded so far and the
@@ -325,19 +334,33 @@ function cancelledKept(leads = [], flatFeeDollars = consultFeeDollars(), now = D
   try { CONTACT = require('./leadSnapshot').CONTACT; } catch (_) { /* no shared copy here: the rows' own email / phone */ }
   for (const x of news) x.who = contactKeys(x.n, CONTACT);
   news.sort((a, b) => a.at - b.at || s(a.n.id).localeCompare(s(b.n.id)));
-  const open = rows.filter((l) => out.get(l).dollars > 0)
-    .sort((a, b) => s(a.bookedSlot).localeCompare(s(b.bookedSlot)) || s(a.id).localeCompare(s(b.id)));
-  const used = new Set();
-  for (const c of open) {
+  // The cancelled rows that still count something, each with its day, the first day a rebook row may be from, and who.
+  const open = [];
+  for (const c of rows) {
+    if (!(out.get(c).dollars > 0)) continue;
     const cDay = dayNumber(dayKey(c.bookedSlot));
-    if (!Number.isFinite(cDay)) continue;
-    const who = contactKeys(c, CONTACT);
-    const hit = news.find((x) => !used.has(x.n)
-      && ((who.email && who.email === x.who.email) || (who.phone && who.phone === x.who.phone))
-      && x.day - cDay >= REBOOK_FROM_DAYS && x.day - cDay <= REBOOK_TO_DAYS);
-    if (!hit) continue;
-    used.add(hit.n);
-    out.set(c, { dollars: 0, flat: out.get(c).flat, takenOver: true });
+    if (!Number.isFinite(cDay)) continue;                           // no readable booked day: never taken over
+    const made = dayNumber(dayKey(c.createdAt));
+    const from = Number.isFinite(made) ? Math.max(made, cDay + REBOOK_FROM_DAYS) : cDay + REBOOK_FROM_DAYS_UNDATED;
+    open.push({ c, cDay, from, to: cDay + REBOOK_TO_DAYS, who: contactKeys(c, CONTACT) });
+  }
+  // Each new row (in the order they were added) takes over ONE cancelled row of the same person: the one whose
+  // consultation day is NEAREST to the day the new row was added — so with two cancelled payments of one person
+  // the fee leaves the month it was rebooked from, not an older one. Same distance: the earlier time, then the id.
+  const taken = new Set();
+  for (const x of news) {
+    let best = null;
+    for (const o of open) {
+      if (taken.has(o.c)) continue;
+      if (!((o.who.email && o.who.email === x.who.email) || (o.who.phone && o.who.phone === x.who.phone))) continue;
+      if (x.day < o.from || x.day > o.to) continue;
+      const far = Math.abs(x.day - o.cDay);
+      if (!best || far < best.far
+        || (far === best.far && (s(o.c.bookedSlot).localeCompare(s(best.o.c.bookedSlot)) || s(o.c.id).localeCompare(s(best.o.c.id))) < 0)) best = { o, far };
+    }
+    if (!best) continue;
+    taken.add(best.o.c);
+    out.set(best.o.c, { dollars: 0, flat: out.get(best.o.c).flat, takenOver: true });
   }
   return out;
 }
@@ -903,4 +926,4 @@ async function getTrend(month = '', months = 12) {
   return computeTrend(leads, { month, months, now: Date.now() });
 }
 
-module.exports = { getKpis, getTrend, computeKpis, cancelledKept, refundFactOf, REBOOK_FROM_DAYS, REBOOK_TO_DAYS, countsAsLead, computeTrend, trendPoint, lastMonths, distinctMonths, monthKey, dayKey, readPeriod, MAX_PERIOD_DAYS, trPrOf, bookingKind, SOURCE_BLANK, outcomeGroup, OUTCOME_RATE_MIN, TEST_NAME_RE, bookedHow, caseTypeOf, isExistingClient, isPreviousClient, BREAKDOWN_TOP, DEADLINE_DAYS, FREE_BOOKING_ID, checkFacts, addWorkingDays, atConsultationStage, WAITING_WORKING_DAYS, PACKAGE_DAYS, CONSULTANT_RATE_MIN, CONSULTANT_BLANK, CONSULTANT_OTHERS };
+module.exports = { getKpis, getTrend, computeKpis, cancelledKept, refundFactOf, REBOOK_FROM_DAYS, REBOOK_FROM_DAYS_UNDATED, REBOOK_TO_DAYS, countsAsLead, computeTrend, trendPoint, lastMonths, distinctMonths, monthKey, dayKey, readPeriod, MAX_PERIOD_DAYS, trPrOf, bookingKind, SOURCE_BLANK, outcomeGroup, OUTCOME_RATE_MIN, TEST_NAME_RE, bookedHow, caseTypeOf, isExistingClient, isPreviousClient, BREAKDOWN_TOP, DEADLINE_DAYS, FREE_BOOKING_ID, checkFacts, addWorkingDays, atConsultationStage, WAITING_WORKING_DAYS, PACKAGE_DAYS, CONSULTANT_RATE_MIN, CONSULTANT_BLANK, CONSULTANT_OTHERS };

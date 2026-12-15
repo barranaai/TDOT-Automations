@@ -18,7 +18,8 @@
  *   on                       the same reads; per CHANGED record: one fresh read, one write, one staff note
  *
  * Few Square reads: only records that are Cancelled, paid online (a real payment id — never the free booking's
- * word), not already refunded in full on the record and not taken over by a rebook recorded "Paid in Square".
+ * word) and not taken over by a rebook recorded "Paid in Square". A record refunded in full is asked about once a
+ * day for 30 more days (Square can still drop a refund — then the fee counts again), then never.
  * Each is asked at most every 6 hours for 14 days after its time, then once a day to 90 days, once a week to 400
  * days, then never; at most MAX_READS_PER_RUN a run. A failed or odd answer means "not refunded yet": nothing is
  * changed, nothing is written and nothing throws.
@@ -39,6 +40,7 @@ const MAX_THROWS_IN_A_ROW = 3;
 const COPY_MAX_AGE_MS = 24 * HOUR;
 const LOCK_WAIT_MS = 10 * 1000;
 const WOULD_MAX = 200;
+const FULL_RECHECK_DAYS = 30;   // a refund in full is looked at again, once a day, for this long after it was recorded
 
 const s = (v) => String(v == null ? '' : v).trim();
 const msg = (err) => s(err && err.message != null ? err.message : err).replace(/\s+/g, ' ').slice(0, 200) || 'no reason given';
@@ -105,23 +107,38 @@ function refundOf(payment, askedId) {
   } catch (_) { return unknown; }
 }
 
+/** When the refund on the record was written (ms), or NaN. */
+function recordedAtMs(lead) {
+  try {
+    const o = JSON.parse(s(lead && lead.consultOption));
+    const at = o && o.refund && typeof o.refund.at === 'string' ? Date.parse(o.refund.at) : NaN;
+    return Number.isFinite(at) ? at : NaN;
+  } catch (_) { return NaN; }
+}
+
 /**
- * Is this record one to ask Square about? → { leadId, txn, name, slot, slotMs, key } | null.
+ * Is this record one to ask Square about? → { leadId, txn, name, slot, slotMs, key, full } | null.
  * `kept` = kpiService.cancelledKept of the whole list (who was taken over by a rebook); left out, only the row
- * itself is judged.
+ * itself is judged. `full` = the record already holds a refund in full: Square can still drop that refund, so it
+ * is asked about for FULL_RECHECK_DAYS after it was recorded (the `at` on the record) — with no readable `at`,
+ * or after that, never again.
  */
-function candidateOf(lead, kept) {
+function candidateOf(lead, kept, now) {
   if (!lead || s(lead.bookingStatus) !== 'Cancelled') return null;
   const leadId = s(lead.id), txn = s(lead.squareConsultTxnId);
   if (!leadId || !txn || txn === kpi.FREE_BOOKING_ID) return null;
   const fact = kpi.refundFactOf(lead);
-  if (fact && fact.cents >= fact.of) return null;                 // refunded in full on the record: nothing more to learn
+  const full = !!(fact && fact.cents >= fact.of);
+  if (full) {
+    const since = (now == null ? io.now() : now) - recordedAtMs(lead);
+    if (!(since <= FULL_RECHECK_DAYS * DAY)) return null;         // settled (or no readable time): nothing more to learn
+  }
   const k = kept && kept.get(lead);
   if (k && k.takenOver) return null;                              // its money already counts on the new row
   const slot = s(lead.bookedSlot);
   let slotMs = NaN;
   try { if (rules.SLOT_RE.test(slot)) slotMs = rules.torontoSlotToUTC(slot); } catch (_) { /* no readable time */ }
-  return { leadId, txn, name: s(lead.fullName || lead.name), slot, slotMs: Number.isFinite(slotMs) ? slotMs : NaN, key: `${leadId}|${txn}` };
+  return { leadId, txn, name: s(lead.fullName || lead.name), slot, slotMs: Number.isFinite(slotMs) ? slotMs : NaN, key: `${leadId}|${txn}`, full };
 }
 
 /** How long until this record is asked again, by the age of its booked time. Infinity = never. */
@@ -194,7 +211,7 @@ async function runOnce({ dryRun = false, force = false, now } = {}) {
 
     let kept = null;
     try { kept = kpi.cancelledKept(copy.leads, undefined, at); } catch (_) { kept = null; }
-    const candidates = copy.leads.map((l) => { try { return candidateOf(l, kept); } catch (_) { return null; } }).filter(Boolean);
+    const candidates = copy.leads.map((l) => { try { return candidateOf(l, kept, at); } catch (_) { return null; } }).filter(Boolean);
     R.candidates = candidates.length;
     // records that are no candidate any more are forgotten
     const live = new Set(candidates.map((c) => c.key));
@@ -204,7 +221,8 @@ async function runOnce({ dryRun = false, force = false, now } = {}) {
 
     const due = [];
     for (const c of candidates) {
-      const every = recheckEveryMs(c.slotMs, at);
+      let every = recheckEveryMs(c.slotMs, at);
+      if (c.full && every < DAY) every = DAY;                      // a refund in full: the slow look only
       if (!Number.isFinite(every)) continue;                       // too old: never asked
       const a = _asked.get(c.key);
       // a change found while nothing could be written is taken up as soon as the app may write
@@ -273,5 +291,5 @@ function _resetForTests() { _running = false; _last = null; _asked.clear(); _wou
 
 module.exports = {
   runOnce, lastRun, refundOf, candidateOf, recheckEveryMs, refundNote, io, _resetForTests,
-  MAX_READS_PER_RUN, MAX_WRITES_PER_RUN, MAX_THROWS_IN_A_ROW, COPY_MAX_AGE_MS, LOCK_WAIT_MS,
+  MAX_READS_PER_RUN, MAX_WRITES_PER_RUN, MAX_THROWS_IN_A_ROW, COPY_MAX_AGE_MS, LOCK_WAIT_MS, FULL_RECHECK_DAYS,
 };

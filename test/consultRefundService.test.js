@@ -101,7 +101,7 @@ test('12. refundOf: nothing refunded, a part, in full — and "unknown" for ever
 
 test('13. candidateOf: only a cancelled consultation paid online, not refunded in full on the record, not taken over', () => {
   const c = svc.candidateOf(cancelled(1));
-  assert.deepEqual({ ...c, slotMs: undefined }, { leadId: '1', txn: 'pay_1', name: 'Client 1', slot: SLOT, slotMs: undefined, key: '1|pay_1' });
+  assert.deepEqual({ ...c, slotMs: undefined }, { leadId: '1', txn: 'pay_1', name: 'Client 1', slot: SLOT, slotMs: undefined, key: '1|pay_1', full: false });
   assert.equal(c.slotMs, Date.parse('2026-12-19T15:00:00Z'));
   for (const st of ['Booked', '', 'Slot Held', 'Abandoned', 'Not Yet', 'cancelled']) assert.equal(svc.candidateOf(cancelled(1, { bookingStatus: st })), null, st);
   for (const txn of ['', '  ', 'free-config']) assert.equal(svc.candidateOf(cancelled(1, { squareConsultTxnId: txn })), null);
@@ -249,10 +249,10 @@ test('17. on, refunded in full: one fresh read, one write that keeps every other
   assert.deepEqual([r.unchanged, r.would.length, r.skipped.length], [1, 0, 0]);
   w.syncCopy();
   assert.equal(kpi.computeKpis(w.leads, '2026-12', { now: NOW }).consultations.revenue, 300, 'only the other one is left');
-  // later: the refunded one is no candidate any more — never asked again; the other one at its next time, no write
+  // later: the refunded one is only looked at once a day now; the other one at its next time, no write
   w.now += 7 * HOUR;
   const next = await svc.runOnce();
-  assert.deepEqual([next.candidates, next.asked, next.unchanged], [1, 1, 1]);
+  assert.deepEqual([next.candidates, next.asked, next.unchanged], [2, 1, 1]);
   assert.deepEqual(w.calls.payment, ['pay_1', 'pay_2', 'pay_2']);
   assert.equal(w.calls.updateLead.length, 1); assert.equal(w.calls.postNote.length, 1);
 });
@@ -437,10 +437,12 @@ test('20. at most 5 records changed a run — the others at the next run', async
   assert.deepEqual([r.asked, r.recorded.length, w.calls.updateLead.length], [5, 5, 5]);
   w.syncCopy(); w.now += HOUR;
   r = await svc.runOnce();
-  assert.deepEqual([r.candidates, r.asked, r.recorded.length, w.calls.updateLead.length], [3, 3, 3, 8]);
+  // the five recorded ones stay on the list for their once-a-day look, but are not asked again now
+  assert.deepEqual([r.candidates, r.asked, r.recorded.length, w.calls.updateLead.length], [8, 3, 3, 8]);
   w.syncCopy(); w.now += HOUR;
   r = await svc.runOnce();
-  assert.deepEqual([r.candidates, r.asked], [0, 0]);
+  assert.deepEqual([r.candidates, r.asked], [8, 0]);
+  assert.equal(w.calls.payment.length, 8, 'each payment was asked about once');
   assert.equal(kpi.computeKpis(w.leads, '', { now: NOW }).consultations.revenue, 0);
 });
 
@@ -532,4 +534,53 @@ test('22. retrievePayment: one GET of /v2/payments/<id>, read only — 404 → n
     await assert.rejects(() => sq.retrievePayment('p5'), /timeout/);
     assert.ok(calls.every((c) => c[0] === 'GET'), 'never anything but a read');
   } finally { Object.assign(axios, real); }
+});
+
+/* ── review fix (2026-12-15): a refund in full that Square later drops ── */
+
+test('23. a refund in full is looked at again once a day for 30 days — a refund Square dropped brings the fee back', async () => {
+  const at = (ms) => opt({ refund: { cents: 33900, of: 33900, at: new Date(ms).toISOString() } });
+  // who is still asked about
+  assert.equal(svc.FULL_RECHECK_DAYS, 30);
+  assert.equal(svc.candidateOf(cancelled(1, { consultOption: at(NOW - DAY) }), null, NOW).full, true);
+  assert.ok(svc.candidateOf(cancelled(1, { consultOption: at(NOW - 30 * DAY) }), null, NOW), '30 days: still in');
+  assert.equal(svc.candidateOf(cancelled(1, { consultOption: at(NOW - 30 * DAY - 1) }), null, NOW), null, 'after 30 days: settled');
+  assert.equal(svc.candidateOf(cancelled(1, { consultOption: opt({ refund: { cents: 33900, of: 33900 } }) }), null, NOW), null, 'no time on the record: settled');
+  assert.equal(svc.candidateOf(cancelled(1, { consultOption: opt({ refund: { cents: 33900, of: 33900, at: 'soon' } }) }), null, NOW), null);
+  assert.equal(svc.candidateOf(cancelled(1, { consultOption: opt({ refund: { cents: 11300, of: 33900 } }) }), null, NOW).full, false);
+
+  // run 1: Square says refunded in full → recorded, the fee is out
+  const w = world({ mode: 'on', leads: [cancelled(1)], square: { pay_1: sqPayment('pay_1', 33900) } });
+  await svc.runOnce(); w.syncCopy();
+  assert.equal(kpi.computeKpis(w.leads, '2026-12', { now: NOW }).consultations.revenue, 0);
+  // not asked again within the day (the 6-hour look is for open ones only)
+  w.now += 7 * HOUR;
+  let r = await svc.runOnce();
+  assert.deepEqual([r.candidates, r.asked], [1, 0]); assert.equal(w.calls.payment.length, 1);
+  // a day later Square still shows the refund: one read, nothing written
+  w.now += 18 * HOUR;
+  r = await svc.runOnce();
+  assert.deepEqual([r.asked, r.unchanged], [1, 1]); assert.equal(w.calls.updateLead.length, 1); assert.equal(w.calls.postNote.length, 1);
+  // Square drops the refund (it was rejected): the next daily look records it and the whole fee counts again
+  w.square.pay_1 = sqPayment('pay_1');
+  w.now += 25 * HOUR;
+  r = await svc.runOnce();
+  assert.deepEqual(r.recorded, [{ leadId: '1', name: 'Client 1', slot: SLOT, state: 'none', refundedCents: 0, ofCents: 33900 }]);
+  assert.deepEqual(JSON.parse(w.calls.updateLead[1][1].consultOption).refund, { cents: 0, of: 33900, at: new Date(w.now).toISOString() });
+  assert.equal(w.calls.postNote[1][1], svc.refundNote('none', 0, 33900));
+  w.syncCopy();
+  assert.equal(kpi.computeKpis(w.leads, '2026-12', { now: NOW }).consultations.revenue, 300, 'the fee is back');
+
+  // an unknown or failed answer never brings a fee back
+  const u = world({ mode: 'on', leads: [cancelled(1, { consultOption: at(NOW - 2 * DAY) })], square: { pay_1: () => { throw new Error('down'); } } });
+  r = await svc.runOnce();
+  assert.deepEqual([r.asked, r.unknown, u.calls.updateLead.length, u.calls.getLead.length], [1, 1, 0, 0]);
+  // report mode: the dropped refund is only listed — no read of the record, no write, no note
+  const rep = world({ mode: 'report', leads: [cancelled(1, { consultOption: at(NOW - 2 * DAY) })], square: { pay_1: sqPayment('pay_1') } });
+  r = await svc.runOnce();
+  assert.equal(r.would[0].state, 'none'); assert.deepEqual(rep.outside(), [1, 0, 0, 0]);
+  // settled (older than 30 days): Square is never asked
+  const old = world({ mode: 'on', leads: [cancelled(1, { consultOption: at(NOW - 31 * DAY) })], square: { pay_1: sqPayment('pay_1') } });
+  r = await svc.runOnce({ force: true });
+  assert.deepEqual([r.candidates, r.asked], [0, 0]); assert.deepEqual(old.outside(), [0, 0, 0, 0]);
 });

@@ -148,12 +148,16 @@ test('7. what does NOT take the fee over', () => {
   assert.equal(both(rebook(2, { email: 'someone.else@example.com' })), 600, 'another person');
   assert.equal(both(rebook(2, { email: '', fullName: 'Client 1', name: 'Client 1' })), 600, 'the same NAME alone is never enough');
   assert.equal(both(rebook(2, { email: '', phone: '' })), 600);
-  assert.equal(both(rebook(2, { createdAt: '2026-12-17T15:00:00Z' })), 600, 'added 2 days before the cancelled day');
+  assert.equal(both(rebook(2, { createdAt: '2026-11-30T15:00:00Z' })), 600, 'added the day before the cancelled record itself was made');
+  assert.equal(rev([cancelled(1, { createdAt: '2026-06-01T15:00:00Z' }), rebook(2, { createdAt: '2026-09-19T15:00:00Z' })], ''), 600, 'added 91 days before the cancelled day');
+  assert.equal(rev([cancelled(1, { createdAt: '' }), rebook(2, { createdAt: '2026-12-17T15:00:00Z' })], ''), 600, 'the cancelled record has no "made on" day: only from 1 day before');
   assert.equal(both(rebook(2, { createdAt: '2027-03-20T15:00:00Z' })), 600, 'added 91 days after');
   assert.equal(both(rebook(2, { createdAt: '' })), 600, 'no created time');
   assert.equal(both(rebook(2, { createdAt: undefined })), 600);
   // the edges of the window are in
-  assert.equal(both(rebook(2, { createdAt: '2026-12-18T15:00:00Z' })), 300, '1 day before');
+  assert.equal(both(rebook(2, { createdAt: '2026-12-01T15:00:00Z' })), 300, 'the day the cancelled record was made');
+  assert.equal(rev([cancelled(1, { createdAt: '2026-06-01T15:00:00Z' }), rebook(2, { createdAt: '2026-09-20T15:00:00Z' })], ''), 300, '90 days before');
+  assert.equal(rev([cancelled(1, { createdAt: '' }), rebook(2, { createdAt: '2026-12-18T15:00:00Z' })], ''), 300, 'no "made on" day: 1 day before is in');
   assert.equal(both(rebook(2, { createdAt: '2027-03-19T15:00:00Z' })), 300, '90 days after');
   // a cancelled row with no readable booked day is never taken over (and is in no month)
   assert.equal(kpi.cancelledKept([cancelled(1, { bookedSlot: '' }), rebook(2)], FLAT, NOW).values().next().value.takenOver, false);
@@ -205,4 +209,45 @@ test('11. the trend and the weekly email work the same lists out and agree with 
   const odd = cancelled(9);
   Object.defineProperty(odd, 'consultOption', { get() { return '{"feeCents":30000}'; } });
   assert.equal(rev([odd, cancelled(1)], ''), 600);
+});
+
+/* ── review fixes (2026-12-15) ── */
+
+test('12. cancelled by hand days ahead and booked again at once ("Paid in Square"): counted once', () => {
+  // the client asks on the 14th to move the 19th: staff set Cancelled and add the 23rd, payment "Paid in Square"
+  const c = cancelled(1);
+  const n = rebook(2, { createdAt: '2026-12-14T15:00:00Z', bookedSlot: '2026-12-23 10:00' }, { on: '2026-12-14' });
+  const late = NOW + 10 * DAY;
+  const k = kpi.computeKpis([c, n], '2026-12', { now: late });
+  assert.equal(k.consultations.revenue, 300, 'one Square payment, one fee — not 600');
+  assert.equal(k.consultations.booked, 1);
+  assert.deepEqual(kpi.cancelledKept([c, n], FLAT, late).get(c), { dollars: 0, flat: false, takenOver: true });
+  // an earlier time than the cancelled one works the same
+  assert.equal(rev([cancelled(1), rebook(2, { createdAt: '2026-12-10T15:00:00Z', bookedSlot: '2026-12-16 10:00' })], ''), 300);
+  // still never another person, and never a new row that was paid some other way
+  assert.equal(rev([cancelled(1), rebook(2, { createdAt: '2026-12-14T15:00:00Z', email: 'x@example.com' })], ''), 600);
+  assert.equal(rev([cancelled(1), rebook(2, { createdAt: '2026-12-14T15:00:00Z' }, { kind: 'cash' })], ''), 600);
+});
+
+test('13. two cancelled payments of one person: the rebook takes over the NEAREST one — the fee leaves the right month', () => {
+  const nov = () => cancelled(1, { bookedSlot: '2026-11-10 10:00', createdAt: '2026-10-01T15:00:00Z' });
+  const dec = () => cancelled(3, { email: 'c1@example.com', createdAt: '2026-10-01T15:00:00Z' });           // 2026-12-19
+  // the new row was added the day after the December one
+  let l = [nov(), dec(), rebook(2)];
+  assert.deepEqual([rev(l, '2026-11'), rev(l, '2026-12'), rev(l, '')], [300, 300, 600], 'November keeps its fee; December counts the new row only');
+  let m = kpi.cancelledKept(l, FLAT, NOW);
+  assert.deepEqual([m.get(l[0]).takenOver, m.get(l[1]).takenOver], [false, true]);
+  // the order of the list does not matter
+  l = [rebook(2), dec(), nov()];
+  assert.deepEqual([rev(l, '2026-11'), rev(l, '2026-12')], [300, 300]);
+  // the new row was added right after the NOVEMBER one: that one is taken over
+  l = [nov(), dec(), rebook(2, { createdAt: '2026-11-11T15:00:00Z', bookedSlot: '2026-11-20 10:00' }, { on: '2026-11-11' })];
+  m = kpi.cancelledKept(l, FLAT, NOW);
+  assert.deepEqual([m.get(l[0]).takenOver, m.get(l[1]).takenOver], [true, false]);
+  assert.deepEqual([rev(l, '2026-11'), rev(l, '2026-12')], [300, 300]);
+  // two new rows: each takes its own
+  l = [nov(), dec(), rebook(2), rebook(4, { createdAt: '2026-11-11T15:00:00Z', bookedSlot: '2026-11-20 10:00' }, { on: '2026-11-11' })];
+  m = kpi.cancelledKept(l, FLAT, NOW);
+  assert.deepEqual([m.get(l[0]).takenOver, m.get(l[1]).takenOver], [true, true]);
+  assert.deepEqual([rev(l, '2026-11'), rev(l, '2026-12')], [300, 300]);
 });
