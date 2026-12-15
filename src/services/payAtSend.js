@@ -54,16 +54,44 @@ function firstRow(lead) {
 }
 
 /**
- * Will the first payment email go with this agreement? (So the sign message can say so.) True when the
- * plan gives a first payment, nothing is recorded paid on it, and it is not part-paid.
+ * The skip rules of the at-send step, in ONE place: requestFirstAtSend sends nothing for these, and the sign
+ * message (firstPaymentPlan) never promises a payment email for them. '' = no skip.
+ *   'no-lead' | 'case-deleted' | 'not-retain' | 'signed' (signed: the signing step sends it — the safety net)
  */
-function willRequestFirst(lead) {
-  if (!lead || s(lead.retainerPaid)) return false;
-  const ms = require('./milestonePaymentService');
-  const row = ms.scheduleRows(lead)[0];
-  if (!row || !(row.totalCents > 0)) return false;
-  const st = firstRow(lead).status;
-  return st !== 'paid' && st !== 'partial';
+function atSendSkip(lead) {
+  if (!lead) return 'no-lead';
+  if (s(lead.caseDeleted) && !s(lead.clientMasterItemId)) return 'case-deleted';
+  if (s(lead.outcome) !== 'Retain') return 'not-retain';
+  if (s(lead.retainerSigned)) return 'signed';
+  return '';
+}
+
+/**
+ * What the at-send step will do with the first payment, read off the lead the agreement is sent from —
+ * so the sign message only says what is true. Mirrors requestFirstAtSend / sendMilestoneEtransferRequest:
+ *   'none'    — no payment email goes (a skip rule, paid, part-paid, no first payment, or the client holds an
+ *               emailed request for ANOTHER amount — that is never re-sent without a re-issue)
+ *   'send'    — a payment email goes
+ *   'replace' — a re-issue: the payment email goes and replaces the one the client holds
+ *   'held'    — the client already holds an emailed, unpaid request for this same amount: nothing new goes
+ */
+function firstPaymentPlan(lead, { reissue = false } = {}) {
+  if (atSendSkip(lead) || s(lead.retainerPaid)) return 'none';
+  const row = require('./milestonePaymentService').scheduleRows(lead)[0];
+  if (!row || !(row.totalCents > 0)) return 'none';
+  const ex = firstRow(lead);
+  if (ex.status === 'paid' || ex.status === 'partial') return 'none';
+  if (ex.status !== 'requested') return 'send';
+  if (reissue) return heldRequest(lead) ? 'replace' : 'send';
+  if (ex.emailed === false) return s(lead.email) ? 'send' : 'none';
+  const held = Number(ex.amountCents);
+  return Number.isFinite(held) && Math.round(held) === Math.round(row.totalCents) ? 'held' : 'none';
+}
+
+/** Will a first payment email go with this agreement? (send or replace — the same rules as requestFirstAtSend.) */
+function willRequestFirst(lead, { reissue = false } = {}) {
+  const p = firstPaymentPlan(lead, { reissue });
+  return p === 'send' || p === 'replace';
 }
 
 /** The client holds a payment email for the first payment that is not paid (a 'requested' row whose email went). */
@@ -73,17 +101,29 @@ function heldRequest(lead) {
 }
 
 /**
- * C1/C2/C3 — the Documenso message for this send (only called while enabled()). reissue: a Void & re-issue —
- * when the client holds an earlier payment email, the message says the new one replaces it (C1r/C2r).
+ * C1/C2/C3/C9 — the Documenso message for this send (only called while enabled()). reissue: a Void & re-issue —
+ * when the client holds an earlier payment email, the message says the new one replaces it (C1r/C2r). When the
+ * client already holds the payment email for this amount, it says so (C9) — no "separate email" is promised.
  */
 function documensoMessage(lead, signers, { reissue = false } = {}) {
-  if (!willRequestFirst(lead)) return T.DOCUMENSO_MESSAGE_NO_PAYMENT_EMAIL;
-  const replacing = reissue && heldRequest(lead);
-  if (Array.isArray(signers) && signers.length > 1) {
-    const first = s(lead.fullName).split(/\s+/)[0];
-    return replacing ? T.documensoMessageTwoSignersReissue(first) : T.documensoMessageTwoSigners(first);
-  }
-  return replacing ? T.DOCUMENSO_MESSAGE_ONE_SIGNER_REISSUE : T.DOCUMENSO_MESSAGE_ONE_SIGNER;
+  const plan = firstPaymentPlan(lead, { reissue });
+  if (plan === 'none') return T.DOCUMENSO_MESSAGE_NO_PAYMENT_EMAIL;
+  const two = Array.isArray(signers) && signers.length > 1;
+  const first = s(lead.fullName).split(/\s+/)[0];
+  if (plan === 'held') return two ? T.documensoMessageTwoSignersAlready(first) : T.DOCUMENSO_MESSAGE_ONE_SIGNER_ALREADY;
+  if (two) return plan === 'replace' ? T.documensoMessageTwoSignersReissue(first) : T.documensoMessageTwoSigners(first);
+  return plan === 'replace' ? T.DOCUMENSO_MESSAGE_ONE_SIGNER_REISSUE : T.DOCUMENSO_MESSAGE_ONE_SIGNER;
+}
+
+/**
+ * C4/C10 — step 3 of the plain-email agreement while enabled(): the payment email goes with it (C4), or the client
+ * already holds it (C10). null = today's step 3 (no payment email goes).
+ */
+function fallbackStep3(lead, etransferEmail, { reissue = false } = {}) {
+  const plan = firstPaymentPlan(lead, { reissue });
+  if (plan === 'held') return T.fallbackStep3AlreadyHtml(etransferEmail);
+  if (plan === 'send' || plan === 'replace') return T.fallbackStep3Html(etransferEmail);
+  return null;
 }
 
 /** The first payment (cents) the agreement is built with — from the lead the agreement is made from (0 = none). */
@@ -111,10 +151,14 @@ async function requestFirstAtSend(leadId, { replace = false, agreedCents } = {})
   if (!enabled()) return null;
   try {
     const lead = await require('./leadService').getLead(leadId);
-    if (!lead) return 'skipped';
-    if (s(lead.caseDeleted) && !s(lead.clientMasterItemId)) { console.log(`[PayAtSend] lead ${leadId}: case deleted — no payment email`); return 'skipped'; }
-    if (s(lead.outcome) !== 'Retain') { console.log(`[PayAtSend] lead ${leadId}: outcome is not Retain — no payment email`); return 'skipped'; }
-    if (s(lead.retainerSigned)) return 'skipped';   // signed: the signing step sends it (safety net)
+    const skip = atSendSkip(lead);   // the same rules the sign message read (firstPaymentPlan)
+    if (skip === 'case-deleted') {
+      console.log(`[PayAtSend] lead ${leadId}: case deleted — no payment email`);
+      await postLeadNote(leadId, T.NOTE_AT_SEND_CASE_DELETED);
+      return 'skipped';
+    }
+    if (skip === 'not-retain') { console.log(`[PayAtSend] lead ${leadId}: outcome is not Retain — no payment email`); return 'skipped'; }
+    if (skip) return 'skipped';   // no lead; or signed: the signing step sends it (safety net)
     const ms = require('./milestonePaymentService');
     const row = ms.scheduleRows(lead)[0];
     const existing = firstRow(lead);
@@ -322,7 +366,7 @@ async function withdrawFirstRequest(leadId) {
 
 module.exports = {
   PAY_AT_SEND_TEXT_APPROVED, switchOn, textApproved, enabled, logBootOnce,
-  willRequestFirst, documensoMessage, agreedFirstCents, requestFirstAtSend, noteIfHeldAmountStale, noteIfVoidedRequestStillOut,
+  atSendSkip, firstPaymentPlan, willRequestFirst, documensoMessage, fallbackStep3, agreedFirstCents, requestFirstAtSend, noteIfHeldAmountStale, noteIfVoidedRequestStillOut,
   requestOutUnpaid, onOutcomeLeftRetain, leftRetainWithRequestOut, onOutcomeWebhook,
   paidBeforeSigning, payFactsOf, payFactsFromRaw, SIGN_WINDOW_DAYS, signWindowEnd,
   requestProvenFromRow, withdrawFirstRequest,

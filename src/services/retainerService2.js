@@ -641,7 +641,7 @@ async function _doMaybeSendRetainerAgreement(leadId, { notifyIfMissing = false, 
           <p style="margin:0 0 8px"><b>Your next steps</b></p>
           <p style="margin:6px 0"><b>1. Review &amp; sign</b> your retainer agreement (above).</p>
           <p style="margin:6px 0"><b>2. Reply to this email</b> with the signed agreement attached.</p>
-          ${PAS.enabled() && PAS.willRequestFirst(lead) ? require('./payAtSendTexts').fallbackStep3Html(etransferEmail) : `<p style="margin:6px 0"><b>3. Make your payment by Interac e-Transfer</b> to <b>${esc(etransferEmail)}</b>, as set out in the "Method of Payment" section of your agreement. We will email you the exact amount and reference for your first payment.</p>`}
+          ${(PAS.enabled() && PAS.fallbackStep3(lead, etransferEmail, { reissue: assumeUnsent })) || `<p style="margin:6px 0"><b>3. Make your payment by Interac e-Transfer</b> to <b>${esc(etransferEmail)}</b>, as set out in the "Method of Payment" section of your agreement. We will email you the exact amount and reference for your first payment.</p>`}
         </div>
         ${require('../utils/clientContact').replyNoticeHtml('lead', { margin: '20px 0 0' })}
       </div></div>`;

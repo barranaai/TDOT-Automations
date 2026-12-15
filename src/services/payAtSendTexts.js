@@ -44,6 +44,16 @@ function documensoMessageTwoSignersReissue(clientFirstName) {
   return `Please review and sign your retainer agreement. It replaces the earlier one. ${who} will also get a separate email from us with the updated first payment details — please pay that amount only. Thank you — TDOT Immigration.`;
 }
 
+/** C9 — the Documenso message, ONE signer, when the client ALREADY holds the emailed first payment details (same amount): nothing new is sent. Plain text. */
+const DOCUMENSO_MESSAGE_ONE_SIGNER_ALREADY =
+  'Please review and sign your retainer agreement. We’ve already emailed you your first payment details. You can pay now or after you sign. Thank you — TDOT Immigration.';
+
+/** C9b — the same, TWO signers: the one message goes to both, so it names the main client (who holds the payment email). Plain text. */
+function documensoMessageTwoSignersAlready(clientFirstName) {
+  const who = String(clientFirstName || '').trim() || 'the client';
+  return `Please review and sign your retainer agreement. We’ve already emailed ${who} the first payment details. The payment can be made now or after signing. Thank you — TDOT Immigration.`;
+}
+
 /** C3 — the Documenso message when NO payment email goes with the agreement (the first payment is already recorded). Plain text. */
 const DOCUMENSO_MESSAGE_NO_PAYMENT_EMAIL =
   'Please review and sign your retainer agreement. Thank you — TDOT Immigration.';
@@ -52,6 +62,12 @@ const DOCUMENSO_MESSAGE_NO_PAYMENT_EMAIL =
 function fallbackStep3Html(etransferEmail) {
   return `<p style="margin:6px 0"><b>3. Make your payment by Interac e-Transfer</b> to <b>${escHtml(etransferEmail)}</b>. ` +
     'You’ll also get a separate email from us with the exact amount and reference for your first payment — you can pay now or after you sign.</p>';
+}
+
+/** C10 — step 3 of the plain-email agreement when the client ALREADY holds the emailed first payment details (same amount). HTML. */
+function fallbackStep3AlreadyHtml(etransferEmail) {
+  return `<p style="margin:6px 0"><b>3. Make your payment by Interac e-Transfer</b> to <b>${escHtml(etransferEmail)}</b>. ` +
+    'We’ve already emailed you your first payment details, with the exact amount and reference. You can pay now or after you sign.</p>';
 }
 
 /** C5 — the payment email sent WITH the agreement (the client has not signed yet): the heading. */
@@ -198,6 +214,10 @@ function noteAmountChangedDuringSend({ agreedDollars, nowDollars }) {
 const NOTE_AT_SEND_ERROR =
   `⚠ The retainer agreement was sent, but the first payment email could not be sent (a system error). Use “${BUTTON_SEND_DETAILS}” on the payment row to send it, or give the client the details yourself.`;
 
+/** S22 — the agreement went out, but the client's case was deleted, so the at-send step sent no payment email. HTML. */
+const NOTE_AT_SEND_CASE_DELETED =
+  `⚠ The retainer agreement was sent, but this client’s case was deleted, so no payment email went out. If the client is going ahead, clear “Case deleted” on this lead in Monday first, then use “${BUTTON_SEND_DETAILS}” on the payment row.`;
+
 /** S7/S8 — how a cleared (blank) outcome is named in the D4 note and Needs attention line. */
 const OUTCOME_BLANK_WORD = '(blank)';
 
@@ -215,6 +235,7 @@ module.exports = {
   escHtml,
   // client
   DOCUMENSO_MESSAGE_ONE_SIGNER, DOCUMENSO_MESSAGE_ONE_SIGNER_REISSUE, documensoMessageTwoSigners, documensoMessageTwoSignersReissue,
+  DOCUMENSO_MESSAGE_ONE_SIGNER_ALREADY, documensoMessageTwoSignersAlready, fallbackStep3AlreadyHtml,
   DOCUMENSO_MESSAGE_NO_PAYMENT_EMAIL, fallbackStep3Html, firstPaymentHeading, firstPaymentIntroHtml, firstPaymentReplacesHtml,
   PORTAL_FIRST_PAYMENT_BADGE,
   // staff
@@ -224,5 +245,5 @@ module.exports = {
   DIRECT_SIGNED_NOT_EMAILED, DIRECT_PREVIEW_NOT_EMAILED,
   RETAIN_SENT_WITH_PAYMENT, RETAIN_SENT_PAYMENT_NOT_EMAILED, RETAIN_SENT_ALREADY_PAID, RETAIN_SENT_PAYMENT_EARLIER, RETAIN_SENT_AMOUNT_CHANGED,
   noteReissuePaidDiffers, noteReissuePaidUnknown, noteNoFirstPaymentStale, noteVoidedRequestStillOut, noteAmountChangedDuringSend,
-  NOTE_AT_SEND_ERROR, OUTCOME_BLANK_WORD, BUTTON_SEND_DETAILS, BOOT_NOT_APPROVED,
+  NOTE_AT_SEND_ERROR, NOTE_AT_SEND_CASE_DELETED, OUTCOME_BLANK_WORD, BUTTON_SEND_DETAILS, BOOT_NOT_APPROVED,
 };

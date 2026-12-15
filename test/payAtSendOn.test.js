@@ -806,3 +806,112 @@ test('every new text: plain words — never "credits"', () => {
   const all = JSON.stringify(Object.values(PT).map((v) => (typeof v === 'function' ? v('X', 'Y') + v({ oldDollars: '1', newDollars: '2', reference: 'R', outcome: 'O', dollars: '3' }) : v)));
   assert.ok(!/credit/i.test(all));
 });
+
+// ─── the sign-email line is true in every case (final verifier, gaps a + b) ───────────────────────────
+
+const TWO_SIGNERS = { inviterName: 'Ravi Sponsor', inviterEmail: 'ravi@example.com', inviterAddress: '2 Main', inviterPhone: '555' };
+const docMsg = (W) => (W.out.find((o) => o.kind === 'documenso') || {}).message;
+
+test('gap a. case deleted: the sign message promises NO payment email (none goes), staff get one note; two signers too; the email fallback keeps today\'s step 3', () => on(async (W) => {
+  W.put({ caseDeleted: '2026-12-01 by X' });
+  const r = await rs2().maybeSendRetainerAgreement('777001', { notifyIfMissing: true });
+  assert.equal(r.status, 'sent'); assert.equal(r.firstPayment, 'skipped');
+  assert.equal(docMsg(W), PT.DOCUMENSO_MESSAGE_NO_PAYMENT_EMAIL);
+  assert.equal(payEmails(W).length, 0);
+  assert.equal(notes(W).filter((n) => n === PT.NOTE_AT_SEND_CASE_DELETED).length, 1);
+  // two signers
+  W.out.length = 0;
+  process.env.RETAINER_ENGINE = 'v2'; W.twoSigners = true;
+  W.put({ caseDeleted: '2026-12-01 by X', ...TWO_SIGNERS });
+  const r2 = await rs2().maybeSendRetainerAgreement('777001', { notifyIfMissing: true });
+  assert.equal(r2.status, 'sent'); assert.equal(r2.firstPayment, 'skipped');
+  assert.equal(docMsg(W), PT.DOCUMENSO_MESSAGE_NO_PAYMENT_EMAIL);
+  assert.equal(notes(W).filter((n) => n === PT.NOTE_AT_SEND_CASE_DELETED).length, 1);
+  // the plain-email fallback: no "separate email" promise
+  W.out.length = 0; delete process.env.RETAINER_ENGINE; W.twoSigners = false; W.docOn = false;
+  W.put({ caseDeleted: '2026-12-01 by X' });
+  await rs2().maybeSendRetainerAgreement('777001', { notifyIfMissing: true });
+  const agreement = emails(W).find((e) => e.subject === 'Your TDOT Immigration retainer agreement');
+  assert.ok(!agreement.html.includes(PT.fallbackStep3Html('admstdot@gmail.com')));
+  assert.ok(agreement.html.includes('We will email you the exact amount'));
+  assert.equal(payEmails(W).length, 0);
+  // a deleted case WITH a Client Master row is not "deleted" for this rule: the email goes, no note
+  W.out.length = 0; W.docOn = true;
+  W.put({ caseDeleted: '2026-12-01 by X', clientMasterItemId: '999' });
+  const r4 = await rs2().maybeSendRetainerAgreement('777001', { notifyIfMissing: true });
+  assert.equal(r4.firstPayment, 'sent');
+  assert.equal(docMsg(W), PT.DOCUMENSO_MESSAGE_ONE_SIGNER);
+  assert.equal(notes(W).filter((n) => n === PT.NOTE_AT_SEND_CASE_DELETED).length, 0);
+}));
+
+test('gap b. the client already holds an emailed, unpaid request for the same amount: nothing new goes, the sign message says "already emailed"; two signers name the main client', () => on(async (W) => {
+  W.put({ milestonePayments: PAYS({ 0: REQ({ emailed: true }) }) });
+  const r = await rs2().maybeSendRetainerAgreement('777001', { notifyIfMissing: true });
+  assert.equal(r.status, 'sent'); assert.equal(r.firstPayment, 'already');
+  assert.equal(docMsg(W), PT.DOCUMENSO_MESSAGE_ONE_SIGNER_ALREADY);
+  assert.equal(docMsg(W), 'Please review and sign your retainer agreement. We’ve already emailed you your first payment details. You can pay now or after you sign. Thank you — TDOT Immigration.');
+  assert.equal(payEmails(W).length, 0);
+  // a legacy row (no emailed field) is held too — the at-send step never re-sends it
+  W.out.length = 0;
+  W.put({ milestonePayments: PAYS({ 0: REQ() }) });
+  assert.equal((await rs2().maybeSendRetainerAgreement('777001', { notifyIfMissing: true })).firstPayment, 'already');
+  assert.equal(docMsg(W), PT.DOCUMENSO_MESSAGE_ONE_SIGNER_ALREADY);
+  // two signers: names the main client, never "you"
+  W.out.length = 0;
+  process.env.RETAINER_ENGINE = 'v2'; W.twoSigners = true;
+  W.put({ milestonePayments: PAYS({ 0: REQ({ emailed: true }) }), ...TWO_SIGNERS });
+  const r2 = await rs2().maybeSendRetainerAgreement('777001', { notifyIfMissing: true });
+  assert.equal(r2.firstPayment, 'already');
+  assert.equal(docMsg(W), PT.documensoMessageTwoSignersAlready('Asha'));
+  assert.equal(docMsg(W), 'Please review and sign your retainer agreement. We’ve already emailed Asha the first payment details. The payment can be made now or after signing. Thank you — TDOT Immigration.');
+  assert.ok(!/emailed you|separate email/.test(docMsg(W)));
+  assert.equal(payEmails(W).length, 0);
+  // the plain-email fallback says the same
+  W.out.length = 0; delete process.env.RETAINER_ENGINE; W.twoSigners = false; W.docOn = false;
+  W.put({ milestonePayments: PAYS({ 0: REQ({ emailed: true }) }) });
+  await rs2().maybeSendRetainerAgreement('777001', { notifyIfMissing: true });
+  const agreement = emails(W).find((e) => e.subject === 'Your TDOT Immigration retainer agreement');
+  assert.ok(agreement.html.includes(PT.fallbackStep3AlreadyHtml('admstdot@gmail.com')));
+  assert.ok(!agreement.html.includes(PT.fallbackStep3Html('admstdot@gmail.com')) && !agreement.html.includes('We will email you the exact amount'));
+  assert.equal(payEmails(W).length, 0);
+}));
+
+test('gap b. a held request for ANOTHER amount: nothing goes, so no payment line; an email that never went (emailed:false) goes again with the usual line', () => on(async (W) => {
+  W.put({ milestonePayments: PAYS({ 0: REQ({ amountCents: 90000, emailed: true }) }) });
+  const r = await rs2().maybeSendRetainerAgreement('777001', { notifyIfMissing: true });
+  assert.equal(r.firstPayment, 'already');
+  assert.equal(docMsg(W), PT.DOCUMENSO_MESSAGE_NO_PAYMENT_EMAIL);
+  assert.equal(payEmails(W).length, 0);
+  W.out.length = 0;
+  W.put({ milestonePayments: PAYS({ 0: REQ({ emailed: false }) }) });
+  const r2 = await rs2().maybeSendRetainerAgreement('777001', { notifyIfMissing: true });
+  assert.equal(r2.firstPayment, 'sent');
+  assert.equal(docMsg(W), PT.DOCUMENSO_MESSAGE_ONE_SIGNER);
+  assert.equal(payEmails(W).length, 1);
+}));
+
+test('one predicate: the sign line promises a payment email exactly when the at-send step sends one', () => on(async (W) => {
+  const cases = [
+    {}, { caseDeleted: '2026-12-01 by X' }, { caseDeleted: '2026-12-01 by X', clientMasterItemId: '9' },
+    { retainerPaid: '2026-12-01' },
+    { milestonePayments: PAYS({ 0: { status: 'paid', paidAt: '2026-12-01' } }) },
+    { milestonePayments: PAYS({ 0: REQ({ emailed: true }) }) }, { milestonePayments: PAYS({ 0: REQ() }) },
+    { milestonePayments: PAYS({ 0: REQ({ emailed: false }) }) }, { milestonePayments: PAYS({ 0: REQ({ amountCents: 90000, emailed: true }) }) },
+  ];
+  for (const over of cases) {
+    W.out.length = 0;
+    W.put(over);
+    const lead = await R('src/services/leadService').getLead('777001');
+    const promised = PAS.willRequestFirst(lead);
+    const r = await rs2().maybeSendRetainerAgreement('777001', { notifyIfMissing: true });
+    assert.equal(r.status, 'sent', JSON.stringify(over));
+    assert.equal(promised, r.firstPayment === 'sent' || r.firstPayment === 'replaced', JSON.stringify(over));
+    assert.equal(promised, payEmails(W).length === 1, JSON.stringify(over));
+    assert.equal(promised, /separate email/.test(docMsg(W)), JSON.stringify(over));
+  }
+  // the at-send step reads its skip rules from the same predicate
+  for (const [over, why] of [[{ caseDeleted: 'x' }, 'case-deleted'], [{ outcome: 'Follow-Up' }, 'not-retain'], [{ retainerSigned: '2026-12-01' }, 'signed'], [{}, '']]) {
+    assert.equal(PAS.atSendSkip({ ...require('./helpers/payAtSendCapture').BASE_LEAD(), ...over }), why);
+  }
+  assert.equal(PAS.atSendSkip(null), 'no-lead');
+}));
