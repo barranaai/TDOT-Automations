@@ -40,10 +40,15 @@ const DEPS_CLOSE = { ...DEPS, isClosedRow: RE.io.isClosedRow };
 
 const R3_OFF = { BOOKING_REMINDER_3: null, BOOKING_REMINDER_3_FROM: null };
 const R3_ON = { BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: '2026-12-15' };
-/** Run fn with the switches set; r3 'live' = the 3rd reminder on AND its text approved (stubbed through BR.io, as its own tests do). */
+const R3_STATES = ['off', 'not-approved', 'live', 'real'];
+const R3_PIN = { off: 'off', 'not-approved': 'off', live: 'live', real: 'live' };   // which pinned email each state must give
+/** Run fn with the switches set. r3: 'off' = the switch and its start day unset (production today); 'not-approved' = on
+    with the text's approval stubbed FALSE through BR.io (the gate); 'live' = on with the approval stubbed true (as its
+    own tests do); 'real' = on with nothing stubbed — the text IS approved in this version (2026-12-16). */
 function withSwitches({ lq = null, close = null, glance = null, r3 = 'off', mode = null }, fn) {
   const keep = BR.io.r3TextApproved;
   if (r3 === 'live') BR.io.r3TextApproved = () => true;
+  if (r3 === 'not-approved') BR.io.r3TextApproved = () => false;
   try {
     return withEnv({ LEAD_QUALIFY: lq, LEAD_CLOSE: close, LEADS_GLANCE: glance, REPORT_EMAIL: mode, RENDER_URL: 'https://app.example.test', ...(r3 === 'off' ? R3_OFF : R3_ON) }, fn);
   } finally { BR.io.r3TextApproved = keep; }
@@ -83,7 +88,7 @@ test('the column is made: this test file runs the gate for real (LEAD_QUALIFY=on
 
 test('switch unset, off or panel: the weekly email is byte for byte the email of 1bf4213 — the figures, the subject, the text, the HTML, the whole object — in every combination of the other switches', () => {
   let n = 0;
-  for (const lq of NOT_ON) for (const close of [null, 'on']) for (const glance of [null, 'on']) for (const mode of [null, 'preview', 'on']) for (const r3 of ['off', 'not-approved', 'live']) for (const deps of [DEPS, DEPS_CLOSE]) {
+  for (const lq of NOT_ON) for (const close of [null, 'on']) for (const glance of [null, 'on']) for (const mode of [null, 'preview', 'on']) for (const r3 of R3_STATES) for (const deps of [DEPS, DEPS_CLOSE]) {
     const what = JSON.stringify({ lq, close, glance, mode, r3, closeDep: deps === DEPS_CLOSE });
     withSwitches({ lq, close, glance, mode, r3 }, () => {
       const F = figures(deps);
@@ -91,13 +96,13 @@ test('switch unset, off or panel: the weekly email is byte for byte the email of
       assert.ok(!('expiredClosedOut' in F), what + ': closing is never on without LEAD_QUALIFY=on');
       const mail = email(F);
       assert.deepEqual(Object.keys(mail), ['subject', 'html', 'text'], what);
-      assert.equal(sha(pinForm(mail)), PIN_1BF4213[r3 === 'live' ? 'live' : 'off'], what + ': the email object of 1bf4213');
+      assert.equal(sha(pinForm(mail)), PIN_1BF4213[R3_PIN[r3]], what + ': the email object of 1bf4213');
       assert.equal(count(mail.text, OLD), 1, what); assert.equal(count(mail.html, OLD), 1, what);
       assert.ok(!mail.text.includes('Expired group') && !mail.html.includes('Expired group'), what);
       n++;
     });
   }
-  assert.equal(n, NOT_ON.length * 2 * 2 * 3 * 3 * 2);
+  assert.equal(n, NOT_ON.length * 2 * 2 * 3 * R3_STATES.length * 2);
   // the old sentence, word for word (the typographic apostrophe as it is built today)
   withSwitches({ lq: 'panel' }, () => assert.equal(foot(email(figures())),
     '- Invites expired: the Leads list’s Expired tab (no booking 7 days after the invite) minus the records that have an outcome. One person can have more than one record.'));
@@ -105,7 +110,7 @@ test('switch unset, off or panel: the weekly email is byte for byte the email of
 
 test('LEAD_QUALIFY=on: the figures gain expiredGroups: true and nothing else; the email differs ONLY in the name of the place — "the Expired group under All on the Leads list" — once in the text, once in the HTML', () => {
   let n = 0;
-  for (const lq of ON) for (const close of [null, 'on']) for (const glance of [null, 'on']) for (const mode of [null, 'preview', 'on']) for (const r3 of ['off', 'not-approved', 'live']) for (const deps of [DEPS, DEPS_CLOSE]) {
+  for (const lq of ON) for (const close of [null, 'on']) for (const glance of [null, 'on']) for (const mode of [null, 'preview', 'on']) for (const r3 of R3_STATES) for (const deps of [DEPS, DEPS_CLOSE]) {
     const what = JSON.stringify({ lq, close, glance, mode, r3, closeDep: deps === DEPS_CLOSE });
     withSwitches({ lq, close, glance, mode, r3 }, () => {
       const F = figures(deps);
@@ -123,11 +128,11 @@ test('LEAD_QUALIFY=on: the figures gain expiredGroups: true and nothing else; th
       assert.equal(on.text.split(NEW).join(OLD), was.text, what + ': the text is the same but for the place');
       assert.equal(on.html.split(NEW).join(OLD), was.html, what + ': the HTML is the same but for the place');
       // … and with closing off that "was" email is the email of 1bf4213 itself
-      if (!(close === 'on' && deps === DEPS_CLOSE)) assert.equal(sha(pinForm(was)), PIN_1BF4213[r3 === 'live' ? 'live' : 'off'], what);
+      if (!(close === 'on' && deps === DEPS_CLOSE)) assert.equal(sha(pinForm(was)), PIN_1BF4213[R3_PIN[r3]], what);
       n++;
     });
   }
-  assert.equal(n, ON.length * 2 * 2 * 3 * 3 * 2);
+  assert.equal(n, ON.length * 2 * 2 * 3 * R3_STATES.length * 2);
 });
 
 test('LEAD_QUALIFY=on: the sentence word for word in its four builds — the 3rd reminder\'s clause and the closing clause are kept exactly as they are', () => {

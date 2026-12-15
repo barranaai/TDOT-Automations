@@ -3,8 +3,9 @@
 // The 3rd booking reminder — the words (Round 2 Part B step 9b, PB4-Q7 = B, 2026-12-09): the "3rd reminder" stage tab,
 // its hint and colour, the Expired hint, box C's line, the lead page's reminder sentence, the weekly email's footnote and
 // the Engine Controls line. All only while the 3rd reminder is live (BOOKING_REMINDER_3=on, a start day, and its text
-// approved — stubbed here through BR.io, as the spec says). With it off, or the text not approved, every page, script
-// and email is byte for byte what it was.
+// approved — it IS approved since 2026-12-16; the "live" tests still stub it true through BR.io, as the spec says, and
+// the gate tests stub it false). With the switch unset / off or no valid start day (production today), or in a version
+// whose text is not approved, every page, script and email is byte for byte what it was.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -21,21 +22,32 @@ const TT = require('../src/utils/torontoTime');
 const withEnv = H.withEnv;
 const FROM = '2026-12-15';
 const R3_ON = { BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: FROM };
+// Not live with NOTHING stubbed (the text is approved): the switch unset / off / not "on", or no valid start day.
+// OFFS[0] is production today. These are the production-safety proofs.
 const OFFS = [
   { BOOKING_REMINDER_3: null, BOOKING_REMINDER_3_FROM: null },
-  { BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: '2027-03-01' },   // text not approved (this version)
-  { BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: '2026-01-01' },   // text not approved, a past day
-  { BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: '2026-02-30' },   // not a day
+  { BOOKING_REMINDER_3: null, BOOKING_REMINDER_3_FROM: FROM },           // a start day alone switches nothing on
+  { BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: null },           // on, no start day
+  { BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: '2026-02-30' },   // on, not a day
   { BOOKING_REMINDER_3: 'off', BOOKING_REMINDER_3_FROM: FROM },
+  { BOOKING_REMINDER_3: 'maybe', BOOKING_REMINDER_3_FROM: FROM },
 ];
-function approved(fn) {
+// The switch on + a real start day: changes nothing ONLY in a version whose text is not approved (stubbed false).
+const GATED = [
+  { BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: '2027-03-01' },   // a future day
+  { BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: '2026-01-01' },   // a past day
+];
+function approval(value, fn) {
   const keep = BR.io.r3TextApproved;
-  BR.io.r3TextApproved = () => true;
+  BR.io.r3TextApproved = () => value;
   let out;
   try { out = fn(); } catch (e) { BR.io.r3TextApproved = keep; throw e; }
   if (out && typeof out.then === 'function') return out.finally(() => { BR.io.r3TextApproved = keep; });
   BR.io.r3TextApproved = keep; return out;
 }
+const approved = (fn) => approval(true, fn);
+/** The gate: a version whose 3rd reminder text is NOT approved. */
+const notApproved = (fn) => approval(false, fn);
 const live = (env, fn) => approved(() => withEnv({ ...R3_ON, ...env }, fn));
 
 const L = () => require('../src/routes/adminLeads');
@@ -99,10 +111,12 @@ test('the day words: one helper, a Toronto day never moved to the day before', (
   assert.equal(TT.dayWords('2026-02-30', true), '');
   assert.equal(TT.dayWords('', true), '');
   approved(() => withEnv(R3_ON, () => { assert.equal(BR.r3StartWords(true), 'Dec 15, 2026'); assert.equal(BR.r3StartWords(false), 'Dec 15'); }));
-  withEnv(R3_ON, () => assert.equal(BR.r3StartWords(true), '', 'not approved: no words'));
+  notApproved(() => withEnv(R3_ON, () => assert.equal(BR.r3StartWords(true), '', 'not approved: no words')));
+  withEnv(R3_ON, () => assert.equal(BR.r3StartWords(true), 'Dec 15, 2026', 'nothing stubbed: the text is approved'));
+  for (const env of OFFS) withEnv(env, () => assert.equal(BR.r3StartWords(true), '', JSON.stringify(env)));
 });
 
-test('off, or the text not approved: the Leads page, the lead page, the consultation page and the list / strip scripts are byte for byte the same', () => {
+test('switch unset / off / no valid start day (nothing stubbed), or the text not approved (stubbed): the Leads page, the lead page, the consultation page and the list / strip scripts are byte for byte the same', () => {
   const build = () => {
     const out = {};
     for (const lq of [null, 'panel', 'on']) for (const g of [null, 'on']) {
@@ -117,6 +131,11 @@ test('off, or the text not approved: the Leads page, the lead page, the consulta
     const got = withEnv(env, build);
     for (const k of Object.keys(base)) assert.equal(got[k], base[k], `${k} under ${JSON.stringify(env)}`);
   }
+  // The gate: on + a real start day in a version whose text is not approved.
+  for (const env of GATED) {
+    const got = notApproved(() => withEnv(env, build));
+    for (const k of Object.keys(base)) assert.equal(got[k], base[k], `not approved: ${k} under ${JSON.stringify(env)}`);
+  }
   // The scripts take the words only when the page passes them (never with r3 off).
   for (const o of [{}, { glance: true }, { lq: true }, { lq: true, glance: true, close: true }]) {
     assert.equal(LF.leadsTableScript({ ...o, r3: '' }), LF.leadsTableScript(o));
@@ -125,16 +144,23 @@ test('off, or the text not approved: the Leads page, the lead page, the consulta
   assert.ok(!base['leads null null'].includes('reminder3'));
 });
 
-test('Engine Controls: switch off = the page as before; on with the text not approved / no day = the page plus ONE line', () => {
+test('Engine Controls: switch off = the page as before; on = the page plus ONE line (no day; the text not approved, stubbed; or the "on" line)', () => {
   const page = (env) => withEnv({ LEAD_QUALIFY: 'panel', LEADS_GLANCE: null, LEAD_CLOSE: null, ...env }, () => E().buildEnginesHTML());
   const off = page(OFFS[0]);
   assert.equal(page({ BOOKING_REMINDER_3: 'off', BOOKING_REMINDER_3_FROM: FROM }), off);
   assert.equal(page({ BOOKING_REMINDER_3: 'maybe', BOOKING_REMINDER_3_FROM: FROM }), off);
   const { R3_WORDS, R3_LINE_START } = E()._r3Parts;
   const lineOf = (w) => R3_LINE_START + w + '</div>';
-  const notApproved = page(R3_ON);
-  assert.equal(notApproved.replace(lineOf(R3_WORDS.notApproved), ''), off);
-  assert.equal(notApproved.split('booking-reminder-3-line').length, 2);
+  assert.equal(page({ BOOKING_REMINDER_3: null, BOOKING_REMINDER_3_FROM: FROM }), off);
+  assert.ok(!off.includes('booking-reminder-3-line'));
+  const gated = notApproved(() => page(R3_ON));
+  assert.equal(gated.replace(lineOf(R3_WORDS.notApproved), ''), off);
+  assert.equal(gated.split('booking-reminder-3-line').length, 2);
+  // Nothing stubbed (the text is approved): the "on" line and nothing else. A far start day: no early-day warning.
+  const real = page({ BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: '2099-01-01', BOOKING_REMINDERS: null });
+  assert.equal(real.replace(lineOf(R3_WORDS.on('Jan 1, 2099')), ''), off);
+  assert.equal(real.split('booking-reminder-3-line').length, 2);
+  assert.ok(!real.includes(R3_WORDS.notApproved));
   assert.equal(page({ BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: 'soon' }).replace(lineOf(R3_WORDS.noDay), ''), off);
 });
 
@@ -146,8 +172,10 @@ test('the weekly email footnote: built from parts — off/off is the old sentenc
   const deps = { checkFacts: null, notesState: () => ({ at: MON_8 - 60e3, needsFull: false, capped: false }), activityFor: () => act, isLeadRow: () => true };
   const F0 = withEnv(OFFS[0], () => RE.figures(board, MON_8, deps));
   for (const env of OFFS.slice(1)) assert.deepEqual(withEnv(env, () => RE.figures(board, MON_8, deps)), F0, JSON.stringify(env));
+  for (const env of GATED) assert.deepEqual(notApproved(() => withEnv(env, () => RE.figures(board, MON_8, deps))), F0, 'not approved: ' + JSON.stringify(env));
   assert.ok(!('r3From' in F0));
   const F1 = approved(() => withEnv(R3_ON, () => RE.figures(board, MON_8, deps)));
+  assert.deepEqual(withEnv(R3_ON, () => RE.figures(board, MON_8, deps)), F1, 'nothing stubbed: the same figures (the text is approved)');
   assert.equal(F1.r3From, 'Dec 15, 2026');
   const { r3From, ...rest } = F1; void r3From;
   assert.deepEqual(rest, F0, 'only the start day is added');
@@ -161,7 +189,31 @@ test('the weekly email footnote: built from parts — off/off is the old sentenc
     assert.ok(foot(F).endsWith(want(r3, cl)), `${r3} / ${cl}: ${foot(F)}`);
   }
   assert.ok(foot(F0).endsWith('Invites expired: the Leads list’s Expired tab (no booking 7 days after the invite) minus the records that have an outcome. One person can have more than one record.'), 'the old sentence exactly');
-  assert.equal(RE.buildEmail(F0, { asOf: MON_8 }).html, withEnv(OFFS[1], () => RE.buildEmail(RE.figures(board, MON_8, deps), { asOf: MON_8 }).html));
+  for (const env of OFFS.slice(1)) assert.equal(RE.buildEmail(F0, { asOf: MON_8 }).html, withEnv(env, () => RE.buildEmail(RE.figures(board, MON_8, deps), { asOf: MON_8 }).html), JSON.stringify(env));
+  assert.equal(RE.buildEmail(F0, { asOf: MON_8 }).html, notApproved(() => withEnv(GATED[0], () => RE.buildEmail(RE.figures(board, MON_8, deps), { asOf: MON_8 }).html)));
+});
+
+// Before 2026-12-16 "on" + a past or future start day changed no page, ONLY because the text was not approved (now the
+// GATED cases above, with the approval stubbed false). With the text approved they show the live words.
+test('nothing stubbed — the switch on + a start day (past or future): the pages are the live pages, word for word those built with the approval stubbed true', () => {
+  for (const [from, words, short] of [['2027-03-01', 'Mar 1, 2027', 'Mar 1'], ['2026-01-01', 'Jan 1, 2026', 'Jan 1'], [FROM, 'Dec 15, 2026', 'Dec 15']]) {
+    const env = { BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: from };
+    withEnv(env, () => { assert.equal(BR.r3Live(), true, from); assert.equal(BR.r3StartWords(true), words); assert.equal(BR.r3StartWords(false), short); });
+    for (const lq of [null, 'panel', 'on']) for (const g of [null, 'on']) {
+      const sw = { LEAD_QUALIFY: lq, LEADS_GLANCE: g, LEAD_CLOSE: null };
+      const leads = leadsHtml({ ...sw, ...env });
+      assert.equal(leads, approved(() => leadsHtml({ ...sw, ...env })), `leads ${from} ${lq} ${g}`);
+      assert.notEqual(leads, leadsHtml({ ...sw, ...OFFS[0] }));
+      assert.ok(leads.includes('reminder3') && leads.includes(words), `leads ${from} ${lq} ${g}: the 3rd reminder and its start day`);
+      assert.ok(!leadsHtml({ ...sw, ...OFFS[0] }).includes(words));
+      const lead = withEnv({ ...sw, ...env }, () => L().buildLeadDetailHTML('501'));
+      const off = withEnv({ ...sw, ...OFFS[0] }, () => L().buildLeadDetailHTML('501'));
+      assert.equal(lead.replace(', and a last one after 7 days for invites first sent on or after ' + words, ''), off, `lead ${from} ${lq} ${g}: one clause added, nothing else`);
+      assert.notEqual(lead, off);
+      // the consultation page never names the reminders
+      assert.equal(withEnv({ ...sw, ...env }, () => C().buildDetailHTML('12345', {})), withEnv({ ...sw, ...OFFS[0] }, () => C().buildDetailHTML('12345', {})));
+    }
+  }
 });
 
 // ══ On (the approval stubbed through BR.io) ═══════════════════════════════════════════════════════════════════════
@@ -240,11 +292,14 @@ test('Engine Controls: the 3rd reminder line — which words win (no day, then n
   const NOW = Date.parse('2026-12-09T17:00:00Z');   // Wed 9 Dec, Toronto
   const line = (env, ok, extra = {}) => {
     const run = () => withEnv({ BOOKING_REMINDERS: null, ...env, ...extra }, () => r3Line(NOW));
-    return ok ? approved(run) : run();
+    return ok === 'real' ? run() : ok ? approved(run) : notApproved(run);
   };
   const ON = 'Booking reminders: a 3rd reminder is switched on (BOOKING_REMINDER_3) for invites first sent on or after Dec 15, 2026 (BOOKING_REMINDER_3_FROM): reminders 48 hours, 5 days and 7 days after the first invite, and Expired after 9 days. Older invites keep 2 reminders and Expired after 7 days.';
   // {day ok, day bad} × {approved, not}
   assert.equal(line(R3_ON, true), R3_LINE_START + ON + '</div>');
+  assert.equal(line(R3_ON, 'real'), R3_LINE_START + ON + '</div>', 'nothing stubbed: the text is approved, so the "on" line');
+  assert.equal(line({ BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: null }, 'real'), R3_LINE_START + R3_WORDS.noDay + '</div>');
+  assert.equal(line({ BOOKING_REMINDER_3: null, BOOKING_REMINDER_3_FROM: FROM }, 'real'), '', 'nothing stubbed, switch unset: not a byte');
   assert.equal(line(R3_ON, false), R3_LINE_START + "Booking reminders: BOOKING_REMINDER_3 is on, but the 3rd reminder's text is not approved in this version yet, so nothing changes: every invite keeps 2 reminders.</div>");
   const NODAY = R3_LINE_START + 'Booking reminders: BOOKING_REMINDER_3 is on, but BOOKING_REMINDER_3_FROM is not a day (YYYY-MM-DD), so nothing changes: every invite keeps 2 reminders.</div>';
   assert.equal(line({ BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: '2026-02-30' }, true), NODAY);

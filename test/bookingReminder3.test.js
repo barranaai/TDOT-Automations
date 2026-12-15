@@ -3,7 +3,8 @@
 // The 3rd booking reminder — rules and server (Round 2 Part B step 9a, PB4-Q7 = B, 2026-12-09).
 // A round whose FIRST invite is on/after BOOKING_REMINDER_3_FROM gets a last reminder 7 days after it, lasts 8 days and
 // shows Expired after 9 days — only with BOOKING_REMINDER_3=on AND the reminder's text approved (R3_TEXT_APPROVED,
-// read through BR.io.r3TextApproved; false in this version). Every other round keeps today's rules exactly.
+// read through BR.io.r3TextApproved; TRUE since Faran approved the text as written, 2026-12-16). Every other round
+// keeps today's rules exactly — and so does every round while the switch is unset / off or has no valid start day.
 // No network: io stubs (test/helpers/noNetwork.js).
 
 const test = require('node:test');
@@ -32,14 +33,18 @@ function withEnv(vars, fn) {
   restore(); return out;
 }
 /** The approval stubbed (as the spec says: through BR.io, restored after). */
-function approved(fn) {
+function approval(value, fn) {
   const keep = BR.io.r3TextApproved;
-  BR.io.r3TextApproved = () => true;
+  BR.io.r3TextApproved = () => value;
   let out;
   try { out = fn(); } catch (e) { BR.io.r3TextApproved = keep; throw e; }
   if (out && typeof out.then === 'function') return out.finally(() => { BR.io.r3TextApproved = keep; });
   BR.io.r3TextApproved = keep; return out;
 }
+const approved = (fn) => approval(true, fn);
+/** The gate: a version whose 3rd reminder text is NOT approved. */
+const notApproved = (fn) => approval(false, fn);
+const NOTHING_SET = { BOOKING_REMINDER_3: null, BOOKING_REMINDER_3_FROM: null };
 const live = (from, fn) => approved(() => withEnv({ BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: from }, fn));
 
 const act = (o = {}) => ({ invites: [], webinars: [], rem: { 1: { claims: [], fails: [], copies: [] }, 2: { claims: [], fails: [], copies: [] } }, remark: null, ...o });
@@ -141,24 +146,61 @@ async function oldRoundOutputs() {
   return { out, runs, sent: w.emails.map((m) => m.subject), notes: w.notes.L1.map((n) => n.text), order };
 }
 
-test('the approval flag: R3_TEXT_APPROVED is false in this version and io.r3TextApproved() returns it', () => {
-  assert.equal(BR.R3_TEXT_APPROVED, false);
+/** The switches that must leave everything as it is (nothing stubbed): unset / off / not "on", or no valid start day. */
+const NOT_LIVE_ENVS = [
+  { BOOKING_REMINDER_3: null, BOOKING_REMINDER_3_FROM: '2026-01-01' },    // a start day alone switches nothing on
+  { BOOKING_REMINDER_3: 'off', BOOKING_REMINDER_3_FROM: '2026-01-01' },
+  { BOOKING_REMINDER_3: '', BOOKING_REMINDER_3_FROM: '2026-01-01' },
+  { BOOKING_REMINDER_3: 'maybe', BOOKING_REMINDER_3_FROM: '2026-01-01' },
+  { BOOKING_REMINDER_3: 'true', BOOKING_REMINDER_3_FROM: '2026-01-01' },
+  { BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: null },            // on, no start day
+  { BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: '' },
+  { BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: '2026-02-30' },    // on, not a real day
+  { BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: 'soon' },
+];
+
+test('the approval flag: R3_TEXT_APPROVED is true (approved as written 2026-12-16) and io.r3TextApproved() returns it; the switch still decides', () => {
+  assert.equal(BR.R3_TEXT_APPROVED, true);
   assert.equal(BR.io.r3TextApproved(), BR.R3_TEXT_APPROVED);
-  withEnv({ BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: '2026-01-01' }, () => {
-    assert.equal(BR.r3Live(), false, 'switch on + a start day, text not approved: nothing changes');
-    assert.equal(BR.threeRound(TD), false);
-    assert.equal(BR.maxAgeDaysFor(D), 7);
+  // Nothing stubbed. The switch unset / off / not "on", or no valid start day: not live (production today).
+  for (const env of [NOTHING_SET, ...NOT_LIVE_ENVS]) withEnv(env, () => {
+    assert.equal(BR.r3Live(), false, JSON.stringify(env));
+    assert.equal(BR.threeRound(TD), false, JSON.stringify(env));
+    assert.equal(BR.maxAgeDaysFor(D), 7, JSON.stringify(env));
+    assert.equal(BR.r3StartWords(true), '', JSON.stringify(env));
+  });
+  // The switch on + a start day: live, for rounds on/after that day only.
+  withEnv({ BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: D }, () => {
+    assert.equal(BR.r3Live(), true, 'switch on + a start day, the text approved: live');
+    assert.equal(BR.threeRound(TD), true); assert.equal(BR.threeRound(TD - DAY), false);
+    assert.equal(BR.maxAgeDaysFor(D), 8); assert.equal(BR.maxAgeDaysFor('2026-12-14'), 7);
   });
 });
 
-test('switch off, a future / past start day with the text not approved, or a bad start day: every output is the same as with nothing set', async () => {
-  const base = await withEnv({ BOOKING_REMINDER_3: null, BOOKING_REMINDER_3_FROM: null }, oldRoundOutputs);
+test('the gate: a version whose text is NOT approved (io.r3TextApproved stubbed false) — switch on + a start day changes nothing', async () => {
+  notApproved(() => withEnv({ BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: '2026-01-01' }, () => {
+    assert.equal(BR.r3Live(), false, 'switch on + a start day, text not approved: nothing changes');
+    assert.equal(BR.threeRound(TD), false);
+    assert.equal(BR.maxAgeDaysFor(D), 7);
+    assert.equal(BR.r3StartWords(true), '');
+  }));
+  // Only an exact true opens the gate.
+  for (const v of [undefined, null, 0, 1, 'true', 'on']) approval(v, () => withEnv({ BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: '2026-01-01' }, () => assert.equal(BR.r3Live(), false, String(v))));
+  const base = await withEnv(NOTHING_SET, oldRoundOutputs);
   for (const env of [
-    { BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: '2027-01-01' },
-    { BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: '2026-01-01' },
-    { BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: '2026-02-30' },
-    { BOOKING_REMINDER_3: 'off', BOOKING_REMINDER_3_FROM: '2026-01-01' },
-  ]) assert.deepEqual(await withEnv(env, oldRoundOutputs), base, JSON.stringify(env));
+    { BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: '2027-01-01' },   // a future start day
+    { BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: '2026-01-01' },   // a past start day (before every round here)
+  ]) assert.deepEqual(await notApproved(() => withEnv(env, oldRoundOutputs)), base, JSON.stringify(env));
+  assert.equal(BR.io.r3TextApproved(), BR.R3_TEXT_APPROVED, 'the stub is put back');
+});
+
+// THE PRODUCTION-SAFETY PROOF (nothing stubbed: the text IS approved). Production has neither switch set.
+test('switch unset / off / not "on", or no valid start day — with the text approved: every output is the same as with nothing set', async () => {
+  const base = await withEnv(NOTHING_SET, oldRoundOutputs);
+  for (const env of NOT_LIVE_ENVS) {
+    withEnv(env, () => assert.equal(BR.r3Live(), false, JSON.stringify(env)));
+    assert.deepEqual(await withEnv(env, oldRoundOutputs), base, JSON.stringify(env));
+  }
   // The pins the matrix stands on: today's rules.
   assert.equal(base.out['one invite'].rows[5].phase, 'expired', 'day 7.5: Expired');
   assert.equal(base.out['one invite'].ep.three, undefined, 'no new key on a round');
@@ -171,12 +213,67 @@ test('old rounds are unchanged while the 3rd reminder IS live (start day after e
   const off = await withEnv({ BOOKING_REMINDER_3: null, BOOKING_REMINDER_3_FROM: null }, oldRoundOutputs);
   const on = await live('2026-12-01', () => { assert.equal(BR.r3Live(), true); return oldRoundOutputs(); });
   assert.deepEqual(on, off);
+  // The same with nothing stubbed (the text is approved): the switch on + a FUTURE start day is live, and every round
+  // that began before that day keeps today's rules exactly.
+  for (const from of ['2026-12-01', '2027-01-01']) {
+    const real = await withEnv({ BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: from }, () => { assert.equal(BR.r3Live(), true, from); return oldRoundOutputs(); });
+    assert.deepEqual(real, off, from);
+  }
   // An old-round lead 10 days after its invite (past its 9-day window): no lead-page line and not one read.
   const w = world({ invites: [T0] });
   w.now = T0 + 10.5 * DAY;
   const line = await live('2026-12-01', () => BR.describeForLead({ ...w.leads.L1 }));
   assert.equal(line, '');
   assert.equal(w.reads, 0);
+});
+
+// Before 2026-12-16 this case ("on" + a past start day) changed nothing, ONLY because the text was not approved (now the
+// gate test above, with the approval stubbed false). With the text approved it is the real three-reminder behaviour.
+test('nothing stubbed — the switch on + a start day on/before the invites: those rounds ARE 3-reminder rounds (last reminder at 7 days, Expired after 9); rows without a dated invite stay as they are', async () => {
+  const base = await withEnv(NOTHING_SET, oldRoundOutputs);
+  const on = await withEnv({ BOOKING_REMINDER_3: 'on', BOOKING_REMINDER_3_FROM: '2026-01-01' }, () => { assert.equal(BR.r3Live(), true); return oldRoundOutputs(); });
+  const at = (d) => NOWS.indexOf(T0 + d * DAY);
+  // No dated invite: no round, so nothing to change.
+  for (const k of ['no invite', 'undated Sent']) assert.deepEqual(on.out[k], base.out[k], k);
+  // Every round with a dated invite is a 3-reminder round.
+  const rounds = Object.keys(on.out).filter((k) => k !== 'no invite' && k !== 'undated Sent');
+  assert.equal(rounds.length, 9);
+  for (const k of rounds) {
+    assert.equal(on.out[k].ep.three, true, k);
+    assert.equal(base.out[k].ep.three, undefined, k);
+    assert.deepEqual(Object.keys(on.out[k].rows[0].facts.reminders), ['1', '2', '3'], k);
+    assert.deepEqual(Object.keys(base.out[k].rows[0].facts.reminders), ['1', '2'], k);
+  }
+  // One invite, no reminder note: the plan, the tab, the Expired day, the history stamp, the candidate day.
+  const one = on.out['one invite'].rows, was = base.out['one invite'].rows;
+  const seen = (r) => ({ state: r.plan.state, n: r.plan.n, status: r.status, phase: r.phase, expiredDay: r.expiredDay, history: r.history, candidate: r.candidate });
+  assert.deepEqual(one.slice(0, at(6.5)).map(seen), was.slice(0, at(6.5)).map(seen), 'the first 5.5 days: the same plan, status, tab and history');
+  assert.deepEqual([one[at(6.5)].plan.state, one[at(6.5)].plan.n], ['waiting', 3]);
+  for (const d of [7.2, 7.5]) assert.deepEqual([one[at(d)].plan.state, one[at(d)].plan.n], ['due', 3], 'reminder 3 is due at day ' + d);
+  assert.equal(one[at(8.2)].plan.state, 'finished', 'more than a day late: skipped');
+  assert.equal(was[at(7.2)].plan.state, 'finished', 'today: nothing after reminder 2');
+  for (const d of [7.2, 7.5, 8.2, 8.5]) { assert.equal(one[at(d)].phase, 'invite', 'not Expired at day ' + d); assert.equal(was[at(d)].phase, 'expired'); assert.equal(one[at(d)].expiredDay, ''); }
+  for (const d of [9.2, 9.5, 12]) { assert.equal(one[at(d)].phase, 'expired', 'Expired at day ' + d); assert.equal(one[at(d)].expiredDay, torontoDay(T0 + 9 * DAY)); }
+  assert.equal(was[at(9.2)].expiredDay, torontoDay(T0 + 7 * DAY));
+  assert.deepEqual(one[at(9.2)].history.exp, { at: T0 + 9 * DAY, round: BR.EPISODE_3_MS });
+  assert.deepEqual(was[at(9.2)].history.exp, { at: T0 + 7 * DAY });
+  assert.deepEqual(one.map((r) => r.candidate), NOWS.map((n) => n <= T0 + 8.5 * DAY), 'a candidate one Toronto day longer');
+  assert.deepEqual(was.map((r) => r.candidate), NOWS.map((n) => n <= T0 + 7.5 * DAY));
+  // Reminders 1 and 2 sent: "2nd reminder" until day 9, reminder 3 due from day 7.
+  const two = on.out['reminders 1 and 2 sent'].rows;
+  for (const d of [7.2, 7.5, 8.2, 8.5]) assert.equal(two[at(d)].phase, 'reminder2', 'day ' + d);
+  assert.equal(two[at(9.2)].phase, 'expired');
+  assert.deepEqual([two[at(7.2)].plan.state, two[at(7.2)].plan.n], ['due', 3]);
+  // A booked lead never expires, in either world.
+  assert.deepEqual(on.out.booked.rows.map((r) => [r.phase, r.expiredDay]), base.out.booked.rows.map((r) => [r.phase, r.expiredDay]));
+  // The hourly run on the fake board, for real: reminders 1, 2 and the last one — once each — with the approved words.
+  assert.deepEqual(on.sent, [...base.sent, 'A last reminder: book your consultation with TDOT Immigration']);
+  assert.deepEqual(on.notes.slice(0, base.notes.length), base.notes, 'the invite and reminders 1 / 2 notes are the same');
+  assert.deepEqual(on.notes.slice(base.notes.length), ['⏰ Booking reminder 3 (the last) emailed to asha@example.com — 7 days after the booking invite; they have not booked yet. Setting an Outcome on this lead stops the reminders.']);
+  // The lead page line names the 3rd reminder; the order of a person's rows does not change.
+  assert.equal(on.runs.find((r) => r.d === 7.2).line, '1st and 2nd not sent (too late) · 3rd going out within the hour');
+  assert.equal(base.runs.find((r) => r.d === 7.2).line, '1st and 2nd not sent (too late)');
+  assert.deepEqual(on.order, base.order);
 });
 
 test('a round with no invite note (from the Booking Invite date) gets three: true on/after the start day, and none before', () => live(D, () => {

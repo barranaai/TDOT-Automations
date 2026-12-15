@@ -163,7 +163,8 @@ function sheetOwnersSentence() {
 
 // ── The 3rd booking reminder (PB4-Q7 = B, 2026-12-09): one fixed line, put into the page ONLY while BOOKING_REMINDER_3
 // is on (read when the page is built). Off: not a byte of it is sent. Fixed words chosen from the switches, the start
-// day and whether the reminder's text is approved in this version — nothing about any lead is read. Plain quotes only.
+// day and whether the reminder's text is approved in this version (it is, since 2026-12-16; the "not approved" words
+// stay for a version where it is not) — nothing about any lead is read. Plain quotes only.
 const R3_LINE_START = `
 
   <!-- The 3rd booking reminder: the switch is on (fixed words, nothing read) -->

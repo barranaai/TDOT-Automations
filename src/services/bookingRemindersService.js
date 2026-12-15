@@ -47,8 +47,9 @@
  * it shows Expired after 9 days instead of 7. Every other round — the switch off, no / a bad start day, or a round
  * that started before the start day — keeps the two reminders and Expired after 7 days exactly. Reminders 1 and 2
  * keep their "N of 2" notes in every round, so switching off (or going back to an older version) never sends one
- * twice. Until the 3rd reminder's text is approved (R3_TEXT_APPROVED, read through io.r3TextApproved) the switch
- * does nothing at all. The start day must be a day AFTER the day the switch goes on (Engine Controls warns).
+ * twice. The 3rd reminder's text is approved (R3_TEXT_APPROVED = true since 2026-12-16, read through
+ * io.r3TextApproved; were it false the switch would do nothing at all), so the switch and its start day alone
+ * decide. The start day must be a day AFTER the day the switch goes on (Engine Controls warns).
  *
  * Switch: BOOKING_REMINDERS — ON unless set to 0/off/false/no (kill switch).
  * Runs hourly (scheduler); admin: GET /admin/booking-reminders/preview
@@ -77,9 +78,9 @@ const BOOKED_RECENT_MS      = 7 * DAY; // a booking on another row this recent (
 const CANDIDATE_MAX_AGE_DAYS = 7;
 
 // ── The 3rd reminder (PB4-Q7 = B): only for rounds that start on/after BOOKING_REMINDER_3_FROM, and only once its
-// text is approved. DRAFT: R3_TEXT_APPROVED stays false until Faran approves the 3rd reminder's email and notes
-// (spec §6.4); it is flipped to true in its own commit. While false, BOOKING_REMINDER_3 changes nothing.
-const R3_TEXT_APPROVED = false;
+// text is approved. APPROVED as written by Faran 2026-12-16 (the 3rd reminder's email and its notes, spec §6.4).
+// The switch still decides: with BOOKING_REMINDER_3 unset/off, or no start day, nothing changes.
+const R3_TEXT_APPROVED = true;
 const REMINDER_3   = { n: 3, afterMs: 7 * DAY, label: '7 days' };
 const REMINDERS_3  = [...REMINDERS, REMINDER_3];
 const EPISODE_3_MS = REMINDER_3.afterMs + LATE_LIMIT_MS;   // 8 days: a 3-reminder round's length
@@ -88,7 +89,7 @@ const TORONTO_DAY_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/To
 // The invite's own notes: sent, or sent but the "Sent" stamp failed (the email DID
 // go out — it counts toward the clock and the quiet day of a later invite).
 const INVITE_RE = /Booking invite emailed|Booking invite email WAS DELIVERED/i;
-// Reminder 3's notes (DRAFT — approved with its email, spec §6.4) say "3 (the last)"; 1 and 2 say "N of 2" in every round.
+// Reminder 3's notes (approved with its email 2026-12-16, spec §6.4) say "3 (the last)"; 1 and 2 say "N of 2" in every round.
 const claimText = (n) => (n === 3 ? 'Booking reminder 3 (the last) emailed' : `Booking reminder ${n} of 2 emailed`);
 const failText  = (n) => (n === 3 ? 'Booking reminder 3 (the last) did not go out' : `Booking reminder ${n} of 2 did not go out`);
 // After a send, a copy of the record on the person's other rows invited in the
@@ -302,8 +303,8 @@ function reminderEmail(lead, n) {
   const first = escHtml(String(lead.fullName || 'there').split(' ')[0]);   // as the invite (an "Unnamed Lead" reads "there")
   const url = bs.bookingUrl(lead.id, s(lead.leadToken));
   const ignore = 'If you have already booked, or no longer need a consultation, please ignore this email.';
-  // Reminder 3 (the last; 3-reminder rounds only). DRAFT — needs Faran's approval before BOOKING_REMINDER_3 goes on
-  // (spec §6.4; R3_TEXT_APPROVED). It never says the link expires: it never does.
+  // Reminder 3 (the last; 3-reminder rounds only). Approved as written by Faran 2026-12-16 (spec §6.4;
+  // R3_TEXT_APPROVED). It never says the link expires: it never does.
   if (n === 3) {
     const last = { subject: 'A last reminder: book your consultation with TDOT Immigration', heading: 'A last reminder from us',
       body: `<p>This is our last reminder about your consultation with TDOT Immigration. Your personal booking link still works, and you can choose a time below whenever you are ready.</p><p>${ignore}</p>` };
