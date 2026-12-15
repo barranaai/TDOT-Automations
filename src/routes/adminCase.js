@@ -34,6 +34,9 @@ function buildCockpitHTML(caseRef, opts = {}) {
   const panel = opts.notesPanel === undefined ? require('../services/caseNotesService').enabled() : !!opts.notesPanel;
   const emailsMode = opts.emailsTab === undefined ? require('../services/caseEmailsService').mode() : (['on', 'admins'].includes(opts.emailsTab) ? opts.emailsTab : 'off');
   const emails = emailsMode !== 'off';
+  // Pay-with-agreement (switch PAYMENT_REQUEST_AT_SEND, read at page build): "Send e-Transfer details" on a payment
+  // row the server marks sendDetails (agreement out, or a payment email that did not go out). Off = not a byte.
+  const pasOn = require('../services/payAtSend').enabled();
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1544,9 +1547,9 @@ function renderPaymentsTab(d) {
         // Milestone 1 is due at signing even while the case is still Pre-Onboarding
         // (signing sends its request automatically; this is the manual path).
         // Never for a retainer already recorded as paid (the server refuses it too).
-        if (((m.status === 'pending' && (m.due || (m.index === 0 && L.retainerSigned))) || m.legacySent) && !(m.index === 0 && L.retainerPaid)) {
+        if (((m.status === 'pending' && (m.due || (m.index === 0 && L.retainerSigned))) || m.legacySent${pasOn ? ' || m.sendDetails' : ''}) && !(m.index === 0 && L.retainerPaid)) {
           acts += '<button class="sbtn" data-ms-act="request" data-ms-i="' + m.index + '">' +
-                  (m.legacySent ? 'Send e-Transfer details' : 'Send e-Transfer request') + '</button>';
+                  (m.legacySent${pasOn ? ' || m.sendDetails' : ''} ? 'Send e-Transfer details' : 'Send e-Transfer request') + '</button>';
         }
         acts += '<button class="sbtn primary" data-ms-act="paid" data-ms-i="' + m.index + '">' + (m.status === 'partial' ? 'Record balance / part-payment' : 'Record payment') + '</button>';
       }

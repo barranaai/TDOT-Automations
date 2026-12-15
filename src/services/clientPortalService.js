@@ -484,14 +484,18 @@ function buildPortalPage(snap, opts) {
                ? ` and include the reference <span class="refcode">${escHtml(m.reference)}</span> in the message`
                : ` and include your case reference <span class="refcode">${escHtml(snap.caseRef)}</span> in the message`}.</div>`;
       } else if (m.status === 'requested') {
-        badge = '<span class="pay-badge duenow">Due now</span>';
+        // Pay-with-agreement: the first payment asked for before the client signed (pay.signed is sent only while
+        // the switch is on) reads "you can pay now or after you sign", not "Due now".
+        badge = (pay.signed === false && Number(m.index) === 0)
+          ? `<span class="pay-badge duenow">${escHtml(require('./payAtSendTexts').PORTAL_FIRST_PAYMENT_BADGE)}</span>`
+          : '<span class="pay-badge duenow">Due now</span>';
         how = isStaff
           ? `<div class="howpay">Requested — awaiting the client's e-Transfer${m.reference ? ` (ref <b>${escHtml(m.reference)}</b>)` : ''}.</div>`
           : `<div class="howpay">Please pay by <b>Interac e-Transfer</b> to <b>${escHtml(pay.etransferEmail || '')}</b>${m.reference
                ? ` and include the reference <span class="refcode">${escHtml(m.reference)}</span> in the message — it links your payment to this milestone`
                : ` and include your case reference <span class="refcode">${escHtml(snap.caseRef)}</span> in the message`}.
                Our team will confirm it here once it arrives.</div>`;
-      } else if (m.due) {
+      } else if (m.due && !m.withdrawn) {   // a request withdrawn on our records (a cancelled agreement): no payment ask at all
         badge = '<span class="pay-badge duenow">Due now</span>';
         // No request has been sent yet, so promise nothing automatic — the
         // team sends the e-Transfer details when they trigger the request.

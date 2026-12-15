@@ -1053,6 +1053,9 @@ function buildDetailHTML(leadId, opts) {
   // Closing a lead (B-close, 2026-12-09): with closing on at page build, the booking invite asks "send anyway?" first for
   // a lead closed in the Lead plan (the detail's leadClosed). Off = not a byte.
   const closeOn = require('../services/leadPlanGate').closeOn();
+  // Pay-with-agreement (switch PAYMENT_REQUEST_AT_SEND, read at page build): the "Send e-transfer details" button once
+  // the agreement is out or when a payment email did not go out, and the walk-in confirm line. Off = not a byte.
+  const pasOn = require('../services/payAtSend').enabled();
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TDOT — Consultation</title><style>
@@ -2455,7 +2458,7 @@ function renderMilestonePayments(list){
         ? '<span class="ms-meta">paid '+payDollars(m.paidCents)+' of '+amt+' · <b>balance '+payDollars(m.balanceCents)+'</b>'+(lastPart?(' · last '+escHtml(lastPart.paidAt||'')+(lastPart.reference?(' ref '+escHtml(lastPart.reference)):'')):'')+(m.reference?(' · ref '+escHtml(m.reference)):'')+'</span>'
         : (m.status==='requested'&&m.reference ? '<span class="ms-meta">ref '+escHtml(m.reference)+'</span>' : '')) + tdotPayAuditHtml(m);
     // Milestone 1 is due at signing even while the case is still Pre-Onboarding.
-    var reqBtn=(((m.status==='pending'&&(m.due||(m.index===0&&signed)))||m.legacySent)&&!(m.index===0&&D.retainerPaid))?'<button class="btn" type="button" data-msp-req="'+m.index+'">'+ICONS.mail+' '+(m.legacySent?'Send e-transfer details':'Send e-transfer request')+'</button>':'';
+    var reqBtn=${pasOn ? '(' : ''}(((m.status==='pending'&&(m.due||(m.index===0&&signed)))||m.legacySent)&&!(m.index===0&&D.retainerPaid))${pasOn ? '||m.sendDetails)' : ''}?'<button class="btn" type="button" data-msp-req="'+m.index+'">'+ICONS.mail+' '+(m.legacySent${pasOn ? '||m.sendDetails' : ''}?'Send e-transfer details':'Send e-transfer request')+'</button>':'';
     var paidBtn=(m.status!=='paid')?'<button class="btn primary" type="button" data-msp-paid="'+m.index+'">'+ICONS.check+' '+(m.status==='partial'?'Record balance / part-payment':'Record payment')+'</button>':'';
     var fixBtn=TDOT_PAY.viewer?tdotPayRowActions(m,{ retainerPaid: D.retainerPaid },'btn'):'';
     return '<div class="ms-row"><span class="ms-label">'+escHtml(m.label||('Milestone '+(m.index+1)))+'</span><span class="ms-amt">'+amt+'</span>'+badge+meta+reqBtn+paidBtn+fixBtn+'</div>';
@@ -2860,7 +2863,7 @@ function initActions(){
     var confirmMsg = rpEl('rp-template').value==='pa-inviter'
       ? 'Retain this client and email the retainer agreement to BOTH signers now — the client and the Inviter/Sponsor/Dependent? It completes only when both have signed.'
       : 'Retain this client and email the retainer agreement (stating the fee) to them now?';
-    doAction('retainAndSend', null, confirmMsg);
+    doAction('retainAndSend', null, confirmMsg${pasOn ? "+((LAST_DETAIL&&LAST_DETAIL.payAtSendConfirm)?'\\n\\n'+LAST_DETAIL.payAtSendConfirm:'')" : ''});
   };
   // Live re-validation: the co-signer error must clear ITSELF the moment the
   // fields become valid — a fixed email showing a stale "Cannot send" cost the

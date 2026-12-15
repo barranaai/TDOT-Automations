@@ -282,6 +282,9 @@ async function getConsultationDetail(leadId, { actor } = {}) {
     directSignNoRetain: isDirectClient(lead) && directSignBlankOutcome(lead),
     // …and what that click will do for THIS client (paid → onboarding; not paid → the $X request), for the confirm.
     directSignPreview: (isDirectClient(lead) && directSignBlankOutcome(lead)) ? (() => { try { return directSignPreview(lead); } catch (_) { return ''; } })() : '',
+    // Pay-with-agreement (P9): a walk-in may have paid at the desk — the Retain & send confirm says record it first.
+    ...((require('./payAtSend').enabled() && isDirectClient(lead) && !String(lead.retainerPaid || '').trim())
+      ? { payAtSendConfirm: require('./payAtSendTexts').CONFIRM_DESK_PAID } : {}),
     onListTab:      retainerTab(lead),   // …and on Retainers & follow-ups, the outcome tab the client is under (point 7)
 
     // KPI attribution (staff-entered on the detail page)
@@ -1511,7 +1514,8 @@ async function applyAction({ leadId, action, value, amend = false, staffName = '
       return { ok: true, message: agreementSent
         ? `Retainer fee amended to $${v.normalized}. A staff note was recorded — the agreement was NOT re-sent.`
         : (String(lead.email || '').trim()
-          ? `Retainer fee set to $${v.normalized}. The retainer agreement (once Outcome is Retain) and the payment link (once signed) are emailed automatically.`
+          ? (require('./payAtSend').enabled() ? require('./payAtSendTexts').feeSetMessage(v.normalized)
+            : `Retainer fee set to $${v.normalized}. The retainer agreement (once Outcome is Retain) and the payment link (once signed) are emailed automatically.`)
           : `Retainer fee set to $${v.normalized}. There is no client email yet — add it on the lead page, or the agreement and payment link cannot be emailed.`) };
 
     case 'sendMilestoneEtransferRequest': {
@@ -1837,6 +1841,13 @@ async function applyAction({ leadId, action, value, amend = false, staffName = '
       await postPortalNote(leadId, r.status === 'sent'
         ? 'Outcome set to “Retain” — retainer agreement emailed to the client.'
         : `“Retain & send” attempted, agreement NOT sent (${r.status}).`);
+      if (r.status === 'sent' && require('./payAtSend').enabled()) {
+        // Pay-with-agreement: say what happened to the first payment email that went with it.
+        const PT = require('./payAtSendTexts');
+        if (r.firstPayment === 'sent' || r.firstPayment === 'replaced') return { ok: true, message: PT.RETAIN_SENT_WITH_PAYMENT };
+        if (r.firstPayment === 'not-emailed') return { ok: true, message: PT.RETAIN_SENT_PAYMENT_NOT_EMAILED };
+        if (r.firstPayment === 'paid') return { ok: true, message: PT.RETAIN_SENT_ALREADY_PAID };
+      }
       switch (r.status) {
         case 'sent':     return { ok: true, message: '✓ Retainer agreement emailed to the client.' };
         case 'held':     return { ok: true, message: `Not sent — the retainer plan isn’t complete: ${(r.warnings || []).join(' · ')}. Fix these, save, and click again.` };
@@ -2086,6 +2097,12 @@ async function applyAction({ leadId, action, value, amend = false, staffName = '
       await postPortalNote(leadId, agreementSent
         ? `⚠ <b>Retainer plan AMENDED after the agreement was sent</b> — template ${s.template}, scope annex ${s.annexCode}, fee $${centsToMoney(s.feeCents)}. The sent agreement may state different terms.`
         : `Retainer plan saved — template ${s.template}, scope annex ${s.annexCode}, fee $${centsToMoney(s.feeCents)}.`);
+      // Pay-with-agreement (D2): the first payment changed while the client holds a payment email for another
+      // amount — the client is sent nothing; staff get a note to re-issue. (A fee edit gets it from the fee webhook.)
+      if (agreementSent && require('./payAtSend').enabled()) {
+        try { await require('./payAtSend').noteIfHeldAmountStale(await leadService.getLead(leadId)); }
+        catch (err) { console.warn(`[Consultant] held-amount check failed for lead ${leadId}: ${err.message}`); }
+      }
       return { ok: true, message: agreementSent ? 'Retainer plan amended — a staff note was recorded.' : 'Retainer plan saved.' };
     }
 
@@ -2292,6 +2309,8 @@ function directSignState(lead) {
   const row = ms.scheduleRows(lead)[0];
   if (!row || !(row.totalCents > 0)) return { kind: 'no-fee', hasEmail };
   if (first.status === 'partial') return { kind: 'partial', hasEmail };
+  // Pay-with-agreement (P14): a request whose email did not go out is sent again at signing — say so.
+  if (first.status === 'requested' && first.emailed === false && hasEmail && require('./payAtSend').enabled()) return { kind: 'requested-not-emailed', hasEmail };
   if (first.status === 'requested') return { kind: 'requested', hasEmail };
   const dollars = (Math.round(row.totalCents) / 100).toLocaleString('en-CA', { style: 'currency', currency: 'CAD' });
   return { kind: hasEmail ? 'request' : 'request-no-email', hasEmail, dollars };
@@ -2311,6 +2330,8 @@ function directSignedMessage(lead) {
       return 'Retainer marked signed. Part of the first payment is already recorded, so no payment request is sent — record the balance when it arrives. Their case starts once the first payment is fully recorded.';
     case 'requested':
       return 'Retainer marked signed. The first payment request was already emailed to the client, so no new email goes out. Their case starts once you record that payment.';
+    case 'requested-not-emailed':
+      return require('./payAtSendTexts').DIRECT_SIGNED_NOT_EMAILED;
     case 'request-no-email':
       return `Retainer marked signed. There is no client email, so the first payment request (${st.dollars} by e-transfer) is NOT emailed — the e-transfer details will be in a note on the lead; give them to the client yourself. Their case starts once you record that payment.`;
     default:
@@ -2332,6 +2353,8 @@ function directSignPreview(lead) {
       return 'Part of the first payment is recorded, so no payment request is sent. The case starts once the first payment is fully recorded.';
     case 'requested':
       return 'The first payment request was already emailed, so no new email goes out. The case starts once you record that payment.' + desk;
+    case 'requested-not-emailed':
+      return require('./payAtSendTexts').DIRECT_PREVIEW_NOT_EMAILED + desk;
     case 'request-no-email':
       return `No payment is recorded. There is no client email, so the first payment request (${st.dollars} by e-transfer) goes in a note on the lead for you to pass on.` + desk;
     default:

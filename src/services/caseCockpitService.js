@@ -312,6 +312,9 @@ async function getLeadExtras(itemId, caseRef) {
         etransferEmail:  require('./milestonePaymentService').ETRANSFER_EMAIL,
         milestones:      rp.milestonePayments || [],
         currentCaseStage: rp.currentCaseStage || '',
+        // Pay-with-agreement (switch PAYMENT_REQUEST_AT_SEND): whether the client has signed — the portal's first
+        // payment reads "pay now or after you sign" before signing. Off = the object is exactly as before.
+        ...(require('./payAtSend').enabled() ? { signed: !!String(lead.retainerSigned || '').trim() } : {}),
       };
     } catch (e) {
       console.warn(`[Cockpit] payments read failed for ${caseRef}: ${e.message}`);

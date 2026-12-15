@@ -191,7 +191,15 @@ const CONSULT_CANCEL_KINDS = {
   'consult-cancel-due':     { order: 69.7, severity: 'medium', label: 'Consultation will be cancelled soon — the client is not ready' },
   'consult-cancel-report':  { order: 93,   severity: 'low',    label: 'Automatic cancel, test run: what it would do', adminOnly: true },
 };
-const kindInfo = (kind) => KINDS[kind] || CLIENT_KINDS[kind] || CLIENT_ID_KINDS[kind] || CONSULT_CANCEL_KINDS[kind] || null;
+// ─── Pay-with-agreement (switch PAYMENT_REQUEST_AT_SEND, 2026-12-16, decision D4) ─────────
+// The first payment email went out with the agreement, the client has not paid or signed, and the outcome is
+// no longer Retain: a person tells the client not to pay (or sets Retain again). About a client record (a Lead
+// Board row): admins and staff who see every case. Listed only while the switch is on. Kept apart from KINDS like
+// the tables above: the staff guide gets this label before the switch is turned on.
+const PAY_AT_SEND_KINDS = {
+  'pay-out-not-retain': { order: 33, severity: 'high', label: require('./payAtSendTexts').NA_OUT_NOT_RETAIN_LABEL },
+};
+const kindInfo = (kind) => KINDS[kind] || CLIENT_KINDS[kind] || CLIENT_ID_KINDS[kind] || CONSULT_CANCEL_KINDS[kind] || PAY_AT_SEND_KINDS[kind] || null;
 /** An item every signed-in staff member sees (a CLIENT_KINDS item about a client record — it has no case row). */
 const isForAllStaff = (entry) => !!(entry && CLIENT_KINDS[entry.kind] && !entry.rows.length);
 /** Admins, the team key, and staff who see every case. */
@@ -385,6 +393,7 @@ function detect({ cases, checklist = new Map(), folders = null, workFolders = ne
   now }) {
   const out = [];
   const live = cases.filter((c) => !isTestCase(c));
+  const PAS = require('./payAtSend'), pasOn = PAS.enabled();   // pay-with-agreement (switch PAYMENT_REQUEST_AT_SEND): read once per check
   const add = (kind, rowsIn, fingerprint, { since = 0, why, todo }) => {
     const list = [].concat(rowsIn);
     out.push({
@@ -710,13 +719,19 @@ function detect({ cases, checklist = new Map(), folders = null, workFolders = ne
     if (/\btest client\b|\be2e\b/i.test(name)) continue;
     const paidAt = tms(`${paidDay}T12:00:00Z`);
     if (!paidAt || torontoDayOf(now) <= paidUnsignedGraceEnd(paidDay)) continue;   // paid first, signing in the next two working days: normal
+    // Pay-with-agreement (D5, switch on only): a client who paid first while the e-sign agreement waits for them is
+    // normal inside the 7-day sign window — not listed; after it, listed as "paid first, still not signed".
+    const paidFirst = pasOn && isDayText(s(lead.retainerSent).slice(0, 10)) && PAS.payFactsOf(lead).clientEnvelopePending;
+    if (paidFirst && torontoDayOf(now) <= PAS.signWindowEnd(s(lead.retainerSent).slice(0, 10))) continue;
     const c = caseById.get(s(lead.clientMasterItemId)) || null;
     if (c && isTestCase(c)) continue;
     const sent = isDayText(s(lead.retainerSent).slice(0, 10)) ? tms(`${s(lead.retainerSent).slice(0, 10)}T12:00:00Z`) : 0;
-    const why = `The client's record has a Retainer Paid date (${dateWord(paidAt)}) but no Retainer Signed date${sent ? ` — the agreement was sent on ${dateWord(sent)}` : ''}. `
+    const why = paidFirst ? require('./payAtSendTexts').naPaidFirstWhy(dateWord(paidAt), dateWord(sent))
+      + (c ? '' : (s(lead.clientMasterItemId) ? ' The case linked to this record was not found among the live cases.' : ' No case is linked to this record.'))
+      : `The client's record has a Retainer Paid date (${dateWord(paidAt)}) but no Retainer Signed date${sent ? ` — the agreement was sent on ${dateWord(sent)}` : ''}. `
       + 'Until the signed date is there, the client is not counted as retained in the reports, and their case may not have started (the welcome email and the document checklist wait for the signature).'
       + (c ? '' : (s(lead.clientMasterItemId) ? ' The case linked to this record was not found among the live cases.' : ' No case is linked to this record.'));
-    const todo = `Check the signed agreement. If the client has signed (on paper, or a scanned copy by email): open the client's record (Retainers → ${name || 'the client'}) and press "Mark retainer signed" — or set the Retainer Signed date on the client's row on the Lead Board in Monday. `
+    const todo = paidFirst ? require('./payAtSendTexts').NA_PAID_FIRST_TODO : `Check the signed agreement. If the client has signed (on paper, or a scanned copy by email): open the client's record (Retainers → ${name || 'the client'}) and press "Mark retainer signed" — or set the Retainer Signed date on the client's row on the Lead Board in Monday. `
       + 'A case still waiting at Document Collection Started then starts by itself; a case already moved on by hand is not restarted. '
       + (sent
         ? 'If the agreement was never signed, use "Void & re-issue" on the same page to send a fresh one. '
@@ -733,6 +748,29 @@ function detect({ cases, checklist = new Map(), folders = null, workFolders = ne
         itemIds: [], caseRef: '', client: name, stage: '', payment: '', manager: '', rows: [],
         since: iso(paidAt), why, todo, leadId: s(lead.id), link,
         linkedCaseId: s(lead.clientMasterItemId),   // a case that is not among the live cases (moved off the board): a handled note may still be on it
+      });
+    }
+  }
+
+  // ── 9b2. Pay-with-agreement (D4, switch on only): payment details out, outcome not Retain ───
+  // The first payment email went with the agreement; the client has not signed or paid; the outcome is now
+  // Follow-Up / Newsletter / Not Wanted / … A person tells the client not to pay, or sets Retain again.
+  if (pasOn) {
+    for (const lead of leads || []) {
+      if (!lead) continue;
+      const outcome = s(lead.outcome);
+      if (!outcome || outcome === 'Retain' || s(lead.retainerSigned) || s(lead.retainerPaid) || s(lead.caseDeleted)) continue;
+      if (!PAS.payFactsOf(lead).m1Requested) continue;
+      const name = s(lead.fullName || lead.name);
+      if (/\btest client\b|\be2e\b/i.test(name)) continue;
+      const fingerprint = `${s(lead.id)}|${outcome}`;
+      out.push({
+        key: keyOf(`pay-out-not-retain|${fingerprint}`), kind: 'pay-out-not-retain',
+        itemIds: [], caseRef: '', client: name, stage: '', payment: '', manager: '', rows: [],
+        since: iso(tms(s(lead.outcomeChangedAt)) || (isDayText(s(lead.retainerSent).slice(0, 10)) ? tms(`${s(lead.retainerSent).slice(0, 10)}T12:00:00Z`) : now)),
+        why: require('./payAtSendTexts').naOutNotRetainWhy(outcome), todo: require('./payAtSendTexts').NA_OUT_NOT_RETAIN_TODO,
+        leadId: s(lead.id), link: `/admin/consultation/${encodeURIComponent(s(lead.id))}?from=retainers`,
+        linkedCaseId: s(lead.clientMasterItemId),
       });
     }
   }
@@ -1671,7 +1709,9 @@ function view(viewer, { ensure = false, opensRecords = false } = {}) {
     // The Client ID groups only while that check is on (report / on) or the list holds one of its lines.
     kinds: { ...KINDS, ...CLIENT_KINDS, ...((require('../../config/features').clientIdsActive() || entries.some((e) => CLIENT_ID_KINDS[e.kind])) ? CLIENT_ID_KINDS : {}),
       // The cancelled-consultation groups only when the list holds one of their lines (none = the answer is as it always was).
-      ...(entries.some((e) => CONSULT_CANCEL_KINDS[e.kind]) ? CONSULT_CANCEL_KINDS : {}) },
+      ...(entries.some((e) => CONSULT_CANCEL_KINDS[e.kind]) ? CONSULT_CANCEL_KINDS : {}),
+      // The pay-with-agreement group only when the list holds one of its lines.
+      ...(entries.some((e) => PAY_AT_SEND_KINDS[e.kind]) ? PAY_AT_SEND_KINDS : {}) },
     entries,
   };
 }
@@ -1783,5 +1823,5 @@ module.exports = {
   refresh, view, followUpCounts, requestRefresh, markHandled, isTorontoHour,
   detect, parseCase, caseNotes, newestPaymentNote, heldFor, handledKeys, handledNoteBody,   // pure
   refsNeedingChecklist, refsNeedingWorkFolders, buildSnapshot, trimOn, lookupBatched,
-  io, KINDS, CLIENT_KINDS, CLIENT_ID_KINDS, CONSULT_CANCEL_KINDS, kindInfo, shapeFor, clientIdEntries, NOTE, COL, CLOSED_STAGES, BEFORE_DOCS, NOT_CASE_GROUPS, DEADLINE_SINCE, PAID_UNSIGNED_WORKING_DAYS, paidUnsignedGraceEnd, _resetForTests,
+  io, KINDS, CLIENT_KINDS, CLIENT_ID_KINDS, CONSULT_CANCEL_KINDS, PAY_AT_SEND_KINDS, kindInfo, shapeFor, clientIdEntries, NOTE, COL, CLOSED_STAGES, BEFORE_DOCS, NOT_CASE_GROUPS, DEADLINE_SINCE, PAID_UNSIGNED_WORKING_DAYS, paidUnsignedGraceEnd, _resetForTests,
 };
