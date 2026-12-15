@@ -89,7 +89,7 @@ const REBOOK_OFF = 'To book again: book the new time in Square and tell the admi
 
 /* ── 22. the numbers ── */
 
-test('22. reports: a cancelled consultation is no booking, no hold, no abandoned hold and no consultation — and its fee is not in the revenue', () => {
+test('22. reports: a cancelled consultation is no booking, no hold, no abandoned hold and no consultation — and its fee stays in the revenue until it is refunded', () => {
   each((l, which) => assert.equal(kpi.bookingKind(l, NOW), 'cancelled', which));
   // an Abandoned / Slot Held row is judged as before (the new line is only for "Cancelled")
   assert.equal(kpi.bookingKind({ bookingStatus: 'Abandoned' }, NOW), 'abandoned');
@@ -97,13 +97,20 @@ test('22. reports: a cancelled consultation is no booking, no hold, no abandoned
   for (const month of ['', '2026-12']) {
     const K = kpi.computeKpis(Object.values(four()), month, { now: NOW });
     assert.equal(K.totalLeads, 4, 'they are still leads');
-    for (const k of ['booked', 'held', 'upcoming', 'abandonedHolds', 'holdsInProgress', 'revenue', 'paidByStaff', 'waived', 'virtual', 'inPerson', 'phone', 'newClients', 'existingClients']) {
+    for (const k of ['booked', 'held', 'upcoming', 'abandonedHolds', 'holdsInProgress', 'paidByStaff', 'waived', 'virtual', 'inPerson', 'phone', 'newClients', 'existingClients']) {
       assert.equal(K.consultations[k], 0, `consultations.${k} (${month || 'all'})`);
     }
+    // the money (Faran 2026-12-15): the one paid on the booking page keeps its fee — $300 before HST — in the period of its
+    // booked time; the staff-recorded and the direct cancelled rows add nothing, the never-paid one has nothing to add
+    assert.equal(K.consultations.revenue, 300, `consultations.revenue (${month || 'all'})`);
     assert.deepEqual(K.consultations.byConsultant, {}); assert.deepEqual(K.consultations.byLeadOwner, {});
     assert.equal(K.funnel.booked, 0); assert.equal(K.funnel.consulted, 0);
     assert.ok(!('cancelled' in K.consultations) && !JSON.stringify(K).includes('ancelled'), 'no new number in the answer');
   }
+  assert.equal(kpi.computeKpis(Object.values(four()), '2026-11', { now: NOW }).consultations.revenue, 0, 'not in another month');
+  // refunded in full in Square (the fact the refund check writes on the record) → the fee is out
+  const refunded = Object.values(four()).map((l) => (l.id === '510' ? { ...l, consultOption: JSON.stringify({ ...JSON.parse(l.consultOption), refund: { cents: 33900, of: 33900, at: '2026-12-18T16:00:00.000Z' } }) } : l));
+  assert.equal(kpi.computeKpis(refunded, '2026-12', { now: NOW }).consultations.revenue, 0);
   // the same four while still Booked DO count — so the zeros above come from the status alone
   const booked = Object.values(four()).map((l) => ({ ...l, bookingStatus: 'Booked' }));
   const B = kpi.computeKpis(booked, '2026-12', { now: NOW });
@@ -114,6 +121,8 @@ test('22. reports: a cancelled consultation is no booking, no hold, no abandoned
   assert.ok(Array.isArray(T.months) && T.trend);
   const F = reportEmail.figures(Object.values(four()), NOW + 4 * DAY, {});   // the edition that covers this week
   assert.equal(F.booked, 0); assert.equal(F.bookedNext, 0);
+  assert.equal(F.fees, 300, 'the weekly email counts the kept fee too');
+  assert.equal(JSON.stringify(F), JSON.stringify(reportEmail.figures(Object.values(four()), NOW + 4 * DAY, {})), 'the same answer twice');
 });
 
 /* ── 23. the Leads list ── */

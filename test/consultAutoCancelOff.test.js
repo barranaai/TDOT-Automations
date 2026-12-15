@@ -87,6 +87,7 @@ test('only the files that are meant to name the automatic cancel do — no page 
   // The list grows on purpose as the next parts are built (the sweep, the scheduler job, the admin routes, the Engine line).
   const allowed = new Set([
     'src/services/consultAutoCancelRules.js', 'src/services/consultAutoCancelService.js',
+    'src/services/consultRefundService.js',   // the refund check of a cancelled consultation's payment: the same switch
     'src/services/leadService.js',   // a comment on the new column's write format only
     'src/services/scheduler.js', 'src/server.js', 'src/routes/adminEngines.js', 'src/services/needsAttentionService.js',
     'src/services/consultationService.js', 'src/services/bookingService.js', 'src/services/consultantPortalService.js', 'src/routes/phase2.js',

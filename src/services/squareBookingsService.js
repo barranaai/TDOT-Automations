@@ -297,6 +297,19 @@ async function retrieveBooking(bookingId) {
 }
 
 /**
+ * One payment by id, or null when Square does not know it. READ ONLY — nothing is ever changed or refunded here.
+ * (The refund check of a cancelled consultation reads refunded_money from it: consultRefundService.)
+ */
+async function retrievePayment(paymentId) {
+  try {
+    return (await _get(`/v2/payments/${encodeURIComponent(paymentId)}`)).payment || null;
+  } catch (err) {
+    if (err.response && err.response.status === 404) return null;
+    throw err;
+  }
+}
+
+/**
  * Cancel a booking iff it still occupies the calendar. Idempotent by
  * construction: not-found, already-cancelled and already-past all resolve to
  * "nothing to free", so a re-run after a partial failure is harmless.
@@ -375,6 +388,7 @@ module.exports = {
   // pure
   toE164, utcToTorontoSlot, buildAvailabilitySearch, buildCreateBookingBody, mapAvailabilities,
   preflightSquareBooking, classifyBookingForCancel, squareErrorText,
+  retrievePayment,
   // I/O
   retrieveBusinessBookingProfile, listTeamMemberBookingProfiles, listAppointmentServices,
   searchAvailability, listBookings, ensureCustomer, createBooking, upsertBookingCustomAttribute,

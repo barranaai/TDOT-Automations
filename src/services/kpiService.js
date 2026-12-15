@@ -8,7 +8,9 @@
  * dates, leads by createdAt. Consultation revenue = the fee (before HST) of each PAID
  * consult: the booking link's own payment (squareConsultTxnId; the per-booking fee or
  * the flat fee) plus the fees staff recorded as paid another way (consultPaymentService:
- * cash / e-transfer / invoice / other; waived counts separately, adds nothing);
+ * cash / e-transfer / invoice / other; waived counts separately, adds nothing) —
+ * plus the fee of a CANCELLED consultation that was paid on the booking page, for as
+ * long as Square has not refunded it (cancelledKept below; the rule is under COUNTING RULES);
  * retainer value = summed retainerFee of signed cases.
  *
  * Direct consultations (step 2, "＋ Direct consultation": booked outside the app, added
@@ -28,9 +30,21 @@
  *     still running are consultations.holdsInProgress. By consultant / by owner, the mode
  *     split, new/existing and the booking-link revenue use the same rule.
  *     A CANCELLED consultation (Booking Status "Cancelled") is none of the three: not a
- *     booking, not a hold, not an abandoned hold — and its booking-link fee leaves the
- *     consultation revenue although nothing was refunded (it counts again when the client
- *     is booked again). No "cancelled" number is reported.
+ *     booking, not a hold, not an abandoned hold — and no "cancelled" number is reported.
+ *     Its MONEY is another matter (Faran 2026-12-15): when it was paid on the booking page
+ *     (a real Square payment id in squareConsultTxnId — not the free booking's word), its
+ *     fee STAYS in the consultation revenue, in the period of its booked time, until Square
+ *     says the payment was refunded. A part refund takes the same share of the fee out
+ *     (refunded ÷ paid, both with HST — the fee on the record is before HST, so a share is
+ *     used, never a subtraction). The refund is read from the record alone
+ *     (consultOption.refund = { cents, of }, written by consultRefundService after it asked
+ *     Square): no Square call is ever made from this file. A fact that is missing or cannot
+ *     be read means "not refunded". And the money counts ONCE: when the client is booked
+ *     again and that new "＋ Direct consultation" row is recorded "Paid in Square" (same
+ *     email or phone, added from 1 day before to 90 days after the cancelled time), the
+ *     cancelled row counts nothing and the money counts on the new row only, as that row
+ *     always did. A fee staff recorded on a cancelled row (cash, e-transfer, …) stays out,
+ *     as before: there is no Square payment to ask about.
  *   - Consulted / held = a consultation in the month that has already happened (its booked
  *     time — or, with none, its held date — on or before NOW). A later one is "Upcoming".
  *     NOW is injected (opts.now) so the numbers are testable.
@@ -144,7 +158,8 @@
  * { feeNotes: true }) adds K.feeNotes = { flatEstimate }. Left out, nothing changes: the same numbers and the same
  * keys as before. flatEstimate = how many of the booking-link payments counted in consultations.revenue had no fee
  * on the record, so the flat fee stood in for it (the "legacy lead" branch below) — counted in the same place of
- * the loop as the revenue itself, so the two can never disagree.
+ * the loop as the revenue itself, so the two can never disagree. A kept cancelled fee (COUNTING RULES) with no fee
+ * on the record counts too — it is in the revenue the same way.
  *
  * ONE CONSULTANT ONLY (round 3 step 8 — the weekly email only; no page asks for it): computeKpis(leads, month,
  * { outcomes: true, oneConsultant: true }) adds K.oneConsultant — true or false, nothing else. Left out (or asked
@@ -232,6 +247,101 @@ function isExistingClient(lead) {
 function isPreviousClient(lead) {
   return !isExistingClient(lead) && /previous/i.test(lead.relationshipWithTdot || '');
 }
+// ─── A cancelled consultation's fee: kept until it is refunded, counted once ─────────────────────
+
+const FREE_BOOKING_WORD = 'free-config';   // = FREE_BOOKING_ID below: what a free booking leaves in the payment-id cell
+const REBOOK_FROM_DAYS = -1;               // a rebook row is looked for from 1 day before the cancelled day …
+const REBOOK_TO_DAYS = 90;                 // … to 90 days after it (both ends in)
+
+/**
+ * The refund Square reported for this record's booking-page payment: { cents, of } — refunded so far and the
+ * payment's own amount, both in cents WITH HST — or null when there is none or it cannot be read (then nothing
+ * counts as refunded). PURE; never throws.
+ */
+function refundFactOf(lead) {
+  try {
+    const o = JSON.parse(String((lead && lead.consultOption) || ''));
+    const r = o && typeof o === 'object' && !Array.isArray(o) ? o.refund : null;
+    if (!r || typeof r !== 'object' || Array.isArray(r)) return null;
+    if (!Number.isInteger(r.of) || r.of <= 0 || !Number.isInteger(r.cents) || r.cents < 0) return null;
+    return { cents: r.cents, of: r.of };
+  } catch (_) { return null; }
+}
+
+/** Email and phone to compare two rows by: from the shared copy's hidden contact when it is there, else the row's own. */
+function contactKeys(lead, CONTACT) {
+  const c = (CONTACT && lead && lead[CONTACT]) || null;
+  const email = String((c && c.email) || (lead && lead.email) || '').trim().toLowerCase();
+  let phone = String((c && c.phone) || (lead && lead.phone) || '').replace(/\D/g, '');
+  if (phone.length === 11 && phone[0] === '1') phone = phone.slice(1);
+  if (phone.length < 7) phone = '';
+  return { email, phone };
+}
+const dayNumber = (day) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000 : NaN; };
+
+/**
+ * What each CANCELLED consultation that was paid on the booking page still adds to the consultation revenue.
+ * PURE — no I/O, never throws. → Map<lead object, { dollars, flat, takenOver }>:
+ *   dollars    the fee (before HST) that still counts: the whole fee, the share not refunded, or 0
+ *   flat       no fee on the record — the flat fee stood in for it
+ *   takenOver  the client was booked again and that row is recorded "Paid in Square": the money counts there
+ * With no such row in the list (every list before the first cancel) the Map is empty and nothing else is done.
+ */
+function cancelledKept(leads = [], flatFeeDollars = consultFeeDollars(), now = Date.now()) {
+  const out = new Map();
+  const s = (v) => String(v == null ? '' : v).trim();
+  const list = Array.isArray(leads) ? leads : [];
+  const rows = list.filter((l) => {
+    if (!l || s(l.bookingStatus) !== 'Cancelled') return false;
+    const txn = s(l.squareConsultTxnId);
+    return !!txn && txn !== FREE_BOOKING_WORD;
+  });
+  if (!rows.length) return out;
+  for (const l of rows) {
+    // the same two branches as a booked row: the fee on the record, else the flat fee
+    let dollars = Number(flatFeeDollars) || 0, flat = true;
+    try {
+      const o = JSON.parse(l.consultOption || '');
+      if (o && Number.isFinite(o.feeCents)) { dollars = o.feeCents / 100; flat = false; }
+    } catch (_) { /* legacy lead, or a text that is not JSON: the flat fee, nothing refunded */ }
+    const r = refundFactOf(l);
+    if (r) dollars = r.cents >= r.of ? 0 : Math.round(dollars * 100 * (r.of - r.cents) / r.of) / 100;
+    out.set(l, { dollars, flat, takenOver: false });
+  }
+  // Booked again and recorded "Paid in Square": the same money, counted on the new row only.
+  const mine = new Set(rows);
+  const news = [];
+  for (const n of list) {
+    try {
+      if (!n || mine.has(n) || !directConsult.isDirectConsult(n) || bookingKind(n, now) !== 'booked') continue;
+      const ps = consultPayment.paidState(n);
+      if (ps.paid !== 'square' || !(ps.paidCents > 0)) continue;
+      const day = dayKey(n.createdAt);
+      if (day) news.push({ n, day: dayNumber(day), at: Date.parse(n.createdAt) || 0 });
+    } catch (_) { /* a row that cannot be read takes nothing over */ }
+  }
+  if (!news.length) return out;
+  let CONTACT = null;
+  try { CONTACT = require('./leadSnapshot').CONTACT; } catch (_) { /* no shared copy here: the rows' own email / phone */ }
+  for (const x of news) x.who = contactKeys(x.n, CONTACT);
+  news.sort((a, b) => a.at - b.at || s(a.n.id).localeCompare(s(b.n.id)));
+  const open = rows.filter((l) => out.get(l).dollars > 0)
+    .sort((a, b) => s(a.bookedSlot).localeCompare(s(b.bookedSlot)) || s(a.id).localeCompare(s(b.id)));
+  const used = new Set();
+  for (const c of open) {
+    const cDay = dayNumber(dayKey(c.bookedSlot));
+    if (!Number.isFinite(cDay)) continue;
+    const who = contactKeys(c, CONTACT);
+    const hit = news.find((x) => !used.has(x.n)
+      && ((who.email && who.email === x.who.email) || (who.phone && who.phone === x.who.phone))
+      && x.day - cDay >= REBOOK_FROM_DAYS && x.day - cDay <= REBOOK_TO_DAYS);
+    if (!hit) continue;
+    used.add(hit.n);
+    out.set(c, { dollars: 0, flat: out.get(c).flat, takenOver: true });
+  }
+  return out;
+}
+
 /** 'YYYY-MM-DD HH:MM' in Toronto for an instant (ms or Date). */
 function nowWall(now) { return torontoWallClock(new Date(now).toISOString()); }
 
@@ -380,6 +490,7 @@ function computeKpis(leads = [], month = '', opts = {}) {
   }
   const fee = consultFeeDollars();
   const nowMs = opts.now == null ? Date.now() : opts.now;
+  const kept = cancelledKept(leads, fee, nowMs);   // empty unless a cancelled consultation was paid on the booking page
   const nowW = nowWall(nowMs);
   // Has this consultation happened? Its booked time, or (none) its held date, on or before now.
   const happened = (l) => {
@@ -497,6 +608,13 @@ function computeKpis(leads = [], month = '', opts = {}) {
         K.consultations.revenue += f;
         if (FN && flat) FN.flatEstimate++;   // no fee on the record: the flat fee stood in for it
       }
+    }
+    // A cancelled consultation paid on the booking page: its fee stays until Square says it was refunded (the kept
+    // share), or until the client is booked again and that row is recorded "Paid in Square" (then the money counts
+    // there, once). Only the revenue: it is still no booking, no hold and no consultation.
+    if (bk === 'cancelled' && kept.size && inM(l.bookedSlot)) {
+      const k = kept.get(l);
+      if (k && k.dollars > 0) { K.consultations.revenue += k.dollars; if (FN && k.flat) FN.flatEstimate++; }
     }
     // A fee recorded by staff (cash / e-transfer / invoice / other, the fee before
     // HST as entered; waived = nothing) counts in the consultation's month — or, for
@@ -785,4 +903,4 @@ async function getTrend(month = '', months = 12) {
   return computeTrend(leads, { month, months, now: Date.now() });
 }
 
-module.exports = { getKpis, getTrend, computeKpis, countsAsLead, computeTrend, trendPoint, lastMonths, distinctMonths, monthKey, dayKey, readPeriod, MAX_PERIOD_DAYS, trPrOf, bookingKind, SOURCE_BLANK, outcomeGroup, OUTCOME_RATE_MIN, TEST_NAME_RE, bookedHow, caseTypeOf, isExistingClient, isPreviousClient, BREAKDOWN_TOP, DEADLINE_DAYS, FREE_BOOKING_ID, checkFacts, addWorkingDays, atConsultationStage, WAITING_WORKING_DAYS, PACKAGE_DAYS, CONSULTANT_RATE_MIN, CONSULTANT_BLANK, CONSULTANT_OTHERS };
+module.exports = { getKpis, getTrend, computeKpis, cancelledKept, refundFactOf, REBOOK_FROM_DAYS, REBOOK_TO_DAYS, countsAsLead, computeTrend, trendPoint, lastMonths, distinctMonths, monthKey, dayKey, readPeriod, MAX_PERIOD_DAYS, trPrOf, bookingKind, SOURCE_BLANK, outcomeGroup, OUTCOME_RATE_MIN, TEST_NAME_RE, bookedHow, caseTypeOf, isExistingClient, isPreviousClient, BREAKDOWN_TOP, DEADLINE_DAYS, FREE_BOOKING_ID, checkFacts, addWorkingDays, atConsultationStage, WAITING_WORKING_DAYS, PACKAGE_DAYS, CONSULTANT_RATE_MIN, CONSULTANT_BLANK, CONSULTANT_OTHERS };

@@ -61,6 +61,17 @@ function consultAutoCancelJob() {
     console.error('[Scheduler] Consultation auto-cancel failed:', err.message));
 }
 
+/**
+ * The hourly refund check of cancelled consultations that were paid on the booking page (Faran 2026-12-15): it asks
+ * Square, read only, whether the payment was refunded. Same switch as the automatic cancel. Switched off: returns at
+ * once, and the check's file is not even loaded — Square is never asked.
+ */
+function consultRefundJob() {
+  if (!require('../../config/features').consultAutoCancelActive()) return undefined;
+  return require('./consultRefundService').runOnce().catch((err) =>
+    console.error('[Scheduler] Consultation refund check failed:', err.message));
+}
+
 function startScheduler() {
   cron.schedule('0 7 * * *', async () => {
     if (_running) {
@@ -247,6 +258,11 @@ function startScheduler() {
   cron.schedule('8,23,38,53 * * * *', consultAutoCancelJob);
   console.log('[Scheduler] Job registered — consultation auto-cancel every 15 min (:08) — CONSULT_AUTO_CANCEL off = nothing');
 
+  // ── Was a cancelled consultation's payment refunded in Square? (Faran 2026-12-15) Looked at hourly at :16 (no other
+  // job runs then); one record is asked at most every 6 hours, later once a day, then once a week. Read only at Square.
+  // CONSULT_AUTO_CANCEL unset / off: the job returns at once — nothing is loaded, nothing is read, Square is not asked.
+  cron.schedule('16 * * * *', consultRefundJob);
+
   // ── Otter recordings (Faran 2026-11-14): the Zap's files in "Otter Recordings" file themselves on the
   // consultation they belong to; the ones that cannot be placed wait on the Consultations page. Every 10
   // minutes (:01, :11, …) — and ONLY when OTTER_READER=on (unset/off: nothing; report: the admin preview only).
@@ -335,4 +351,4 @@ function startScheduler() {
   if (require('./reportEmailService').mode() !== 'off') console.log('[Scheduler] Job registered — weekly report email, Monday from 08:00 Toronto (hourly check)');
 }
 
-module.exports = { startScheduler, _consultAutoCancelJob: consultAutoCancelJob };
+module.exports = { startScheduler, _consultAutoCancelJob: consultAutoCancelJob, _consultRefundJob: consultRefundJob };

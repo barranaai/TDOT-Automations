@@ -1033,6 +1033,22 @@ app.post('/admin/booking-reminders/run', async (req, res) => {
   res.json(await require('./services/bookingRemindersService').runOnce());
 });
 
+// ─── Was a cancelled consultation's payment refunded in Square? (Faran 2026-12-15) ───
+// refunds = what the last check found (memory only: no Square call, no read — admins); refunds/run = check now
+// ("I just refunded it" — NAMED admins; Square is only read, and a record is changed only when the automatic cancel
+// is really on). While CONSULT_AUTO_CANCEL is off both fall through: they answer as if they did not exist.
+app.get('/admin/consult-auto-cancel/refunds', (req, res, next) => {
+  if (!require('../config/features').consultAutoCancelActive()) return next();
+  if (!resolveAdminOrReject(req, res, 'Only an admin can see the refund check.')) return;
+  res.set('Cache-Control', 'private, no-store');
+  res.json(require('./services/consultRefundService').lastRun());
+});
+app.post('/admin/consult-auto-cancel/refunds/run', async (req, res, next) => {
+  if (!require('../config/features').consultAutoCancelActive()) return next();
+  if (!resolveNamedAdminViewerOrReject(req, res, 'run the refund check')) return;
+  res.json(await require('./services/consultRefundService').runOnce({ force: true }));
+});
+
 // ─── Automatic cancel of consultations that are not ready (Faran 2026-12-14) ───
 // preview = who would be warned / cancelled right now and why the others would not (reads only — openable in
 // the browser, admins); run = one run now (it can cancel, so NAMED admins only; body { "release": true } lets a
