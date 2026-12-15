@@ -279,10 +279,11 @@ test('11. switched on but not everything is in place: it behaves exactly as the 
     assert.deepEqual(ids(r.wouldCancel), ['1']); assert.deepEqual(r.cancelled, []);
     assert.deepEqual(w.names(...WRITES), [], JSON.stringify(gates));
   }
-  // in THIS version the two texts are not approved, so the real gates say "texts" whatever else is set
+  // in THIS version both texts are approved (Faran 2026-12-15), so the real text gates no longer hold "on" back
   world({ leads: [] });
   svc.io.warnTextApproved = REAL_IO.warnTextApproved; svc.io.cancelTextApproved = REAL_IO.cancelTextApproved;
-  assert.deepEqual(svc.effectiveMode(), { mode: 'report', switch: 'on', blockedBy: ['texts'] });
+  assert.equal(svc.io.warnTextApproved(), true); assert.equal(svc.io.cancelTextApproved(), true);
+  assert.deepEqual(svc.effectiveMode(), { mode: 'on', switch: 'on', blockedBy: [] });
   // everything in place
   world({ leads: [] });
   assert.deepEqual(svc.effectiveMode(), { mode: 'on', switch: 'on', blockedBy: [] });

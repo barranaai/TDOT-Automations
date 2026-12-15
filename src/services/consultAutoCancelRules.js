@@ -20,9 +20,10 @@
  * the facts in, and does what `decide` says. Everything here is safe to call from
  * a test or a page.
  *
- * The two email texts are DRAFTS. WARN_TEXT_APPROVED and CANCEL_TEXT_APPROVED stay
- * false until Faran approves the words; while either is false the switch "on"
- * behaves as "report" (nothing is emailed, cancelled or changed).
+ * The two email texts were APPROVED by Faran on 2026-12-15, as written. Do not change
+ * their words without a new approval. WARN_TEXT_APPROVED and CANCEL_TEXT_APPROVED are
+ * the gates: if either is false the switch "on" behaves as "report" (nothing is
+ * emailed, cancelled or changed).
  */
 
 const { consultReady } = require('../utils/consultReady');
@@ -30,10 +31,10 @@ const directClient = require('../utils/directClient');
 const directConsult = require('../utils/directConsult');
 const clientContact = require('../utils/clientContact');
 
-// ─── Gates (code constants — flipped in their own commit once Faran approves the texts) ───
+// ─── Gates (code constants — both texts approved by Faran 2026-12-15) ───
 
-const WARN_TEXT_APPROVED   = false;
-const CANCEL_TEXT_APPROVED = false;
+const WARN_TEXT_APPROVED   = true;
+const CANCEL_TEXT_APPROVED = true;
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -795,14 +796,14 @@ function cancelReasonText({ reasons, atMs, steps } = {}) {
   return text.slice(0, 250);
 }
 
-// ─── The two client emails — DRAFTS (see the gates at the top) ───────────────
+// ─── The two client emails — APPROVED 2026-12-15 (see the gates at the top) ──
 
 const firstName = (lead) => esc((s(lead && lead.fullName) || s(lead && lead.name) || 'there').split(/\s+/)[0] || 'there');
 const SIGN_OFF = '<p>Thank you,<br>TDOT Immigration</p>';
 const notice = () => clientContact.replyNoticeHtml('lead', { margin: '16px 0 0' });
 
 /**
- * The ONE warning email (about 48 hours before). DRAFT.
+ * The ONE warning email (about 48 hours before). Approved text.
  * @param {object} o  lead, reasons, times (from timesOf), formUrl (needed when the form is missing)
  * @returns {{ to, subject, html, replyTo, tag }}
  */
@@ -833,7 +834,7 @@ function warningEmail({ lead, reasons, times, formUrl } = {}) {
 }
 
 /**
- * The "your consultation was cancelled" email. DRAFT. Says nothing about money, refunds or how to book again.
+ * The "your consultation was cancelled" email. Approved text. Says nothing about money, refunds or how to book again.
  * @param {object} o  lead, reasons, times (from timesOf)
  * @returns {{ to, subject, html, replyTo, tag }}
  */
@@ -874,6 +875,6 @@ module.exports = {
   REASON_WORDS, reasonWords, missingWords, rebookWords, paidWords, cancelledItemWords, sweepItemWords, heldWords,
   warnClaimNote, warnSentNote, warnFailedNote, cancelClaimNote, cancelEmailNote, cancelEmailFailedNote, cancelStoppedNote,
   cancelDoneNote, cancelReasonText,
-  // emails (DRAFT)
+  // emails (approved)
   warningEmail, cancelEmail,
 };

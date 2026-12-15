@@ -660,9 +660,9 @@ test('the small notes: exact words, escaped, an error cut to 160 characters', ()
 
 // ─── 8. Gates and constants ──────────────────────────────────────────────────
 
-test('gates: both email texts are NOT approved in this version; the numbers are the agreed ones', () => {
-  assert.equal(R.WARN_TEXT_APPROVED, false);
-  assert.equal(R.CANCEL_TEXT_APPROVED, false);
+test('gates: both email texts are approved (Faran 2026-12-15); the numbers are the agreed ones', () => {
+  assert.equal(R.WARN_TEXT_APPROVED, true);
+  assert.equal(R.CANCEL_TEXT_APPROVED, true);
   assert.deepEqual([R.WARN_LEAD_H, R.CUTOFF_H, R.MIN_NOTICE_H, R.CANCEL_WINDOW_H], [48, 24, 6, 4]);
   assert.deepEqual([R.MAX_CANCELS_PER_RUN, R.MAX_CANCELS_PER_DAY, R.MAX_CANCEL_READS_PER_RUN, R.MAX_WARNS_PER_RUN, R.WARN_MAX_TRIES], [5, 8, 12, 10, 2]);
   assert.equal(R.COPY_MAX_AGE_MS, 20 * MIN);

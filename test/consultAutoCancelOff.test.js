@@ -131,12 +131,16 @@ test('33. Engine Controls: switch off = not a byte; report / on = ONE fixed line
   const rep = withSwitch('report', () => E().buildEnginesHTML());
   assert.equal(rep.replace(lineOf(CC_WORDS.report), ''), off, 'the page plus one line');
   assert.equal(rep.split('id="consult-auto-cancel-line"').length, 2);
-  // on, in THIS version: the texts are not approved
-  assert.equal(withSwitch('on', () => consultCancelLine()), lineOf(CC_WORDS.texts));
-  assert.equal(withSwitch('on', () => E().buildEnginesHTML()).replace(lineOf(CC_WORDS.texts), ''), off);
-  // which words win: texts, then the column, then Direct consultation, then "on"
+  // on, in THIS version: both texts are approved (Faran 2026-12-15) and the column is made, so the only thing that can
+  // still be missing is Direct consultation — the real gates never say "texts" or "column" any more
   const svc = require(SVC_PATH);
   const orig = { ...svc.io };
+  const realOn = (rebook) => { svc.io.rebookOpen = () => rebook; try { return withSwitch('on', () => [consultCancelLine(), E().buildEnginesHTML()]); } finally { Object.assign(svc.io, orig); } };
+  assert.equal(realOn(false)[0], lineOf(CC_WORDS.rebook));
+  assert.equal(realOn(false)[1].replace(lineOf(CC_WORDS.rebook), ''), off);
+  assert.equal(realOn(true)[0], lineOf(CC_WORDS.on));
+  assert.equal(realOn(true)[1].replace(lineOf(CC_WORDS.on), ''), off);
+  // which words win: texts, then the column, then Direct consultation, then "on"
   const line = (texts, column, rebook) => { Object.assign(svc.io, { warnTextApproved: () => texts, cancelTextApproved: () => texts, columnLive: () => column, rebookOpen: () => rebook }); try { return withSwitch('on', () => consultCancelLine()); } finally { Object.assign(svc.io, orig); } };
   assert.equal(line(false, false, false), lineOf(CC_WORDS.texts));
   assert.equal(line(true, false, false), lineOf(CC_WORDS.column));
