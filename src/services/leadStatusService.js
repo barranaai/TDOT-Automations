@@ -166,6 +166,7 @@ function refresh({ full = false } = {}) {
         const at = Date.parse(s(u.created_at));
         if (at < horizon) { old = true; continue; }
         seen.add(id);
+        try { require('./consultNotesIndex').see(u.item_id, at, u.text_body); } catch (_) { /* the consultation-notes record never stops the notes copy */ }
         const c = classify(u.text_body);
         apply(map, u.item_id, at, c);
         if (c.kind === 'invite') indexInvite(map, u.item_id, at, u.text_body);
@@ -179,9 +180,11 @@ function refresh({ full = false } = {}) {
     }
     if (doFull) { _byItem = map; _seen = seen; _fullAt = now; _fullCapped = !reachedEnd && !reachedHorizon; }
     _at = now;
+    try { require('./consultNotesIndex').saveSoon({ full: doFull, capped: _fullCapped, horizon, end: reachedEnd, behind: _fullAt === 0 }); } catch (_) { /* the consultation-notes record is saved at the next read */ }
     return { ok: true, full: doFull, pages, leads: _byItem.size };
   })().catch((err) => { io.warn(`[LeadStatus] the notes could not be read: ${err.message}`); return { ok: false, error: err.message }; })
     .finally(() => { _inFlight = null; });
+  _inFlight.then((r) => { try { if (r && r.ok === false) require('./consultNotesIndex').readFailed(); } catch (_) { /* the consultation-notes record never stops the notes copy */ } });
   return _inFlight;
 }
 

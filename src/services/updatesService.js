@@ -140,6 +140,7 @@ async function postUpdate(itemId, { body, staffName, kind } = {}) {
     `mutation($i: ID!, $b: String!){ create_update(item_id: $i, body: $b){ id } }`,
     { i: String(itemId), b: prefixed }
   );
+  if (otter) { try { require('./consultNotesIndex').seeEntry(itemId, Date.now()); } catch (_) { /* the consultation-notes record never stops a save */ } }
   return { ok: true };
 }
 
@@ -291,6 +292,8 @@ async function postConsultNotes(itemId, { body, staffName } = {}) {
     await sendNotesEntry(id, prefixed, want);
     notesRecent.set(key, Date.now());
     notesItemSaved.set(id, Date.now());
+    // The consultation-notes record: only here, after a real save. The "already saved" answers above add nothing — an older entry keeps its own time (the notes copy reads it).
+    try { require('./consultNotesIndex').seeEntry(id, Date.now()); } catch (_) { /* the record never stops a save */ }
     return { ok: true, updated };
   })();
   notesInFlight.set(key, work);
@@ -337,6 +340,7 @@ async function postOtterEntry(itemId, html) {
   const body = String(html == null ? '' : html);
   if (!body.startsWith(OTTER_HEADER)) throw new Error('Not an Otter entry.');
   await mondayApi.query(`mutation($i: ID!, $b: String!){ create_update(item_id: $i, body: $b){ id } }`, { i: String(itemId), b: body }, 0);
+  try { require('./consultNotesIndex').seeEntry(itemId, Date.now()); } catch (_) { /* the consultation-notes record never stops a save */ }
   return { ok: true };
 }
 
