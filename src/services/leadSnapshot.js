@@ -81,6 +81,8 @@ const FETCH_IDS = [...new Set([...SNAPSHOT_IDS, ...SERVER_ONLY_KEYS.map((k) => C
 
 /** Where a snapshot lead keeps its phone + email (server only — see fetchLeads). */
 const CONTACT = Symbol('leadContact');
+/** Where a snapshot lead keeps its Country / In Canada now (the new Leads page only, LEADS_NEW_LOOK). */
+const PLACE = Symbol('leadPlace');
 /**
  * Where a snapshot lead keeps the case-gate facts (server only, like CONTACT):
  * { clientSignedVia, hasEnvelope, signedAt, m1Partial } — m1Partial: true / false, or null when the
@@ -136,7 +138,11 @@ const io = {
     let cursor = null, pages = 0;
     // … and the Lead Board "Client ID" copy once that column is made (build step 5): for the search only, kept like the phone.
     const cidCol = require('./clientIdDisplay').columns().lead;
-    const ids = (cidCol && !FETCH_IDS.includes(cidCol) ? [...FETCH_IDS, cidCol] : FETCH_IDS).map((id) => `"${id}"`).join(', ');
+    // The new Leads page (LEADS_NEW_LOOK, step 1a): Country and "In Canada now?" after the existing ids, only while that
+    // page can show (none while off = today's query text exactly).
+    const extra = require('./leadsNewLook').extraBoardColumns();
+    const base = cidCol && !FETCH_IDS.includes(cidCol) ? [...FETCH_IDS, cidCol] : FETCH_IDS;
+    const ids = (extra.length ? [...base, ...extra.filter((id) => !base.includes(id))] : base).map((id) => `"${id}"`).join(', ');
     do {
       const data = await mondayApi.query(
         `query($boardId: ID!, $cursor: String) {
@@ -172,6 +178,13 @@ const io = {
         // The pay-with-agreement facts for Needs attention (payAtSend.payFactsOf): whether, never what.
         Object.defineProperty(lead, PAY, { value: Object.freeze(require('./payAtSend').payFactsFromRaw(lead)), enumerable: false });
         for (const k of SERVER_ONLY_KEYS) delete lead[k];
+        // The new Leads page's Country (step 1a): kept off the row's own keys (a symbol), so every other reader gets the
+        // same row shape as before. Only filled while the extra columns are read.
+        if (extra.length) {
+          Object.defineProperty(lead, PLACE, { value: Object.freeze({ country: String(lead.country || '').trim(), insideCanada: String(lead.insideCanada || '').trim() }), enumerable: false });
+          if (!SNAPSHOT_KEYS.includes('country')) delete lead.country;
+          if (!SNAPSHOT_KEYS.includes('insideCanada')) delete lead.insideCanada;
+        }
         out.push(lead);
       }
       cursor = page.cursor || null;
@@ -418,4 +431,4 @@ async function contactIndex(opts) {
 function _reset() { _copy = null; _inFlight = null; _gen = 0; _invalidatedAt = 0; _staleGen = 0; _lastViewAt = 0; _patches = []; }
 function _state() { return { gen: _gen, invalidatedAt: _invalidatedAt, copyGen: _copy ? _copy.gen : null, inFlight: !!_inFlight, staleGen: _staleGen, lastViewAt: _lastViewAt }; }
 
-module.exports = { getLeadSnapshot, leads, warmTrimOn, servedStale, peek, copyForJobs, contactIndex, invalidate, patchLead, runInBackground, warm, io, CONTACT, GATE, PAY, gateFactsOf, SERVER_ONLY_KEYS, FETCH_IDS, SNAPSHOT_KEYS, SNAPSHOT_IDS, TTL_MS, HARD_MAX_MS, JOIN_MS, IDLE_MS, _reset, _state };
+module.exports = { getLeadSnapshot, leads, warmTrimOn, servedStale, peek, copyForJobs, contactIndex, invalidate, patchLead, runInBackground, warm, io, CONTACT, PLACE, GATE, PAY, gateFactsOf, SERVER_ONLY_KEYS, FETCH_IDS, SNAPSHOT_KEYS, SNAPSHOT_IDS, TTL_MS, HARD_MAX_MS, JOIN_MS, IDLE_MS, _reset, _state };

@@ -47,6 +47,190 @@ const jsLit = (v) => JSON.stringify(v).replace(/</g, '\\u003c');
 // are in the "Why this priority" box; the line is never shown twice).
 const LQ_OFF_PRIORITY_LINE = `if(d.priorityReasons) ai+='<div class="subhead">Priority reasons</div><div class="longtext" style="margin-bottom:10px">'+escHtml(d.priorityReasons)+'</div>';`;
 
+// ─── + Add lead pop-up (made reusable for the new Leads page, LEADS_NEW_LOOK step 2a) ──────────────────────────
+// The same text as before, cut out of buildLeadsQueueHTML: the old page calls them at the same places, so its bytes
+// are unchanged. hint '' (the default) adds no byte.
+function addLeadCss() {
+  return `  /* Add lead: the shared pop-up (dialogUi.js); the field look matches the direct-client form. */
+  .al-l { display:block; font-size:11px; letter-spacing:.05em; text-transform:uppercase; color:#64748b; margin:12px 0 4px; font-weight:700; }
+  .al-yn { display:flex; gap:18px; font-size:13.5px; margin:2px 0; }
+  .al-yn label { display:flex; gap:6px; align-items:center; cursor:pointer; }
+  .al-hint { font-size:12px; color:#64748b; margin-top:3px; }
+  #al-overlay input, #al-overlay select, #al-overlay textarea { width:100%; border:1px solid #e2e8f0; border-radius:8px; padding:8px 10px; font:inherit; font-size:13px; color:var(--navy); background:#fff; box-sizing:border-box; }
+  #al-overlay .al-yn input { width:auto; }
+  .al-sub { font-size:12.5px; color:#64748b; margin:0 0 12px; line-height:1.45; }
+  #al-matches { display:none; background:#fff4e5; border:1px solid #f0c98a; border-radius:8px; padding:10px 12px; margin-top:12px; font-size:13px; color:#7a4b00; }
+`;
+}
+function addLeadHtml({ hint = '' } = {}) {
+  return `    <div id="al-overlay" class="tdlg-ov" hidden>
+      <div id="al-modal" class="tdlg" role="dialog" aria-modal="true" aria-labelledby="al-title">
+        <button type="button" class="tdlg-x" aria-label="Close">&times;</button>
+        <div class="tdlg-body">
+        <h3 id="al-title">Add a lead</h3>
+        <div class="al-sub">A caller's basics — the full name, an email or a phone number, and the source / reference are required; anything else can be added now or later on their lead page. The booking invite and pre-consultation form are sent from there. No case is opened.</div>
+        <label class="al-l" for="al-name">Full name *</label><input id="al-name" type="text" maxlength="120" autocomplete="off">
+        <label class="al-l" for="al-email">Email *</label><input id="al-email" type="email" maxlength="200" autocomplete="off">
+        <label class="al-l" for="al-phone">Phone *</label><input id="al-phone" type="tel" maxlength="40" autocomplete="off">
+        <div class="al-hint">An email or a phone number — one of the two is enough.</div>
+        <label class="al-l" for="al-address">Residential address</label><input id="al-address" type="text" maxlength="500" autocomplete="off" placeholder="Street, city, province/state, postal code, country">
+        <div class="al-l" id="al-incanada-l">In Canada now?</div>
+        <div class="al-yn" role="radiogroup" aria-labelledby="al-incanada-l"><label><input type="radio" name="al-incanada" value="Yes"> Yes</label><label><input type="radio" name="al-incanada" value="No"> No</label></div>
+        <div class="al-hint">Decides the HST on the consultation fee — no HST for clients outside Canada. Not sure yet? Leave it: HST is charged until it is set on the lead page.</div>
+        <div id="al-country-row" style="display:none"><label class="al-l" for="al-country">Which country? *</label><select id="al-country">${COUNTRY_OPTS}</select></div>
+        ${deadlineBoxHtml('al', { required: false, title: 'Deadline (if known)', hint: 'Is there a real deadline, or a date you promised the client? Optional here — it is asked again when the client is retained. Documents are needed 10–15 days before a promised date.' })}
+        <div id="al-addedby-row"><label class="al-l" for="al-addedby">Added by</label><select id="al-addedby">${STAFF_OPTS}</select><div class="al-hint">Becomes the lead owner. Signed in with Monday? Your name is filled in for you.</div></div>
+        <div id="al-signedin" class="al-hint" style="display:none;margin-top:10px"></div>
+        <label class="al-l" for="al-source">Source / Reference *</label>
+        <select id="al-source">${sourceOptionsHtml({ blank: true })}</select>${referralFieldsHtml('al')}
+        <label class="al-l" for="al-casetype">Case type interest</label>
+        <select id="al-casetype"><option value="">— not sure yet —</option></select>
+        <label class="al-l" for="al-note">Note</label>
+        <textarea id="al-note" rows="3" maxlength="2000" placeholder="What they told us on the call…"></textarea>${attachFieldHtml('al')}
+${hint}        <div id="al-matches" role="region" aria-label="Already in the system"></div>
+        <div id="al-err" class="tdlg-err" role="alert"></div>
+        <div class="tdlg-actions">
+          <button class="tdlg-btn" id="al-cancel" type="button" data-x>Cancel</button>
+          <button class="tdlg-btn primary" id="al-create" type="button">Create lead</button>
+        </div>
+        </div>
+      </div>
+    </div>
+
+`;
+}
+function addLeadScript() {
+  return `/* ── Add lead (staff phone-in — meeting 2026-08-13 "direct leads") ── */
+${REFERRAL_UI_JS}
+var AL_ALLOW=false, AL_SIGNED=false;
+var AL_REF=tdotRef('al');   /* Source / Reference second question: which employee / which client (2026-11-04) */
+${SEARCH_SELECT_UI_JS}
+/* "Case type interest": type a few letters to shrink the long list (2026-11-26). The select stays underneath and is what the form reads. */
+var AL_CT=null; try{ AL_CT=tdotSearchSelect('al-casetype',{ placeholder:'Type to search — or leave blank if not sure yet' }); }catch(e){}   /* if it fails, the plain list is still there */
+var AL_DL=window.tdotDeadlineBox('al');   /* the deadline (2026-11-05): optional on this form, asked again at retain */
+${ATTACH_UI_JS}
+var AL_ATT=tdotAttach('al');   /* "Attach a screenshot": shows only for the staff allowed to (Shafoli), signed in with Monday */
+function alEl(id){ return document.getElementById(id); }
+var AL_DLG=null;   /* the shared pop-up (dialogUi.js): ×, Cancel, Escape; an outside click only while nothing is typed; no closing while saving */
+function alDlg(){ if(!AL_DLG) AL_DLG=tdotDialog(alEl('al-overlay'),{ slowText:'Still waiting for an answer. You can close this window, but check the leads list before trying again, so the person is not added twice.' }); return AL_DLG; }
+function alLoc(){ var r=document.querySelector('input[name="al-incanada"]:checked'); return r?r.value:''; }
+function alOpen(){
+  AL_ALLOW=false; alEl('al-err').textContent='';
+  /* Always opens EMPTY (Faran 2026-11-05) — what was typed for the last caller never lands on the next one. */
+  ['al-name','al-email','al-phone','al-address','al-note'].forEach(function(id){ var e=alEl(id); if(e) e.value=''; });
+  alEl('al-casetype').selectedIndex=0; if(AL_CT) AL_CT.sync();
+  var cb=alEl('al-create'); cb.disabled=false; cb.textContent='Create lead';
+  var m=alEl('al-matches'); m.style.display='none'; m.innerHTML='';
+  /* Where the client is + who is adding them: asked fresh each time (a shared front-desk PC must not credit the last person). */
+  Array.prototype.forEach.call(document.querySelectorAll('input[name="al-incanada"]'),function(r){ r.checked=false; });
+  alEl('al-country').value=''; alEl('al-country-row').style.display='none'; alEl('al-addedby').value='';
+  alEl('al-source').value='';   /* the source is a real choice each time — no carried-over pick */
+  AL_DL.reset();
+  AL_REF.reset();
+  AL_ATT.reset(); AL_ATT.refresh();
+  TDOT_BL.viewer=null;   /* re-check the Monday sign-in every time (the session lasts 8 h; the page may be open longer) */
+  AL_SIGNED=false; alEl('al-addedby-row').style.display=''; alEl('al-signedin').style.display='none';
+  tdotBlViewer(function(v){
+    var signed=!!(v&&v.signedIn&&v.name);
+    alEl('al-addedby-row').style.display=signed?'none':'';
+    var s=alEl('al-signedin'); s.style.display=signed?'block':'none';
+    s.textContent=signed?('Added by '+v.name+' (signed in with Monday) — you become the lead owner.'):'';
+    AL_SIGNED=signed;
+  });
+  alDlg().open(); alEl('al-name').focus();
+  var sel=alEl('al-casetype');
+  if(sel.options.length<=1){ var key=getKey(); if(!key) return;
+    fetch('/api/consultation/direct-client/options',{headers:{'X-Api-Key':key}})
+      .then(function(r){ return r.json(); })
+      .then(function(o){ sel.innerHTML='<option value="">— not sure yet —</option>'+(o.caseTypes||[]).map(function(c){ return '<option>'+escHtml(c)+'</option>'; }).join(''); if(AL_CT) AL_CT.sync(); })
+      .catch(function(){ /* optional field — the list just stays empty */ });
+  }
+}
+function alClose(){ alDlg().close(); }
+function alSubmit(){
+  var err=alEl('al-err'); err.textContent='';
+  var body={ fullName:alEl('al-name').value, email:alEl('al-email').value, phone:alEl('al-phone').value,
+    residentialAddress:alEl('al-address').value,
+    sourceChannel:alEl('al-source').value, referredBy:AL_REF.value(), referredFrom:AL_REF.from(), caseTypeInterest:alEl('al-casetype').value, note:alEl('al-note').value,
+    inCanada:alLoc(), currentCountry:alEl('al-country').value, addedBy:alEl('al-addedby').value };
+  var dlv=AL_DL.read(); body.deadlineType=dlv.deadlineType; body.actualDeadline=dlv.actualDeadline; body.promisedSubmissionDate=dlv.promisedSubmissionDate;
+  /* Required (2026-11-04): the full name, an email OR a phone number, and the source; what IS typed must make sense. The server checks the same. */
+  if(!body.fullName.trim()){ err.textContent='Enter the full name.'; alEl('al-name').focus(); return; }
+  if(!body.email.trim() && !body.phone.trim()){ err.textContent='Enter an email or a phone number — one of the two is required.'; alEl('al-email').focus(); return; }
+  if(body.email.trim() && !/^[^ @]+@[^ @]+[.][^ @]+$/.test(body.email.trim())){ err.textContent='That email doesn\u2019t look right — fix it or leave it empty.'; alEl('al-email').focus(); return; }
+  if(body.phone.trim() && body.phone.replace(/[^0-9]/g,'').length<7){ err.textContent='That phone number is too short — fix it or leave it empty.'; alEl('al-phone').focus(); return; }
+  if(!body.sourceChannel){ err.textContent='Choose the source / reference.'; alEl('al-source').focus(); return; }
+  var refErr=AL_REF.check(); if(refErr){ err.textContent=refErr; AL_REF.focus(); return; }
+  if(body.inCanada==='No' && !body.currentCountry){ err.textContent='Choose the country the client is in now (or leave "In Canada now?" unanswered).'; alEl('al-country').focus(); return; }
+  var dlErr=AL_DL.check(false); if(dlErr){ err.textContent=dlErr; AL_DL.focus(); return; }
+  var attErr=AL_ATT.check(); if(attErr){ err.textContent=attErr; return; }
+  if(AL_ALLOW) body.allowDuplicate=true;
+  var key=getKey(); if(!key) return;
+  var dlg=alDlg(), run=dlg.openId;   /* this opening — a late answer for an earlier caller is never painted into the form */
+  var who=body.fullName.trim(), hadFiles=AL_ATT.files().length;
+  var btn=alEl('al-create'); btn.disabled=true; btn.textContent='Creating…'; dlg.setBusy(true);
+  fetch('/api/leads/create',{method:'POST',headers:{'X-Api-Key':key,'Content-Type':'application/json'},body:JSON.stringify(body)})
+    .then(function(r){ return r.json().then(function(j){ return {s:r.status,j:j}; }); })
+    .then(function(res){
+      if(!dlg.still(run)){   /* closed after the long wait: never painted into the form; the outcome is not lost either */
+        if(!(res.s<400 && res.j && res.j.leadId)) return;
+        if(hadFiles && dlg.openId===run && AL_ATT.files().length){   /* closed, not reopened: the files picked are still this person's */
+          AL_ATT.upload(res.j.leadId).then(function(o){ if(o.failed.length) window.alert('The lead for '+who+' was created. '+o.failed.length+' file(s) were not attached — add them from the lead page:'+String.fromCharCode(10)+o.failed.map(function(x){ return '• '+x.name+' — '+x.error; }).join(String.fromCharCode(10))); load(); });
+          return;
+        }
+        if(hadFiles) window.alert('The lead for '+who+' was created, but its attached file(s) were not saved — add them from the lead page.');
+        load(); return;
+      }
+      if(res.s===409){
+        dlg.setBusy(false);
+        AL_ALLOW=true;
+        var m=res.j.matches||{}; var rows=[];
+        (m.leads||[]).forEach(function(l){ rows.push('Existing lead: <a href="/admin/lead/'+encodeURIComponent(l.id)+'" target="_blank" rel="noopener">'+escHtml(l.name||l.id)+'</a>'); });
+        (m.cases||[]).forEach(function(c){ rows.push('Open case: <a href="/admin/case/'+encodeURIComponent(c.caseRef||'')+'" target="_blank" rel="noopener">'+escHtml(c.caseRef||'(ref pending)')+'</a> — '+escHtml(c.name||'')); });
+        (m.clients||[]).forEach(function(c){ rows.push(c.clientId ? 'Client '+escHtml(c.clientId)+' · '+escHtml(c.name||'') : 'Client account: '+escHtml(c.name||'')); });
+        var box=alEl('al-matches');
+        /* The Not Wanted list (point 5): the warning comes with the 409 — a warning only; "Create lead" again adds them. */
+        var bl=tdotBlacklistHtml(res.j.blacklist,{leadLinks:true});
+        box.innerHTML=bl+(rows.length?'<b>Already in the system:</b><br>'+rows.join('<br>')+'<br><br>':'')+
+          (bl?'To add this person anyway, click <b>Create lead</b> again.':'If this is a different person or a new matter, click <b>Create lead</b> again to add them anyway.');
+        box.style.display='block';
+        return;
+      }
+      if(res.s>=400){
+        dlg.setBusy(false);
+        /* The sign-in ran out while the form was open: show "Added by" again so it can be picked without retyping. */
+        if(/Added by/.test(String(res.j.error||''))){ AL_SIGNED=false; TDOT_BL.viewer=null; alEl('al-addedby-row').style.display=''; alEl('al-signedin').style.display='none'; }
+        err.textContent=res.j.error||('HTTP '+res.s); return;
+      }
+      /* The lead exists: attach the chosen files now (a failed file never undoes the lead), then open it. */
+      /* Saved: the window closes BEFORE the page moves on — Back must never bring this caller's filled form (and a "create anyway") back. */
+      var go=function(){ if(!dlg.still(run)){ load(); return; } AL_ALLOW=false; dlg.close(true); window.location.href='/admin/lead/'+encodeURIComponent(res.j.leadId); };
+      if(!AL_ATT.files().length) return go();
+      btn.textContent='Attaching…';
+      return AL_ATT.upload(res.j.leadId).then(function(o){
+        if(o.failed.length) window.alert('The lead for '+who+' was created. '+o.failed.length+' file(s) were not attached — add them from the lead page:'+String.fromCharCode(10)+o.failed.map(function(x){ return '• '+x.name+' — '+x.error; }).join(String.fromCharCode(10)));
+        go();
+      });
+    })
+    .catch(function(){ if(!dlg.still(run)) return; err.textContent='Network error — the lead may or may not have been created. Check the leads list before retrying to avoid a duplicate.'; })
+    .finally(function(){ if(!dlg.still(run)) return; dlg.setBusy(false); btn.disabled=false; btn.textContent='Create lead'; });
+}
+(function(){
+  var b=document.getElementById('btn-add-lead'); if(b) b.onclick=alOpen;
+  Array.prototype.forEach.call(document.querySelectorAll('input[name="al-incanada"]'),function(r){ r.addEventListener('change',function(){ alEl('al-country-row').style.display=(alLoc()==='No')?'':'none'; }); });
+  var c=document.getElementById('al-cancel'); if(c) c.onclick=alClose;
+  var s=document.getElementById('al-create'); if(s) s.onclick=alSubmit;
+  /* ×, Escape and the outside click are the shared pop-up's (alDlg). */
+  // Any edit to the identity fields disarms a prior "create anyway" — a stale
+  // allowDuplicate must never skip the duplicate scan for a DIFFERENT person
+  // typed after a 409 (same rule as the direct-client modal's dcClearMatches).
+  ['al-email','al-phone'].forEach(function(id){ var el=document.getElementById(id); if(el) el.addEventListener('input',function(){
+    if(AL_ALLOW){ AL_ALLOW=false; var m=alEl('al-matches'); if(m){ m.style.display='none'; m.innerHTML=''; } }
+  }); });
+})();
+`;
+}
+
 // ─── Queue page ────────────────────────────────────────────────────────────────
 function buildLeadsQueueHTML() {
   // The "at a glance" strip and urgent leads first (2026-12-08): only while the switch LEADS_GLANCE is on (read on every
@@ -85,16 +269,7 @@ function buildLeadsQueueHTML() {
   #content { display:none; }
   .page-h { font-size:22px; font-weight:800; color:var(--navy); letter-spacing:-.5px; margin:0 0 4px; }
   .page-sub { font-size:12px; color:#94a3b8; margin:0 0 20px; font-weight:500; }
-  /* Add lead: the shared pop-up (dialogUi.js); the field look matches the direct-client form. */
-  .al-l { display:block; font-size:11px; letter-spacing:.05em; text-transform:uppercase; color:#64748b; margin:12px 0 4px; font-weight:700; }
-  .al-yn { display:flex; gap:18px; font-size:13.5px; margin:2px 0; }
-  .al-yn label { display:flex; gap:6px; align-items:center; cursor:pointer; }
-  .al-hint { font-size:12px; color:#64748b; margin-top:3px; }
-  #al-overlay input, #al-overlay select, #al-overlay textarea { width:100%; border:1px solid #e2e8f0; border-radius:8px; padding:8px 10px; font:inherit; font-size:13px; color:var(--navy); background:#fff; box-sizing:border-box; }
-  #al-overlay .al-yn input { width:auto; }
-  .al-sub { font-size:12.5px; color:#64748b; margin:0 0 12px; line-height:1.45; }
-  #al-matches { display:none; background:#fff4e5; border:1px solid #f0c98a; border-radius:8px; padding:10px 12px; margin-top:12px; font-size:13px; color:#7a4b00; }
-  .btn { display:inline-flex; align-items:center; gap:6px; border:1px solid #e2e8f0; background:#fff; color:var(--navy); border-radius:9px; padding:8px 14px; font:inherit; font-weight:600; font-size:13px; cursor:pointer; }
+${addLeadCss()}  .btn { display:inline-flex; align-items:center; gap:6px; border:1px solid #e2e8f0; background:#fff; color:var(--navy); border-radius:9px; padding:8px 14px; font:inherit; font-weight:600; font-size:13px; cursor:pointer; }
   .btn:hover { background:#f8fafc; }
   .btn.primary { background:var(--navy); border-color:var(--navy); color:#fff; }
   .btn.primary:hover { filter:brightness(1.12); }
@@ -143,41 +318,7 @@ ${buildNavHeader('leads')}
     </div>
     <p class="page-sub">Intake submissions awaiting a consultation booking — ${lgOn ? 'urgent leads first, then newest first' : 'newest first'}, in ${lqOn ? LQL.PAGE_STAGE_WORD : 'tabs'} by how far the booking invite has gone. Once a consultation is booked, the lead moves to Consultations.${lqOn ? LQL.PAGE_SENTENCE : ''}</p>${lgOn ? '\n' + leadsGlanceHtml() : ''}
 
-    <div id="al-overlay" class="tdlg-ov" hidden>
-      <div id="al-modal" class="tdlg" role="dialog" aria-modal="true" aria-labelledby="al-title">
-        <button type="button" class="tdlg-x" aria-label="Close">&times;</button>
-        <div class="tdlg-body">
-        <h3 id="al-title">Add a lead</h3>
-        <div class="al-sub">A caller's basics — the full name, an email or a phone number, and the source / reference are required; anything else can be added now or later on their lead page. The booking invite and pre-consultation form are sent from there. No case is opened.</div>
-        <label class="al-l" for="al-name">Full name *</label><input id="al-name" type="text" maxlength="120" autocomplete="off">
-        <label class="al-l" for="al-email">Email *</label><input id="al-email" type="email" maxlength="200" autocomplete="off">
-        <label class="al-l" for="al-phone">Phone *</label><input id="al-phone" type="tel" maxlength="40" autocomplete="off">
-        <div class="al-hint">An email or a phone number — one of the two is enough.</div>
-        <label class="al-l" for="al-address">Residential address</label><input id="al-address" type="text" maxlength="500" autocomplete="off" placeholder="Street, city, province/state, postal code, country">
-        <div class="al-l" id="al-incanada-l">In Canada now?</div>
-        <div class="al-yn" role="radiogroup" aria-labelledby="al-incanada-l"><label><input type="radio" name="al-incanada" value="Yes"> Yes</label><label><input type="radio" name="al-incanada" value="No"> No</label></div>
-        <div class="al-hint">Decides the HST on the consultation fee — no HST for clients outside Canada. Not sure yet? Leave it: HST is charged until it is set on the lead page.</div>
-        <div id="al-country-row" style="display:none"><label class="al-l" for="al-country">Which country? *</label><select id="al-country">${COUNTRY_OPTS}</select></div>
-        ${deadlineBoxHtml('al', { required: false, title: 'Deadline (if known)', hint: 'Is there a real deadline, or a date you promised the client? Optional here — it is asked again when the client is retained. Documents are needed 10–15 days before a promised date.' })}
-        <div id="al-addedby-row"><label class="al-l" for="al-addedby">Added by</label><select id="al-addedby">${STAFF_OPTS}</select><div class="al-hint">Becomes the lead owner. Signed in with Monday? Your name is filled in for you.</div></div>
-        <div id="al-signedin" class="al-hint" style="display:none;margin-top:10px"></div>
-        <label class="al-l" for="al-source">Source / Reference *</label>
-        <select id="al-source">${sourceOptionsHtml({ blank: true })}</select>${referralFieldsHtml('al')}
-        <label class="al-l" for="al-casetype">Case type interest</label>
-        <select id="al-casetype"><option value="">— not sure yet —</option></select>
-        <label class="al-l" for="al-note">Note</label>
-        <textarea id="al-note" rows="3" maxlength="2000" placeholder="What they told us on the call…"></textarea>${attachFieldHtml('al')}
-        <div id="al-matches" role="region" aria-label="Already in the system"></div>
-        <div id="al-err" class="tdlg-err" role="alert"></div>
-        <div class="tdlg-actions">
-          <button class="tdlg-btn" id="al-cancel" type="button" data-x>Cancel</button>
-          <button class="tdlg-btn primary" id="al-create" type="button">Create lead</button>
-        </div>
-        </div>
-      </div>
-    </div>
-
-    ${lqOn ? LQL.CAT_HTML : ''}<div class="lt-tabs" id="q-phase" role="tablist" aria-label="Leads by stage"></div>
+${addLeadHtml()}    ${lqOn ? LQL.CAT_HTML : ''}<div class="lt-tabs" id="q-phase" role="tablist" aria-label="Leads by stage"></div>
     <div class="q-toolbar">
       <h2 class="sec-h">Awaiting booking <span id="q-count" class="muted" style="font-weight:500" aria-live="polite"></span></h2>
       <div class="q-tools"><div class="q-search"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M7 2a5 5 0 0 1 3.96 8.05l3 3-.92.92-3-3A5 5 0 1 1 7 2zm0 1.3a3.7 3.7 0 1 0 0 7.4 3.7 3.7 0 0 0 0-7.4z"/></svg><input id="q-search" type="search" placeholder="Search by name, phone or email…" aria-label="Search leads by name, phone or email" autocomplete="off"></div>
@@ -313,135 +454,7 @@ function exportLeads(){
    .catch(function(e){ if(e.message==='x') return; exportMsg('err',e.message||'The export failed.'); done(); });
 }
 document.getElementById('btn-export').onclick=exportLeads;
-/* ── Add lead (staff phone-in — meeting 2026-08-13 "direct leads") ── */
-${REFERRAL_UI_JS}
-var AL_ALLOW=false, AL_SIGNED=false;
-var AL_REF=tdotRef('al');   /* Source / Reference second question: which employee / which client (2026-11-04) */
-${SEARCH_SELECT_UI_JS}
-/* "Case type interest": type a few letters to shrink the long list (2026-11-26). The select stays underneath and is what the form reads. */
-var AL_CT=null; try{ AL_CT=tdotSearchSelect('al-casetype',{ placeholder:'Type to search — or leave blank if not sure yet' }); }catch(e){}   /* if it fails, the plain list is still there */
-var AL_DL=window.tdotDeadlineBox('al');   /* the deadline (2026-11-05): optional on this form, asked again at retain */
-${ATTACH_UI_JS}
-var AL_ATT=tdotAttach('al');   /* "Attach a screenshot": shows only for the staff allowed to (Shafoli), signed in with Monday */
-function alEl(id){ return document.getElementById(id); }
-var AL_DLG=null;   /* the shared pop-up (dialogUi.js): ×, Cancel, Escape; an outside click only while nothing is typed; no closing while saving */
-function alDlg(){ if(!AL_DLG) AL_DLG=tdotDialog(alEl('al-overlay'),{ slowText:'Still waiting for an answer. You can close this window, but check the leads list before trying again, so the person is not added twice.' }); return AL_DLG; }
-function alLoc(){ var r=document.querySelector('input[name="al-incanada"]:checked'); return r?r.value:''; }
-function alOpen(){
-  AL_ALLOW=false; alEl('al-err').textContent='';
-  /* Always opens EMPTY (Faran 2026-11-05) — what was typed for the last caller never lands on the next one. */
-  ['al-name','al-email','al-phone','al-address','al-note'].forEach(function(id){ var e=alEl(id); if(e) e.value=''; });
-  alEl('al-casetype').selectedIndex=0; if(AL_CT) AL_CT.sync();
-  var cb=alEl('al-create'); cb.disabled=false; cb.textContent='Create lead';
-  var m=alEl('al-matches'); m.style.display='none'; m.innerHTML='';
-  /* Where the client is + who is adding them: asked fresh each time (a shared front-desk PC must not credit the last person). */
-  Array.prototype.forEach.call(document.querySelectorAll('input[name="al-incanada"]'),function(r){ r.checked=false; });
-  alEl('al-country').value=''; alEl('al-country-row').style.display='none'; alEl('al-addedby').value='';
-  alEl('al-source').value='';   /* the source is a real choice each time — no carried-over pick */
-  AL_DL.reset();
-  AL_REF.reset();
-  AL_ATT.reset(); AL_ATT.refresh();
-  TDOT_BL.viewer=null;   /* re-check the Monday sign-in every time (the session lasts 8 h; the page may be open longer) */
-  AL_SIGNED=false; alEl('al-addedby-row').style.display=''; alEl('al-signedin').style.display='none';
-  tdotBlViewer(function(v){
-    var signed=!!(v&&v.signedIn&&v.name);
-    alEl('al-addedby-row').style.display=signed?'none':'';
-    var s=alEl('al-signedin'); s.style.display=signed?'block':'none';
-    s.textContent=signed?('Added by '+v.name+' (signed in with Monday) — you become the lead owner.'):'';
-    AL_SIGNED=signed;
-  });
-  alDlg().open(); alEl('al-name').focus();
-  var sel=alEl('al-casetype');
-  if(sel.options.length<=1){ var key=getKey(); if(!key) return;
-    fetch('/api/consultation/direct-client/options',{headers:{'X-Api-Key':key}})
-      .then(function(r){ return r.json(); })
-      .then(function(o){ sel.innerHTML='<option value="">— not sure yet —</option>'+(o.caseTypes||[]).map(function(c){ return '<option>'+escHtml(c)+'</option>'; }).join(''); if(AL_CT) AL_CT.sync(); })
-      .catch(function(){ /* optional field — the list just stays empty */ });
-  }
-}
-function alClose(){ alDlg().close(); }
-function alSubmit(){
-  var err=alEl('al-err'); err.textContent='';
-  var body={ fullName:alEl('al-name').value, email:alEl('al-email').value, phone:alEl('al-phone').value,
-    residentialAddress:alEl('al-address').value,
-    sourceChannel:alEl('al-source').value, referredBy:AL_REF.value(), referredFrom:AL_REF.from(), caseTypeInterest:alEl('al-casetype').value, note:alEl('al-note').value,
-    inCanada:alLoc(), currentCountry:alEl('al-country').value, addedBy:alEl('al-addedby').value };
-  var dlv=AL_DL.read(); body.deadlineType=dlv.deadlineType; body.actualDeadline=dlv.actualDeadline; body.promisedSubmissionDate=dlv.promisedSubmissionDate;
-  /* Required (2026-11-04): the full name, an email OR a phone number, and the source; what IS typed must make sense. The server checks the same. */
-  if(!body.fullName.trim()){ err.textContent='Enter the full name.'; alEl('al-name').focus(); return; }
-  if(!body.email.trim() && !body.phone.trim()){ err.textContent='Enter an email or a phone number — one of the two is required.'; alEl('al-email').focus(); return; }
-  if(body.email.trim() && !/^[^ @]+@[^ @]+[.][^ @]+$/.test(body.email.trim())){ err.textContent='That email doesn\u2019t look right — fix it or leave it empty.'; alEl('al-email').focus(); return; }
-  if(body.phone.trim() && body.phone.replace(/[^0-9]/g,'').length<7){ err.textContent='That phone number is too short — fix it or leave it empty.'; alEl('al-phone').focus(); return; }
-  if(!body.sourceChannel){ err.textContent='Choose the source / reference.'; alEl('al-source').focus(); return; }
-  var refErr=AL_REF.check(); if(refErr){ err.textContent=refErr; AL_REF.focus(); return; }
-  if(body.inCanada==='No' && !body.currentCountry){ err.textContent='Choose the country the client is in now (or leave "In Canada now?" unanswered).'; alEl('al-country').focus(); return; }
-  var dlErr=AL_DL.check(false); if(dlErr){ err.textContent=dlErr; AL_DL.focus(); return; }
-  var attErr=AL_ATT.check(); if(attErr){ err.textContent=attErr; return; }
-  if(AL_ALLOW) body.allowDuplicate=true;
-  var key=getKey(); if(!key) return;
-  var dlg=alDlg(), run=dlg.openId;   /* this opening — a late answer for an earlier caller is never painted into the form */
-  var who=body.fullName.trim(), hadFiles=AL_ATT.files().length;
-  var btn=alEl('al-create'); btn.disabled=true; btn.textContent='Creating…'; dlg.setBusy(true);
-  fetch('/api/leads/create',{method:'POST',headers:{'X-Api-Key':key,'Content-Type':'application/json'},body:JSON.stringify(body)})
-    .then(function(r){ return r.json().then(function(j){ return {s:r.status,j:j}; }); })
-    .then(function(res){
-      if(!dlg.still(run)){   /* closed after the long wait: never painted into the form; the outcome is not lost either */
-        if(!(res.s<400 && res.j && res.j.leadId)) return;
-        if(hadFiles && dlg.openId===run && AL_ATT.files().length){   /* closed, not reopened: the files picked are still this person's */
-          AL_ATT.upload(res.j.leadId).then(function(o){ if(o.failed.length) window.alert('The lead for '+who+' was created. '+o.failed.length+' file(s) were not attached — add them from the lead page:'+String.fromCharCode(10)+o.failed.map(function(x){ return '• '+x.name+' — '+x.error; }).join(String.fromCharCode(10))); load(); });
-          return;
-        }
-        if(hadFiles) window.alert('The lead for '+who+' was created, but its attached file(s) were not saved — add them from the lead page.');
-        load(); return;
-      }
-      if(res.s===409){
-        dlg.setBusy(false);
-        AL_ALLOW=true;
-        var m=res.j.matches||{}; var rows=[];
-        (m.leads||[]).forEach(function(l){ rows.push('Existing lead: <a href="/admin/lead/'+encodeURIComponent(l.id)+'" target="_blank" rel="noopener">'+escHtml(l.name||l.id)+'</a>'); });
-        (m.cases||[]).forEach(function(c){ rows.push('Open case: <a href="/admin/case/'+encodeURIComponent(c.caseRef||'')+'" target="_blank" rel="noopener">'+escHtml(c.caseRef||'(ref pending)')+'</a> — '+escHtml(c.name||'')); });
-        (m.clients||[]).forEach(function(c){ rows.push(c.clientId ? 'Client '+escHtml(c.clientId)+' · '+escHtml(c.name||'') : 'Client account: '+escHtml(c.name||'')); });
-        var box=alEl('al-matches');
-        /* The Not Wanted list (point 5): the warning comes with the 409 — a warning only; "Create lead" again adds them. */
-        var bl=tdotBlacklistHtml(res.j.blacklist,{leadLinks:true});
-        box.innerHTML=bl+(rows.length?'<b>Already in the system:</b><br>'+rows.join('<br>')+'<br><br>':'')+
-          (bl?'To add this person anyway, click <b>Create lead</b> again.':'If this is a different person or a new matter, click <b>Create lead</b> again to add them anyway.');
-        box.style.display='block';
-        return;
-      }
-      if(res.s>=400){
-        dlg.setBusy(false);
-        /* The sign-in ran out while the form was open: show "Added by" again so it can be picked without retyping. */
-        if(/Added by/.test(String(res.j.error||''))){ AL_SIGNED=false; TDOT_BL.viewer=null; alEl('al-addedby-row').style.display=''; alEl('al-signedin').style.display='none'; }
-        err.textContent=res.j.error||('HTTP '+res.s); return;
-      }
-      /* The lead exists: attach the chosen files now (a failed file never undoes the lead), then open it. */
-      /* Saved: the window closes BEFORE the page moves on — Back must never bring this caller's filled form (and a "create anyway") back. */
-      var go=function(){ if(!dlg.still(run)){ load(); return; } AL_ALLOW=false; dlg.close(true); window.location.href='/admin/lead/'+encodeURIComponent(res.j.leadId); };
-      if(!AL_ATT.files().length) return go();
-      btn.textContent='Attaching…';
-      return AL_ATT.upload(res.j.leadId).then(function(o){
-        if(o.failed.length) window.alert('The lead for '+who+' was created. '+o.failed.length+' file(s) were not attached — add them from the lead page:'+String.fromCharCode(10)+o.failed.map(function(x){ return '• '+x.name+' — '+x.error; }).join(String.fromCharCode(10)));
-        go();
-      });
-    })
-    .catch(function(){ if(!dlg.still(run)) return; err.textContent='Network error — the lead may or may not have been created. Check the leads list before retrying to avoid a duplicate.'; })
-    .finally(function(){ if(!dlg.still(run)) return; dlg.setBusy(false); btn.disabled=false; btn.textContent='Create lead'; });
-}
-(function(){
-  var b=document.getElementById('btn-add-lead'); if(b) b.onclick=alOpen;
-  Array.prototype.forEach.call(document.querySelectorAll('input[name="al-incanada"]'),function(r){ r.addEventListener('change',function(){ alEl('al-country-row').style.display=(alLoc()==='No')?'':'none'; }); });
-  var c=document.getElementById('al-cancel'); if(c) c.onclick=alClose;
-  var s=document.getElementById('al-create'); if(s) s.onclick=alSubmit;
-  /* ×, Escape and the outside click are the shared pop-up's (alDlg). */
-  // Any edit to the identity fields disarms a prior "create anyway" — a stale
-  // allowDuplicate must never skip the duplicate scan for a DIFFERENT person
-  // typed after a 409 (same rule as the direct-client modal's dcClearMatches).
-  ['al-email','al-phone'].forEach(function(id){ var el=document.getElementById(id); if(el) el.addEventListener('input',function(){
-    if(AL_ALLOW){ AL_ALLOW=false; var m=alEl('al-matches'); if(m){ m.style.display='none'; m.innerHTML=''; } }
-  }); });
-})();
-${BLACKLIST_UI_JS}
+${addLeadScript()}${BLACKLIST_UI_JS}
 ${DELETE_UI_JS}
 tdotBindDelete(function(){ load(); });
 /* Back to this page from the browser's memory: read the list again (a lead added meanwhile shows). */
@@ -1226,9 +1239,22 @@ startClock(); checkApiStatus(); load();
 }
 
 // ─── Routes ────────────────────────────────────────────────────────────────────
-router.get('/leads', (_req, res) => res.type('html').send(buildLeadsQueueHTML()));
+// The new Leads page (LEADS_NEW_LOOK, 2026-12-19). Off: today's line exactly — no cookie read, no header added.
+router.get('/leads', (req, res) => {
+  const look = require('../services/leadsNewLook');
+  if (look.mode() === 'off') return res.type('html').send(buildLeadsQueueHTML());
+  const staff = require('../middleware/staffAuth').tryStaffAuth(req);
+  const q = req.query || {};
+  const p = look.pick({ staff, classic: String(Array.isArray(q.classic) ? q.classic[0] : q.classic || '') === '1' });
+  res.set('Cache-Control', 'private, no-store');
+  res.set('Vary', 'Cookie');
+  return res.type('html').send(p.look === 'new' ? require('./leadsPortalPage').buildLeadsPortalHTML() : buildLeadsQueueHTML());
+});
 router.get('/lead/:leadId', (req, res) => res.type('html').send(buildLeadDetailHTML((req.params.leadId || '').trim())));
 
 module.exports = router;
 module.exports.buildLeadsQueueHTML = buildLeadsQueueHTML;
+module.exports.addLeadCss = addLeadCss;
+module.exports.addLeadHtml = addLeadHtml;
+module.exports.addLeadScript = addLeadScript;
 module.exports.buildLeadDetailHTML = buildLeadDetailHTML;

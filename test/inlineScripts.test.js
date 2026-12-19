@@ -377,3 +377,18 @@ test('adminLeads with the 3rd booking reminder live: every script parses, no man
     for (const [k, had, v] of keep) { if (had) process.env[k] = v; else delete process.env[k]; }
   }
 });
+
+// The new Leads page (LEADS_NEW_LOOK, 2026-12-19): its scripts parse in preview and on.
+test('leadsPortalPage buildLeadsPortalHTML: emitted scripts parse (preview and on)', () => {
+  const keep = { a: process.env.LEADS_NEW_LOOK, b: process.env.LEAD_QUALIFY };
+  try {
+    process.env.LEAD_QUALIFY = 'on';
+    for (const v of ['preview', 'on']) {
+      process.env.LEADS_NEW_LOOK = v;
+      assertScriptsParse(require('../src/routes/leadsPortalPage').buildLeadsPortalHTML(), 'new leads page ' + v);
+    }
+  } finally {
+    process.env.LEADS_NEW_LOOK = keep.a == null ? '' : keep.a;
+    if (keep.b == null) delete process.env.LEAD_QUALIFY; else process.env.LEAD_QUALIFY = keep.b;
+  }
+});

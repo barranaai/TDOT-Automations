@@ -233,6 +233,13 @@ const OLDER_LINE = `
   <div id="leads-older-line" role="status" style="margin:18px 0 0;padding:10px 14px;border:1px solid var(--border,#e2e8f0);border-radius:10px;background:#fff;font-size:13px;line-height:1.5;color:var(--muted,#64748b)">Older, never invited: switched on (LEADS_OLDER_GROUP). On the Leads list, leads received before 1 Dec 2026 that were never invited and have no Lead plan are shown in their own closed group under New. Nothing is changed on these leads.</div>`;
 /** The line while it is on; '' otherwise. */
 function olderLine() { return require('../services/leadPlanGate').olderGroupOn() ? OLDER_LINE : ''; }
+/** The new Leads page (LEADS_NEW_LOOK, 2026-12-19): one status line, '' while off (not a byte). A count, never an email. */
+function newLookLine() {
+  const t = require('../services/leadsNewLook').statusLine();
+  if (!t) return '';
+  const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return '\n\n  <div id="leads-new-look-line" role="status" style="margin:18px 0 0;padding:10px 14px;border:1px solid var(--border,#e2e8f0);border-radius:10px;background:#fff;font-size:13px;line-height:1.5;color:var(--muted,#64748b)">' + esc(t) + '</div>';
+}
 
 /** The line for the switches now; '' while LEAD_QUALIFY is off. */
 function leadPlanLine() {
@@ -1034,7 +1041,7 @@ ${buildNavHeader('engines')}
       </div>
     </div>
 
-  </div><!-- /board-utils-grid -->${lhOn ? LH_MARKUP : ''}${reOn ? RE_MARKUP : ''}${lgOn ? LG_MARKUP : ''}${leadPlanLine()}${olderLine()}${r3Line()}${consultCancelLine()}
+  </div><!-- /board-utils-grid -->${lhOn ? LH_MARKUP : ''}${reOn ? RE_MARKUP : ''}${lgOn ? LG_MARKUP : ''}${leadPlanLine()}${olderLine()}${newLookLine()}${r3Line()}${consultCancelLine()}
 
   <!-- Activity Log -->
   <div class="sec-hd">

@@ -84,3 +84,6 @@ if (typeof globalThis.fetch === 'function') {
     return realFetch(input, init);
   };
 }
+/* The new Leads page (LEADS_NEW_LOOK, 2026-12-19): OFF for the whole suite, whatever the shell says. */
+process.env.LEADS_NEW_LOOK = '';
+process.env.LEADS_NEW_LOOK_VIEWERS = '';

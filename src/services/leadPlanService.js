@@ -135,7 +135,7 @@ function routedNameFor(lead) {
 /** The newest stamp in the plan: { by, at } (at = the raw instant), or null. */
 function lastStamp(plan) {
   let best = null;
-  for (const k of ['f', 'u', 'r', 'n', 'h', 'c', 'ro']) {
+  for (const k of ['f', 'u', 'r', 'n', 'h', 'c', 'ro', 'q']) {
     const p = plan && plan[k];
     if (p && p.at && (!best || String(p.at) > String(best.at))) best = { by: s(p.by), at: s(p.at) };
   }

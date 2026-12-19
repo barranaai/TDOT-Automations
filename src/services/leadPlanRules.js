@@ -104,8 +104,11 @@ const PART_KEYS = {
   h: ['sig', 'to', 'by', 'at'],
   c: ['reason', 'text', 'by', 'at'],
   ro: ['by', 'at'],
+  // The category picked on the new Leads page, with its required reason (step 0d, read only; nothing writes it until
+  // the classify step). Written last.
+  q: ['cat', 'why', 'by', 'at'],
 };
-const PART_ORDER = ['f', 'u', 'r', 'n', 'h', 'c', 'ro'];
+const PART_ORDER = ['f', 'u', 'r', 'n', 'h', 'c', 'ro', 'q'];
 // The values a part may hold. Anything else means the cell is not one we wrote: "could not read".
 const PART_VALUES = {
   u: { val: Object.keys(URGENCY) },
@@ -113,6 +116,7 @@ const PART_VALUES = {
   n: { val: Object.keys(NEXT) },
   h: { to: ['urgent', 'standard'] },
   c: { reason: Object.keys(REASONS) },
+  q: { cat: ['urgent-ready', 'urgent-unclear', 'standard-ready', 'future', 'getting-info', 'no-fit', 'none'] },
 };
 
 /**

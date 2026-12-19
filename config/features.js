@@ -283,6 +283,16 @@ function bookingReminder3From() {
   return realCalendarDay(v) ? v : '';
 }
 
+/**
+ * 'off' | 'preview' | 'on' — the LEADS_NEW_LOOK switch (the new Leads page, 2026-12-19). Unset or any other word is off.
+ * Read on every call. Works only while LEAD_QUALIFY=on and the Lead plan column is made (services/leadsNewLook.ready()).
+ * LEADS_NEW_LOOK_VIEWERS: the Monday sign-in emails that see the page in preview (a list, not a second switch).
+ */
+function leadsNewLookMode() {
+  const v = String(process.env.LEADS_NEW_LOOK == null ? '' : process.env.LEADS_NEW_LOOK).trim().toLowerCase();
+  return v === 'on' ? 'on' : v === 'preview' ? 'preview' : 'off';
+}
+
 module.exports = {
   // Default ON (user decision 2026-08-04: accounts accrete from future
   // applications; no backfill). Set CLIENT_ACCOUNTS_ENABLED=false to kill.
@@ -337,4 +347,6 @@ module.exports = {
   // The note on a Case Sub Type change after the checklist was built (2026-SOWP-025, Faran chose A 2026-12-14).
   // Default ON; SUBTYPE_CHANGE_NOTE=off turns it off.
   subtypeChangeNoteOn,
+  // The new Leads page (2026-12-19). Default OFF. Ask services/leadsNewLook, never this alone.
+  leadsNewLookMode,
 };

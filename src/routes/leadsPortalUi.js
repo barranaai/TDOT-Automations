@@ -1,0 +1,805 @@
+'use strict';
+
+/**
+ * The new Leads page's browser code and look (LEADS_NEW_LOOK, step 2). READ ONLY: no control here changes a lead
+ * (the side panel, classify, bulk and the board are later steps). The careful-delete bin is today's (named admins only).
+ *
+ * Every lpx* function is written here as a real function and sent to the page with Function.prototype.toString, so
+ * the pure ones are tested in Node as they run in the browser. Rules a test enforces on every lpx* function: no
+ * backtick, no dollar-brace, no backslash; no addEventListener('change', innerWidth, max-width or matchMedia.
+ * Pickers use el.onchange / el.onclick.
+ *
+ * Browser storage: sessionStorage tdot_list_leadsp_v1 (tab, filters, group, sort, page, columns; wiped by Sign Out);
+ * localStorage tdot_leadsp_views_v1 (saved views). No other key.
+ */
+
+const SESSION_KEY = 'tdot_list_leadsp_v1';
+const VIEWS_KEY = 'tdot_leadsp_views_v1';
+const PAGE_SIZE = 20;
+const MAX_VIEWS = 12;
+const VIEW_NAME_MAX = 40;
+const VIEWS_MAX_CHARS = 20000;
+const MAX_EXPORT = 5000;
+const DEFAULT_COLS = ['lead', 'category', 'stage', 'service', 'source', 'owner', 'next', 'due', 'received', 'status'];
+const OPTIONAL_COLS = ['referredBy', 'priority', 'country', 'remark', 'email', 'phone'];
+const STAGE_ORDER = ['new', 'invite', 'reminder1', 'reminder2', 'reminder3', 'expired'];
+const TAB_ORDER = ['all', 'none', 'urgent-ready', 'urgent-unclear', 'standard-ready', 'future', 'no-fit', 'getting-info', 'my', 'noresp', 'overdue', 'review', 'booked', 'closed'];
+
+// ── Pure helpers (also run in Node by the tests) ─────────────────────────────
+
+function lpxEsc(v) {
+  return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function lpxPad(n) { return (n < 10 ? '0' : '') + n; }
+function lpxIsDay(d) { return typeof d === 'string' && d.length === 10 && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(d); }
+/** The Toronto day range of a date-bar choice: {from, to} ('' = open end). today = 'YYYY-MM-DD' from the server. */
+function lpxRange(p, today, month, start, end) {
+  var y = Number(today.slice(0, 4)), m = Number(today.slice(5, 7));
+  var first = function (yy, mm) { return yy + '-' + lpxPad(mm) + '-01'; };
+  var last = function (yy, mm) { var d = new Date(Date.UTC(yy, mm, 0)); return yy + '-' + lpxPad(mm) + '-' + lpxPad(d.getUTCDate()); };
+  if (p === 'month') return { from: first(y, m), to: today };
+  if (p === 'last') { var ly = m === 1 ? y - 1 : y, lm = m === 1 ? 12 : m - 1; return { from: first(ly, lm), to: last(ly, lm) }; }
+  if (p === 'last3') { var ty = y, tm = m - 2; if (tm < 1) { tm += 12; ty -= 1; } return { from: first(ty, tm), to: today }; }
+  if (p === 'ytd') return { from: y + '-01-01', to: today };
+  if (p === 'pick' && typeof month === 'string' && /^[0-9]{4}-[0-9]{2}$/.test(month)) return { from: month + '-01', to: last(Number(month.slice(0, 4)), Number(month.slice(5, 7))) };
+  if (p === 'custom') return { from: lpxIsDay(start) ? start : '', to: lpxIsDay(end) ? end : '' };
+  return { from: '', to: '' };
+}
+function lpxInRange(day, r) {
+  var d = String(day || '');
+  if (r.from && (!d || d < r.from)) return false;
+  if (r.to && (!d || d > r.to)) return false;
+  return true;
+}
+function lpxIsOpen(row) { return row.home !== 'closed' && row.home !== 'not-wanted'; }
+function lpxStageOf(row) { return STAGE_ORDER.indexOf(row.phase) >= 0 ? row.phase : 'other'; }
+function lpxNorm(v) { return String(v == null ? '' : v).replace(/ +/g, ' ').trim().toLowerCase(); }
+/** Is this row in the tab? me = { signedIn, rosterName }. (Tests are handled by the caller.) */
+function lpxInTab(row, tab, me) {
+  if (tab === 'all') return row.home !== 'closed';
+  if (tab === 'closed') return row.home === 'closed';
+  if (tab === 'my') return !!(me && me.signedIn && me.rosterName) && lpxIsOpen(row) && lpxNorm(row.owner) === lpxNorm(me.rosterName);
+  if (tab === 'noresp') return lpxIsOpen(row) && ['reminder1', 'reminder2', 'reminder3', 'expired'].indexOf(row.phase) >= 0 && !row.outcome && !row.webinar;
+  if (tab === 'overdue') return lpxIsOpen(row) && !!row.overdue;
+  if (tab === 'review') return lpxIsOpen(row) && row.heldBy === 'review';
+  if (tab === 'booked') return false;
+  return row.home === tab;
+}
+/** Tab and strip numbers: the date bar only (never the filters or the search); test records never counted. */
+function lpxTabCounts(rows, r, me, offRows) {
+  var out = {}, i, t;
+  for (i = 0; i < TAB_ORDER.length; i++) out[TAB_ORDER[i]] = 0;
+  for (i = 0; i < rows.length; i++) {
+    var row = rows[i];
+    if (row.test || !lpxInRange(row.createdDay, r)) continue;
+    for (t = 0; t < TAB_ORDER.length; t++) if (lpxInTab(row, TAB_ORDER[t], me)) out[TAB_ORDER[t]]++;
+  }
+  out.booked = lpxOffCounts(offRows || [], r).b;
+  return out;
+}
+/** The stage strip: OPEN leads only, each in exactly one stage; 'other' for anything else. */
+function lpxStageCounts(rows, r) {
+  var out = { other: 0 }, i;
+  for (i = 0; i < STAGE_ORDER.length; i++) out[STAGE_ORDER[i]] = 0;
+  for (i = 0; i < rows.length; i++) {
+    var row = rows[i];
+    if (row.test || !lpxIsOpen(row) || !lpxInRange(row.createdDay, r)) continue;
+    out[lpxStageOf(row)]++;
+  }
+  return out;
+}
+function lpxOpenCount(rows, r) {
+  var n = 0;
+  for (var i = 0; i < rows.length; i++) if (!rows[i].test && lpxIsOpen(rows[i]) && lpxInRange(rows[i].createdDay, r)) n++;
+  return n;
+}
+/** Booked / Consulted from the off-list rows [createdDay, 'b'|'c'], bucketed by arrival day. */
+function lpxOffCounts(offRows, r) {
+  var b = 0, c = 0;
+  for (var i = 0; i < offRows.length; i++) {
+    if (!lpxInRange(offRows[i][0], r)) continue;
+    if (offRows[i][1] === 'c') c++; else b++;
+  }
+  return { b: b, c: c };
+}
+/** The count line (WORDS 1). */
+function lpxCountLine(n, p, r, W, monthWords) {
+  var head = n + ' ' + (n === 1 ? W.COUNT_ONE : W.COUNT_MANY);
+  var when = '';
+  if (W.WHEN[p]) when = W.WHEN[p];
+  else if (p === 'pick' && monthWords) when = W.WHEN_MONTH + ' ' + monthWords;
+  else if (p === 'custom') {
+    if (r.from && r.to) when = W.WHEN_RANGE + ' ' + lpxDayWords(r.from) + ' ' + W.WHEN_TO_WORD + ' ' + lpxDayWords(r.to);
+    else if (r.from) when = W.WHEN_FROM + ' ' + lpxDayWords(r.from);
+    else if (r.to) when = W.WHEN_TO + ' ' + lpxDayWords(r.to);
+    else when = W.WHEN.all;
+  } else when = W.WHEN.all;
+  return head + ' · ' + when;
+}
+var LPX_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+var LPX_MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function lpxDayWords(d) { if (!lpxIsDay(d)) return ''; return Number(d.slice(8, 10)) + ' ' + LPX_MONTHS[Number(d.slice(5, 7)) - 1] + ' ' + d.slice(0, 4); }
+function lpxMonthWords(m) { if (!/^[0-9]{4}-[0-9]{2}$/.test(String(m || ''))) return ''; return LPX_MONTHS_LONG[Number(m.slice(5, 7)) - 1] + ' ' + m.slice(0, 4); }
+/** One choice per filter (owner 12-19). The value '-' picks the rows with no value. */
+function lpxFieldOf(row, key) {
+  if (key === 'category') return row.home || '';
+  if (key === 'stage') return lpxStageOf(row);
+  if (key === 'source') return row.source || '';
+  if (key === 'owner') return row.owner || '';
+  if (key === 'service') return row.service || '';
+  return '';
+}
+function lpxFilter(rows, f) {
+  var keys = ['category', 'stage', 'source', 'owner', 'service'];
+  return rows.filter(function (row) {
+    for (var i = 0; i < keys.length; i++) {
+      var want = f[keys[i]];
+      if (!want) continue;
+      var have = lpxFieldOf(row, keys[i]);
+      if (want === '-' ? have !== '' : have !== want) return false;
+    }
+    return true;
+  });
+}
+/** The search in the browser: name, service, source, owner, referred by. ids = extra ids from the phone / email search. */
+function lpxSearch(rows, q, ids) {
+  var t = lpxNorm(q);
+  if (!t) return rows;
+  var extra = {};
+  (ids || []).forEach(function (id) { extra[String(id)] = true; });
+  return rows.filter(function (row) {
+    if (extra[String(row.id)]) return true;
+    var hay = [row.name, row.service, row.source, row.owner, row.referredBy].map(lpxNorm).join(' | ');
+    return hay.indexOf(t) >= 0;
+  });
+}
+var LPX_SORTS = { lead: 'name', category: 'home', stage: 'phase', service: 'service', source: 'source', owner: 'owner', next: 'nextStep',
+  due: 'due', received: 'createdAt', status: 'status', referredBy: 'referredBy', priority: 'priority', country: 'country', remark: 'lastRemark' };
+function lpxSortVal(row, key) {
+  var f = LPX_SORTS[key] || 'createdAt';
+  var v = row[f];
+  if (f === 'status') v = row.status ? row.status.label : '';
+  if (f === 'lastRemark') v = row.lastRemark ? row.lastRemark.at : '';
+  if (f === 'priority') v = ({ High: 0, Medium: 1, Low: 2 })[v] !== undefined ? ({ High: 0, Medium: 1, Low: 2 })[v] : 9;
+  if (f === 'phase') v = STAGE_ORDER.indexOf(row.phase) < 0 ? 99 : STAGE_ORDER.indexOf(row.phase);
+  return v == null ? '' : v;
+}
+/** Newest first by arrival (id breaks ties); a heading sorts by its column. Email / Phone do not sort. */
+function lpxSort(rows, key, dir) {
+  var d = dir === 1 ? 1 : -1;
+  var k = key && LPX_SORTS[key] ? key : 'received';
+  return rows.slice().sort(function (a, b) {
+    var x = lpxSortVal(a, k), y = lpxSortVal(b, k), c;
+    if (typeof x === 'number' && typeof y === 'number') c = x - y;
+    else c = String(x).toLowerCase() < String(y).toLowerCase() ? -1 : String(x).toLowerCase() > String(y).toLowerCase() ? 1 : 0;
+    if (c === 0) { c = String(a.createdAt).localeCompare(String(b.createdAt)); if (c === 0) c = Number(a.id) - Number(b.id); }
+    return c * d;
+  });
+}
+/** Rows ordered by group (heading row per group with its FULL total), then cut into pages of 20 leads. */
+function lpxGroup(rows, by, labelOf) {
+  if (!by) return [{ key: '', label: '', rows: rows }];
+  var order = [], map = {};
+  rows.forEach(function (row) {
+    var k = by === 'category' ? (row.home || '') : by === 'stage' ? lpxStageOf(row) : (row[by] || '');
+    if (!map[k]) { map[k] = []; order.push(k); }
+    map[k].push(row);
+  });
+  // the empty group ('No owner' / 'No source' / 'Not set') goes last; priority goes High, Medium, Low
+  var PRI = { High: 0, Medium: 1, Low: 2 };
+  order.sort(function (a, b) {
+    if (!a !== !b) return a ? -1 : 1;
+    if (by === 'priority' && (a in PRI || b in PRI)) return (a in PRI ? PRI[a] : 9) - (b in PRI ? PRI[b] : 9);
+    var la = labelOf(by, a), lb = labelOf(by, b); return la < lb ? -1 : la > lb ? 1 : 0;
+  });
+  return order.map(function (k) { return { key: k, label: labelOf(by, k), rows: map[k] }; });
+}
+function lpxPage(groups, page) {
+  var all = [];
+  groups.forEach(function (g) { g.rows.forEach(function (row) { all.push({ g: g, row: row }); }); });
+  var pages = Math.max(1, Math.ceil(all.length / PAGE_SIZE));
+  var p = Math.min(Math.max(1, page || 1), pages);
+  var slice = all.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE);
+  var out = [], last = null;
+  slice.forEach(function (x) {
+    if (x.g.label && x.g !== last) out.push({ head: true, label: x.g.label, total: x.g.rows.length });
+    last = x.g;
+    out.push({ head: false, row: x.row });
+  });
+  return { items: out, page: p, pages: pages, total: all.length, from: all.length ? (p - 1) * PAGE_SIZE + 1 : 0, to: (p - 1) * PAGE_SIZE + slice.length };
+}
+/** The labels beside a lead's name (decision 18; test grey). nowMs = the browser clock. */
+function lpxBadges(row, today, nowMs, W) {
+  var out = [];
+  if (row.test) out.push({ cls: 'grey', text: W.TEST });
+  if (row.heldBy === 'review' && row.heldWhy && row.heldWhy.length) out.push({ cls: 'red', text: W.REVIEW_NEEDED + ' ' + lpxHeldWord(row.heldWhy[0], W) });
+  if (row.nr24c && Date.parse(row.createdAt) + 24 * 3600 * 1000 <= nowMs) out.push({ cls: 'amber', text: W.NR24 });
+  if (row.matchN > 0) out.push({ cls: 'blue', text: W.MATCH + ' (' + row.matchN + ')' });
+  if (row.followUpDay && row.followUpDay === today) out.push({ cls: 'amber', text: W.FU_TODAY });
+  else if (row.followUpDay && row.followUpDay < today) out.push({ cls: 'red', text: W.FU_PASSED });
+  if (row.bookingStatus === 'Cancelled') out.push({ cls: 'red', text: W.CANCELLED });
+  return out;
+}
+function lpxHeldWord(code, W) {
+  var c = String(code || '');
+  if (c.indexOf('dl:') === 0) return W.HELD.dl + ' ' + lpxDayWords(c.slice(3));
+  return W.HELD[c] || '';
+}
+/** A saved view, cleaned: known keys only, filter values that still exist, name 40 plain characters. */
+function lpxViewClean(v, opts) {
+  if (!v || typeof v !== 'object') return null;
+  var name = String(v.name == null ? '' : v.name).replace(/[<>]/g, '').replace(/ +/g, ' ').trim().slice(0, VIEW_NAME_MAX);
+  if (!name) return null;
+  var out = { name: name, tab: TAB_ORDER.indexOf(v.tab) >= 0 && v.tab !== 'booked' ? v.tab : 'all', f: {}, group: '', cols: DEFAULT_COLS.slice(), dropped: false };
+  var keys = ['category', 'stage', 'source', 'owner', 'service'];
+  var f = v.f && typeof v.f === 'object' ? v.f : {};
+  keys.forEach(function (k) {
+    var val = typeof f[k] === 'string' ? f[k] : '';
+    if (!val) { out.f[k] = ''; return; }
+    if (opts && opts[k] && opts[k].indexOf(val) < 0) { out.f[k] = ''; out.dropped = true; return; }
+    out.f[k] = val;
+  });
+  if (['owner', 'source', 'category', 'stage'].indexOf(v.group) >= 0) out.group = v.group;
+  if (Array.isArray(v.cols)) {
+    var cols = v.cols.filter(function (c) { return DEFAULT_COLS.indexOf(c) >= 0 || OPTIONAL_COLS.indexOf(c) >= 0; });
+    if (cols.length) out.cols = cols;
+  }
+  return out;
+}
+/** The saved-view lists: { '<viewsKey or team>': [views] }. Unreadable = null (no views, and no overwrite until a save). */
+function lpxViewsRead(raw) {
+  if (raw == null || raw === '') return {};
+  if (String(raw).length > VIEWS_MAX_CHARS) return null;
+  try { var o = JSON.parse(raw); return o && typeof o === 'object' && !Array.isArray(o) ? o : null; } catch (e) { return null; }
+}
+/** Add a view to a person's list: { ok, lists } or { ok:false, why:'full'|'name'|'long' }. */
+function lpxViewsAdd(lists, who, view) {
+  var name = String(view && view.name || '').replace(/ +/g, ' ').trim();
+  if (!name) return { ok: false, why: 'name' };
+  if (name.length > VIEW_NAME_MAX) return { ok: false, why: 'long' };
+  var mine = Array.isArray(lists[who]) ? lists[who].slice() : [];
+  if (mine.length >= MAX_VIEWS) return { ok: false, why: 'full' };
+  var c = lpxViewClean(view, null);
+  if (!c) return { ok: false, why: 'name' };
+  delete c.dropped;
+  mine.push(c);
+  var next = {};
+  Object.keys(lists).forEach(function (k) { next[k] = lists[k]; });
+  next[who] = mine;
+  if (JSON.stringify(next).length > VIEWS_MAX_CHARS) return { ok: false, why: 'full' };
+  return { ok: true, lists: next };
+}
+/** Ticks: id -> { seen: planRev at the tick, ownerSeen: owner at the tick }; never refreshed while ticked. */
+function lpxTick(ticks, row, on) {
+  var t = {};
+  Object.keys(ticks).forEach(function (k) { t[k] = ticks[k]; });
+  var id = String(row.id);
+  if (on) { if (!t[id]) t[id] = { seen: row.planRev == null ? null : row.planRev, ownerSeen: row.owner || '' }; }
+  else delete t[id];
+  return t;
+}
+function lpxTicksGone(ticks, rows) {
+  var ids = {};
+  rows.forEach(function (r) { ids[String(r.id)] = true; });
+  return Object.keys(ticks).filter(function (id) { return !ids[id]; }).length;
+}
+
+const PURE = [lpxEsc, lpxPad, lpxIsDay, lpxRange, lpxInRange, lpxIsOpen, lpxStageOf, lpxNorm, lpxInTab, lpxTabCounts, lpxStageCounts,
+  lpxOpenCount, lpxOffCounts, lpxCountLine, lpxDayWords, lpxMonthWords, lpxFieldOf, lpxFilter, lpxSearch, lpxSortVal, lpxSort, lpxGroup,
+  lpxPage, lpxBadges, lpxHeldWord, lpxViewClean, lpxViewsRead, lpxViewsAdd, lpxTick, lpxTicksGone];
+
+// ── The page at run time (browser only) ──────────────────────────────────────
+
+/* global document, window, sessionStorage, localStorage, fetch, getKey, LPX, URL, setTimeout */
+function lpxState() {
+  var st = { tab: 'all', f: { category: '', stage: '', source: '', owner: '', service: '' }, group: '', sort: { key: 'received', dir: -1 }, page: 1, cols: DEFAULT_COLS.slice() };
+  try {
+    var s = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null');
+    if (s && typeof s === 'object') {
+      var c = lpxViewClean({ name: 'x', tab: s.tab, f: s.f, group: s.group, cols: s.cols }, null);
+      if (c) { st.tab = c.tab; st.f = c.f; st.group = c.group; st.cols = c.cols; }
+      if (s.sort && LPX_SORTS[s.sort.key]) st.sort = { key: s.sort.key, dir: s.sort.dir === 1 ? 1 : -1 };
+      if (Number(s.page) > 0) st.page = Number(s.page);
+    }
+  } catch (e) { /* a broken copy: start clean */ }
+  return st;
+}
+function lpxStore() {
+  if (window.TDOT_SIGNED_OUT) return;
+  var S = LPX.st;
+  try { sessionStorage.setItem(SESSION_KEY, JSON.stringify({ tab: S.tab, f: S.f, group: S.group, sort: S.sort, page: S.page, cols: S.cols })); } catch (e) { /* full or private */ }
+}
+function lpxEl(id) { return document.getElementById(id); }
+function lpxCatWord(id) { var W = LPX.W; return LPX.CAT[id] || (id === 'not-wanted' ? W.NOT_WANTED : id === 'closed' ? W.CLOSED : W.NOT_SET); }
+function lpxStageWord(k) { return LPX.W.STAGES[k] || LPX.W.OTHER_STAGE; }
+function lpxLabelOf(by, k) {
+  var W = LPX.W;
+  if (by === 'category') return lpxCatWord(k);
+  if (by === 'stage') return lpxStageWord(k);
+  if (by === 'owner') return k || W.NO_OWNER;
+  if (by === 'source') return k || W.NO_SOURCE;
+  return k || W.NOT_SET;
+}
+function lpxRangeNow() { var R = LPX.range; return lpxRange(R.p, LPX.data.today, R.month, R.start, R.end); }
+function lpxRows() { return (LPX.data && LPX.data.leads) || []; }
+/** The rows the table shows now: tab, date bar, filters, search, test records, sort. */
+function lpxShown() {
+  var S = LPX.st, r = lpxRangeNow(), me = LPX.data.me;
+  var rows = lpxRows().filter(function (row) { return lpxInTab(row, S.tab, me) && lpxInRange(row.createdDay, r) && (LPX.showTest || !row.test); });
+  rows = lpxFilter(rows, S.f);
+  rows = lpxSearch(rows, LPX.q, LPX.qIds);
+  return lpxSort(rows, S.sort.key, S.sort.dir);
+}
+function lpxPill(cls, text, tip) { return '<span class="lpx-pill ' + cls + '"' + (tip ? ' title="' + lpxEsc(tip) + '"' : '') + '>' + lpxEsc(text) + '</span>'; }
+function lpxRender() {
+  var W = LPX.W, d = LPX.data, S = LPX.st, r = lpxRangeNow(), me = d.me;
+  var rows = lpxRows();
+  // count line + date bar look
+  var p = LPX.range.p;
+  lpxEl('lpx-count').textContent = lpxCountLine(lpxOpenCount(rows, r), p, r, W, lpxMonthWords(LPX.range.month));
+  Array.prototype.forEach.call(document.querySelectorAll('[data-range]'), function (b) { b.className = 'lpx-rb' + (b.getAttribute('data-range') === p ? ' on' : ''); });
+  lpxEl('lpx-date-btn').textContent = (W.RANGES[p] || W.RANGES.all) + ' ▾';
+  // stage strip
+  var sc = lpxStageCounts(rows, r), off = lpxOffCounts(d.offList.rows || [], r), known = !!d.offList.known;
+  var strip = STAGE_ORDER.filter(function (k) { return k !== 'reminder3' || d.r3; }).map(function (k) {
+    return '<button type="button" class="lpx-stage st-' + k + (S.f.stage === k ? ' on' : '') + '" data-stage="' + k + '" title="' + lpxEsc(W.STAGE_TIP) + '"><span class="lpx-sn">' + sc[k] + '</span><span>' + lpxEsc(W.STAGES[k]) + '</span></button>';
+  });
+  if (sc.other > 0) strip.push('<button type="button" class="lpx-stage st-other' + (S.f.stage === 'other' ? ' on' : '') + '" data-stage="other" title="' + lpxEsc(W.STAGE_TIP) + '"><span class="lpx-sn">' + sc.other + '</span><span>' + lpxEsc(W.OTHER_STAGE) + '</span></button>');
+  strip.push('<span class="lpx-stage st-booked lpx-off" title="' + lpxEsc(known ? W.BOOKED_TIP : W.NOT_COUNTED_TIP) + '"><span class="lpx-sn">' + (known ? off.b : '—') + '</span><span>' + lpxEsc(W.BOOKED) + '</span></span>');
+  strip.push('<span class="lpx-stage st-consulted lpx-off" title="' + lpxEsc(known ? W.CONSULTED_TIP : W.NOT_COUNTED_TIP) + '"><span class="lpx-sn">' + (known ? off.c : '—') + '</span><span>' + lpxEsc(W.CONSULTED) + '</span></span>');
+  lpxEl('lpx-strip').innerHTML = strip.join('');
+  Array.prototype.forEach.call(document.querySelectorAll('[data-stage]'), function (b) {
+    b.onclick = function () { var k = b.getAttribute('data-stage'); S.f.stage = S.f.stage === k ? '' : k; S.page = 1; lpxStore(); lpxRender(); };
+  });
+  // tabs
+  var tc = lpxTabCounts(rows, r, me, known ? d.offList.rows : []);
+  var tabs = [], pick = [];
+  TAB_ORDER.forEach(function (t) {
+    if (t === 'closed' && !d.close) return;
+    var label = t === 'all' ? W.ALL : t === 'my' ? W.MY : t === 'noresp' ? W.NO_RESPONSE : t === 'overdue' ? W.OVERDUE : t === 'review' ? W.REVIEW : t === 'booked' ? W.BOOKED_TAB : t === 'closed' ? W.CLOSED : LPX.CAT[t];
+    var n = t === 'booked' && !known ? '—' : String(tc[t]);
+    if (t === 'my' && !me.signedIn) { tabs.push('<span class="lpx-tab lpx-grey" title="' + lpxEsc(W.MY_SIGN_IN) + '">' + lpxEsc(label) + '</span>'); return; }
+    if (t === 'booked') { tabs.push('<span class="lpx-tab lpx-off" title="' + lpxEsc(known ? W.BOOKED_TIP : W.NOT_COUNTED_TIP) + '">' + lpxEsc(label) + ' <span class="lpx-tn">' + n + '</span></span>'); return; }
+    var tip = t === 'my' && !me.onRoster ? ' title="' + lpxEsc(W.MY_NOT_ROSTER) + '"' : '';
+    tabs.push('<button type="button" class="lpx-tab' + (S.tab === t ? ' on' : '') + ' tab-' + t + '" data-tab="' + t + '"' + tip + '>' + lpxEsc(label) + ' <span class="lpx-tn">' + n + '</span></button>');
+    pick.push('<option value="' + t + '"' + (S.tab === t ? ' selected' : '') + '>' + lpxEsc(label + ' (' + n + ')') + '</option>');
+  });
+  var views = lpxMyViews();
+  views.forEach(function (v, i) {
+    tabs.push('<span class="lpx-tab lpx-view"><button type="button" class="lpx-vbtn" data-view="' + i + '">★ ' + lpxEsc(v.name) + '</button><button type="button" class="lpx-vdel" data-vdel="' + i + '" aria-label="' + lpxEsc(W.DELETE) + '">×</button></span>');
+  });
+  lpxEl('lpx-tabs').innerHTML = tabs.join('');
+  lpxEl('lpx-tabpick').innerHTML = pick.join('');
+  lpxEl('lpx-tabpick').onchange = function () { lpxSetTab(lpxEl('lpx-tabpick').value); };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-tab]'), function (b) { b.onclick = function () { lpxSetTab(b.getAttribute('data-tab')); }; });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-view]'), function (b) { b.onclick = function () { lpxOpenView(Number(b.getAttribute('data-view'))); }; });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-vdel]'), function (b) { b.onclick = function () { lpxDeleteView(Number(b.getAttribute('data-vdel'))); }; });
+  lpxFilters();
+  lpxTable();
+}
+function lpxSetTab(t) {
+  var S = LPX.st;
+  if (S.tab !== t) LPX.ticks = {};   // ticks are cleared on a tab switch (decision 23)
+  S.tab = t; S.page = 1; lpxStore(); lpxRender();
+}
+function lpxOptions() {
+  var rows = lpxRows(), o = { category: LPX.CATORDER.slice(), stage: STAGE_ORDER.slice().concat(['other']), source: [], owner: [], service: [] };
+  rows.forEach(function (r) {
+    ['source', 'owner', 'service'].forEach(function (k) { var v = r[k] || ''; if (v && o[k].indexOf(v) < 0) o[k].push(v); });
+  });
+  ['source', 'owner', 'service'].forEach(function (k) { o[k].sort(); o[k].push('-'); });
+  o.category.push('-');
+  return o;
+}
+function lpxFilters() {
+  var W = LPX.W, S = LPX.st, o = lpxOptions();
+  ['category', 'stage', 'source', 'owner', 'service'].forEach(function (k) {
+    var el = lpxEl('lpx-f-' + k);
+    var opts = ['<option value="">' + lpxEsc(W.ANY[k]) + '</option>'];
+    o[k].forEach(function (v) {
+      var label = v === '-' ? (k === 'owner' ? W.NO_OWNER : k === 'source' ? W.NO_SOURCE : W.NOT_SET) : k === 'category' ? lpxCatWord(v) : k === 'stage' ? lpxStageWord(v) : v;
+      opts.push('<option value="' + lpxEsc(v) + '"' + (S.f[k] === v ? ' selected' : '') + '>' + lpxEsc(label) + '</option>');
+    });
+    el.innerHTML = opts.join('');
+    el.onchange = function () { S.f[k] = el.value; S.page = 1; lpxStore(); lpxRender(); };
+  });
+  var g = lpxEl('lpx-group');
+  g.value = S.group;
+  g.onchange = function () { S.group = g.value; S.page = 1; lpxStore(); lpxRender(); };
+  // chips
+  var chips = [];
+  ['category', 'stage', 'source', 'owner', 'service'].forEach(function (k) {
+    if (!S.f[k]) return;
+    var v = S.f[k], label = v === '-' ? (k === 'owner' ? W.NO_OWNER : k === 'source' ? W.NO_SOURCE : W.NOT_SET) : k === 'category' ? lpxCatWord(v) : k === 'stage' ? lpxStageWord(v) : v;
+    chips.push('<span class="lpx-chip">' + lpxEsc(W.FILTERS[k] + ': ' + label) + '</span>');
+  });
+  var anyDate = LPX.range.p !== 'all';
+  var box = lpxEl('lpx-chips');
+  box.innerHTML = chips.join('') + (chips.length || LPX.q || anyDate ? '<button type="button" class="lpx-link" id="lpx-clear">' + lpxEsc(W.CLEAR_FILTERS) + '</button>' : '');
+  var c = lpxEl('lpx-clear'); if (c) c.onclick = lpxClear;
+}
+/** Clear filters: the filters, the search and the date bar (back to All time); the tab and the ticks stay (owner 12-19). */
+function lpxClear() {
+  var S = LPX.st;
+  S.f = { category: '', stage: '', source: '', owner: '', service: '' };
+  LPX.q = ''; LPX.qIds = []; lpxEl('lpx-search').value = '';
+  LPX.range = { p: 'all', month: '', start: '', end: '' };
+  lpxEl('lpx-month').value = ''; lpxEl('lpx-start').value = ''; lpxEl('lpx-end').value = '';
+  S.page = 1; lpxStore(); lpxRender();
+}
+function lpxCell(row, col) {
+  var W = LPX.W;
+  if (col === 'lead') {
+    var b = lpxBadges(row, LPX.data.today, Date.now(), W).map(function (x) { return ' ' + lpxPill(x.cls, x.text); }).join('');
+    return '<span class="lpx-name">' + lpxEsc(row.name || '—') + '</span>' + b;
+  }
+  if (col === 'category') return lpxPill('cat cat-' + lpxEsc(row.home || 'none'), lpxCatWord(row.home));
+  if (col === 'stage') return lpxPill('stg st-' + lpxEsc(lpxStageOf(row)), lpxStageWord(lpxStageOf(row)));
+  if (col === 'service') return lpxEsc(row.service || '—');
+  if (col === 'source') return lpxEsc(row.source || '—');
+  if (col === 'owner') return lpxEsc(row.owner || W.NO_OWNER);
+  if (col === 'next') return lpxEsc(LPX.NEXT[row.nextStep] || row.nextStep || '—');
+  if (col === 'due') return lpxEsc(row.due ? lpxDayWords(row.due) : '—');
+  if (col === 'received') return lpxEsc(row.createdDay ? lpxDayWords(row.createdDay) : '—');
+  if (col === 'status') { var st = row.status; return st && st.label ? lpxPill(st.tone || 'grey', st.label) + (st.by || st.at ? '<div class="lpx-sub">' + lpxEsc([st.slot || (st.at ? lpxDayWords(new Date(st.at).toISOString().slice(0, 10)) : ''), st.key === 'remark' ? st.by : ''].filter(Boolean).join(' · ')) + '</div>' : '') : '—'; }
+  if (col === 'referredBy') return lpxEsc(row.referredBy || '—');
+  if (col === 'priority') return lpxEsc(row.priority || '—');
+  if (col === 'country') return lpxEsc(row.country || '');
+  if (col === 'remark') { var m = row.lastRemark; return m ? lpxEsc([m.label, m.by, m.at ? lpxDayWords(new Date(m.at).toISOString().slice(0, 10)) : ''].filter(Boolean).join(' · ')) : '—'; }
+  if (col === 'email' || col === 'phone') {
+    if (LPX.contactsOff) return '<a href="/q/auth/monday">' + lpxEsc(W.CONTACT_SIGN_IN) + '</a>';
+    var c = LPX.contacts[String(row.id)];
+    return c ? lpxEsc(c[col] || '—') : '…';
+  }
+  return '';
+}
+function lpxTable() {
+  var W = LPX.W, S = LPX.st, me = LPX.data.me;
+  var shown = lpxShown();
+  LPX.shown = shown;
+  var cols = S.cols.filter(function (c) { return (c !== 'email' && c !== 'phone') || me.signedIn; });
+  var head = '<th class="lpx-tk"><input type="checkbox" id="lpx-tick-page" aria-label="' + lpxEsc(W.TICK_PAGE) + '"></th>' + cols.map(function (c) {
+    var sortable = c !== 'email' && c !== 'phone';
+    var arrow = S.sort.key === c ? (S.sort.dir === 1 ? ' ▲' : ' ▼') : '';
+    return '<th' + (sortable ? ' class="lpx-sort" data-sort="' + c + '"' : '') + '>' + lpxEsc(W.COLS[c]) + arrow + '</th>';
+  }).join('') + (me.bin ? '<th></th>' : '');
+  lpxEl('lpx-head').innerHTML = head;
+  var pg = lpxPage(lpxGroup(shown, S.group, lpxLabelOf), S.page);
+  S.page = pg.page;
+  var span = cols.length + 1 + (me.bin ? 1 : 0);
+  var html = pg.items.map(function (it) {
+    if (it.head) return '<tr class="lpx-gh"><td colspan="' + span + '">' + lpxEsc(it.label + ' · ' + it.total) + '</td></tr>';
+    var row = it.row, id = String(row.id), on = !!LPX.ticks[id];
+    return '<tr class="lpx-row' + (on ? ' ticked' : '') + (row.test ? ' test' : '') + '" data-id="' + lpxEsc(id) + '"><td class="lpx-tk"><input type="checkbox" data-tick="' + lpxEsc(id) + '"' + (on ? ' checked' : '') + ' aria-label="' + lpxEsc(W.TICK + ' ' + (row.name || '')) + '"></td>'
+      + cols.map(function (c) { return '<td class="c-' + c + '">' + lpxCell(row, c) + '</td>'; }).join('')
+      + (me.bin ? '<td><button class="del-btn" type="button" data-del-lead="' + lpxEsc(id) + '">' + window.TDOT_DEL_SVG + '</button></td>' : '') + '</tr>';
+  }).join('');
+  if (!pg.items.length) {
+    var since = LPX.range.p !== 'all' && lpxRangeNow().to && lpxRangeNow().to < LPX.data.offList.since;
+    html = '<tr><td colspan="' + span + '" class="lpx-empty">' + lpxEsc(W.EMPTY) + ' <button type="button" class="lpx-link" id="lpx-empty-clear">' + lpxEsc(W.CLEAR_FILTERS) + '</button>' + (since ? '<div class="lpx-sub">' + lpxEsc(W.EMPTY_SINCE) + '</div>' : '') + '</td></tr>';
+  }
+  lpxEl('lpx-body').innerHTML = html;
+  var ec = lpxEl('lpx-empty-clear'); if (ec) ec.onclick = lpxClear;
+  lpxEl('lpx-pager').innerHTML = pg.total ? lpxEsc(W.SHOWING + ' ' + pg.from + '–' + pg.to + ' ' + W.OF + ' ' + pg.total) + ' <button type="button" class="lpx-link" id="lpx-prev"' + (pg.page <= 1 ? ' disabled' : '') + '>' + lpxEsc(W.PREV) + '</button> ' + lpxEsc(W.PAGE + ' ' + pg.page + ' / ' + pg.pages) + ' <button type="button" class="lpx-link" id="lpx-next"' + (pg.page >= pg.pages ? ' disabled' : '') + '>' + lpxEsc(W.NEXT) + '</button>' : '';
+  var pv = lpxEl('lpx-prev'); if (pv) pv.onclick = function () { S.page--; lpxStore(); lpxTable(); };
+  var nx = lpxEl('lpx-next'); if (nx) nx.onclick = function () { S.page++; lpxStore(); lpxTable(); };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-sort]'), function (th) {
+    th.onclick = function () { var k = th.getAttribute('data-sort'); S.sort = S.sort.key === k ? { key: k, dir: -S.sort.dir } : { key: k, dir: k === 'received' ? -1 : 1 }; S.page = 1; lpxStore(); lpxTable(); };
+  });
+  var pageIds = pg.items.filter(function (it) { return !it.head; }).map(function (it) { return it.row; });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-tick]'), function (cb) {
+    cb.onclick = function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      var row = pageIds.filter(function (x) { return String(x.id) === cb.getAttribute('data-tick'); })[0];
+      if (row) LPX.ticks = lpxTick(LPX.ticks, row, cb.checked);
+      lpxTable();
+    };
+  });
+  var tp = lpxEl('lpx-tick-page');
+  tp.checked = pageIds.length > 0 && pageIds.every(function (x) { return !!LPX.ticks[String(x.id)]; });
+  tp.onclick = function () { var on = tp.checked; pageIds.forEach(function (x) { LPX.ticks = lpxTick(LPX.ticks, x, on); }); lpxTable(); };
+  Array.prototype.forEach.call(document.querySelectorAll('tr.lpx-row'), function (tr) {
+    tr.onclick = function (e) {
+      var t = e && e.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'BUTTON' || t.tagName === 'A' || (t.closest && t.closest('button')))) return;
+      window.location.href = '/admin/lead/' + encodeURIComponent(tr.getAttribute('data-id'));
+    };
+  });
+  lpxTickBar(pageIds);
+  if (me.signedIn && (S.cols.indexOf('email') >= 0 || S.cols.indexOf('phone') >= 0)) lpxContacts(pageIds);
+}
+function lpxTickBar(pageIds) {
+  var W = LPX.W, n = Object.keys(LPX.ticks).length, shown = LPX.shown || [];
+  var line = '';
+  var allPage = pageIds.length > 0 && pageIds.every(function (x) { return !!LPX.ticks[String(x.id)]; });
+  var allView = shown.length > 0 && shown.every(function (x) { return !!LPX.ticks[String(x.id)]; });
+  if (allView && shown.length > pageIds.length) line = lpxEsc(W.ALL_WORD + ' ' + shown.length + ' ' + W.TICKED_VIEW);
+  else if (allPage) line = lpxEsc(W.ALL_WORD + ' ' + pageIds.length + ' ' + W.TICKED_PAGE) + ' <button type="button" class="lpx-link" id="lpx-all">' + lpxEsc(W.SELECT_ALL + ' ' + shown.length + ' ' + W.IN_VIEW) + '</button>';
+  var gone = lpxTicksGone(LPX.ticks, lpxRows());
+  if (gone) line += (line ? ' ' : '') + lpxEsc(gone === 1 ? W.TICKED_GONE_ONE : gone + ' ' + W.TICKED_GONE_MANY);
+  lpxEl('lpx-tickline').innerHTML = line;
+  var a = lpxEl('lpx-all'); if (a) a.onclick = function () { shown.forEach(function (x) { LPX.ticks = lpxTick(LPX.ticks, x, true); }); lpxTable(); };
+  var bar = lpxEl('lpx-bar');
+  bar.style.display = n ? '' : 'none';
+  lpxEl('lpx-bar-n').textContent = n + ' ' + W.SELECTED;
+}
+function lpxContacts(rows) {
+  var want = rows.map(function (r) { return String(r.id); }).filter(function (id) { return !LPX.contacts[id]; }).slice(0, 20);
+  if (!want.length || LPX.contactsBusy) return;
+  var key = getKey(); if (!key) return;
+  LPX.contactsBusy = true;
+  fetch('/api/leads-portal/contacts', { method: 'POST', credentials: 'same-origin', headers: { 'X-Api-Key': key, 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: want }) })
+    .then(function (r) {
+      if (r.status === 401) { LPX.contactsOff = true; return null; }
+      if (r.status === 404) { lpxLapsed(); return null; }
+      return r.ok ? r.json() : null;
+    })
+    .then(function (j) {
+      LPX.contactsBusy = false;
+      if (j && j.contacts) { Object.keys(j.contacts).forEach(function (id) { LPX.contacts[id] = j.contacts[id]; }); }
+      if (j || LPX.contactsOff) lpxTable();
+    })
+    .catch(function () { LPX.contactsBusy = false; });
+}
+/** One of the page's own addresses answered 'not found' (the sign-in lapsed in preview): stop, keep the screen, one line. */
+function lpxLapsed() {
+  LPX.lapsed = true;
+  var m = lpxEl('lpx-lapsed');
+  m.innerHTML = lpxEsc(LPX.W.SIGNED_OUT) + ' <a href="/q/auth/monday">' + lpxEsc(LPX.W.SIGN_IN) + '</a>';
+  m.style.display = '';
+}
+function lpxLoad() {
+  if (LPX.lapsed) return;
+  var key = getKey(); if (!key) return;
+  var first = !LPX.data;
+  if (first) { lpxEl('lpx-loading').style.display = ''; lpxEl('lpx-failed').style.display = 'none'; }
+  fetch('/api/leads-portal', { credentials: 'same-origin', headers: { 'X-Api-Key': key } })
+    .then(function (r) {
+      if (r.status === 401) { window.location.href = '/admin'; throw new Error('x'); }
+      if (r.status === 404) { lpxLapsed(); throw new Error('x'); }
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    })
+    .then(function (d) {
+      LPX.data = d;
+      lpxEl('lpx-loading').style.display = 'none';
+      lpxEl('lpx-content').style.display = '';
+      lpxEl('lpx-stale').style.display = d.stale ? '' : 'none';
+      lpxRender();
+    })
+    .catch(function (e) {
+      if (e && e.message === 'x') return;
+      lpxEl('lpx-loading').style.display = 'none';
+      if (first) lpxEl('lpx-failed').style.display = '';
+    });
+}
+function lpxDoSearch() {
+  var q = lpxEl('lpx-search').value;
+  LPX.q = q; LPX.qIds = []; LPX.st.page = 1;
+  lpxRender();
+  var t = String(q || '').trim();
+  if (t.length < 3) return;
+  var key = getKey(); if (!key) return;
+  var mine = ++LPX.qSeq;
+  fetch('/api/leads/search', { method: 'POST', headers: { 'X-Api-Key': key, 'Content-Type': 'application/json' }, body: JSON.stringify({ q: t }) })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (j) {
+      if (mine !== LPX.qSeq) return;
+      var note = lpxEl('lpx-search-note');
+      if (!j || !j.ok) { note.textContent = LPX.W.SEARCH_NAMES_ONLY; return; }
+      note.textContent = j.mode === 'names' ? LPX.W.SEARCH_NAMES_ONLY : '';
+      LPX.qIds = j.ids || [];
+      lpxRender();
+    })
+    .catch(function () { lpxEl('lpx-search-note').textContent = LPX.W.SEARCH_NAMES_ONLY; });
+}
+function lpxViewsWho() { var me = LPX.data && LPX.data.me; return me && me.viewsKey ? me.viewsKey : 'team'; }
+function lpxViewsAll() { var raw = null; try { raw = localStorage.getItem(VIEWS_KEY); } catch (e) { raw = null; } return lpxViewsRead(raw); }
+function lpxMyViews() {
+  var all = lpxViewsAll();
+  var mine = all && Array.isArray(all[lpxViewsWho()]) ? all[lpxViewsWho()] : [];
+  return mine.map(function (v) { return lpxViewClean(v, null); }).filter(Boolean);
+}
+function lpxSaveView() {
+  var W = LPX.W, S = LPX.st;
+  var all = lpxViewsAll() || {};
+  var mine = Array.isArray(all[lpxViewsWho()]) ? all[lpxViewsWho()] : [];
+  if (mine.length >= MAX_VIEWS) { window.alert(W.VIEWS_FULL); return; }
+  var name = window.prompt(W.SAVE_VIEW + ' — ' + W.VIEW_NAME + ' (' + W.VIEWS_NOTE + ')', '');
+  if (name == null) return;
+  var res = lpxViewsAdd(all, lpxViewsWho(), { name: name, tab: S.tab, f: S.f, group: S.group, cols: S.cols });
+  if (!res.ok) { window.alert(res.why === 'full' ? W.VIEWS_FULL : res.why === 'long' ? W.VIEW_NAME_LONG : W.VIEW_NAME_NEEDED); return; }
+  try { localStorage.setItem(VIEWS_KEY, JSON.stringify(res.lists)); } catch (e) { /* full */ }
+  lpxRender();
+}
+function lpxOpenView(i) {
+  var v = lpxMyViews()[i]; if (!v) return;
+  var c = lpxViewClean(v, lpxOptions());
+  var S = LPX.st;
+  if (S.tab !== c.tab) LPX.ticks = {};
+  S.tab = c.tab; S.f = c.f; S.group = c.group; S.cols = c.cols; S.page = 1;
+  lpxEl('lpx-view-note').textContent = c.dropped ? LPX.W.VIEW_DROPPED : '';
+  lpxStore(); lpxRender();
+}
+function lpxDeleteView(i) {
+  var W = LPX.W, all = lpxViewsAll(); if (!all) return;
+  var mine = Array.isArray(all[lpxViewsWho()]) ? all[lpxViewsWho()].slice() : [];
+  var v = mine[i]; if (!v) return;
+  if (!window.confirm(W.VIEW_DELETE_Q + " '" + String(v.name || '') + "'?")) return;
+  mine.splice(i, 1);
+  all[lpxViewsWho()] = mine;
+  try { localStorage.setItem(VIEWS_KEY, JSON.stringify(all)); } catch (e) { /* full */ }
+  lpxRender();
+}
+function lpxColumns() {
+  var W = LPX.W, S = LPX.st, me = LPX.data.me, box = lpxEl('lpx-cols');
+  if (box.style.display !== 'none') { box.style.display = 'none'; return; }
+  var all = DEFAULT_COLS.concat(OPTIONAL_COLS);
+  box.innerHTML = '<div class="lpx-sub">' + lpxEsc(W.CHOOSE_COLUMNS) + '</div>' + all.map(function (c) {
+    var off = (c === 'email' || c === 'phone') && !me.signedIn;
+    return '<label class="lpx-cl' + (off ? ' lpx-grey' : '') + '"' + (off ? ' title="' + lpxEsc(W.CONTACT_SIGN_IN) + '"' : '') + '><input type="checkbox" data-col="' + c + '"' + (S.cols.indexOf(c) >= 0 ? ' checked' : '') + (off ? ' disabled' : '') + '> ' + lpxEsc(W.COLS[c]) + '</label>';
+  }).join('') + '<div><button type="button" class="lpx-btn" id="lpx-cols-apply">' + lpxEsc(W.APPLY) + '</button> <button type="button" class="lpx-link" id="lpx-cols-reset">' + lpxEsc(W.RESET_COLUMNS) + '</button></div>';
+  box.style.display = '';
+  lpxEl('lpx-cols-apply').onclick = function () {
+    var on = [];
+    Array.prototype.forEach.call(document.querySelectorAll('[data-col]'), function (cb) { if (cb.checked) on.push(cb.getAttribute('data-col')); });
+    S.cols = on.length ? on : DEFAULT_COLS.slice(); box.style.display = 'none'; lpxStore(); lpxTable();
+  };
+  lpxEl('lpx-cols-reset').onclick = function () { S.cols = DEFAULT_COLS.slice(); box.style.display = 'none'; lpxStore(); lpxTable(); };
+}
+function lpxExport(selected) {
+  var W = LPX.W, key = getKey(); if (!key) return;
+  var ids = selected ? Object.keys(LPX.ticks) : (LPX.shown || []).map(function (r) { return String(r.id); });
+  var msg = lpxEl('lpx-export-msg');
+  if (!ids.length) { msg.textContent = W.NO_EXPORT; return; }
+  if (ids.length > MAX_EXPORT) { msg.textContent = W.EXPORT_LIMIT; return; }
+  msg.textContent = W.MAKING_FILE;
+  var S = LPX.st;
+  var tabWord = S.tab === 'all' ? W.ALL : S.tab === 'my' ? W.MY : S.tab === 'noresp' ? W.NO_RESPONSE : S.tab === 'overdue' ? W.OVERDUE : S.tab === 'review' ? W.REVIEW : S.tab === 'closed' ? W.CLOSED : (LPX.CAT[S.tab] || '');
+  fetch('/api/leads-portal/export', { method: 'POST', credentials: 'same-origin', headers: { 'X-Api-Key': key, 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: ids, tab: tabWord, selected: !!selected }) })
+    .then(function (r) {
+      if (r.status === 404) { lpxLapsed(); throw new Error('x'); }
+      if (!r.ok) return r.json().then(function (j) { throw new Error((j && j.error) || W.FILE_FAILED); }, function () { throw new Error(W.FILE_FAILED); });
+      var cd = r.headers.get('Content-Disposition') || '';
+      var m = /filename="([^"]+)"/.exec(cd);
+      return r.blob().then(function (b) { return { blob: b, name: m ? m[1] : 'Leads.xlsx' }; });
+    })
+    .then(function (f) {
+      var url = URL.createObjectURL(f.blob), a = document.createElement('a');
+      a.href = url; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+      msg.textContent = '';
+    })
+    .catch(function (e) { if (e && e.message === 'x') return; msg.textContent = (e && e.message) || W.FILE_FAILED; });
+}
+function lpxStart() {
+  LPX.st = lpxState();
+  LPX.range = { p: 'all', month: '', start: '', end: '' };   // the date bar opens on All time every load; never stored
+  LPX.ticks = {}; LPX.contacts = {}; LPX.q = ''; LPX.qIds = []; LPX.qSeq = 0; LPX.showTest = false;
+  Array.prototype.forEach.call(document.querySelectorAll('[data-range]'), function (b) {
+    b.onclick = function () { LPX.range = { p: b.getAttribute('data-range'), month: '', start: '', end: '' }; lpxEl('lpx-month').value = ''; lpxEl('lpx-start').value = ''; lpxEl('lpx-end').value = ''; LPX.st.page = 1; lpxRender(); };
+  });
+  lpxEl('lpx-month').onchange = function () { var v = lpxEl('lpx-month').value; LPX.range = v ? { p: 'pick', month: v, start: '', end: '' } : { p: 'all', month: '', start: '', end: '' }; LPX.st.page = 1; lpxRender(); };
+  var custom = function () { var s = lpxEl('lpx-start').value, e = lpxEl('lpx-end').value; LPX.range = (s || e) ? { p: 'custom', month: '', start: s, end: e } : { p: 'all', month: '', start: '', end: '' }; LPX.st.page = 1; lpxRender(); };
+  lpxEl('lpx-start').onchange = custom; lpxEl('lpx-end').onchange = custom;
+  lpxEl('lpx-date-btn').onclick = function () { var d = lpxEl('lpx-datebar'); d.className = d.className.indexOf(' open') >= 0 ? d.className.replace(' open', '') : d.className + ' open'; };
+  var timer = null;
+  lpxEl('lpx-search').oninput = function () { if (timer) clearTimeout(timer); timer = setTimeout(lpxDoSearch, 250); };
+  lpxEl('lpx-test').onchange = function () { LPX.showTest = lpxEl('lpx-test').checked; LPX.st.page = 1; lpxRender(); };
+  lpxEl('lpx-colbtn').onclick = lpxColumns;
+  lpxEl('lpx-saveview').onclick = lpxSaveView;
+  lpxEl('lpx-export').onclick = function () { lpxExport(false); };
+  lpxEl('lpx-export-sel').onclick = function () { lpxExport(true); };
+  lpxEl('lpx-bar-clear').onclick = function () { LPX.ticks = {}; lpxTable(); };
+  lpxEl('lpx-retry').onclick = function () { lpxLoad(); };
+  lpxLoad();
+}
+
+const RUNTIME = [lpxState, lpxStore, lpxEl, lpxCatWord, lpxStageWord, lpxLabelOf, lpxRangeNow, lpxRows, lpxShown, lpxPill, lpxRender,
+  lpxSetTab, lpxOptions, lpxFilters, lpxClear, lpxCell, lpxTable, lpxTickBar, lpxContacts, lpxLapsed, lpxLoad, lpxDoSearch, lpxViewsWho,
+  lpxViewsAll, lpxMyViews, lpxSaveView, lpxOpenView, lpxDeleteView, lpxColumns, lpxExport, lpxStart];
+
+const LPX_FUNCTIONS = PURE.concat(RUNTIME);
+
+/** The page's script: constants, the words, then every lpx* function as written above. */
+function buildLpxScript(cfg) {
+  const json = (v) => JSON.stringify(v).replace(/</g, '\\u003c');
+  const consts = [
+    'var SESSION_KEY=' + json(SESSION_KEY) + ', VIEWS_KEY=' + json(VIEWS_KEY) + ', PAGE_SIZE=' + PAGE_SIZE + ', MAX_VIEWS=' + MAX_VIEWS
+      + ', VIEW_NAME_MAX=' + VIEW_NAME_MAX + ', VIEWS_MAX_CHARS=' + VIEWS_MAX_CHARS + ', MAX_EXPORT=' + MAX_EXPORT + ';',
+    'var DEFAULT_COLS=' + json(DEFAULT_COLS) + ', OPTIONAL_COLS=' + json(OPTIONAL_COLS) + ', STAGE_ORDER=' + json(STAGE_ORDER) + ', TAB_ORDER=' + json(TAB_ORDER) + ';',
+    'var LPX_MONTHS=' + json(LPX_MONTHS) + ', LPX_MONTHS_LONG=' + json(LPX_MONTHS_LONG) + ';',
+    'var LPX_SORTS=' + json(LPX_SORTS) + ';',
+    'var LPX={ W:' + json(cfg.words) + ', CAT:' + json(cfg.cat) + ', CATORDER:' + json(cfg.catOrder) + ', NEXT:' + json(cfg.next) + ', data:null };',
+  ];
+  return consts.join('\n') + '\n' + LPX_FUNCTIONS.map((f) => f.toString()).join('\n') + '\n';
+}
+
+// ── The look (demo colours on this page only, owner 12-19). Phone layout: exactly one 760px block. ──
+const LPX_CSS = `
+  .lpx { --lpx-gold:#9a6f14; --lpx-gold-bg:#f7efdc; --lpx-gold-ink:#6e4f0c; --lpx-ink:#1b1e23; --lpx-ink2:#4b515b; --lpx-muted:#6b717c; --lpx-line:#e3e0d8; --lpx-line2:#efede7; --lpx-panel:#fff; --lpx-bg:#f5f4f0; }
+  .lpx { color:var(--lpx-ink); }
+  .lpx-banner { background:var(--lpx-gold-bg); color:var(--lpx-gold-ink); border:1px solid #ecd9a8; border-radius:10px; padding:9px 14px; font-size:13px; margin:0 0 14px; }
+  .lpx-banner a { color:var(--lpx-gold-ink); font-weight:700; }
+  .lpx-title { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
+  .lpx-title h1 { font-size:22px; font-weight:800; margin:0; color:var(--lpx-ink); }
+  .lpx-btn { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--lpx-line); background:#fff; color:var(--lpx-ink); border-radius:9px; padding:7px 13px; font:inherit; font-weight:600; font-size:13px; cursor:pointer; }
+  .lpx-btn.primary { background:#1f2733; border-color:#1f2733; color:#fff; }
+  .lpx-link { border:0; background:none; color:var(--lpx-gold); font:inherit; font-size:12.5px; font-weight:700; cursor:pointer; padding:0 4px; }
+  .lpx-link:disabled { color:var(--lpx-muted); cursor:default; }
+  .lpx-sub { font-size:11.5px; color:var(--lpx-muted); margin-top:2px; }
+  .lpx-datebar { display:flex; align-items:center; gap:6px; flex-wrap:wrap; background:var(--lpx-panel); border:1px solid var(--lpx-line); border-radius:12px; padding:8px 10px; }
+  .lpx-rb { border:1px solid var(--lpx-line); background:#fff; border-radius:8px; padding:5px 10px; font:inherit; font-size:12.5px; cursor:pointer; color:var(--lpx-ink2); }
+  .lpx-rb.on { background:var(--lpx-gold-bg); border-color:#e5cf96; color:var(--lpx-gold-ink); font-weight:700; }
+  .lpx-datebar input, .lpx-datebar select { border:1px solid var(--lpx-line); border-radius:8px; padding:4px 8px; font:inherit; font-size:12.5px; }
+  #lpx-date-btn { display:none; }
+  .lpx-count { font-size:13px; color:var(--lpx-ink2); margin:8px 2px 12px; }
+  .lpx-h2 { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--lpx-muted); font-weight:700; margin:0 0 6px; }
+  .lpx-strip { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
+  .lpx-stage { display:flex; flex-direction:column; align-items:flex-start; gap:2px; min-width:108px; border:1px solid var(--lpx-line); border-top:4px solid var(--sc,#94a3b8); background:#fff; border-radius:10px; padding:8px 12px; font:inherit; font-size:12.5px; color:var(--lpx-ink2); cursor:pointer; text-align:left; }
+  .lpx-stage.on { background:var(--lpx-gold-bg); border-color:#e5cf96; border-top-color:var(--sc,#94a3b8); }
+  .lpx-stage.lpx-off { cursor:default; }
+  .lpx-sn { font-size:20px; font-weight:800; color:var(--lpx-ink); }
+  .st-new { --sc:#6366f1; } .st-invite { --sc:#b8862b; } .st-reminder1, .st-reminder2, .st-reminder3 { --sc:#e07a2e; } .st-expired, .st-other { --sc:#94a3b8; }
+  .st-booked { --sc:#0f9488; } .st-consulted { --sc:#4f9d3a; }
+  .lpx-tabs { display:flex; gap:4px; flex-wrap:wrap; border-bottom:1px solid var(--lpx-line); margin-bottom:10px; }
+  .lpx-tab { border:0; background:none; font:inherit; font-size:13px; color:var(--lpx-ink2); padding:8px 10px; cursor:pointer; border-bottom:2px solid transparent; display:inline-flex; align-items:center; gap:4px; }
+  .lpx-tab.on { color:var(--lpx-ink); font-weight:700; border-bottom-color:var(--lpx-gold); }
+  .lpx-tab.lpx-grey, .lpx-tab.lpx-off { color:#a3a3a3; cursor:default; }
+  .lpx-tn { font-size:11px; background:var(--lpx-line2); border-radius:10px; padding:1px 7px; color:var(--lpx-ink2); }
+  .lpx-vbtn, .lpx-vdel { border:0; background:none; font:inherit; font-size:13px; cursor:pointer; color:var(--lpx-ink2); padding:0 2px; }
+  #lpx-tabpick { display:none; }
+  .lpx-tools { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px; }
+  .lpx-tools input[type=search], .lpx-tools select { border:1px solid var(--lpx-line); border-radius:8px; padding:6px 9px; font:inherit; font-size:13px; background:#fff; }
+  .lpx-tools input[type=search] { min-width:240px; }
+  .lpx-chips { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-bottom:8px; min-height:4px; }
+  .lpx-chip { background:var(--lpx-gold-bg); color:var(--lpx-gold-ink); border-radius:14px; padding:3px 10px; font-size:12px; font-weight:600; }
+  .lpx-cols { background:#fff; border:1px solid var(--lpx-line); border-radius:10px; padding:10px; margin-bottom:8px; display:flex; flex-wrap:wrap; gap:6px 14px; }
+  .lpx-cl.lpx-grey { color:#a3a3a3; }
+  .lpx-card { background:#fff; border:1px solid var(--lpx-line); border-radius:12px; overflow:auto; }
+  .lpx table { width:100%; border-collapse:collapse; font-size:13px; }
+  .lpx th { text-align:left; padding:10px 12px; font-size:10.5px; text-transform:uppercase; letter-spacing:.06em; color:var(--lpx-muted); border-bottom:1px solid var(--lpx-line); background:#faf9f6; white-space:nowrap; }
+  .lpx th.lpx-sort { cursor:pointer; }
+  .lpx td { padding:10px 12px; border-bottom:1px solid var(--lpx-line2); vertical-align:top; }
+  .lpx tr.lpx-row { cursor:pointer; }
+  .lpx tr.lpx-row:hover td { background:#fbfaf7; }
+  .lpx tr.ticked td { background:var(--lpx-gold-bg); }
+  .lpx tr.test td { color:#8a8f98; }
+  .lpx tr.lpx-gh td { background:#faf9f6; font-weight:700; font-size:12.5px; color:var(--lpx-ink2); }
+  .lpx-name { font-weight:600; }
+  .lpx-empty { text-align:center; color:var(--lpx-muted); padding:36px; }
+  .lpx-pill { display:inline-flex; align-items:center; padding:2px 8px; border-radius:20px; font-size:10.5px; font-weight:700; background:#eeeff1; color:#4b5563; white-space:nowrap; }
+  .lpx-pill.red { background:#fdeceb; color:#b42318; } .lpx-pill.amber, .lpx-pill.orange { background:#fff1e5; color:#b54708; }
+  .lpx-pill.green { background:#e7f6ee; color:#067647; } .lpx-pill.blue { background:#e9effd; color:#1d4ed8; } .lpx-pill.grey { background:#eeeff1; color:#4b5563; }
+  .lpx-pill.cat-none { background:#f3eafc; color:#6b21a8; } .lpx-pill.cat-urgent-ready { background:#fdeceb; color:#d64545; }
+  .lpx-pill.cat-urgent-unclear { background:#fff1e5; color:#e07a2e; } .lpx-pill.cat-standard-ready { background:#e7f6ee; color:#2f9e5b; }
+  .lpx-pill.cat-future { background:#e9effd; color:#3b6fe0; } .lpx-pill.cat-no-fit, .lpx-pill.cat-closed, .lpx-pill.cat-not-wanted { background:#eeeff1; color:#64748b; }
+  .lpx-pill.cat-getting-info { background:#e6f6f4; color:#0f9488; }
+  .lpx-pill.stg { background:#fff; border:1px solid var(--lpx-line); color:var(--sc,#64748b); }
+  .lpx-tk { width:28px; }
+  .lpx-pager { display:flex; justify-content:flex-end; align-items:center; gap:6px; font-size:12.5px; color:var(--lpx-ink2); padding:10px 4px; }
+  .lpx-tickline { font-size:12.5px; color:var(--lpx-ink2); min-height:4px; margin:2px 2px 6px; }
+  .lpx-bar { position:sticky; bottom:10px; display:flex; gap:10px; align-items:center; background:#1f2733; color:#fff; border-radius:12px; padding:10px 14px; margin-top:10px; font-size:13px; }
+  .lpx-bar .lpx-btn { padding:5px 11px; }
+  .lpx-msg { font-size:12.5px; color:var(--lpx-muted); }
+  .lpx-lapsed { background:#fdeceb; color:#b42318; border-radius:10px; padding:9px 14px; font-size:13px; margin-bottom:10px; }
+  @media (max-width: 760px) {
+    .lpx-datebar { display:block; }
+    .lpx-datebar > *:not(#lpx-date-btn) { display:none; }
+    .lpx-datebar.open > * { display:inline-flex; }
+    #lpx-date-btn { display:inline-flex; }
+    .lpx-strip { flex-wrap:nowrap; overflow-x:auto; }
+    .lpx-tabs { display:none; }
+    #lpx-tabpick { display:block; width:100%; margin-bottom:10px; font-size:16px; padding:8px; }
+    .lpx-tools input[type=search], .lpx-tools select { font-size:16px; width:100%; }
+    .lpx table thead { display:none; }
+    .lpx tr.lpx-row { display:block; border-bottom:1px solid var(--lpx-line); padding:8px 4px; }
+    .lpx tr.lpx-row td { display:none; border:0; padding:2px 8px; }
+    .lpx tr.lpx-row td.lpx-tk, .lpx tr.lpx-row td.c-lead, .lpx tr.lpx-row td.c-category, .lpx tr.lpx-row td.c-stage, .lpx tr.lpx-row td.c-owner, .lpx tr.lpx-row td.c-due { display:block; }
+    .lpx-bar { position:fixed; left:8px; right:8px; bottom:8px; }
+  }
+`;
+
+module.exports = { LPX_CSS, buildLpxScript, LPX_FUNCTIONS, PURE, RUNTIME, SESSION_KEY, VIEWS_KEY, DEFAULT_COLS, OPTIONAL_COLS, STAGE_ORDER, TAB_ORDER, PAGE_SIZE, MAX_VIEWS,
+  lpxEsc, lpxRange, lpxInRange, lpxInTab, lpxTabCounts, lpxStageCounts, lpxOpenCount, lpxOffCounts, lpxCountLine, lpxFilter, lpxSearch, lpxSort,
+  lpxGroup, lpxPage, lpxBadges, lpxViewClean, lpxViewsRead, lpxViewsAdd, lpxTick, lpxTicksGone, lpxDayWords, lpxStageOf };
