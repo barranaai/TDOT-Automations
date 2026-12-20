@@ -11,7 +11,7 @@
  * Pickers use el.onchange / el.onclick.
  *
  * Browser storage: sessionStorage tdot_list_leadsp_v1 (tab, filters, group, sort, page, columns; wiped by Sign Out);
- * localStorage tdot_leadsp_views_v1 (saved views). No other key.
+ * localStorage tdot_leadsp_views_v1 (saved views); the board adds tdot_leadsp_mode_v1 (Table / Board, step 3). No other key.
  */
 
 const SESSION_KEY = 'tdot_list_leadsp_v1';

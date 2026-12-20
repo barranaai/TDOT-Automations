@@ -209,10 +209,11 @@ test('2d ticks keep seen and ownerSeen from the moment of the tick; a lead that 
   assert.deepEqual(UI.lpxTick(t, row({ id: '9' }), false), {});
 });
 
-test('step 2: the panel and the single classify are on the page; bulk and the board are not', () => {
+test('step 3: the panel, the single classify and the bulk bar are on the page; the board is not', () => {
   const html = page('on');
-  for (const good of ['/api/leads-portal/classify', '/api/leads-portal/panel/', 'function lcOpen', 'function lppOpen', 'id="lpp"', 'id="lc"']) assert.ok(html.includes(good), good);
-  for (const bad of ['/api/leads-portal/bulk', 'lbk', 'lpb', '/api/leads-portal/undo']) assert.ok(!html.includes(bad), bad);
+  for (const good of ['/api/leads-portal/classify', '/api/leads-portal/panel/', 'function lcOpen', 'function lppOpen', 'id="lpp"', 'id="lc"',
+    '/api/leads-portal/bulk', 'function lpbStart', 'id="lpb-owner"', 'id="lpb-next"', 'id="lpb-classify"', 'id="lpb-status"']) assert.ok(html.includes(good), good);
+  for (const bad of ['lbk', '/api/leads-portal/undo', '/api/leads-portal/board']) assert.ok(!html.includes(bad), bad);
 });
 
 test('2b Engine Controls: off = no line; preview = one line with a count, never an email', () => {

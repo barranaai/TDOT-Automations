@@ -226,6 +226,10 @@ test('routes: classify — shape 400 with 0 calls, one lead only, reason 5-200, 
     assert.equal(seen.length, 0);
     const ok = await post({ target: 'future', reason: '  Wants   to wait ', leads: [{ id: '501', seen: 0 }] });
     assert.equal(ok.status, 200); assert.equal(seen[0].reason, 'Wants to wait'); assert.equal(seen[0].actor.email, 'faran@example.com');
+    assert.equal(seen[0].via, '', 'no via = not the board');
+    await post({ target: 'future', reason: 'Some reason', via: 'board', leads: [{ id: '501', seen: 0 }] });
+    await post({ target: 'future', reason: 'Some reason', via: 'panel<x>', leads: [{ id: '501', seen: 0 }] });
+    assert.equal(seen[1].via, 'board', 'a board drag is passed on'); assert.equal(seen[2].via, '', 'anything else is not the board');
     assert.equal((await post({ target: 'none', reason: 'Some reason', leads: [{ id: '501', seen: 0 }] })).status, 409);
     assert.equal((await post({ target: 'urgent-ready', reason: 'Some reason', leads: [{ id: '501', seen: 0 }] })).status, 502);
     let last = 0;
@@ -300,5 +304,5 @@ test('panel UI: possible matches show the first 10, then "and N more" (owner 12-
   assert.ok(/msAll\.slice\(0, 10\)/.test(src), 'cap at 10');
   const W = require('../config/leadsPortalWords');
   assert.equal(W.MATCHES_MORE_A + 3 + W.MATCHES_MORE_B, 'and 3 more');
-  assert.deepEqual([...W.PENDING_APPROVAL], [], 'every word approved');
+  assert.ok([...W.PENDING_APPROVAL].every((k) => k.startsWith('BK_') || k.startsWith('BD_')), 'every step-2 word approved (only step-3 bulk and board words wait)');
 });

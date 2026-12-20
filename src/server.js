@@ -143,6 +143,8 @@ function requireApiKey(req, res, next) {
 app.use('/api', requireApiKey);
 // The new Leads page's own addresses (LEADS_NEW_LOOK, 2026-12-19): reads, plus the panel / classify saves (Monday sign-in only). Off / not allowed = an unknown /api path.
 app.use('/api/leads-portal', require('./routes/leadsPortalRoutes').router({ staff: tryStaffAuth }));
+// Bulk changes on the new Leads page (LEADS_NEW_LOOK step 3, design v4): Monday sign-in only. Off / not allowed = an unknown /api path.
+app.use('/api/leads-portal/bulk', require('./routes/leadsPortalBulkRoutes').router({ staff: tryStaffAuth }));
 
 // ── Staff guide ("How TDOT works") ───────────────────────────────────────────
 // The page carries no guide content; it fetches /admin/guide/data, which only
@@ -2658,6 +2660,7 @@ const server = app.listen(PORT, () => {
   );
   startScheduler();
   require('./services/mondayCallMeter').start();   // MONDAY_CALL_METER=count: read the counts back; off: nothing
+  require('./services/leadBulkJobs').boot().catch(() => {});   // bulk changes: reads its OneDrive files only (0 Monday calls); nothing when the folder is missing
   require('./services/payAtSend').logBootOnce();   // pay-with-agreement: the client texts are approved (2026-12-16), so this prints nothing in this version (the line is only for a version whose texts are not approved)
   try { require('./services/consultNotesIndex').start(); } catch (_) { /* the consultation-notes record: read back at the next notes read instead */ }   // which leads have consultation notes, and when (ids and times only; no switch)
 });

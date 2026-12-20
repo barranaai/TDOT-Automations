@@ -1465,6 +1465,79 @@ async function getDriveItemById(itemId) {
   }
 }
 
+/** Bulk changes' record files (LEADS_NEW_LOOK step 3) are the ONLY files the three helpers below may touch. */
+const LEAD_BULK_DIR = 'TDOT System/lead-bulk';
+function leadBulkPathOk(path, { folder = false } = {}) {
+  const p = String(path || '');
+  if (/(^|\/)\.\.(\/|$)/.test(p) || p.includes('\\')) return false;
+  if (folder) return p === LEAD_BULK_DIR;
+  return /^TDOT System\/lead-bulk\/[A-Za-z0-9._-]+$/.test(p);
+}
+
+/**
+ * Delete ONE file under "TDOT System/lead-bulk/" by path: GET its id, then deleteDriveItem (the OneDrive RECYCLE BIN,
+ * as every delete of the app — owner 12-19, v4 Q4 = A). Any other path is refused. A missing file = already gone.
+ * @returns {Promise<boolean>} true = deleted now, false = was already gone
+ */
+async function deleteSystemFile(path) {
+  if (!leadBulkPathOk(path)) throw new Error('deleteSystemFile: only a file under "TDOT System/lead-bulk/"');
+  let id;
+  try {
+    id = await withGraphAuth('deleteSystemFile', async (token) => {
+      try {
+        const meta = await axios.get(`${itemUrl(path)}?$select=id`, { headers: { Authorization: `Bearer ${token}` }, timeout: GRAPH_TIMEOUT_MS });
+        return meta.data && meta.data.id ? String(meta.data.id) : null;
+      } catch (err) { if (err.response?.status === 404) return null; throw err; }
+    });
+  } catch (err) {
+    throw wrapError('OneDrive delete failed', err);
+  }
+  if (!id) return false;
+  return deleteDriveItem(id);
+}
+
+/** The eTag of ONE file under "TDOT System/lead-bulk/" (a metadata GET only; '' = no such file). */
+async function systemFileEtag(path) {
+  if (!leadBulkPathOk(path)) throw new Error('systemFileEtag: only a file under "TDOT System/lead-bulk/"');
+  try {
+    return await withGraphAuth('systemFileEtag', async (token) => {
+      try {
+        const meta = await axios.get(`${itemUrl(path)}?$select=id,eTag`, { headers: { Authorization: `Bearer ${token}` }, timeout: GRAPH_TIMEOUT_MS });
+        return String((meta.data && meta.data.eTag) || '');
+      } catch (err) { if (err.response?.status === 404) return ''; throw err; }
+    });
+  } catch (err) {
+    throw wrapError('OneDrive JSON read failed', err);
+  }
+}
+
+/** The file names in "TDOT System/lead-bulk/" (folders left out; no folder = []). Pages through @odata.nextLink. */
+async function listSystemFolder(path) {
+  if (!leadBulkPathOk(path, { folder: true })) throw new Error('listSystemFolder: only "TDOT System/lead-bulk"');
+  try {
+    return await withGraphAuth('listSystemFolder', async (token) => {
+      const out = [];
+      let next = `${childrenUrl(path)}?$select=name,file,folder&$top=200`;
+      let first = true;
+      while (next) {
+        let res;
+        try { res = await axios.get(next, { headers: { Authorization: `Bearer ${token}` }, timeout: GRAPH_TIMEOUT_MS }); }
+        catch (err) {
+          if (err.response?.status === 404 && first) return [];
+          if (err.response?.status === 404) { const e = new Error('listing continuation was not found (partial listing)'); e.transient = true; throw e; }
+          throw err;
+        }
+        first = false;
+        for (const it of (res.data?.value || [])) if (!it.folder) out.push(String(it.name || ''));
+        next = res.data?.['@odata.nextLink'] || null;
+      }
+      return out;
+    });
+  } catch (err) {
+    throw wrapError('OneDrive list failed', err);
+  }
+}
+
 /**
  * Delete a driveItem (folder + all contents) by id. Graph moves it to the
  * drive's RECYCLE BIN — recoverable there, never a hard delete. 404 is treated
@@ -1676,7 +1749,7 @@ module.exports = {
   uploadToFolderIdAsNew,
   createClientFolders, uploadFile, readFile, listFiles, listChildren, moveFile, caseFolderName, findCaseFolderByRef, findCaseFoldersByRef, resolveCaseFolderName, _clearCaseFolderCache, ensureClientFolder, ensureCategoryFolderLink,
   ensureLeadFolder, renameDriveItem, uploadFileAndLink, uploadToLeadFolderAndLink,
-  getClientFolderByName, getDriveItemById, deleteDriveItem,
+  getClientFolderByName, getDriveItemById, deleteDriveItem, deleteSystemFile, systemFileEtag, listSystemFolder, LEAD_BULK_DIR, leadBulkPathOk,
   listFileVersions, readFileVersion,
   uploadFileAsNew,
   ensureCaseWorkFolders, workFoldersFailedNoteText, CASE_WORK_FOLDERS, WORK_FOLDERS_SINCE,

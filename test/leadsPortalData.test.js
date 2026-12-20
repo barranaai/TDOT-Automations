@@ -65,7 +65,7 @@ test('1c list answer: named keys only, copies, 0 Monday calls, the base rows unt
   assert.equal(JSON.stringify(await portal.getLeadsQueue()), before, 'cached /api/leads rows unchanged');
   assert.equal(a.v, 1);
   assert.equal(a.today, '2026-12-07');
-  const want = [...D.COPIED, 'status', 'planRev', 'test', 'followUpDay', 'nr24c', 'matchN', 'heldBy', 'heldWhy', 'country', 'lastRemark'].sort();
+  const want = [...D.COPIED, 'status', 'planRev', 'test', 'followUpDay', 'nr24c', 'matchN', 'heldBy', 'heldWhy', 'bp', 'country', 'lastRemark'].sort();   // bp: yes/no booking-or-payment (12-20)
   for (const r of a.leads) for (const k of Object.keys(r)) assert.ok(want.includes(k), 'unexpected key ' + k);
   const text = JSON.stringify(a);
   for (const bad of ['TOKEN-SECRET', 'FOLDER-SECRET', 'ACCOUNT-SECRET', 'secret@mail.com', '416-555-0199', 'Same@Mail', 'SECRET CLOSE TEXT', 'detail']) assert.ok(!text.includes(bad), bad);
@@ -259,12 +259,11 @@ test('offListOf: the late Booked/Consulted rules', () => {
   assert.equal(got.get('ocOld'), 'c', 'Outcome on/after 10 Nov counts with an earlier consultation date');
 });
 
-test('words waiting for approval are listed (cannot ship unnoticed)', () => {
+test('words waiting for approval are listed (cannot ship unnoticed) — none wait: step 3 approved 2026-12-20', () => {
   const W = require('../config/leadsPortalWords');
-  const STEP2 = [];
-  assert.deepEqual([...W.PENDING_APPROVAL].sort(), STEP2.slice().sort(),
-    'owner approved some words: remove them from PENDING_APPROVAL and update this test');
-  for (const k of W.PENDING_APPROVAL) assert.ok(W[k] !== undefined, k + ' is a real key');
+  assert.deepEqual([...W.PENDING_APPROVAL], [], 'a new builder-written word must be listed here until the owner approves it');
+  assert.ok(Object.isFrozen(W.PENDING_APPROVAL));
+  for (const k of ['BK_OWNER', 'BK_START', 'BK_TOO_MANY', 'BK_RESTART_CLOSED', 'BD_TABLE', 'BD_BOARD', 'BD_STAGE_NOTE']) assert.ok(typeof W[k] === 'string' && W[k], k + ' is a real key');
 });
 
 test('grouping: empty group last, priority High > Medium > Low', () => {

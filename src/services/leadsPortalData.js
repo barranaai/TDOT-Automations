@@ -118,6 +118,9 @@ function rowsOf(baseRows, leadsById, ctx) {
     row.matchN = ctx.index ? M.countFor(ctx.index, { id: row.id, email: c.email, phone: c.phone, test: row.test }) : 0;
     row.heldBy = heldByOf(row, l);
     row.heldWhy = row.heldBy === 'review' ? heldWhyOf(l) : [];
+    // yes/no only: a booking or a payment on the board copy already loaded (0 new Monday calls). The board drag and the
+    // bulk No Current Service Fit check use it; the server refuses again on a fresh read (the backstop).
+    row.bp = require('./leadBulkRules').hasBookingOrPayment(l);
     const place = l[PLACE];
     row.country = place ? s(place.country) : '';
     const act = ctx.activityFor(r.id);

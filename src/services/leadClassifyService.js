@@ -49,9 +49,9 @@ function inCopy(id) {
 /**
  * @param {{leadId:string, target:string, reason:string, seen:number, actor:{name:string,email:string,verified:boolean}}} a
  * @returns {Promise<{code:string, ...}>}  code: changed | already | held | outcome | closed | not-open | unread | gone |
- *   stale | too-long | busy | unconfirmed | failed | too-short | bad
+ *   stale | too-long | busy | unconfirmed | failed | too-short | bad | blocked (via 'board' only)
  */
-async function classifyOne({ leadId, target, reason, seen, actor }) {
+async function classifyOne({ leadId, target, reason, seen, actor, via }) {
   const P = require('../../config/portalStaff');
   const rules = require('./leadPlanRules');
   const id = s(leadId);
@@ -72,6 +72,9 @@ async function classifyOne({ leadId, target, reason, seen, actor }) {
         && require('../../config/outcomes').canonicalOutcome(lead.outcome) === 'Follow-Up';
       const d = R.decide({ lead, plan: parsed.plan, target, reason, seen, by, byOnRoster, at, today, closeOn: io.closeOn(), followUpClear });
       if (!d.ok) return { code: d.code, home: d.home, heldWhy: d.heldWhy, plan: parsed.plan };
+      // a board drag never marks No Current Service Fit on a lead with a booking or payment (owner 12-19 B, WORDS 13);
+      // checked after the step-2 rules so held / Outcome / closed / stale / already keep their own messages
+      if (via === 'board' && target === 'no-fit' && require('./leadBulkRules').hasBookingOrPayment(lead)) return { code: 'blocked' };
       try {
         await io.updateLead(id, d.fields, {
           readBack: ['leadPlan'],

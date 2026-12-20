@@ -237,7 +237,7 @@ function router(deps) {
     if (!v.ok) return res.status(400).json({ error: v.code === 'too-short' ? W.CL_REASON_SHORT : W.CL_REASON_LONG, code: v.code });
     if (!allowClassify(actor.email.toLowerCase())) return res.status(429).json({ error: W.TOO_MANY });
     try {
-      const out = await classify.classifyOne({ leadId: String(one.id), target: b.target, reason: v.text, seen: one.seen, actor });
+      const out = await classify.classifyOne({ leadId: String(one.id), target: b.target, reason: v.text, seen: one.seen, actor, via: b.via === 'board' ? 'board' : '' });
       const status = out.code === 'changed' || out.code === 'already' ? 200 : (out.code === 'unconfirmed' || out.code === 'failed') ? 502 : 409;
       res.status(status).json(out);
     } catch (err) {

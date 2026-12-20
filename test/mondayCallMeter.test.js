@@ -309,7 +309,7 @@ test('labels: a job is named from its own source — the scheduler\'s call shape
     return require('./x').y(); }, '5 * * * *'), 'job x.y @5 * * * *');
 });
 
-test('labels: every job of the real scheduler gets its own stable label (30 cron jobs + 3 boot warm-ups, none shared)', async (t) => {
+test('labels: every job of the real scheduler gets its own stable label (31 cron jobs + 3 boot warm-ups, none shared)', async (t) => {
   const seen = [];
   const cronId = require.resolve('node-cron');
   const priceId = require.resolve('../src/services/consultPriceService');
@@ -330,7 +330,7 @@ test('labels: every job of the real scheduler gets its own stable label (30 cron
   require('../src/services/scheduler').startScheduler();
   global.setTimeout = realST; console.log = realLog;
   const labels = seen.map(({ fn, expr }) => meter.jobLabel(fn, expr));
-  assert.equal(seen.filter((s) => s.expr).length, 30);   // 29 since 2026-12-14: the consultation auto-cancel job (every 15 minutes); 30 since 2026-12-15: its hourly refund check
+  assert.equal(seen.filter((s) => s.expr).length, 31);   // 29 since 2026-12-14: the consultation auto-cancel job (every 15 minutes); 30 since 2026-12-15: its hourly refund check; 31: the bulk records' 3 a.m. clean-up (new Leads page step 3)
   assert.equal(seen.filter((s) => !s.expr).length, 3);
   assert.equal(new Set(labels).size, labels.length, `no two jobs share a label:\n${labels.join('\n')}`);
   for (const l of labels) { assert.equal(meter.cleanLabel(l), l); assert.ok(!/unnamed/.test(l), l); }

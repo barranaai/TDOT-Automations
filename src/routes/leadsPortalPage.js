@@ -2,8 +2,8 @@
 
 /**
  * The new Leads page (LEADS_NEW_LOOK, step 2b). Served by GET /admin/leads only when leadsNewLook.pick() says 'new'.
- * Step 2: a row click opens the side panel; the category label opens the classify pop-up (leadsPortalPanelUi.js). Bulk
- * and the board are later steps. The top menu is the app's own. Data comes from GET /api/leads-portal (team key + the Monday sign-in cookie).
+ * Step 2: a row click opens the side panel; the category label opens the classify pop-up (leadsPortalPanelUi.js). Step 3:
+ * the bulk bar on ticked leads (leadsPortalBulkUi.js) and the Table | Board toggle (leadsPortalBoardUi.js). The top menu is the app's own. Data comes from GET /api/leads-portal (team key + the Monday sign-in cookie).
  */
 
 const W = require('../../config/leadsPortalWords');
@@ -15,6 +15,8 @@ const { ATTACH_CSS } = require('./attachUi');
 const { DEADLINE_BOX_JS, DEADLINE_BOX_CSS } = require('./deadlineBox');
 const UI = require('./leadsPortalUi');
 const PUI = require('./leadsPortalPanelUi');
+const BUI = require('./leadsPortalBulkUi');
+const KUI = require('./leadsPortalBoardUi');
 
 const e = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -42,6 +44,8 @@ function buildLeadsPortalHTML() {
   ${DEADLINE_BOX_CSS}
   ${UI.LPX_CSS}
   ${PUI.LPP_CSS}
+  ${BUI.LPB_CSS}
+  ${KUI.LPK_CSS}
 </style></head><body>
 ${buildNavHeader('leads')}
 <main class="wrap lpx">
@@ -81,6 +85,7 @@ ${AL.addLeadHtml()}
       <input id="lpx-search" type="search" placeholder="${e(W.SEARCH_PH)}" aria-label="${e(W.SEARCH_LABEL)}" autocomplete="off">
       ${filters}
       <select id="lpx-group" aria-label="${e(W.GROUPS[''])}">${groups}</select>
+      ${KUI.toggleHtml(e, W)}
       <button type="button" class="lpx-btn" id="lpx-colbtn">${e(W.COLUMNS)}</button>
       <button type="button" class="lpx-btn" id="lpx-saveview" title="${e(W.VIEWS_NOTE)}">${e(W.SAVE_VIEW)}</button>
       <label class="lpx-msg"><input type="checkbox" id="lpx-test"> ${e(W.SHOW_TEST)}</label>
@@ -89,10 +94,13 @@ ${AL.addLeadHtml()}
     <div id="lpx-cols" class="lpx-cols" style="display:none"></div>
     <div id="lpx-chips" class="lpx-chips"></div>
     <div id="lpx-tickline" class="lpx-tickline" aria-live="polite"></div>
-    <div class="lpx-card"><table><thead><tr id="lpx-head"></tr></thead><tbody id="lpx-body"></tbody></table></div>
+    <div class="lpx-card" id="lpx-tablecard"><table><thead><tr id="lpx-head"></tr></thead><tbody id="lpx-body"></tbody></table></div>
     <div id="lpx-pager" class="lpx-pager"></div>
+    ${KUI.LPK_HTML}
+    ${BUI.LPB_HTML}
     <div id="lpx-bar" class="lpx-bar" style="display:none" role="region">
       <span id="lpx-bar-n"></span>
+      ${BUI.barButtonsHtml(e, W)}
       <button type="button" class="lpx-btn" id="lpx-export-sel" title="${e(W.EXPORT_LIMIT)}">${e(W.EXPORT_SELECTED)}</button>
       <button type="button" class="lpx-btn" id="lpx-bar-clear">${e(W.CLEAR)}</button>
     </div>
@@ -107,11 +115,13 @@ function escHtml(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/
 function load(){ lpxLoad(); }
 ${script}
 ${PUI.buildLppScript()}
+${BUI.buildLpbScript()}
+${KUI.buildLpkScript()}
 ${AL.addLeadScript()}${BLACKLIST_UI_JS}
 ${DELETE_UI_JS}
 tdotBindDelete(function(){ lpxLoad(); });
 window.addEventListener('pageshow',function(ev){ if(ev.persisted) lpxLoad(); });
-startClock(); checkApiStatus(); lpxStart();
+startClock(); checkApiStatus(); lpkStart(); lpxStart(); lpbStart();
 </script></body></html>`;
 }
 

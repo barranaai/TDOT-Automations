@@ -30,7 +30,7 @@ function lcResultText(j, W, CAT, NEXT) {
   if (code === 'held') return lcHeldText(j.heldWhy, W);
   if (code === 'outcome') return W.CL_OUTCOME_A + (CAT[j.home] || '') + W.CL_OUTCOME_B;
   var map = { closed: W.CL_CLOSED, 'not-open': W.CL_NOT_OPEN, stale: W.CL_STALE, busy: W.CL_BUSY, unread: W.CL_UNREAD, 'too-long': W.CL_TOO_LONG,
-    unconfirmed: W.CL_UNCONFIRMED, gone: W.CL_GONE, 'too-short': W.CL_REASON_SHORT };
+    unconfirmed: W.CL_UNCONFIRMED, gone: W.CL_GONE, 'too-short': W.CL_REASON_SHORT, blocked: W.BD_BLOCKED };
   return map[code] || (j && j.error) || W.CL_FAILED;
 }
 /** The reason as it will be stored: runs of white space as one space, trimmed. */
@@ -277,10 +277,21 @@ function lppLoadNotes() {
 }
 
 // ── The classify pop-up ──
+/** Keyboard inside a pop-up (owner 12-20, the same for the classify and bulk pop-ups): Escape closes; Tab and
+ *  Shift+Tab go round the pop-up's own controls only, never out to the page behind. */
+function lcTrap(ev, box, close) {
+  if (ev.key === 'Escape') { ev.preventDefault(); close(); return; }
+  if (ev.key !== 'Tab') return;
+  var all = Array.prototype.filter.call(box.querySelectorAll('a[href], button, input, select, textarea'), function (e) { return !e.disabled; });
+  if (!all.length) { ev.preventDefault(); return; }
+  var first = all[0], last = all[all.length - 1], at = document.activeElement;
+  if (ev.shiftKey && (at === first || !box.contains(at))) { ev.preventDefault(); last.focus(); }
+  else if (!ev.shiftKey && (at === last || !box.contains(at))) { ev.preventDefault(); first.focus(); }
+}
 function lcOpen(id) {
   var W = LPX.W, row = lppRowOf(id);
   if (!row) return;
-  LPX.lc = { id: String(id), row: row, pick: '' };
+  LPX.lc = { id: String(id), row: row, pick: '', opener: document.activeElement };
   var block = lcBlock(row, W, LPX.CAT), can = lppCan();
   var opts = LPX.CATORDER.map(function (k) {
     return '<label class="lc-opt cat-' + lpxEsc(k) + '"><input type="radio" name="lc-cat" value="' + lpxEsc(k) + '"> ' + lpxEsc(LPX.CAT[k]) + '</label>';
@@ -298,12 +309,15 @@ function lcOpen(id) {
   h += '</div>';
   var box = lppEl('lc');
   box.innerHTML = h; box.style.display = '';
+  box.onkeydown = function (ev) { lcTrap(ev, box, lcClose); };
   lppEl('lc-cancel').onclick = lcClose;
-  if (block) return;
+  if (block) { var cb = lppEl('lc-cancel'); if (cb && cb.focus) cb.focus(); return; }
   Array.prototype.forEach.call(document.querySelectorAll('[name=lc-cat]'), function (r) { r.onclick = function () { LPX.lc.pick = r.value; lcWarn(); }; });
   var ta = lppEl('lc-reason');
   ta.oninput = function () { lppEl('lc-count').textContent = lcReasonClean(ta.value).length + ' / 200'; };
   if (can) lppEl('lc-save').onclick = lcSubmit;
+  var first = document.querySelectorAll('[name=lc-cat]')[0];
+  if (first && first.focus) first.focus();
 }
 function lcWarn() {
   var W = LPX.W, k = LPX.lc.pick, row = LPX.lc.row, t = [];
@@ -313,7 +327,11 @@ function lcWarn() {
   if (k && k !== 'none' && !row.owner && LPX.data && LPX.data.me && LPX.data.me.onRoster) t.push(W.CL_OWNER);   // only someone on the roster becomes the owner
   lppEl('lc-warn').textContent = t.join(' ');
 }
-function lcClose() { var box = lppEl('lc'); box.style.display = 'none'; box.innerHTML = ''; LPX.lc = null; }
+function lcClose() {
+  var box = lppEl('lc'); box.style.display = 'none'; box.innerHTML = ''; box.onkeydown = null;
+  var o = LPX.lc && LPX.lc.opener; LPX.lc = null;
+  if (o && o.focus && document.body.contains(o)) o.focus();   // back to the button that opened it
+}
 function lcSubmit() {
   var W = LPX.W, lc = LPX.lc, msg = lppEl('lc-msg'), b = lppEl('lc-save');
   if (!lc.pick) { msg.textContent = W.CL_PICK; return; }
@@ -321,7 +339,7 @@ function lcSubmit() {
   if (reason.length < 5) { msg.textContent = W.CL_REASON_SHORT; return; }
   if (reason.length > 200) { msg.textContent = W.CL_REASON_LONG; return; }
   b.disabled = true; msg.textContent = W.SAVING;
-  lppFetch('/api/leads-portal/classify', { target: lc.pick, reason: reason, leads: [{ id: lc.id, seen: lc.row.planRev }], via: LPX.panelId === lc.id ? 'panel' : 'label' })
+  lppFetch('/api/leads-portal/classify', { target: lc.pick, reason: reason, leads: [{ id: lc.id, seen: lc.row.planRev }], via: lc.via || (LPX.panelId === lc.id ? 'panel' : 'label') })
     .then(function (a) {
       if (a.status === 404) return;
       b.disabled = false;
@@ -339,7 +357,7 @@ function lcSubmit() {
 
 const PURE = [lcHeldText, lcResultText, lcReasonClean, lcBlock, lppMatchWords];
 const RUNTIME = [lppEl, lppCan, lppRowOf, lppFetch, lppOpen, lppClose, lppHeadButtons, lppKv, lppSec, lppDay, lppDraw, lppBind, lppKeepContact,
-  lppCaseTypes, lppAfterSave, lppAnswer, lppBusy, lppSavePlan, lppSaveNote, lppSaveContact, lppLoadNotes, lcOpen, lcWarn, lcClose, lcSubmit];
+  lppCaseTypes, lppAfterSave, lppAnswer, lppBusy, lppSavePlan, lppSaveNote, lppSaveContact, lppLoadNotes, lcTrap, lcOpen, lcWarn, lcClose, lcSubmit];
 const LPP_FUNCTIONS = PURE.concat(RUNTIME);
 
 /** The panel + pop-up script (after buildLpxScript: it uses LPX and the lpx* helpers). */

@@ -322,6 +322,14 @@ function startScheduler() {
   });
   console.log('[Scheduler] Job registered — needs-attention list daily 07:00 Toronto');
 
+  // ── Bulk changes' records (new Leads page step 3, design v4 §9): run files are moved to the OneDrive recycle bin 30
+  // days after their run ended, at ~3 a.m. TORONTO (the same hourly tick + Toronto-hour check). Runs whatever
+  // LEADS_NEW_LOOK says (owner 12-19). OneDrive only: 0 Monday calls, never an email. No folder = nothing to do.
+  cron.schedule('0 * * * *', () => {
+    const bulk = require('./leadBulkJobs');
+    bulk.cleanup().catch(() => console.error('[Scheduler] Bulk records clean-up failed'));
+  });
+
   // ── Document reminders (team meeting 2026-11-05, block 2): the automatic
   // "these documents are still missing" email, once a day at DOC_REMINDERS_HOUR
   // Toronto (default 9) — the same hourly tick + Toronto-hour check as the

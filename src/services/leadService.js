@@ -785,7 +785,7 @@ async function generateInviteMessage(lead) {
 }
 
 module.exports = {
-  stripInvisibles, createLead, qualifyLead, generateInviteMessage, getLead, updateLead, readBackMatches, renameLead, findByColumnValue, findAllByColumnValue, findAllByColumnValueMany, listAllLeads, parseItem,
+  stripInvisibles, createLead, qualifyLead, generateInviteMessage, getLead, updateLead, readBackMatches, buildCols, renameLead, findByColumnValue, findAllByColumnValue, findAllByColumnValueMany, listAllLeads, parseItem,
   pageItemsByColumnValue, readBookedLeadItems, PAGED_SIZE,
   resolveQualifyModel, DEFAULT_QUALIFY_MODEL,
   _setAnthropicClientForTest,   // tests only: swap in a fake Anthropic client — refuses outside the node test runner
