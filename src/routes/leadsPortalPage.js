@@ -2,8 +2,8 @@
 
 /**
  * The new Leads page (LEADS_NEW_LOOK, step 2b). Served by GET /admin/leads only when leadsNewLook.pick() says 'new'.
- * READ ONLY: no change control (the side panel, classify, bulk and the board are later steps). The top menu is the
- * app's own. Data comes from GET /api/leads-portal (team key + the Monday sign-in cookie).
+ * Step 2: a row click opens the side panel; the category label opens the classify pop-up (leadsPortalPanelUi.js). Bulk
+ * and the board are later steps. The top menu is the app's own. Data comes from GET /api/leads-portal (team key + the Monday sign-in cookie).
  */
 
 const W = require('../../config/leadsPortalWords');
@@ -14,6 +14,7 @@ const { SEARCH_SELECT_CSS } = require('./searchSelectUi');
 const { ATTACH_CSS } = require('./attachUi');
 const { DEADLINE_BOX_JS, DEADLINE_BOX_CSS } = require('./deadlineBox');
 const UI = require('./leadsPortalUi');
+const PUI = require('./leadsPortalPanelUi');
 
 const e = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -40,6 +41,7 @@ function buildLeadsPortalHTML() {
   ${ATTACH_CSS}
   ${DEADLINE_BOX_CSS}
   ${UI.LPX_CSS}
+  ${PUI.LPP_CSS}
 </style></head><body>
 ${buildNavHeader('leads')}
 <main class="wrap lpx">
@@ -95,6 +97,7 @@ ${AL.addLeadHtml()}
       <button type="button" class="lpx-btn" id="lpx-bar-clear">${e(W.CLEAR)}</button>
     </div>
   </div>
+  ${PUI.LPP_HTML}
 </main>
 <script>
 ${SHARED_AUTH_JS}
@@ -103,6 +106,7 @@ ${DEADLINE_BOX_JS}
 function escHtml(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 function load(){ lpxLoad(); }
 ${script}
+${PUI.buildLppScript()}
 ${AL.addLeadScript()}${BLACKLIST_UI_JS}
 ${DELETE_UI_JS}
 tdotBindDelete(function(){ lpxLoad(); });

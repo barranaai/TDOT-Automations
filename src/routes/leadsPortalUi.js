@@ -1,8 +1,9 @@
 'use strict';
 
 /**
- * The new Leads page's browser code and look (LEADS_NEW_LOOK, step 2). READ ONLY: no control here changes a lead
- * (the side panel, classify, bulk and the board are later steps). The careful-delete bin is today's (named admins only).
+ * The new Leads page's browser code and look (LEADS_NEW_LOOK). No control here changes a lead: a row click opens the
+ * side panel and the category label the classify pop-up (both in leadsPortalPanelUi.js, build step 2). Bulk and the board
+ * are later steps. The careful-delete bin is today's (named admins only).
  *
  * Every lpx* function is written here as a real function and sent to the page with Function.prototype.toString, so
  * the pure ones are tested in Node as they run in the browser. Rules a test enforces on every lpx* function: no
@@ -20,6 +21,7 @@ const MAX_VIEWS = 12;
 const VIEW_NAME_MAX = 40;
 const VIEWS_MAX_CHARS = 20000;
 const MAX_EXPORT = 5000;
+const CONSULT_LINK = '/admin/consultations?from=leads&list=';   // + booked | consulted (the Consultations page's link reader, LEADS_NEW_LOOK)
 const DEFAULT_COLS = ['lead', 'category', 'stage', 'service', 'source', 'owner', 'next', 'due', 'received', 'status'];
 const OPTIONAL_COLS = ['referredBy', 'priority', 'country', 'remark', 'email', 'phone'];
 const STAGE_ORDER = ['new', 'invite', 'reminder1', 'reminder2', 'reminder3', 'expired'];
@@ -98,7 +100,8 @@ function lpxOffCounts(offRows, r) {
   var b = 0, c = 0;
   for (var i = 0; i < offRows.length; i++) {
     if (!lpxInRange(offRows[i][0], r)) continue;
-    if (offRows[i][1] === 'c') c++; else b++;
+    b++; // owner 12-19: Booked = every booked lead since 10 Nov, consulted included
+    if (offRows[i][1] === 'c') c++;
   }
   return { b: b, c: c };
 }
@@ -290,7 +293,7 @@ const PURE = [lpxEsc, lpxPad, lpxIsDay, lpxRange, lpxInRange, lpxIsOpen, lpxStag
 
 // ── The page at run time (browser only) ──────────────────────────────────────
 
-/* global document, window, sessionStorage, localStorage, fetch, getKey, LPX, URL, setTimeout */
+/* global document, window, sessionStorage, localStorage, fetch, getKey, LPX, URL, setTimeout, lppOpen, lcOpen, LPX_CONSULT_LINK */
 function lpxState() {
   var st = { tab: 'all', f: { category: '', stage: '', source: '', owner: '', service: '' }, group: '', sort: { key: 'received', dir: -1 }, page: 1, cols: DEFAULT_COLS.slice() };
   try {
@@ -345,8 +348,8 @@ function lpxRender() {
     return '<button type="button" class="lpx-stage st-' + k + (S.f.stage === k ? ' on' : '') + '" data-stage="' + k + '" title="' + lpxEsc(W.STAGE_TIP) + '"><span class="lpx-sn">' + sc[k] + '</span><span>' + lpxEsc(W.STAGES[k]) + '</span></button>';
   });
   if (sc.other > 0) strip.push('<button type="button" class="lpx-stage st-other' + (S.f.stage === 'other' ? ' on' : '') + '" data-stage="other" title="' + lpxEsc(W.STAGE_TIP) + '"><span class="lpx-sn">' + sc.other + '</span><span>' + lpxEsc(W.OTHER_STAGE) + '</span></button>');
-  strip.push('<span class="lpx-stage st-booked lpx-off" title="' + lpxEsc(known ? W.BOOKED_TIP : W.NOT_COUNTED_TIP) + '"><span class="lpx-sn">' + (known ? off.b : '—') + '</span><span>' + lpxEsc(W.BOOKED) + '</span></span>');
-  strip.push('<span class="lpx-stage st-consulted lpx-off" title="' + lpxEsc(known ? W.CONSULTED_TIP : W.NOT_COUNTED_TIP) + '"><span class="lpx-sn">' + (known ? off.c : '—') + '</span><span>' + lpxEsc(W.CONSULTED) + '</span></span>');
+  strip.push('<a href="' + LPX_CONSULT_LINK + 'booked" class="lpx-stage st-booked lpx-off" title="' + lpxEsc(known ? W.BOOKED_TIP : W.NOT_COUNTED_TIP) + '"><span class="lpx-sn">' + (known ? off.b : '—') + '</span><span>' + lpxEsc(W.BOOKED) + '</span></a>');
+  strip.push('<a href="' + LPX_CONSULT_LINK + 'consulted" class="lpx-stage st-consulted lpx-off" title="' + lpxEsc(known ? W.CONSULTED_TIP : W.NOT_COUNTED_TIP) + '"><span class="lpx-sn">' + (known ? off.c : '—') + '</span><span>' + lpxEsc(W.CONSULTED) + '</span></a>');
   lpxEl('lpx-strip').innerHTML = strip.join('');
   Array.prototype.forEach.call(document.querySelectorAll('[data-stage]'), function (b) {
     b.onclick = function () { var k = b.getAttribute('data-stage'); S.f.stage = S.f.stage === k ? '' : k; S.page = 1; lpxStore(); lpxRender(); };
@@ -359,7 +362,7 @@ function lpxRender() {
     var label = t === 'all' ? W.ALL : t === 'my' ? W.MY : t === 'noresp' ? W.NO_RESPONSE : t === 'overdue' ? W.OVERDUE : t === 'review' ? W.REVIEW : t === 'booked' ? W.BOOKED_TAB : t === 'closed' ? W.CLOSED : LPX.CAT[t];
     var n = t === 'booked' && !known ? '—' : String(tc[t]);
     if (t === 'my' && !me.signedIn) { tabs.push('<span class="lpx-tab lpx-grey" title="' + lpxEsc(W.MY_SIGN_IN) + '">' + lpxEsc(label) + '</span>'); return; }
-    if (t === 'booked') { tabs.push('<span class="lpx-tab lpx-off" title="' + lpxEsc(known ? W.BOOKED_TIP : W.NOT_COUNTED_TIP) + '">' + lpxEsc(label) + ' <span class="lpx-tn">' + n + '</span></span>'); return; }
+    if (t === 'booked') { tabs.push('<a href="' + LPX_CONSULT_LINK + 'booked" class="lpx-tab lpx-off" title="' + lpxEsc(known ? W.BOOKED_TIP : W.NOT_COUNTED_TIP) + '">' + lpxEsc(label) + ' <span class="lpx-tn">' + n + '</span></a>'); return; }
     var tip = t === 'my' && !me.onRoster ? ' title="' + lpxEsc(W.MY_NOT_ROSTER) + '"' : '';
     tabs.push('<button type="button" class="lpx-tab' + (S.tab === t ? ' on' : '') + ' tab-' + t + '" data-tab="' + t + '"' + tip + '>' + lpxEsc(label) + ' <span class="lpx-tn">' + n + '</span></button>');
     pick.push('<option value="' + t + '"' + (S.tab === t ? ' selected' : '') + '>' + lpxEsc(label + ' (' + n + ')') + '</option>');
@@ -433,7 +436,7 @@ function lpxCell(row, col) {
     var b = lpxBadges(row, LPX.data.today, Date.now(), W).map(function (x) { return ' ' + lpxPill(x.cls, x.text); }).join('');
     return '<span class="lpx-name">' + lpxEsc(row.name || '—') + '</span>' + b;
   }
-  if (col === 'category') return lpxPill('cat cat-' + lpxEsc(row.home || 'none'), lpxCatWord(row.home));
+  if (col === 'category') return '<button type="button" class="lpx-pill cat cat-' + lpxEsc(row.home || 'none') + '" data-cl="' + lpxEsc(String(row.id)) + '">' + lpxEsc(lpxCatWord(row.home)) + '</button>';
   if (col === 'stage') return lpxPill('stg st-' + lpxEsc(lpxStageOf(row)), lpxStageWord(lpxStageOf(row)));
   if (col === 'service') return lpxEsc(row.service || '—');
   if (col === 'source') return lpxEsc(row.source || '—');
@@ -501,8 +504,10 @@ function lpxTable() {
   Array.prototype.forEach.call(document.querySelectorAll('tr.lpx-row'), function (tr) {
     tr.onclick = function (e) {
       var t = e && e.target;
+      var cl = t && t.closest ? t.closest('[data-cl]') : null;
+      if (cl) { lcOpen(cl.getAttribute('data-cl')); return; }
       if (t && (t.tagName === 'INPUT' || t.tagName === 'BUTTON' || t.tagName === 'A' || (t.closest && t.closest('button')))) return;
-      window.location.href = '/admin/lead/' + encodeURIComponent(tr.getAttribute('data-id'));
+      lppOpen(tr.getAttribute('data-id'));
     };
   });
   lpxTickBar(pageIds);
@@ -710,6 +715,9 @@ function buildLpxScript(cfg) {
     'var DEFAULT_COLS=' + json(DEFAULT_COLS) + ', OPTIONAL_COLS=' + json(OPTIONAL_COLS) + ', STAGE_ORDER=' + json(STAGE_ORDER) + ', TAB_ORDER=' + json(TAB_ORDER) + ';',
     'var LPX_MONTHS=' + json(LPX_MONTHS) + ', LPX_MONTHS_LONG=' + json(LPX_MONTHS_LONG) + ';',
     'var LPX_SORTS=' + json(LPX_SORTS) + ';',
+    // Booked / Consulted (strip) and the Consultation booked tab open the Consultations page (owner 12-18/12-19). The page
+    // has no address for 'every consultation since 10 Nov' or 'consulted' today, so the plain page is opened (see report).
+    'var LPX_CONSULT_LINK=' + json(CONSULT_LINK) + ';',
     'var LPX={ W:' + json(cfg.words) + ', CAT:' + json(cfg.cat) + ', CATORDER:' + json(cfg.catOrder) + ', NEXT:' + json(cfg.next) + ', data:null };',
   ];
   return consts.join('\n') + '\n' + LPX_FUNCTIONS.map((f) => f.toString()).join('\n') + '\n';
@@ -738,14 +746,15 @@ const LPX_CSS = `
   .lpx-strip { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
   .lpx-stage { display:flex; flex-direction:column; align-items:flex-start; gap:2px; min-width:108px; border:1px solid var(--lpx-line); border-top:4px solid var(--sc,#94a3b8); background:#fff; border-radius:10px; padding:8px 12px; font:inherit; font-size:12.5px; color:var(--lpx-ink2); cursor:pointer; text-align:left; }
   .lpx-stage.on { background:var(--lpx-gold-bg); border-color:#e5cf96; border-top-color:var(--sc,#94a3b8); }
-  .lpx-stage.lpx-off { cursor:default; }
+  .lpx-stage.lpx-off { text-decoration:none; }
+  a.lpx-tab { text-decoration:none; }
   .lpx-sn { font-size:20px; font-weight:800; color:var(--lpx-ink); }
   .st-new { --sc:#6366f1; } .st-invite { --sc:#b8862b; } .st-reminder1, .st-reminder2, .st-reminder3 { --sc:#e07a2e; } .st-expired, .st-other { --sc:#94a3b8; }
   .st-booked { --sc:#0f9488; } .st-consulted { --sc:#4f9d3a; }
   .lpx-tabs { display:flex; gap:4px; flex-wrap:wrap; border-bottom:1px solid var(--lpx-line); margin-bottom:10px; }
   .lpx-tab { border:0; background:none; font:inherit; font-size:13px; color:var(--lpx-ink2); padding:8px 10px; cursor:pointer; border-bottom:2px solid transparent; display:inline-flex; align-items:center; gap:4px; }
   .lpx-tab.on { color:var(--lpx-ink); font-weight:700; border-bottom-color:var(--lpx-gold); }
-  .lpx-tab.lpx-grey, .lpx-tab.lpx-off { color:#a3a3a3; cursor:default; }
+  .lpx-tab.lpx-grey { color:#a3a3a3; cursor:default; }
   .lpx-tn { font-size:11px; background:var(--lpx-line2); border-radius:10px; padding:1px 7px; color:var(--lpx-ink2); }
   .lpx-vbtn, .lpx-vdel { border:0; background:none; font:inherit; font-size:13px; cursor:pointer; color:var(--lpx-ink2); padding:0 2px; }
   #lpx-tabpick { display:none; }
@@ -800,6 +809,6 @@ const LPX_CSS = `
   }
 `;
 
-module.exports = { LPX_CSS, buildLpxScript, LPX_FUNCTIONS, PURE, RUNTIME, SESSION_KEY, VIEWS_KEY, DEFAULT_COLS, OPTIONAL_COLS, STAGE_ORDER, TAB_ORDER, PAGE_SIZE, MAX_VIEWS,
+module.exports = { CONSULT_LINK, LPX_CSS, buildLpxScript, LPX_FUNCTIONS, PURE, RUNTIME, SESSION_KEY, VIEWS_KEY, DEFAULT_COLS, OPTIONAL_COLS, STAGE_ORDER, TAB_ORDER, PAGE_SIZE, MAX_VIEWS,
   lpxEsc, lpxRange, lpxInRange, lpxInTab, lpxTabCounts, lpxStageCounts, lpxOpenCount, lpxOffCounts, lpxCountLine, lpxFilter, lpxSearch, lpxSort,
   lpxGroup, lpxPage, lpxBadges, lpxViewClean, lpxViewsRead, lpxViewsAdd, lpxTick, lpxTicksGone, lpxDayWords, lpxStageOf };

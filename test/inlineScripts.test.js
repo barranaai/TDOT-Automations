@@ -392,3 +392,20 @@ test('leadsPortalPage buildLeadsPortalHTML: emitted scripts parse (preview and o
     if (keep.b == null) delete process.env.LEAD_QUALIFY; else process.env.LEAD_QUALIFY = keep.b;
   }
 });
+
+test('adminConsultation queue with LEADS_NEW_LOOK on (with and without LEADS_GLANCE): emitted scripts parse', () => {
+  const keep = { n: process.env.LEADS_NEW_LOOK, g: process.env.LEADS_GLANCE };
+  try {
+    process.env.LEADS_NEW_LOOK = 'on';
+    for (const g of [undefined, 'on']) {
+      if (g) process.env.LEADS_GLANCE = g; else delete process.env.LEADS_GLANCE;
+      const cq = require('../src/routes/adminConsultation').buildQueueHTML();
+      assertScriptsParse(cq, 'consultation queue (new look ' + (g || 'glance off') + ')');
+      assertNoMangledRegexes(cq, 'consultation queue (new look)');
+      assert.ok(cq.includes('function consultFromLeads(st)'));
+    }
+  } finally {
+    if (keep.n === undefined) delete process.env.LEADS_NEW_LOOK; else process.env.LEADS_NEW_LOOK = keep.n;
+    if (keep.g === undefined) delete process.env.LEADS_GLANCE; else process.env.LEADS_GLANCE = keep.g;
+  }
+});

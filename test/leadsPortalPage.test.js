@@ -145,10 +145,10 @@ test('2b counts: open only in the strip and count line, the strip adds up, test 
   assert.equal(UI.lpxOpenCount(rows, all), 5);
   const tc = UI.lpxTabCounts(rows, all, { signedIn: true, rosterName: 'melanie ' }, [['2026-12-01', 'b'], ['2026-12-02', 'c']]);
   assert.equal(tc.all, 6, 'all = not closed, incl. Not Wanted, no tests');
-  assert.equal(tc.my, 1); assert.equal(tc.noresp, 1); assert.equal(tc.overdue, 1); assert.equal(tc.review, 1); assert.equal(tc.closed, 1); assert.equal(tc.booked, 1);
+  assert.equal(tc.my, 1); assert.equal(tc.noresp, 1); assert.equal(tc.overdue, 1); assert.equal(tc.review, 1); assert.equal(tc.closed, 1); assert.equal(tc.booked, 2, 'Booked includes consulted (owner 12-19)');
   assert.equal(UI.lpxTabCounts(rows, all, { signedIn: false, rosterName: '' }, []).my, 0);
   assert.equal(UI.lpxOpenCount(rows, UI.lpxRange('month', '2026-12-19')), 4);
-  assert.deepEqual(UI.lpxOffCounts([['2026-11-20', 'b'], ['2026-12-02', 'c']], UI.lpxRange('month', '2026-12-19')), { b: 0, c: 1 });
+  assert.deepEqual(UI.lpxOffCounts([['2026-11-20', 'b'], ['2026-12-02', 'c']], UI.lpxRange('month', '2026-12-19')), { b: 1, c: 1 }, 'consulted also counts as booked');
 });
 
 test('2b the count line (WORDS 1)', () => {
@@ -209,9 +209,10 @@ test('2d ticks keep seen and ownerSeen from the moment of the tick; a lead that 
   assert.deepEqual(UI.lpxTick(t, row({ id: '9' }), false), {});
 });
 
-test('2b no change control on the page (read only): no classify, bulk, panel or board addresses', () => {
+test('step 2: the panel and the single classify are on the page; bulk and the board are not', () => {
   const html = page('on');
-  for (const bad of ['/api/leads-portal/classify', '/api/leads-portal/bulk', '/api/leads-portal/panel', 'lcOpen', 'lbk', 'lpb']) assert.ok(!html.includes(bad), bad);
+  for (const good of ['/api/leads-portal/classify', '/api/leads-portal/panel/', 'function lcOpen', 'function lppOpen', 'id="lpp"', 'id="lc"']) assert.ok(html.includes(good), good);
+  for (const bad of ['/api/leads-portal/bulk', 'lbk', 'lpb', '/api/leads-portal/undo']) assert.ok(!html.includes(bad), bad);
 });
 
 test('2b Engine Controls: off = no line; preview = one line with a count, never an email', () => {

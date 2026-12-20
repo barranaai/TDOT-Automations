@@ -261,8 +261,10 @@ test('offListOf: the late Booked/Consulted rules', () => {
 
 test('words waiting for approval are listed (cannot ship unnoticed)', () => {
   const W = require('../config/leadsPortalWords');
-  assert.deepEqual([...W.PENDING_APPROVAL].sort(), ['NOT_COUNTED_TIP'].sort(),
+  const STEP2 = [];
+  assert.deepEqual([...W.PENDING_APPROVAL].sort(), STEP2.slice().sort(),
     'owner approved some words: remove them from PENDING_APPROVAL and update this test');
+  for (const k of W.PENDING_APPROVAL) assert.ok(W[k] !== undefined, k + ' is a real key');
 });
 
 test('grouping: empty group last, priority High > Medium > Low', () => {

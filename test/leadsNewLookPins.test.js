@@ -26,9 +26,9 @@ for (const v of [null, '', 'off', 'yes', 'true', 'Preview2']) {
   });
 }
 
-test('preview / on: the builders themselves and GET /api/leads are unchanged (only the route picks; Engine Controls gains one line)', async () => {
+test('preview / on: the builders themselves and GET /api/leads are unchanged (only the route picks; Engine Controls gains one line; Consultations gains the Leads link reader)', async () => {
   for (const v of ['preview', 'on']) {
-    const now = await compare({ LEADS_NEW_LOOK: v, LEADS_NEW_LOOK_VIEWERS: 'someone@example.com' }, (k) => k.startsWith('engines:'));
+    const now = await compare({ LEADS_NEW_LOOK: v, LEADS_NEW_LOOK_VIEWERS: 'someone@example.com' }, (k) => k.startsWith('engines:') || k.startsWith('consult:'));
     assert.ok(Object.keys(now).length > 100);
   }
 });
@@ -84,4 +84,19 @@ test('1a: a copy row has the same Object.keys with the extra columns read; Count
   assert.deepEqual(Object.keys(on), Object.keys(off));
   assert.equal(on[s.PLACE].country, 'India');
   assert.equal(off[s.PLACE], undefined);
+});
+
+// Step 2 (owner 12-18 B): the Consultations page reads ?from=leads&list=booked|consulted only while LEADS_NEW_LOOK is not off.
+test('Consultations: the Leads link reader is on the page only while LEADS_NEW_LOOK is preview / on', async () => {
+  const LB = require('./helpers/leadListBoard');
+  for (const v of [null, 'off', 'preview', 'on']) {
+    for (const g of [null, 'on']) {
+      await LB.withEnv({ LEADS_NEW_LOOK: v, LEADS_GLANCE: g }, async () => {
+        const html = require('../src/routes/adminConsultation').buildQueueHTML();
+        const on = v === 'preview' || v === 'on';
+        assert.equal(html.includes('function consultFromLeads(st)'), on, `${v}/${g}`);
+        if (on) assert.ok(html.includes(g ? 'return consultFromLeads(st)||consultInitial(st);' : 'initial: consultFromLeads'), `${v}/${g}`);
+      });
+    }
+  }
 });

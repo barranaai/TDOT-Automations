@@ -477,6 +477,24 @@ function consultInitial(st){
   return true;
 }
 `;
+/* A link from the new Leads page (LEADS_NEW_LOOK, owner 12-18 B: the matching list, no date filter). Only while that
+   switch is not off; with it off the page is byte for byte what it was. ?from=leads&list=booked opens the Booked tab
+   with no date range; ?from=leads&list=consulted opens the All tab on every month with no date range (the page has no
+   list of "consultation notes recorded"). The other filters, the search and the sort are off; the link is then taken
+   out of the address bar. Anything else is ignored. */
+const CONSULT_FROM_LEADS_JS = `
+function consultFromLeads(st){
+  var p=null; try { p=new URLSearchParams(window.location.search); } catch(e){ return false; }
+  if(p.get('from')!=='leads') return false;
+  var l=p.get('list'), tab=l==='booked'?'booked':l==='consulted'?'all':'';
+  if(!tab) return false;
+  st.sel={ tab:[tab] }; st.q=''; st.sort=null;
+  if(st.dates) delete st.dates[tab];
+  if(tab==='all'){ MONTH_PICK.all='all'; ssSet(MONTH_KEY.all,'all'); }
+  try { window.history.replaceState(null,'',window.location.pathname); } catch(e){}
+  return true;
+}
+`;
 /* The Consultations list with one more filter while the switch is on: "Test records hidden" (no column; its chip shows
    above the table, × takes it off) — the box "Consultations this week" leaves the office's test records out, and its link
    turns this on so the list is the box's list. The same test as kpiService.TEST_NAME_RE, on the row's name (the box
@@ -893,6 +911,7 @@ function listPageHead(title) {
 // ─── Consultations page ────────────────────────────────────────────────────────
 function buildQueueHTML() {
   const lgOn = require('../../config/features').leadsGlanceOn();   // the Leads page box "Consultations this week" links here (LEADS_GLANCE)
+  const nlOn = require('../../config/features').leadsNewLookMode() !== 'off';   // the new Leads page's Booked / Consulted links (LEADS_NEW_LOOK)
   return `${listPageHead('Consultations')}
   ${CONSULT_PAGE_CSS}
   ${DELETE_UI_CSS}
@@ -934,7 +953,7 @@ ${buildNavHeader('consultations')}
 ${SHARED_AUTH_JS}
 var ALLROWS=[];
 ${LIST_PAGE_JS}
-${CONSULT_PAGE_JS}${lgOn ? CONSULT_INITIAL_JS : ''}
+${CONSULT_PAGE_JS}${lgOn ? CONSULT_INITIAL_JS : ''}${nlOn ? CONSULT_FROM_LEADS_JS : ''}
 function load(force){
   var key=getKey(); if(!key) return;
   fetch('/api/consultations-board?completed=1'+(force?'&fresh=1':''),{headers:{'X-Api-Key':key}})
@@ -967,7 +986,7 @@ ${OTTER_MATCH_JS}
 /* Otter recordings waiting for a person (shown only when there are some and the feature is on). */
 tdotOtterMatchMount({ rows: function(){ return ALLROWS; }, signIn: '/q/auth/monday?returnTo=%2Fadmin%2Fconsultations' });
 </script>
-<script>${lgOn ? listTableScript(CONSULT_SPEC_WITH_TEST_SRC, CONSULT_OPTS_WITH_INITIAL_SRC, '{ onChange: consultOnChange, initial: consultInitial }') : listTableScript(consultListSpec, consultListOpts, '{ onChange: consultOnChange }')}</script>
+<script>${lgOn ? listTableScript(CONSULT_SPEC_WITH_TEST_SRC, CONSULT_OPTS_WITH_INITIAL_SRC, nlOn ? '{ onChange: consultOnChange, initial: function(st){ return consultFromLeads(st)||consultInitial(st); } }' : '{ onChange: consultOnChange, initial: consultInitial }') : nlOn ? listTableScript(consultListSpec, CONSULT_OPTS_WITH_INITIAL_SRC, '{ onChange: consultOnChange, initial: consultFromLeads }') : listTableScript(consultListSpec, consultListOpts, '{ onChange: consultOnChange }')}</script>
 <script>load(); window.addEventListener('pageshow',function(e){ if(e.persisted) load(); });   /* Back to this page from memory: read the list again */</script></body></html>`;
 }
 

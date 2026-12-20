@@ -2,10 +2,18 @@
 
 /**
  * The new Leads page's own addresses (LEADS_NEW_LOOK, steps 1c and 2d), mounted ONCE at /api/leads-portal (under the
- * team key). READ ONLY — no address here changes a lead.
+ * team key). The step-1 addresses are read only; the step-2 change addresses are listed below.
  *   GET  /          the list answer (services/leadsPortalData)
  *   POST /contacts  { ids } -> { contacts:{ id:{email, phone} } }  Monday sign-in with an email only, at most 20 ids
  *   POST /export    the Excel file (services/leadsPortalExport)
+ * Step 2 (the side panel and the single classify):
+ *   GET  /panel/:id          the panel, from memory (0 Monday calls); contact details only for a Monday sign-in
+ *   GET  /panel/:id/notes    "Load notes": ONE Monday call
+ *   POST /panel/:id/plan     owner / next step / due date — today's Lead plan save (applyAction 'leadPlanSave'), unchanged
+ *   POST /panel/:id/note     a remark — today's remark save (applyAction 'remark'), the person's real name
+ *   POST /panel/:id/contact  contact details — today's "Save details" (applyAction 'saveBasicInfo'), same checks and locks
+ *   POST /classify           ONE lead: { target, reason, leads:[{ id, seen }] } (services/leadClassifyService)
+ * Every change needs a Monday sign-in with an email (401 'Sign in with Monday to change leads' otherwise).
  * Off, not ready, or the person not allowed: the router is left before any handler (next), so the address answers
  * exactly as an unknown /api path. With the switch off the cookie is not read.
  */
@@ -20,6 +28,21 @@ function contactsLimiter() {
   return (who, now = Date.now()) => {
     const list = (hits.get(who) || []).filter((t) => now - t < 60 * 1000);
     if (list.length >= CONTACTS_PER_MIN) { hits.set(who, list); return false; }
+    list.push(now); hits.set(who, list);
+    return true;
+  };
+}
+
+const CLASSIFY_PER_MIN = 30;
+const NOTES_PER_MIN = 30;
+
+function rateLimiter(perMin) {
+  const hits = new Map();
+  return (who, now = Date.now()) => {
+    // old keys are dropped once the map grows, so it never keeps every caller for ever
+    if (hits.size > 200) for (const [k, v] of hits) if (!v.length || now - v[v.length - 1] >= 60 * 1000) hits.delete(k);
+    const list = (hits.get(who) || []).filter((t) => now - t < 60 * 1000);
+    if (list.length >= perMin) { hits.set(who, list); return false; }
     list.push(now); hits.set(who, list);
     return true;
   };
@@ -77,6 +100,152 @@ function router(deps) {
 
   r.post('/export', express.json({ limit: '2mb' }), (req, res) => exportRoute(req, res, req._lpStaff));
 
+  // ── Step 2: the side panel and the single classify ──
+  const panel = (deps && deps.panel) || require('../services/leadsPortalPanel');
+  const portalSvc = () => (deps && deps.portal) || require('../services/consultantPortalService');
+  const classify = (deps && deps.classify) || require('../services/leadClassifyService');
+  const allowClassify = rateLimiter(CLASSIFY_PER_MIN);
+  const allowNotes = rateLimiter(NOTES_PER_MIN);
+  const idOk = (id) => /^\d{1,20}$/.test(String(id || ''));
+  const signedActor = (staff) => {
+    const email = staff && typeof staff.email === 'string' ? staff.email.trim().toLowerCase() : '';
+    if (!email) return null;
+    return require('../utils/staffIdentity').actorFromStaff(staff);
+  };
+  const needSignIn = (res) => res.status(401).json({ error: W.SIGN_IN_CHANGE, loginUrl: '/q/auth/monday' });
+  /** The lead's row on the Leads list now, or null (not on the list = 'gone'). */
+  // The in-memory list only (never a list refill = no Monday read on a save or before Load notes); none loaded = 'gone'.
+  const rowOf = async (id) => {
+    const body = require('../services/leadsPortalData').lastAnswer();
+    return ((body && body.leads) || []).find((x) => String(x.id) === String(id)) || null;
+  };
+  /** The lead in the in-memory copy (or null). */
+  const copyLead = (id) => {
+    const copy = require('../services/leadSnapshot').copyForJobs();
+    return ((copy && copy.leads) || []).find((l) => String(l.id) === String(id)) || null;
+  };
+  /** The same closed rule as classify (leadClassifyRules.decide): in force, or a closure on record while LEAD_CLOSE is off. */
+  const closedNow = (row, lead) => {
+    if (row.home === 'closed') return true;
+    if (!lead) return false;
+    const rules = require('../services/leadPlanRules');
+    const parsed = rules.parse(lead.leadPlan);
+    if (!parsed.ok) return false;
+    const plan = parsed.plan;
+    return !!(rules.closedInForce(lead, plan, require('../services/leadPlanGate').closeOn()) || (plan.c && plan.n && plan.n.val === 'close'));
+  };
+  const CONTACT_KEYS = ['fullName', 'email', 'phone', 'sourceChannel', 'caseTypeInterest', 'referredBy'];
+  /** Has the lead's contact changed since the panel was opened (was = the opened values)? */
+  const contactMoved = (lead, row, was) => {
+    if (!lead || !was || typeof was !== 'object') return false;
+    const c = lead[require('../services/leadSnapshot').CONTACT] || {};
+    const now = { fullName: lead.fullName || row.name, email: c.email, phone: c.phone, sourceChannel: lead.sourceChannel, caseTypeInterest: lead.caseTypeInterest, referredBy: lead.referredBy };
+    const t = (v) => String(v == null ? '' : v).trim();
+    return CONTACT_KEYS.some((k) => was[k] !== undefined && t(was[k]) !== t(now[k]));
+  };
+  /** Today's action route's answers, word for word (server.js /api/consultation/:leadId/action). */
+  const actionError = (res, err) => {
+    if (err.conflict) return res.status(409).json({ error: err.message, code: err.code || '' });
+    if (err.badRequest) return res.status(400).json({ error: err.message });
+    if (err.notFound) return res.status(404).json({ error: err.message });
+    if (err.status === 401) return needSignIn(res);
+    if (err.status === 503 || err.status === 404) return res.status(err.status).json({ error: err.status === 404 ? 'Not found' : err.message });
+    if (err.unconfirmed) return res.status(502).json({ error: err.message });
+    console.error('[LeadsPortal] panel save failed:', err.message);
+    return res.status(500).json({ error: 'Internal server error' });
+  };
+  const runAction = async (req, res, action, value, was) => {
+    res.set('Cache-Control', 'private, no-store');
+    const actor = signedActor(req._lpStaff);
+    if (!actor) return needSignIn(res);
+    const id = String(req.params.id || '');
+    if (!idOk(id)) return res.status(400).json({ error: 'Bad request' });
+    try {
+      const row = await rowOf(id);
+      if (!row) return res.status(409).json({ error: W.PANEL_GONE, code: 'gone' });
+      const lead = copyLead(id);
+      if (closedNow(row, lead)) return res.status(409).json({ error: W.CL_CLOSED, code: 'closed' });
+      if (was !== undefined && contactMoved(lead, row, was)) return res.status(409).json({ error: W.CL_STALE, code: 'stale' });
+      const by = require('../../config/portalStaff').rosterNameFor(actor.name) || actor.name;
+      const out = await portalSvc().applyAction({ leadId: id, action, value, staffName: by, actor });
+      console.log(`[LeadsPortal] panel ${action}: lead ${id} by ${by}`);
+      return res.json(out);
+    } catch (err) { return actionError(res, err); }
+  };
+
+  r.get('/panel/:id', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    res.set('Vary', 'Cookie');
+    const id = String(req.params.id || '');
+    if (!idOk(id)) return res.status(409).json({ error: W.PANEL_GONE, code: 'gone' });
+    try {
+      const out = await panel.panelRead(id, { signedIn: !!signedActor(req._lpStaff) });
+      if (!out.ok) return res.status(409).json({ error: W.PANEL_GONE, code: 'gone' });
+      res.json(out);
+    } catch (err) {
+      console.error('[LeadsPortal] panel failed:', err.message);
+      res.status(503).json({ error: W.PANEL_FAILED });
+    }
+  });
+
+  r.get('/panel/:id/notes', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const id = String(req.params.id || '');
+    if (!idOk(id)) return res.status(400).json({ error: 'Bad request' });
+    // a person signed in with Monday by their email; anyone else per lead (behind a proxy every caller has the same address)
+    const who = (req._lpStaff && req._lpStaff.email) || ('lead:' + id);
+    if (!allowNotes(String(who))) return res.status(429).json({ error: W.TOO_MANY });
+    try {
+      if (!(await rowOf(id))) return res.status(409).json({ error: W.PANEL_GONE, code: 'gone' });
+      res.json({ notes: await panel.notesRead(id) });
+    } catch (err) {
+      console.error('[LeadsPortal] notes failed:', err.message);
+      res.status(503).json({ error: W.NOTES_FAILED });
+    }
+  });
+
+  r.post('/panel/:id/plan', express.json({ limit: '4kb' }), (req, res) => {
+    const b = req.body || {};
+    const value = { rev: b.rev };
+    for (const k of ['person', 'ownerWas', 'next', 'due']) if (b[k] !== undefined) value[k] = b[k];
+    return runAction(req, res, 'leadPlanSave', value);
+  });
+
+  r.post('/panel/:id/note', express.json({ limit: '8kb' }), (req, res) => {
+    const b = req.body || {};
+    return runAction(req, res, 'remark', { preset: b.preset, text: b.text });
+  });
+
+  r.post('/panel/:id/contact', express.json({ limit: '8kb' }), (req, res) => {
+    const b = req.body || {};
+    const value = {};
+    for (const k of ['fullName', 'email', 'phone', 'sourceChannel', 'caseTypeInterest', 'referredBy', 'referredFrom']) if (b[k] !== undefined) value[k] = b[k];
+    return runAction(req, res, 'saveBasicInfo', value, b.was && typeof b.was === 'object' ? b.was : undefined);
+  });
+
+  r.post('/classify', express.json({ limit: '4kb' }), async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const actor = signedActor(req._lpStaff);
+    if (!actor) return needSignIn(res);
+    const b = req.body || {};
+    const R = require('../services/leadClassifyRules');
+    const leads = Array.isArray(b.leads) ? b.leads : null;
+    if (!leads || leads.length !== 1 || !R.TARGETS.includes(b.target)) return res.status(400).json({ error: 'Bad request' });
+    const one = leads[0] || {};
+    if (!idOk(one.id) || !Number.isInteger(one.seen) || one.seen < 0) return res.status(400).json({ error: 'Bad request' });
+    const v = R.validateReason(b.reason);
+    if (!v.ok) return res.status(400).json({ error: v.code === 'too-short' ? W.CL_REASON_SHORT : W.CL_REASON_LONG, code: v.code });
+    if (!allowClassify(actor.email.toLowerCase())) return res.status(429).json({ error: W.TOO_MANY });
+    try {
+      const out = await classify.classifyOne({ leadId: String(one.id), target: b.target, reason: v.text, seen: one.seen, actor });
+      const status = out.code === 'changed' || out.code === 'already' ? 200 : (out.code === 'unconfirmed' || out.code === 'failed') ? 502 : 409;
+      res.status(status).json(out);
+    } catch (err) {
+      console.error('[LeadsPortal] classify failed:', err.message);
+      res.status(502).json({ code: 'failed' });
+    }
+  });
+
   return function leadsPortalGate(req, res, next) {
     if (gate.mode() === 'off' || !gate.ready()) return next();   // the cookie is not read
     const staff = staffOf(req) || null;
@@ -86,4 +255,4 @@ function router(deps) {
   };
 }
 
-module.exports = { router, MAX_CONTACT_IDS, CONTACTS_PER_MIN };
+module.exports = { router, MAX_CONTACT_IDS, CONTACTS_PER_MIN, CLASSIFY_PER_MIN, NOTES_PER_MIN };

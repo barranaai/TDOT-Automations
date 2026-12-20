@@ -179,6 +179,9 @@ function meOf(staff) {
   };
 }
 
+/** The last list answer kept in memory, whatever its age (null before the first load). Never reads Monday. */
+function lastAnswer() { return _cache ? _cache.body : null; }
+
 function _reset() { _cache = null; }
 
-module.exports = { listAnswer, meOf, rowsOf, offListOf, consultDayOf, statusOf, heldByOf, heldWhyOf, COPIED, SINCE_DAY, NR24_FROM, CONSULT_OUTCOMES, _reset };
+module.exports = { listAnswer, lastAnswer, meOf, rowsOf, offListOf, consultDayOf, statusOf, heldByOf, heldWhyOf, COPIED, SINCE_DAY, NR24_FROM, CONSULT_OUTCOMES, _reset };

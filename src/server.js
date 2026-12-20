@@ -141,7 +141,7 @@ function requireApiKey(req, res, next) {
 }
 
 app.use('/api', requireApiKey);
-// The new Leads page's own addresses (LEADS_NEW_LOOK, 2026-12-19): read only. Off / not allowed = an unknown /api path.
+// The new Leads page's own addresses (LEADS_NEW_LOOK, 2026-12-19): reads, plus the panel / classify saves (Monday sign-in only). Off / not allowed = an unknown /api path.
 app.use('/api/leads-portal', require('./routes/leadsPortalRoutes').router({ staff: tryStaffAuth }));
 
 // ── Staff guide ("How TDOT works") ───────────────────────────────────────────
