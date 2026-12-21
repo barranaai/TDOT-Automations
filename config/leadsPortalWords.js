@@ -211,7 +211,8 @@ module.exports = Object.freeze({
   DM_NO_EMAIL: 'No email', DM_NO_PHONE: 'No phone',                                         // pages-leads.js:221
   DM_CLOSE_X: '✕ Close',                                                                    // pages-leads.js:222
   // ── The Leads dashboard (owner 12-21, the third view). Every DB_ word is the demo's own, verbatim from
-  // TDOT Lead Portal Demo pages-dash.js / viz.js / pages-leads.js, except the three listed in PENDING_APPROVAL.
+  // TDOT Lead Portal Demo pages-dash.js / viz.js / pages-leads.js, except DB_STAGE_NOTE (says what the code does) and the three
+  // builder words at the end (all approved by the owner 2026-12-21).
   DB_VIEW: 'Dashboard',                                                                      // pages-dash.js:76 (h1)
   DB_LEDE: 'Lead counts, stages and reports for the dates you choose. Every number comes straight from the lead board and opens the matching leads.',   // pages-dash.js:76
   DB_PRINT: '⎙ Print / save PDF', DB_FULL: '⤓ Download full report', DB_TABLE_CSV: '⤓ This table (CSV)',   // pages-dash.js:77, 135
@@ -233,7 +234,7 @@ module.exports = Object.freeze({
   DB_UNIT_HEAD: Object.freeze({ day: 'Day', week: 'Week starting', month: 'Month' }),        // pages-dash.js:104
   DB_SHOW_TABLE: 'Show as data table', DB_RECEIVED: 'Received',                              // pages-dash.js:104, 102
   DB_STAGE: 'Current stage', DB_WHERE: 'Where the', DB_ARE_NOW: 'leads are now',             // pages-dash.js:108
-  DB_STAGE_NOTE: 'Stage buttons open the board filtered by that stage for the same dates.',  // pages-dash.js:110
+  DB_STAGE_NOTE: 'Stage buttons open the list filtered by that stage for the same dates.',   // pages-dash.js:110, 'board' -> 'list' (a stage opens the table; owner 12-21)
   DB_SOURCES: 'Where leads came from', DB_TOP: 'Top channel:', DB_REFERRALS: 'Referrals',    // pages-dash.js:90, viz.js:76
   DB_NO_LEADS: 'No leads in this view.', DB_SOURCE: 'Source:',                               // viz.js:78, 80
   // the demo's channel names (viz.js CHANNELS; 'Referral' is the demo's own source word, seed.js); 'Other' is our own
@@ -253,11 +254,11 @@ module.exports = Object.freeze({
   DB_FILE: 'TDOT', DB_FILE_FULL: 'TDOT lead report',                                     // pages-dash.js:144-146 (file names)
   DB_DATES: 'Dates', DB_LEADS_RECEIVED: 'Leads received',                                    // pages-dash.js:145
   DB_DRILL: 'Drill-down:', DB_DRILL_X: 'Remove drill-down filter',                           // pages-leads.js:45
-  // builder-written (PENDING_APPROVAL): the rate's hover, the counting note under the tiles, the report file's first line
+  // builder-written (approved by the owner 2026-12-21): the rate's hover, the counting note under the tiles, the report file's first line
   DB_RATE_TIP: 'Booked (consulted included), divided by the new leads in these dates plus the booked leads that have left the Leads list.',
   DB_COUNT_NOTE: 'Booked and Consulted are counted as on the Leads page: everyone since 10 Nov 2026, Not Wanted left out. The Reporting page counts consultations differently, so its numbers can differ.',
   DB_REPORT_HEAD: 'TDOT Immigration lead report',
   // Builder-written texts waiting for the owner's approval (a test lists them so they cannot ship unnoticed).
-  // Every step-3 word approved by the owner (Faran, 2026-12-20); the dashboard's three builder words wait.
-  PENDING_APPROVAL: Object.freeze(['DB_RATE_TIP', 'DB_COUNT_NOTE', 'DB_REPORT_HEAD']),
+  // Every step-3 word approved by the owner (Faran, 2026-12-20); the dashboard's three builder words approved 2026-12-21.
+  PENDING_APPROVAL: Object.freeze([]),
 });

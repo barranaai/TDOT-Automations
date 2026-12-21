@@ -386,12 +386,14 @@ const LPD_CSS = `
   .lpd-tabs button.on { color:var(--lpx-ink); border-bottom-color:var(--lpx-gold); }
   .lpd-reports .lpd-tw th:first-child, .lpd-reports .lpd-tw td:first-child, .lpd-reports .lpd-tw tbody th { padding-left:18px; }
   @media print { .nav, .lpx-title, .lpd-title .lpx-acts, .lpd-datebar .lpx-seg, .lpd-datebar .lpx-dbf, .lpd-row, .lpx-banner { display:none !important; } .lpd-kpi { break-inside:avoid; } }
-  @media (max-width: 760px) {
+  /* the demo's own breakpoints (app.css:387-389): 3 tiles a row at 1240px, cards one a row at 1000px, phone at 860px */
+  @media (max-width: 1240px) { .lpd-kpis { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+  @media (max-width: 1000px) { .lpd-grid { grid-template-columns:minmax(0,1fr); } }
+  @media (max-width: 860px) {
     .lpd-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); }
-    .lpd-grid { grid-template-columns:minmax(0,1fr); }
     .lpd-datebar { display:block; padding:8px 10px; }
     .lpd-datebar > * { margin:4px 0; }
-    .lpd-funnel button, .lpd-funnel a { grid-template-columns:110px 1fr 34px 40px; }
+    .lpd-funnel button, .lpd-funnel a { grid-template-columns:110px 1fr 30px 40px; }
     .lpd-legend button { grid-template-columns:12px minmax(0,1fr) 34px 44px; } .lpd-lb { display:none; }
   }
 `;

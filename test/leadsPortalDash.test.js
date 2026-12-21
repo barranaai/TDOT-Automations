@@ -299,17 +299,23 @@ test('dash view inline-script rules: no backtick, dollar-brace or backslash; no 
     assert.ok(!/'[A-Z][a-z]+ [a-z]+/.test(t), f.name + ' has a sentence outside the words file');
     if (f.name !== 'lpdLoad') assert.ok(!t.includes('fetch('), f.name + ' fetches');
   }
-  assert.equal((DUI.LPD_CSS.match(/@media \(max-width/g) || []).length, 1, 'one 760px phone block');
+  // the demo's own dashboard breakpoints (app.css:387-389): tiles 3 a row at 1240px, cards one a row at 1000px, phone at 860px
+  assert.deepEqual(DUI.LPD_CSS.match(/@media \(max-width: ?[0-9]+px\)/g).map((m) => m.match(/[0-9]+/)[0]), ['1240', '1000', '860']);
+  assert.ok(/@media \(max-width: ?1240px\) \{ \.lpd-kpis \{ grid-template-columns:repeat\(3,minmax\(0,1fr\)\); \} \}/.test(DUI.LPD_CSS), '1240: three tiles a row');
+  assert.ok(/@media \(max-width: ?1000px\) \{ \.lpd-grid \{ grid-template-columns:minmax\(0,1fr\); \} \}/.test(DUI.LPD_CSS), '1000: one card a row');
+  const phone = DUI.LPD_CSS.split(/@media \(max-width: ?860px\)/)[1];
+  assert.ok(phone.includes('.lpd-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); }'), '860: two tiles a row');
+  assert.ok(phone.includes('grid-template-columns:110px 1fr 30px 40px'), '860: the demo funnel columns');
 });
 
-test('dash words: the demo\'s own words verbatim; the three builder words wait in PENDING_APPROVAL; no banned word', () => {
+test('dash words: the demo\'s own words verbatim; the three builder words approved (none wait in PENDING_APPROVAL); no banned word', () => {
   assert.equal(W.DB_VIEW, 'Dashboard');
   assert.equal(W.DB_LEDE, 'Lead counts, stages and reports for the dates you choose. Every number comes straight from the lead board and opens the matching leads.');
   assert.deepEqual({ ...W.DB_TILES }, { newLeads: 'New leads', review: 'Need review', urgent: 'Urgent', booked: 'Booked', consulted: 'Consulted', rate: 'Booking rate' });
   assert.equal(W.DB_SUB_URGENT, 'Urgent and Ready + Unclear');
-  assert.equal(W.DB_STAGE_NOTE, 'Stage buttons open the board filtered by that stage for the same dates.');
-  assert.deepEqual([...W.PENDING_APPROVAL], ['DB_RATE_TIP', 'DB_COUNT_NOTE', 'DB_REPORT_HEAD']);
-  for (const k of W.PENDING_APPROVAL) assert.ok(typeof W[k] === 'string' && W[k], k);
+  assert.equal(W.DB_STAGE_NOTE, 'Stage buttons open the list filtered by that stage for the same dates.', 'a stage opens the table, not the board (owner 12-21)');
+  assert.deepEqual([...W.PENDING_APPROVAL], [], 'approved by the owner 2026-12-21');
+  for (const k of ['DB_RATE_TIP', 'DB_COUNT_NOTE', 'DB_REPORT_HEAD']) assert.ok(typeof W[k] === 'string' && W[k], k);
   const all = JSON.stringify(Object.fromEntries(Object.entries(W).filter(([k]) => k.startsWith('DB_'))));
   for (const bad of ['credit', 'Webinar pipeline', 'Employee referral', 'Client referral', 'token', 'folder']) assert.ok(!all.toLowerCase().includes(bad.toLowerCase()), bad);
 });
@@ -394,6 +400,17 @@ test('dash flow: Dashboard opens on Last 3 months and draws the demo blocks; a n
   // a tab choice ends the drill-down
   vm.runInContext("lpxSetTab('all')", w.ctx);
   assert.equal(w.ctx.LPX.drill, null);
+  // a Current stage button opens the same table (the list), not the board, on that stage's leads (owner 12-21)
+  const st = (h.match(/<li><button type="button" class="st-[^"]+" data-lpdgo="(k[0-9]+)"/) || [])[1];
+  assert.ok(st, 'a stage button is a drill key');
+  w.ctx.lpkSetMode(true, true);   // as if the board were showing before the dashboard
+  const r0 = w.renders();
+  vm.runInContext('lpdGo(' + JSON.stringify(st) + ')', w.ctx);
+  assert.ok(w.ctx.LPX.drill, 'the stage drill-down is set');
+  assert.deepEqual(w.mode(), [false, true], 'a stage opens the table (the list), never the board');
+  assert.equal(w.renders(), r0 + 1);
+  assert.equal(w.els['lpx-listview'].style.display, '');
+  assert.ok(h.includes(W.DB_STAGE_NOTE));
 });
 
 test('dash flow: the drill-down chip reads as the demo\'s and its × removes only it; Clear filters removes it too', () => {
