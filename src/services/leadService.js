@@ -77,6 +77,7 @@ const COL_TYPE = {
   retainerCountersign: 'text', // JSON: retainer e-sign envelope state (same shape as consultCountersign)
   clientAccountId: 'text',     // Clients-board item id — the person this lead belongs to
   previousCaseRef: 'text',     // reuse seam: the prior application this one carries profile data from
+  marketingConsent: 'text', // "<Status> · <channel> · <source> · <YYYY-MM-DD HH:MM> · wording v1" — services/marketingConsent.js (group 3 items 2+3)
   caseDeleted: 'text',         // "date · case number · who" — set when the case was deleted and this consultation record KEPT (2026-11-05, point 8); while set, no new case opens by itself
   leadPlan: 'long_text',       // the Lead plan (Round 2): JSON {v,rev,f,u,r,n,h,c,ro} — services/leadPlanRules alone reads and writes its shape. Its id stays '' until the column is made (scripts/create-lead-plan-column.js)
   cancelReason: 'text',        // why the app cancelled a consultation that was not ready (services/consultAutoCancelRules). Its id stays '' until the column is made (scripts/add-cancel-reason-column.js)

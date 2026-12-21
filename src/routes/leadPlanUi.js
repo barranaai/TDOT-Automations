@@ -123,9 +123,10 @@ ${selectHtml}
           </div>`;
 }
 
-/** The Webinar email card: nothing collects marketing consent yet, so this shows on every send. Nothing is blocked. */
+/** The Webinar email card: shown unless the Marketing consent column says Opted in. A Declined / Unsubscribed send is refused by the server. */
 const WEB_CONSENT_HTML = '<div id="web-consent" class="alert amber" role="status" style="display:none"><div>No marketing consent is recorded for this client — the website form does not ask for it yet. You can still send the webinar email.</div></div>';
-const WEB_CONSENT_RENDER_JS = "var wcn=document.getElementById('web-consent'); if(wcn) wcn.style.display=(WEBINAR&&WEBINAR.consent!==true)?'':'none';";
+// group 3 items 2+3: WEBINAR.consent is true for a Marketing consent "Opted in"; WEBINAR.consentLine (server words) replaces the text.
+const WEB_CONSENT_RENDER_JS = "var wcn=document.getElementById('web-consent'); if(wcn){ wcn.style.display=(WEBINAR&&WEBINAR.consent!==true)?'':'none'; if(WEBINAR&&WEBINAR.consentLine&&wcn.firstChild) wcn.firstChild.textContent=WEBINAR.consentLine; }";
 const WEB_CONSENT_ASK_JS = "if(WEBINAR.consent!==true) ask+=' (no marketing consent recorded)';";
 /**
  * The old "Save owner" (a lead that has moved on) refused with 'use-plan': someone reopened the lead meanwhile, so the

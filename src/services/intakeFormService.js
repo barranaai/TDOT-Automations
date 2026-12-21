@@ -241,6 +241,9 @@ async function processIntakeSubmission(f, files = {}) {
     itaDeadline:          activeBlock === 'F1' ? f.f1_itaDeadline : '',
     // Optional hint, not consent; blank is skipped by updateLead (never clears).
     preferredContact:     PREFERRED_CONTACT.includes(f.preferredContact) ? f.preferredContact : '',
+    // Marketing consent (group 3 item 2, MARKETING_OPTIN): ONLY a ticked optional box writes "Opted in · Email · Website
+    // form · <time> · wording v1"; unticked or switch off = '' = nothing written (updateLead skips blanks).
+    marketingConsent:     require('./marketingConsent').formValue(f),
   };
   // Urgency deadline: E2/E3 win; else borrow the ACTIVE block's service deadline.
   if (f.urgentDeadline === 'Yes' && f.deadlineDate) {
@@ -301,6 +304,9 @@ async function processIntakeSubmission(f, files = {}) {
     delete archive.fields.consentContact; delete archive.fields.consentAccuracy;
     delete archive.fields.consentDisclaimer; delete archive.fields.consentStorage;
     archive.consents = { contact: true, accuracy: true, disclaimer: true, storage: true, at: archive.submittedAt };
+    // the marketing box's record (group 3 item 2): only a ticked box written above — the value and the exact words agreed to
+    delete archive.fields.marketingOptIn;
+    if (v2Fields.marketingConsent) archive.marketingConsent = { value: v2Fields.marketingConsent, wording: require('./marketingConsent').MARKETING_WORDING_V1, version: require('./marketingConsent').WORDING_VERSION };
     await put('intake-submission.json', Buffer.from(JSON.stringify(archive, null, 2)), 'application/json');
   } catch (err) {
     console.warn(`[Intake] OneDrive archive/upload failed for ${leadId} (non-fatal): ${err.message}`);
@@ -454,6 +460,19 @@ function buildThanksHtml(f, isExistingClient) {
   <body><div class="box"><h1 style="color:${BRAND.primary}">Thank you, ${first}.</h1><p>${msg}</p>
   <p style="color:${BRAND.mutedOnLight};font-size:13px;margin-top:28px">This form is for preliminary information collection only. Completing it does not confirm eligibility, create a client relationship, or guarantee any immigration outcome.</p>
   </div></body></html>`;
+}
+
+/**
+ * The optional, UNTICKED marketing box (group 3 item 2): separate from and after the required consents, never required,
+ * the approved wording (marketingConsent.MARKETING_WORDING_V1). '' while MARKETING_OPTIN is off.
+ */
+function marketingOptInHtml() {
+  const M = require('./marketingConsent');
+  if (!M.formOn()) return '';
+  return `
+      <div class="checks marketing-optin" style="margin-top:14px">
+        <label class="check"><input type="checkbox" name="marketingOptIn" value="on"> <span>${esc(M.MARKETING_WORDING_V1)} <span class="opt">(optional)</span></span></label>
+      </div>`;
 }
 
 function buildIntakeFormHtml() {
@@ -716,7 +735,7 @@ function buildIntakeFormHtml() {
         <label class="check"><input type="checkbox" name="consentAccuracy" required> <span>I confirm that the information provided in this form is true and accurate to the best of my knowledge. *</span></label>
         <label class="check"><input type="checkbox" name="consentDisclaimer" required> <span>I understand that submitting this form does not guarantee eligibility, approval, or representation by TDOT Immigration, and that case-specific advice may require a paid consultation. *</span></label>
         <label class="check"><input type="checkbox" name="consentStorage" required> <span>I consent to TDOT Immigration storing this information for intake, follow-up, and service assessment purposes. *</span></label>
-      </div>
+      </div>${marketingOptInHtml()}
     </section>
 
     <div class="submitwrap">
@@ -841,7 +860,7 @@ function buildIntakeFormHtml() {
 }
 
 module.exports = {
-  buildIntakeFormHtml, processIntakeSubmission,
+  buildIntakeFormHtml, processIntakeSubmission, marketingOptInHtml,
   // exported for tests
   serviceToInterest, serviceToFBlock, validateIntake, buildDigest,
   SERVICE_GROUPS, ALL_SERVICES, PREFERRED_CONTACT,

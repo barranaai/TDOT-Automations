@@ -21,6 +21,7 @@
  *   POST /panel/:id/webinar-email  'webinarEmail' — the standard text; { again:true } only after "send it AGAIN?"
  *   POST /panel/:id/close          'leadClose' — { rev, reason, text }, the app's reasons; only while LEAD_CLOSE is on
  *                                  (off = answered as an unknown path)
+ *   POST /panel/:id/marketing      group 3 item 3: { status, source } — only while LEADS_MARKETING_EDIT is on (off = unknown path)
  * Step 5's row quick changes (owner / next step / due) use POST /panel/:id/plan above, unchanged.
  * Every change needs a Monday sign-in with an email (401 'Sign in with Monday to change leads' otherwise).
  * Off, not ready, or the person not allowed: the router is left before any handler (next), so the address answers
@@ -248,7 +249,11 @@ function router(deps) {
       if (!(await rowOf(id))) return res.status(409).json({ error: W.PANEL_GONE, code: 'gone' });
       const notes = await panel.notesRead(id);
       // "Webinar sent <day>" (exact-demo step 4): from these same notes, no other call; '' = none among them.
-      res.json({ notes, webinarSent: typeof panel.webinarSentOf === 'function' ? panel.webinarSentOf(notes) : '' });
+      const body = { notes, webinarSent: typeof panel.webinarSentOf === 'function' ? panel.webinarSentOf(notes) : '' };
+      // group 3 item 3: the "Preference changes" lines among these same notes (only while LEADS_MARKETING_EDIT is on)
+      const M = (deps && deps.marketing) || require('../services/marketingConsent');
+      if (M.editOn()) body.marketing = M.changesOf(notes);
+      res.json(body);
     } catch (err) {
       console.error('[LeadsPortal] notes failed:', err.message);
       res.status(503).json({ error: W.NOTES_FAILED });
@@ -313,6 +318,31 @@ function router(deps) {
     return pressed(req, res, () => {
       const b = req.body || {};
       return runAction(req, res, PANEL_ACTIONS.close, { rev: b.rev, reason: b.reason, text: b.text });
+    });
+  });
+
+  // Group 3 item 3 (LEADS_MARKETING_EDIT): "Change permission" — { status, source }; the column is written and an update is
+  // posted on the lead (services/marketingConsent). Off = answered as an unknown path. Signed in, rate-limited like the
+  // panel buttons, confirmed on the page first.
+  const marketing = (deps && deps.marketing) || require('../services/marketingConsent');
+  r.post('/panel/:id/marketing', express.json({ limit: '2kb' }), (req, res, next) => {
+    if (!marketing.editOn()) return next();
+    return pressed(req, res, async () => {
+      const id = String(req.params.id || '');
+      if (!idOk(id)) return res.status(400).json({ error: 'Bad request' });
+      const v = marketing.validateChange(req.body);
+      if (!v.ok) return res.status(400).json({ error: v.code === 'source' ? W.MK_NEED_SOURCE : v.code === 'long' ? W.MK_TOO_LONG : W.MK_BAD_STATUS, code: v.code });
+      try {
+        if (!(await rowOf(id))) return res.status(409).json({ error: W.PANEL_GONE, code: 'gone' });
+        const actor = signedActor(req._lpStaff);
+        const by = require('../../config/portalStaff').rosterNameFor(actor.name) || actor.name;
+        const out = await marketing.changePermission({ leadId: id, status: v.status, source: v.source, by });
+        return res.json({ ok: true, consent: out.consent, noted: out.noted });
+      } catch (err) {
+        if (err.badRequest) return res.status(400).json({ error: W.MK_BAD_STATUS });
+        console.error('[LeadsPortal] marketing permission failed:', err.message);
+        return res.status(502).json({ error: W.CL_FAILED });
+      }
     });
   });
 

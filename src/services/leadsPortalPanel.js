@@ -84,7 +84,8 @@ function matchLines(all, rec, isTest) {
  *   suggestion   choice 7A+B: the rules' urgency from Priority ('urgent' | 'standard' | ''), the priority reasons, the AI's
  *                view only when it disagrees; pick = the one category the urgency alone fixes ('urgent-unclear') or ''
  *   webinar      { since } = the Toronto day the Outcome Webinar was set (never the sent day: that needs the notes)
- *   consent      the website-form consent column (Lead Board), Not Wanted list, Newsletter outcome
+ *   consent      the website-form consent column (Lead Board), Not Wanted list, Newsletter outcome, the Marketing consent
+ *                column ({ status, known, channel, source, at, day }; Not asked when blank) and canChange (LEADS_MARKETING_EDIT)
  */
 function demoOf({ row, lead, plan, facts, place }) {
   const l = lead || {}, F = facts || {};
@@ -118,7 +119,12 @@ function demoOf({ row, lead, plan, facts, place }) {
       pick: sugg === 'urgent' ? 'urgent-unclear' : '',
     },
     webinar: s(l.webinar) === 'Yes' ? { since: tDay(l.webinarAt) } : null,
-    consent: { website: s(F.consentsAt), notWanted: row.home === 'not-wanted', newsletter: oc === 'Newsletter' },
+    consent: {
+      website: s(F.consentsAt), notWanted: row.home === 'not-wanted', newsletter: oc === 'Newsletter',
+      // the Marketing consent column (group 3 items 2+3): status, channel, source, when — blank / unreadable = Not asked
+      marketing: (() => { const M = require('./marketingConsent'); const m = M.parse(F.marketingConsent); return { status: m.status, known: m.known, channel: m.channel, source: m.source, at: m.at, day: m.day }; })(),
+      canChange: require('./marketingConsent').editOn(),
+    },
     currentStatus: s(l.currentStatus), statusExpiry: day(l.statusExpiry),
     asked: s(l.whatDoYouWant),
     // the consultation payment: its kind (the app's own words) and day — never the amount, reference, note or who

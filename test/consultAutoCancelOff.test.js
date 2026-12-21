@@ -48,7 +48,8 @@ test('the "Cancel reason" column is made: its id is in the Lead Board config, no
   // every other id in the file is as it was: the new key is the last one, and no key is empty any more
   const empty = Object.entries(cfg.columns).filter(([, id]) => !String(id || '').trim()).map(([k]) => k);
   assert.deepEqual(empty, []);
-  assert.equal(Object.keys(cfg.columns).pop(), 'cancelReason');
+  // group 3 (12-21) added Marketing consent after it: cancelReason is the key just before that one
+  assert.deepEqual(Object.keys(cfg.columns).slice(-2), ['cancelReason', 'marketingConsent']);
   assert.equal(Object.values(cfg.columns).filter((id) => id === cfg.columns.cancelReason).length, 1, 'no other key shares the id');
   // the lead writer sends the reason as plain text under the new id
   const leadService = require('../src/services/leadService');

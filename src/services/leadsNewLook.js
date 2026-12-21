@@ -74,7 +74,8 @@ function extraBoardColumns() {
  * date column, the AI's tier opinion (with whether it disagrees) and the priority reasons. Read with the board copy only while
  * the new page can show, and kept off the row's own keys (leadSnapshot FACTS) — no other page's answer changes.
  */
-const FACT_KEYS = Object.freeze(['preferredContact', 'consentsAt', 'aiTierOpinion', 'aiDisagrees', 'priorityReasons']);
+// + marketingConsent (group 3 items 2+3): the panel's Marketing card reads it from the copy, 0 extra calls
+const FACT_KEYS = Object.freeze(['preferredContact', 'consentsAt', 'aiTierOpinion', 'aiDisagrees', 'priorityReasons', 'marketingConsent']);
 function extraFactColumns() {
   if (mode() === 'off' || !ready()) return [];
   const cols = require('../data/newLeadsBoard.json').columns || {};

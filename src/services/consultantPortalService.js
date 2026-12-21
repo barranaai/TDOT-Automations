@@ -889,9 +889,10 @@ async function getLeadDetail(leadId) {
     // "Why this priority": the AI's own view, shown when it disagrees with the rules (priorityReasons is above).
     detail.aiTierOpinion = String(lead.aiTierOpinion || '').trim();
     detail.aiDisagrees = String(lead.aiDisagrees || '').trim() === 'Yes';
-    // The Webinar email's consent warning (A-Q12): nothing collects marketing consent yet, so it is always null and the
-    // page warns on every send. The send itself is not blocked.
-    if (detail.webinarEmail) detail.webinarEmail.consent = null;
+    // The Webinar email's consent warning (A-Q12), now from the Marketing consent column (group 3 items 2+3): true only
+    // for Opted in; null otherwise (the page warns, as before). consentLine (only when there is one) replaces the warning's
+    // words: a Declined / Unsubscribed send is refused by the server.
+    if (detail.webinarEmail) Object.assign(detail.webinarEmail, webinarConsentOf(lead));
   }
   return detail;
 }
@@ -1316,6 +1317,21 @@ async function notifyOutcomeChange({ leadId, lead = {}, from = '', to = '', staf
     console.warn(`[Consultant] outcome notification failed for lead ${leadId}: ${err.message}`);
     return { sent: false, reason: 'error', error: err.message };
   }
+}
+
+/**
+ * The Webinar email card's consent facts (group 3 items 2+3), from the Marketing consent column on the lead read.
+ * { consent: true } for Opted in; Declined / Unsubscribed: consent false + a line saying the send is refused; otherwise
+ * (Not asked, or the column not read) consent null = the card's standard warning, as before (a line only while
+ * MARKETING_OPTIN is on, when "the website form does not ask for it yet" is no longer true).
+ */
+function webinarConsentOf(lead) {
+  const M = require('./marketingConsent');
+  if (!lead || !Object.prototype.hasOwnProperty.call(lead, 'marketingConsent')) return { consent: null };
+  const m = M.parse(lead.marketingConsent);
+  if (m.status === 'Opted in') return { consent: true };
+  if (M.blocks(lead)) return { consent: false, consentLine: require('./webinarEmailService').marketingRefusal(lead) };
+  return M.formOn() ? { consent: null, consentLine: 'No marketing consent is recorded for this client. You can still send the webinar email.' } : { consent: null };
 }
 
 /** Post a portal-origin audit note on the lead (best-effort; never blocks the action). → true when it was posted. */
@@ -3828,6 +3844,7 @@ async function getDirectClientOptions() {
 }
 
 module.exports = {
+  webinarConsentOf,
   REMARK_PRESETS, postRemarkNote, notifyOutcomeChange, LEAD_OUTCOME_LABELS,
   getConsultationQueue, getConsultationDetail, validateAction, applyAction, OUTCOME_LABELS,
   getLeadsQueue, getLeadsQueueAndGlance, getLeadsGlance, getLeadDetail, buildIntakeSections,

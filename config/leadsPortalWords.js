@@ -440,5 +440,16 @@ module.exports = Object.freeze({
     awaitDesc: 'Webinar Pipeline leads still at Referred: the Webinar email not seen in recent notes and no booking (the pipeline’s own rule).',
     whyAwait: 'Referred: no booking, Webinar email not seen in recent notes',
   }),
+  // group 3 items 2+3 (12-21): the Marketing card reads the Marketing consent column; "Change permission"
+  // (LEADS_MARKETING_EDIT) and the "Preference changes" list. Builder-written words (the status names are the column's own).
+  MK_NOT_ASKED: 'Not asked', MK_CHANNEL: 'Channel', MK_SOURCE: 'Source', MK_WHEN: 'Recorded',
+  MK_CHANGE: 'Change permission', MK_NEW_STATUS: 'New permission', MK_CHOOSE: 'Choose…',
+  MK_WHERE: 'Where did this come from', MK_WHERE_HINT: 'e.g. client email 12-21, or said yes on a phone call',
+  MK_SAVE: 'Save permission', MK_BAD_STATUS: 'Choose Opted in, Declined or Unsubscribed.',
+  MK_NEED_SOURCE: 'Write where this came from.', MK_TOO_LONG: 'Where it came from: at most 200 characters.',
+  MK_SURE_A: 'Change the marketing permission to ', MK_SURE_B: '? It is saved on the lead with a note saying who changed it.',
+  MK_SAVED: 'Marketing permission saved.',
+  MK_SAVED_NO_NOTE: 'Marketing permission saved, but the note on the lead could not be added. Please add an update saying what changed.',
+  MK_HIST: 'Preference changes', MK_HIST_LOAD: 'Load preference changes', MK_HIST_NONE: 'No preference changes among the recent notes.',
   PENDING_APPROVAL: Object.freeze([]),  // all words approved by the owner 2026-12-21
 });

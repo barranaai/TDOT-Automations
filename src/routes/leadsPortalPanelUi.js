@@ -334,11 +334,12 @@ function lppDraw() {
     if (X.trail) b.push(lppCommsHtml(L, X, W, sent));
     else b.push(IC && IC.invite ? '<div class="lpp-card"><h3>' + lpxEsc(W.SEC.invites) + '</h3>' + lppDl([[W.INV.invite, lpxEsc(lppDay(IC.invite))], [W.INV.r1, lpxEsc(lppDay(IC.r1))], [W.INV.r2, lpxEsc(lppDay(IC.r2))], [W.INV.r3, lpxEsc(lppDay(IC.r3))], [W.INV.expired, lpxEsc(lppDay(IC.expired))]]) + '</div>' : lppEmpty(W.DX_NO_COMMS));
   } else {
-    // Consent & preferences (choice 6A): the website-form consent column, the Not Wanted list, the Newsletter outcome
+    // Consent & preferences (choice 6A): the website-form consent column, the Not Wanted list; the Marketing card reads the
+    // Marketing consent column (group 3 items 2+3), no longer the Newsletter outcome
     var K = X.consent || {};
     b.push('<div class="lpp-grid2"><div class="lpp-card"><h3>' + lpxEsc(W.DX_ENQ_HANDLING) + '</h3><p class="lpp-small">' + lpxEsc(W.DX_PERMISSION) + ' <b>' + lpxEsc(K.website || W.DX_NOT_RECORDED) + '</b></p>'
       + '<p class="lpp-tiny">' + lpxEsc(W.DX_CONSENT_SRC) + '</p>' + (K.notWanted ? '<p class="lpp-small">' + lppB(W.DX_NOT_WANTED_LINE, 'bad') + '</p>' : '') + '</div>'
-      + '<div class="lpp-card"><h3>' + lpxEsc(W.DX_MKT) + '</h3>' + (K.newsletter ? '<p class="lpp-small">' + lpxEsc(W.DX_STATUS) + ' <b>' + lpxEsc(row.outcome || '—') + '</b></p>' : '<p class="lpp-small">' + lpxEsc(W.DX_NO_MKT) + '</p>') + '</div></div>');
+      + lppMkCard(K, W, edit) + '</div>');
   }
   h.push('<div class="lpp-dbody">' + b.join('') + '</div>');
   lppEl('lpp-body').innerHTML = h.join('');
@@ -360,6 +361,8 @@ function lppBind() {
   var ns = lppEl('lpp-note-save'); if (ns) ns.onclick = lppSaveNote;
   var cs = lppEl('lpp-c-save'); if (cs) cs.onclick = lppSaveContact;
   var nb = lppEl('lpp-notes-btn'); if (nb) nb.onclick = lppLoadNotes;
+  var mg = lppEl('lpp-mk-go'); if (mg) mg.onclick = lppMkOpen;
+  var mh = lppEl('lpp-mk-hist'); if (mh) mh.onclick = lppMkHist;
   if (typeof lpaBind === 'function') lpaBind();   // exact-demo step 6: the four buttons
   var src = lppEl('lpp-c-source'); if (src) src.onchange = function () { if (LPX.panel && LPX.panel.lead.contact) { LPX.panel.lead.contact.sourceChannel = src.value; lppKeepContact(); lppDraw(); } };
 }
@@ -550,9 +553,72 @@ function lcSubmit() {
     .catch(function () { b.disabled = false; msg.textContent = W.CL_FAILED; });
 }
 
+/**
+ * Group 3 items 2+3: the Marketing card — the Marketing consent column (status, channel, source, when; Not asked when
+ * blank), the "Change permission" button (LEADS_MARKETING_EDIT on, signed in, lead open) and the "Preference changes"
+ * list read on demand from the lead's notes (the same address as Load notes).
+ */
+function lppMkCard(K, W, edit) {
+  var M = K.marketing || { status: W.MK_NOT_ASKED, known: false };
+  var tone = M.status === 'Opted in' ? 'ok' : (M.status === 'Declined' || M.status === 'Unsubscribed') ? 'bad' : 'muted';
+  var h = '<div class="lpp-card"><h3>' + lpxEsc(W.DX_MKT) + '</h3><p class="lpp-small">' + lpxEsc(W.DX_STATUS) + ' ' + lppB(M.known ? M.status : W.MK_NOT_ASKED, tone) + '</p>';
+  if (M.known) h += lppDl([[W.MK_CHANNEL, lpxEsc(M.channel || '—')], [W.MK_SOURCE, lpxEsc(M.source || '—')], [W.MK_WHEN, lpxEsc(M.at || '—')]]);
+  else h += '<p class="lpp-small">' + lpxEsc(W.DX_NO_MKT) + '</p>';
+  if (K.canChange) {
+    h += '<div class="lpp-acts">' + (edit ? '<button type="button" class="lpx-btn" id="lpp-mk-go">' + lpxEsc(W.MK_CHANGE) + '</button>' : '')
+      + '<button type="button" class="lpx-btn" id="lpp-mk-hist">' + lpxEsc(W.MK_HIST_LOAD) + '</button> <span id="lpp-mk-msg" class="lpx-msg" role="status"></span></div>'
+      + '<div id="lpp-mk-box"></div><div id="lpp-mk-list"></div>';
+  }
+  return h + '</div>';
+}
+function lppMkOpen() {
+  var W = LPX.W, box = lppEl('lpp-mk-box');
+  if (!box) return;
+  box.innerHTML = '<div class="lpp-card"><label>' + lpxEsc(W.MK_NEW_STATUS) + ' <select id="lpp-mk-status"><option value="">' + lpxEsc(W.MK_CHOOSE) + '</option>'
+    + ['Opted in', 'Declined', 'Unsubscribed'].map(function (x) { return '<option>' + lpxEsc(x) + '</option>'; }).join('') + '</select></label>'
+    + '<label>' + lpxEsc(W.MK_WHERE) + ' <input type="text" id="lpp-mk-src" maxlength="200" placeholder="' + lpxEsc(W.MK_WHERE_HINT) + '"></label>'
+    + '<div><button type="button" class="lpx-btn primary" id="lpp-mk-save">' + lpxEsc(W.MK_SAVE) + '</button> <button type="button" class="lpx-btn" id="lpp-mk-cancel">' + lpxEsc(W.CL_CANCEL) + '</button></div></div>';
+  lppEl('lpp-mk-save').onclick = lppMkSave;
+  lppEl('lpp-mk-cancel').onclick = function () { box.innerHTML = ''; };
+}
+function lppMkSave() {
+  var W = LPX.W, L = LPX.panel.lead, b = lppEl('lpp-mk-save'), m = lppEl('lpp-mk-msg');
+  var st = lppEl('lpp-mk-status').value, src = String(lppEl('lpp-mk-src').value || '').replace(/[ ]+/g, ' ').trim();
+  if (['Opted in', 'Declined', 'Unsubscribed'].indexOf(st) < 0) { m.textContent = W.MK_BAD_STATUS; return; }
+  if (!src) { m.textContent = W.MK_NEED_SOURCE; return; }
+  if (src.length > 200) { m.textContent = W.MK_TOO_LONG; return; }
+  if (!window.confirm(W.MK_SURE_A + st + W.MK_SURE_B + ' ' + W.DX_SURE)) return;
+  lppBusy(b, 'lpp-mk-msg');
+  lppFetch('/api/leads-portal/panel/' + encodeURIComponent(L.id) + '/marketing', { status: st, source: src })
+    .then(function (a) {
+      if (b) b.disabled = false;
+      if (a.status === 404) return;
+      if (a.status === 401) { m.innerHTML = '<a href="/q/auth/monday">' + lpxEsc(W.SIGN_IN_CHANGE) + '</a>'; return; }
+      if (a.status !== 200 || !a.j.ok) { m.textContent = a.j.error || W.CL_FAILED; return; }
+      // the copy is re-read after the write: show the saved value now, from the answer
+      if (L.demo && L.demo.consent && a.j.consent) L.demo.consent.marketing = a.j.consent;
+      LPX.panelMsg = { id: 'lpp-mk-msg', text: a.j.noted ? W.MK_SAVED : W.MK_SAVED_NO_NOTE };
+      lppDraw();
+    })
+    .catch(function () { if (b) b.disabled = false; m.textContent = W.CL_FAILED; });
+}
+function lppMkHist() {
+  var W = LPX.W, L = LPX.panel.lead, box = lppEl('lpp-mk-list'), b = lppEl('lpp-mk-hist');
+  if (b) b.disabled = true;
+  box.textContent = W.LOADING_NOTES;
+  lppFetch('/api/leads-portal/panel/' + encodeURIComponent(L.id) + '/notes').then(function (a) {
+    if (b) b.disabled = false;
+    if (a.status !== 200) { box.textContent = (a.j && a.j.error) || W.NOTES_FAILED; return; }
+    var list = a.j.marketing || [];
+    box.innerHTML = '<h3>' + lpxEsc(W.MK_HIST) + '</h3>' + (list.length ? '<ul class="lpp-small">' + list.map(function (x) {
+      return '<li>' + lpxEsc((x.at ? lpxDayWords(String(x.at).slice(0, 10)) + ' — ' : '') + x.text) + '</li>';
+    }).join('') + '</ul>' : lppEmpty(W.MK_HIST_NONE));
+  }).catch(function () { if (b) b.disabled = false; box.textContent = W.NOTES_FAILED; });
+}
+
 const PURE = [lcHeldText, lcResultText, lcReasonClean, lcBlock, lppMatchWords, lppDur, lppHeadLine, lppSteps];
 const RUNTIME = [lppAdminPath, lppQhVal, lppWhen, lppTrailHtml, lppCommsHtml, lppEl, lppCan, lppRowOf, lppFetch, lppOpen, lppClose, lppHeadButtons, lppKv, lppSec, lppDay, lppB, lppTh, lppSecT, lppEmpty, lppTabs, lppDl, lppDraw, lppBind, lppKeepContact,
-  lppCaseTypes, lppAfterSave, lppAnswer, lppBusy, lppSavePlan, lppSaveNote, lppSaveContact, lppLoadNotes, lcTrap, lcOpen, lcWarn, lcClose, lcSubmit];
+  lppCaseTypes, lppAfterSave, lppAnswer, lppBusy, lppSavePlan, lppSaveNote, lppSaveContact, lppLoadNotes, lppMkCard, lppMkOpen, lppMkSave, lppMkHist, lcTrap, lcOpen, lcWarn, lcClose, lcSubmit];
 const LPP_FUNCTIONS = PURE.concat(RUNTIME);
 
 /** The panel + pop-up script (after buildLpxScript: it uses LPX and the lpx* helpers). */

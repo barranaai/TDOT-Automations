@@ -86,6 +86,17 @@ function refusal(lead) {
 }
 
 /**
+ * Group 3 items 2+3: the lead's Marketing consent column says Declined or Unsubscribed → the Webinar email (marketing)
+ * does not go. Only when that column was read; blank / unknown = allowed, as before. '' = no objection.
+ */
+function marketingRefusal(lead) {
+  const M = require('./marketingConsent');
+  if (!M.blocks(lead)) return '';
+  const m = M.parse(lead.marketingConsent);
+  return `This client's marketing permission is ${m.status}${m.day ? ` (since ${m.day})` : ''}, so the Webinar email cannot be sent. Change the permission only if the client asks to receive marketing email again.`;
+}
+
+/**
  * Send it. Sends first, notes after (a note must never claim an email that did not go). Throws a plain,
  * staff-readable error when the email could not be sent — and leaves a note saying so.
  * `again`: the person was shown that it had already gone and asked to send it again. Without it, a send is refused
@@ -95,6 +106,8 @@ function refusal(lead) {
 async function send({ leadId, lead, message, by = '', again = false }) {
   const why = refusal(lead);
   if (why) { const e = new Error(why); e.badRequest = true; throw e; }
+  const mk = marketingRefusal(lead);
+  if (mk) { const e = new Error(mk); e.conflict = true; e.code = 'no-marketing'; throw e; }
   const text = bodyText(message);
   if (text.length > MAX_LEN) { const e = new Error(`The Webinar email is too long (max ${MAX_LEN} characters).`); e.badRequest = true; throw e; }
   if (!again) {
@@ -132,4 +145,4 @@ async function send({ leadId, lead, message, by = '', again = false }) {
   return { ok: true, to: lead.email, day, noted };
 }
 
-module.exports = { send, lastSent, SENT_RE, refusal, emailHtml, bodyText, STANDARD_TEXT, SUBJECT, SENT_NOTE, FAILED_NOTE, MAX_LEN, io };
+module.exports = { send, lastSent, SENT_RE, refusal, marketingRefusal, emailHtml, bodyText, STANDARD_TEXT, SUBJECT, SENT_NOTE, FAILED_NOTE, MAX_LEN, io };

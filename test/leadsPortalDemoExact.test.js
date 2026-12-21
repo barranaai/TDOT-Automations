@@ -25,7 +25,7 @@ const DS = require('../src/services/leadsPortalDash');
 const Panel = require('../src/services/leadsPortalPanel');
 
 const W = SUI.demoWords(W0);
-const FACT_IDS = ['dropdown_mm442s1v', 'text_mm47weke', 'text_mm47kbn4', 'color_mm47jfqq', 'long_text_mm47qydq'];
+const FACT_IDS = ['dropdown_mm442s1v', 'text_mm47weke', 'text_mm47kbn4', 'color_mm47jfqq', 'long_text_mm47qydq', 'text_mma8dv97'];   // + Marketing consent (group 3)
 
 // ── step 1: the five facts, server only ──
 
@@ -34,7 +34,7 @@ test('step 1: extraFactColumns() is [] unless the page can show; then the five L
   LB.withEnv({ LEADS_NEW_LOOK: 'off', LEAD_QUALIFY: 'on' }, () => assert.deepEqual(G.extraFactColumns(), []));
   LB.withEnv({ LEADS_NEW_LOOK: 'on', LEAD_QUALIFY: null }, () => assert.deepEqual(G.extraFactColumns(), []));
   LB.withEnv({ LEADS_NEW_LOOK: 'preview', LEAD_QUALIFY: 'on' }, () => assert.deepEqual(G.extraFactColumns(), FACT_IDS));
-  assert.deepEqual([...G.FACT_KEYS], ['preferredContact', 'consentsAt', 'aiTierOpinion', 'aiDisagrees', 'priorityReasons']);
+  assert.deepEqual([...G.FACT_KEYS], ['preferredContact', 'consentsAt', 'aiTierOpinion', 'aiDisagrees', 'priorityReasons', 'marketingConsent']);
   assert.deepEqual(G.extraBoardColumns.length, 0, 'the existing gate is unchanged');
 });
 
@@ -45,7 +45,7 @@ test('step 1: the board read asks for the five columns only while the page can s
     { id: 'text_mm44nc3t', text: 'India', value: '"India"' }, { id: 'color_mm47sncc', text: 'No', value: null },
     { id: 'dropdown_mm442s1v', text: 'WhatsApp', value: null }, { id: 'text_mm47weke', text: '2026-12-01 09:00 SECRET-CONSENT', value: '"x"' },
     { id: 'text_mm47kbn4', text: 'Standard', value: '"Standard"' }, { id: 'color_mm47jfqq', text: 'Yes', value: '{"index":1}' },
-    { id: 'long_text_mm47qydq', text: 'Permit expires soon', value: null }] };
+    { id: 'long_text_mm47qydq', text: 'Permit expires soon', value: null }, { id: 'text_mma8dv97', text: 'Opted in · Email · Website form · 2026-12-01 09:00 · wording v1', value: null }] };
   const queries = [];
   const read = (env) => LB.withEnv(env, async () => {
     const keep = api.query;
@@ -63,7 +63,7 @@ test('step 1: the board read asks for the five columns only while the page can s
   for (const id of FACT_IDS) { assert.ok(!queries[0].includes('"' + id + '"'), 'off: ' + id); assert.equal(queries[1].split('"' + id + '"').length, 2, 'on: ' + id + ' once'); }
   assert.deepEqual(Object.keys(on), Object.keys(off), 'the same row keys');
   assert.equal(off[s.FACTS], undefined);
-  assert.deepEqual({ ...on[s.FACTS] }, { preferredContact: 'WhatsApp', consentsAt: '2026-12-01 09:00 SECRET-CONSENT', aiTierOpinion: 'Standard', aiDisagrees: 'Yes', priorityReasons: 'Permit expires soon' });
+  assert.deepEqual({ ...on[s.FACTS] }, { preferredContact: 'WhatsApp', consentsAt: '2026-12-01 09:00 SECRET-CONSENT', aiTierOpinion: 'Standard', aiDisagrees: 'Yes', priorityReasons: 'Permit expires soon', marketingConsent: 'Opted in · Email · Website form · 2026-12-01 09:00 · wording v1' });
   assert.ok(!JSON.stringify(on).includes('SECRET-CONSENT'), 'never in the row JSON');
   assert.ok(!s.SNAPSHOT_KEYS.includes('consentsAt') && !s.SNAPSHOT_KEYS.includes('preferredContact'));
 });
@@ -91,7 +91,7 @@ test('step 4 data: the five journey steps, first human action, suggestion (7A + 
   assert.deepEqual(d.webinar, { since: '2026-12-10' });
   assert.deepEqual(d.payment, { kind: 'cash', label: 'Cash', day: '2026-12-12' });
   assert.ok(!JSON.stringify(d).match(/REF-SECRET|NOTE-SECRET|30000|Mel/), 'never the amount, reference, note or who');
-  assert.deepEqual(d.consent, { website: '2026-12-01', notWanted: false, newsletter: false });
+  assert.deepEqual(d.consent, { website: '2026-12-01', notWanted: false, newsletter: false, marketing: { status: 'Not asked', known: false, channel: '', source: '', at: '', day: '' }, canChange: false });   // + group 3: no column value = Not asked
   assert.equal(d.inCanada, 'yes'); assert.equal(d.preferred, 'Email');
   // 7B: the AI's view only when it disagrees; Medium = standard, nothing pre-picked; no first save = no assessment
   const s2 = Panel.demoOf({ row: { id: '8', home: 'none' }, lead: lead({ priority: 'Medium' }), plan: null, facts: { aiTierOpinion: 'Urgent', aiDisagrees: 'No' } });
