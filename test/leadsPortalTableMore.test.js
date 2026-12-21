@@ -99,7 +99,7 @@ test('server codes: captureOf and suggOf are derived only', () => {
 });
 
 test('words: new keys exist; the builder ones wait in PENDING_APPROVAL; the demo ones are verbatim', () => {
-  for (const k of ['DX_ENQUIRIES_TIP', 'DX_MKT_NEWSLETTER', 'DX_CAPTURE', 'DX_CAPTURE_TIP', 'DX_SUGG_TIP', 'DX_MKT_TIP']) assert.ok(W0.PENDING_APPROVAL.includes(k), k);
+  for (const k of ['DX_ENQUIRIES_TIP', 'DX_MKT_NEWSLETTER', 'DX_CAPTURE', 'DX_CAPTURE_TIP', 'DX_SUGG_TIP', 'DX_MKT_TIP']) assert.ok(!W0.PENDING_APPROVAL.includes(k) && W0[k] !== undefined, k);
   assert.equal(W0.DX_SUGGESTS, 'Suggests'); assert.equal(W0.DX_ENQUIRIES, ' enquiries');
   assert.deepEqual({ ...W0.DX_URGENCY }, { urgent: require('../src/services/leadPlanRules').URGENCY.urgent, standard: require('../src/services/leadPlanRules').URGENCY.standard });
 });

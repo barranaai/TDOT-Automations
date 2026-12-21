@@ -52,7 +52,7 @@ test('clickable rows and cards carry a label', () => {
   const b = c.lpwBoard([row], true, W);
   assert.ok(b.includes('role="button" aria-label="&lt;i&gt;Asha&lt;/i&gt;: open details"'));
   assert.ok(c.lpnTable([row], 'future', W).includes('aria-label="&lt;i&gt;Asha&lt;/i&gt;: open details"'));
-  assert.ok(W0.PENDING_APPROVAL.includes('DX_ROW_OPEN') && W0.PENDING_APPROVAL.includes('DX_MKT_NOTWANTED'));
+  assert.ok(!W0.PENDING_APPROVAL.includes('DX_ROW_OPEN') && !W0.PENDING_APPROVAL.includes('DX_MKT_NOTWANTED'));
 });
 
 test('Calendar: past and expired states, next leaves past out', () => {

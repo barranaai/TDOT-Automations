@@ -155,7 +155,7 @@ test('page header: Webinar Pipeline and Nurturing get their name and one-line de
 });
 
 test('words: the two descriptions wait for approval; no banned word; frozen', () => {
-  assert.ok(W0.PENDING_APPROVAL.includes('DX_DESC'));
+  assert.ok(!W0.PENDING_APPROVAL.includes('DX_DESC'));
   assert.ok(Object.isFrozen(W0.DX_DESC));
   for (const v of Object.values(W0.DX_DESC)) { assert.ok(typeof v === 'string' && v.length < 120); assert.ok(!/campaign|consent|marketing email/i.test(v), v); }
 });

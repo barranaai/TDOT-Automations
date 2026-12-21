@@ -440,7 +440,5 @@ module.exports = Object.freeze({
     awaitDesc: 'Webinar Pipeline leads still at Referred: the Webinar email not seen in recent notes and no booking (the pipeline’s own rule).',
     whyAwait: 'Referred: no booking, Webinar email not seen in recent notes',
   }),
-  PENDING_APPROVAL: Object.freeze(['DX_ENQUIRIES_TIP', 'DX_MKT_NEWSLETTER', 'DX_CAPTURE', 'DX_CAPTURE_TIP', 'DX_SUGG_TIP', 'DX_MKT_TIP',
-    'DX_QH_NOTE', 'DX_QH', 'DX_STOP', 'DX_STOP_LINK', 'DX_TL_INTRO', 'DX_TL', 'DX_NOTES_IN_TL_A', 'DX_NOTES_IN_TL_B', 'DX_COMMS_INTRO', 'DX_COMMS_HEAD', 'DX_COMMS_OUT',
-    'DX_COMMS_WEBINAR', 'DX_COMMS_RETAINER', 'DX_COMMS_CASE', 'DX_COMMS_NOCASE', 'DX_DESC', 'DX_CAL', 'DX_WEB', 'DX_NUR', 'DX_MKT_NOTWANTED', 'DX_ROW_OPEN'])  // all exact-demo words approved by the owner 2026-12-21,
+  PENDING_APPROVAL: Object.freeze([]),  // all words approved by the owner 2026-12-21
 });

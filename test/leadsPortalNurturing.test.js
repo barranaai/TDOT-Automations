@@ -128,7 +128,7 @@ test('menu: Nurturing opens the in-page view; the other views close it; current 
 });
 
 test('words: DX_NUR waits for approval; DX_NUR_DEMO is the demo\'s own; frozen; no secret, no fetch, no send', () => {
-  assert.ok(W0.PENDING_APPROVAL.includes('DX_NUR'));
+  assert.ok(!W0.PENDING_APPROVAL.includes('DX_NUR'));
   assert.ok(!W0.PENDING_APPROVAL.includes('DX_NUR_DEMO'));
   for (const o of [W0.DX_NUR, W0.DX_NUR_DEMO, W0.DX_NUR.aud, W0.DX_NUR.desc, W0.DX_NUR.why, W0.DX_NUR.excl, W0.DX_NUR.head]) assert.ok(Object.isFrozen(o));
   for (const a of NUI.LPN_AUDS) assert.ok(NUI.lpnName(a, W0) && NUI.lpnDesc(a, W0), a);

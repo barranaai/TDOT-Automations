@@ -263,9 +263,7 @@ test('words waiting for approval are listed (cannot ship unnoticed) — step 3 a
   const W = require('../config/leadsPortalWords');
   // exact-demo round (12-21): the builder-written DX_ words wait for the owner; nothing else does
   // group 1a (12-21): its builder-written words wait for the owner
-  assert.deepEqual([...W.PENDING_APPROVAL], ['DX_ENQUIRIES_TIP', 'DX_MKT_NEWSLETTER', 'DX_CAPTURE', 'DX_CAPTURE_TIP', 'DX_SUGG_TIP', 'DX_MKT_TIP',
-    'DX_QH_NOTE', 'DX_QH', 'DX_STOP', 'DX_STOP_LINK', 'DX_TL_INTRO', 'DX_TL', 'DX_NOTES_IN_TL_A', 'DX_NOTES_IN_TL_B', 'DX_COMMS_INTRO', 'DX_COMMS_HEAD', 'DX_COMMS_OUT',
-    'DX_COMMS_WEBINAR', 'DX_COMMS_RETAINER', 'DX_COMMS_CASE', 'DX_COMMS_NOCASE', 'DX_DESC', 'DX_CAL', 'DX_WEB', 'DX_NUR', 'DX_MKT_NOTWANTED', 'DX_ROW_OPEN']);   // group 1a (6) + group 1b (15) + group 1c (1) + group 2a (1)
+  assert.deepEqual([...W.PENDING_APPROVAL], [], 'all words approved by the owner 2026-12-21');   // group 1a (6) + group 1b (15) + group 1c (1) + group 2a (1)
   assert.ok(Object.isFrozen(W.PENDING_APPROVAL));
   for (const k of ['BK_OWNER', 'BK_START', 'BK_TOO_MANY', 'BK_RESTART_CLOSED', 'BD_TABLE', 'BD_BOARD', 'BD_STAGE_NOTE', 'DB_RATE_TIP', 'DB_COUNT_NOTE', 'DB_REPORT_HEAD']) assert.ok(typeof W[k] === 'string' && W[k], k + ' is a real key');
 });

@@ -138,7 +138,7 @@ test('Communications: the app\'s emails (kind, day, direction, never a text); th
 test('words: the demo\'s three verbatim, the builder words wait in PENDING_APPROVAL', () => {
   assert.equal(W0.DX_CLOSURE, 'Closure'); assert.equal(W0.DX_QUAL_HIST, 'Qualification history'); assert.equal(W0.DX_STOPPED, 'Stopped:');
   for (const k of ['DX_CLOSURE', 'DX_QUAL_HIST', 'DX_STOPPED']) assert.ok(!W0.PENDING_APPROVAL.includes(k), k);
-  for (const k of ['DX_QH_NOTE', 'DX_QH', 'DX_STOP', 'DX_STOP_LINK', 'DX_TL_INTRO', 'DX_TL', 'DX_COMMS_INTRO', 'DX_COMMS_HEAD', 'DX_COMMS_OUT', 'DX_COMMS_CASE', 'DX_COMMS_NOCASE']) assert.ok(W0.PENDING_APPROVAL.includes(k), k);
+  for (const k of ['DX_QH_NOTE', 'DX_QH', 'DX_STOP', 'DX_STOP_LINK', 'DX_TL_INTRO', 'DX_TL', 'DX_COMMS_INTRO', 'DX_COMMS_HEAD', 'DX_COMMS_OUT', 'DX_COMMS_CASE', 'DX_COMMS_NOCASE']) assert.ok(!W0.PENDING_APPROVAL.includes(k) && W0[k] !== undefined, k);
 });
 
 test('inline-script rules hold for the new functions; the panel script and the whole page (switch on) parse', () => {

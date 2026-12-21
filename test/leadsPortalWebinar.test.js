@@ -136,7 +136,7 @@ test('menu: Webinar Pipeline opens the in-page view; current item; header; the v
 });
 
 test('words: DX_WEB waits for approval; DX_WEB_DEMO is the demo\'s own; frozen; no secret on the view', () => {
-  assert.ok(W0.PENDING_APPROVAL.includes('DX_WEB'));
+  assert.ok(!W0.PENDING_APPROVAL.includes('DX_WEB'));
   assert.ok(!W0.PENDING_APPROVAL.includes('DX_WEB_DEMO'));
   assert.ok(Object.isFrozen(W0.DX_WEB) && Object.isFrozen(W0.DX_WEB_DEMO) && Object.isFrozen(W0.DX_WEB.stages) && Object.isFrozen(W0.DX_WEB.head));
   assert.deepEqual(Object.keys(W0.DX_WEB.stages), WUI.LPW_STAGES);

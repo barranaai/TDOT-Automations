@@ -167,7 +167,7 @@ test('menu: Calendar opens the in-page view; header, current item; the view hide
 });
 
 test('words: DX_CAL waits for approval; DX_CAL_DEMO is the demo\'s own; frozen', () => {
-  assert.ok(W0.PENDING_APPROVAL.includes('DX_CAL'));
+  assert.ok(!W0.PENDING_APPROVAL.includes('DX_CAL'));
   assert.ok(!W0.PENDING_APPROVAL.includes('DX_CAL_DEMO'));
   assert.ok(Object.isFrozen(W0.DX_CAL) && Object.isFrozen(W0.DX_CAL.status) && Object.isFrozen(W0.DX_CAL_DEMO));
   assert.deepEqual(Object.keys(W0.DX_CAL.status), CUI.LPC_STATES);
