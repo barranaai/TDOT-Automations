@@ -179,14 +179,16 @@ function router(deps) {
     const plan = parsed.plan;
     return !!(rules.closedInForce(lead, plan, require('../services/leadPlanGate').closeOn()) || (plan.c && plan.n && plan.n.val === 'close'));
   };
-  const CONTACT_KEYS = ['fullName', 'email', 'phone', 'sourceChannel', 'caseTypeInterest', 'referredBy'];
+  const CONTACT_KEYS = ['fullName', 'email', 'phone', 'sourceChannel', 'caseTypeInterest', 'referredBy', 'preferredContact'];
   /** Has the lead's contact changed since the panel was opened (was = the opened values)? */
   const contactMoved = (lead, row, was) => {
     if (!lead || !was || typeof was !== 'object') return false;
     const c = lead[require('../services/leadSnapshot').CONTACT] || {};
-    const now = { fullName: lead.fullName || row.name, email: c.email, phone: c.phone, sourceChannel: lead.sourceChannel, caseTypeInterest: lead.caseTypeInterest, referredBy: lead.referredBy };
+    const f = lead[require('../services/leadSnapshot').FACTS];
+    const now = { fullName: lead.fullName || row.name, email: c.email, phone: c.phone, sourceChannel: lead.sourceChannel, caseTypeInterest: lead.caseTypeInterest, referredBy: lead.referredBy, preferredContact: f ? f.preferredContact : undefined };
     const t = (v) => String(v == null ? '' : v).trim();
-    return CONTACT_KEYS.some((k) => was[k] !== undefined && t(was[k]) !== t(now[k]));
+    // preferredContact is compared only when the copy read it (was null / no facts = not checked).
+    return CONTACT_KEYS.some((k) => was[k] !== undefined && !(k === 'preferredContact' && (was[k] === null || !f)) && t(was[k]) !== t(now[k]));
   };
   /** Today's action route's answers, word for word (server.js /api/consultation/:leadId/action). */
   const actionError = (res, err) => {
@@ -268,7 +270,7 @@ function router(deps) {
   r.post('/panel/:id/contact', express.json({ limit: '8kb' }), (req, res) => {
     const b = req.body || {};
     const value = {};
-    for (const k of ['fullName', 'email', 'phone', 'sourceChannel', 'caseTypeInterest', 'referredBy', 'referredFrom']) if (b[k] !== undefined) value[k] = b[k];
+    for (const k of ['fullName', 'email', 'phone', 'sourceChannel', 'caseTypeInterest', 'referredBy', 'referredFrom', 'preferredContact']) if (b[k] !== undefined) value[k] = b[k];
     return runAction(req, res, 'saveBasicInfo', value, b.was && typeof b.was === 'object' ? b.was : undefined);
   });
 

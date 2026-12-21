@@ -260,6 +260,8 @@ function panelOf({ row, lead, all, signedIn, isTest, now }) {
     out.contact = {
       fullName: s(l.fullName || row.name), email: s(c.email), phone: s(c.phone), sourceChannel: s(l.sourceChannel),
       caseTypeInterest: s(l.caseTypeInterest), referredBy: s(l.referredBy),
+      // Preferred contact (a hint, not consent): only when the copy read that column (null = not known — no box shown).
+      preferredContact: l[FACTS] ? s(l[FACTS].preferredContact) : null,
       locks: { fullName: hasCase, email: hasCase && !!s(c.email), phone: hasCase && !!s(c.phone) },
     };
   }

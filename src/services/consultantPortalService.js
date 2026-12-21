@@ -825,6 +825,7 @@ async function getLeadDetail(leadId) {
     leadOwner:        (lead.leadOwner || '').trim(),
     staffAdded:       isStaffSource(lead.sourceChannel),
     referredBy:       (lead.referredBy || '').trim(),   // Source / Reference's second answer (2026-11-04)
+    preferredContact: (lead.preferredContact || '').trim(),   // a hint, not consent (Lead Portal group 3)
     insideCanada:     (lead.insideCanada || '').trim(),
     country:          (lead.country || '').trim(),
     deadline:         deadlineView(lead),   // the client's deadline (2026-11-05)
@@ -1172,13 +1173,16 @@ function validateAction(action, value) {
       // Source / Reference's second answer (2026-11-04) — checked against the lead's stored values in applyAction.
       // Absent (a page opened before 2026-11-04 sends no such key) = unchanged, never "cleared".
       const referredBy = o.referredBy === undefined ? null : one(o.referredBy, 200), referredFrom = o.referredFrom === 'list' ? 'list' : 'typed';
+      // Preferred contact (a hint, not consent): absent = unchanged, '' = clear, else one of the board's labels.
+      const preferredContact = o.preferredContact === undefined ? null : one(o.preferredContact, 20);
+      if (preferredContact && !PREFERRED_CONTACT.includes(preferredContact)) return { ok: false, error: 'Choose the preferred contact from the list.' };
       if (fullName.length < 2) return { ok: false, error: 'Enter the client’s full name.' };
       // (Email-or-phone: checked in applyAction against the stored values — a save may not CLEAR the last contact,
       // but a lead that never had one, added before 2026-11-04, can still be edited.)
       if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: 'That email doesn’t look right — fix it or leave it empty (the booking invite needs one).' };
       const digits = phone.replace(/\D/g, '');
       if (phone && (!/^[\d\s()+.\-]+$/.test(phone) || digits.length < 7 || digits.length > 15)) return { ok: false, error: 'Enter a valid phone number (7 to 15 digits).' };
-      return { ok: true, normalized: { fullName, email, phone, sourceChannel, caseTypeInterest, referredBy, referredFrom } };
+      return { ok: true, normalized: { fullName, email, phone, sourceChannel, caseTypeInterest, referredBy, referredFrom, ...(preferredContact === null ? {} : { preferredContact }) } };
     }
     case 'saveInquiry': {
       const t = String(value == null ? '' : value).replace(/\r\n?/g, '\n').trim();
@@ -1648,6 +1652,10 @@ async function applyAction({ leadId, action, value, amend = false, staffName = '
       }
       n.referredBy = refTarget;
       if (refTarget !== cur.referredBy) changed.push('referredBy');
+      // Preferred contact: null = not sent = unchanged; '' = cleared (clearKeys below).
+      cur.preferredContact = st(lead.preferredContact);
+      if (n.preferredContact === null || n.preferredContact === undefined) n.preferredContact = cur.preferredContact;
+      if (n.preferredContact !== cur.preferredContact) changed.push('preferredContact');
       if (!changed.length) return { ok: true, message: 'No change.' };
       // With a case, the name / email / phone are locked — EXCEPT filling one that is still
       // empty (2026-11-04: a phone-only walk-in's email arrives later; the case gets it too).
@@ -1683,7 +1691,7 @@ async function applyAction({ leadId, action, value, amend = false, staffName = '
         email: changed.includes('email') ? n.email : '', phone: changed.includes('phone') ? n.phone : '', leadId,
       }) : null;
 
-      const LABEL = { fullName: 'Name', email: 'Email', phone: 'Phone', sourceChannel: 'Source / reference', caseTypeInterest: 'Case type interest', referredBy: 'Referred by' };
+      const LABEL = { fullName: 'Name', email: 'Email', phone: 'Phone', sourceChannel: 'Source / reference', caseTypeInterest: 'Case type interest', referredBy: 'Referred by', preferredContact: 'Preferred contact' };
       const show = (x) => (x ? `“${escHtmlNote(x)}”` : '(empty)');
       const byName = (actor && actor.verified && String(actor.name || '').trim()) ? String(actor.name).trim().slice(0, 60) : who;
       const warn = [];
@@ -2380,6 +2388,8 @@ const LEAD_SRC = require('../../config/leadSources');
 const STAFF_LEAD_SOURCES = LEAD_SRC.LEAD_SOURCES;
 // The same list on the lead page's Edit basics box (Website is in it).
 const BASIC_SOURCES = LEAD_SRC.LEAD_SOURCES;
+// Lead Board "Preferred contact" dropdown labels (a hint, not consent) — same list as the website form.
+const PREFERRED_CONTACT = Object.freeze(['Email', 'Phone', 'WhatsApp']);
 // "Added by staff" for the lead page's Intake archive line: every staff choice
 // except Website (a website lead with no archive found reads "Not found").
 // A source no longer offered (config RETIRED_LEAD_SOURCES) was still a staff choice when it was picked.
@@ -2433,6 +2443,9 @@ async function createStaffLead(payload = {}, { actor = null } = {}) {
   if (!ref.ok) bad(ref.error);
   const referredBy = ref.referredBy;
   const referredFrom = payload.referredFrom === 'list' ? 'list' : 'typed';
+  // Preferred contact (optional hint, not consent): one of the board's labels or nothing.
+  const preferredContact = clean(payload.preferredContact, 20);
+  if (preferredContact && !PREFERRED_CONTACT.includes(preferredContact)) bad('Choose the preferred contact from the list (or leave it empty).');
   if (caseTypeInterest) {
     const canon = await directCaseTypeLabels();
     if (!canon.caseTypes.includes(caseTypeInterest)) bad(`"${caseTypeInterest}" is not a canonical case type — pick one from the list.`);
@@ -2491,7 +2504,7 @@ async function createStaffLead(payload = {}, { actor = null } = {}) {
   // in a follow-up updateLead instead, whose mutation auto-creates labels —
   // the SAME sanctioned path createDirectClient uses for confirmedCaseType.
   // Status / dropdown values follow via updateLead (create_item mints no labels).
-  const follow = { ...(loc.insideCanada ? { insideCanada: loc.insideCanada } : {}), ...(caseTypeInterest ? { caseTypeInterest } : {}), ...(dl.type ? { deadlineType: dl.type } : {}) };
+  const follow = { ...(loc.insideCanada ? { insideCanada: loc.insideCanada } : {}), ...(caseTypeInterest ? { caseTypeInterest } : {}), ...(dl.type ? { deadlineType: dl.type } : {}), ...(preferredContact ? { preferredContact } : {}) };
   if (Object.keys(follow).length) {
     await leadService.updateLead(lead.id, follow)
       .catch((err) => console.warn(`[Leads] follow-up write (In Canada / case type) failed for staff lead ${lead.id}: ${err.message} — the lead itself is created`));

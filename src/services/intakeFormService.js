@@ -116,6 +116,9 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
  * rejected here or the public could mint junk board labels (and a single bad
  * value fails the whole 21-column write).
  */
+// Lead Board "Preferred contact" dropdown labels (a hint, not consent).
+const PREFERRED_CONTACT = ['Email', 'Phone', 'WhatsApp'];
+
 function validateIntake(f) {
   const errors = [];
   const req  = (key, label) => { if (!String(f[key] || '').trim()) errors.push(`${label} is required.`); };
@@ -133,6 +136,7 @@ function validateIntake(f) {
   req('fullName', 'Full legal name');
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(f.email || ''))) errors.push('A valid email address is required.');
   req('phone', 'Contact number');
+  inEnum('preferredContact', PREFERRED_CONTACT, 'Preferred way to contact you', false);
   req('residentialAddress', 'Residential address');
   inEnum('insideCanada', YN, 'Are you currently inside Canada', true);
   if (f.insideCanada === 'No') req('currentCountry', 'Current country (you said you are outside Canada)');
@@ -235,6 +239,8 @@ async function processIntakeSubmission(f, files = {}) {
     consentsAt:           new Date().toISOString(),
     crsScore:             activeBlock === 'F1' ? f.f1_crsScore : '',
     itaDeadline:          activeBlock === 'F1' ? f.f1_itaDeadline : '',
+    // Optional hint, not consent; blank is skipped by updateLead (never clears).
+    preferredContact:     PREFERRED_CONTACT.includes(f.preferredContact) ? f.preferredContact : '',
   };
   // Urgency deadline: E2/E3 win; else borrow the ACTIVE block's service deadline.
   if (f.urgentDeadline === 'Yes' && f.deadlineDate) {
@@ -581,6 +587,7 @@ function buildIntakeFormHtml() {
         <div class="field"><label>Full legal name (as per passport) *</label><input type="text" name="fullName" required></div>
         <div class="field"><label>Email address *</label><input type="email" name="email" required></div>
         <div class="field"><label>Contact number with country code *</label><input type="tel" name="phone" required placeholder="+1 416 XXX XXXX"></div>
+        <div class="field"><label>Preferred way to contact you (optional)</label><select name="preferredContact"><option value="">Choose...</option>${PREFERRED_CONTACT.map((o) => `<option value="${o}">${o}</option>`).join('')}</select></div>
         <div class="field"><label>Are you currently inside Canada? *</label><div class="radio-row">${yesNo('insideCanada')}</div></div>
         <div class="field wide"><label>Current complete residential address *</label><textarea name="residentialAddress" rows="2" required placeholder="Street address, city, province or state, postal code, country"></textarea></div>
         <div class="cond" id="c-outside"><label>Which country are you currently in? *</label><input type="text" name="currentCountry"></div>
@@ -837,6 +844,6 @@ module.exports = {
   buildIntakeFormHtml, processIntakeSubmission,
   // exported for tests
   serviceToInterest, serviceToFBlock, validateIntake, buildDigest,
-  SERVICE_GROUPS, ALL_SERVICES,
+  SERVICE_GROUPS, ALL_SERVICES, PREFERRED_CONTACT,
   RELATIONSHIPS,   // the Relationship with TDOT labels, exactly as on the board (the direct consultation writes them — step 2)
 };

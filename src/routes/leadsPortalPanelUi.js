@@ -81,7 +81,7 @@ function lppOpen(id) {
     if (LPX.panelId !== String(id)) return;
     if (a.status === 404) { lppClose(); return; }
     if (a.status !== 200) { lppEl('lpp-body').innerHTML = '<div class="lpx-msg">' + lpxEsc(a.status === 409 ? W.PANEL_GONE : W.PANEL_FAILED) + '</div>' + lppHeadButtons(); lppBind(); return; }
-    LPX.panel = a.j; if (a.j.lead && a.j.lead.contact) { var C0 = a.j.lead.contact; LPX.panel.was = { fullName: C0.fullName, email: C0.email, phone: C0.phone, sourceChannel: C0.sourceChannel, caseTypeInterest: C0.caseTypeInterest, referredBy: C0.referredBy }; } lppDraw();
+    LPX.panel = a.j; if (a.j.lead && a.j.lead.contact) { var C0 = a.j.lead.contact; LPX.panel.was = { fullName: C0.fullName, email: C0.email, phone: C0.phone, sourceChannel: C0.sourceChannel, caseTypeInterest: C0.caseTypeInterest, referredBy: C0.referredBy, preferredContact: C0.preferredContact }; } lppDraw();
   }).catch(function () { lppEl('lpp-body').innerHTML = '<div class="lpx-msg">' + lpxEsc(W.PANEL_FAILED) + '</div>' + lppHeadButtons(); lppBind(); });
 }
 function lppClose() {
@@ -298,6 +298,7 @@ function lppDraw() {
         + '<label>' + lpxEsc(CL.sourceChannel) + ' <select id="lpp-c-source"' + (edit ? '' : ' disabled') + '>' + srcs.map(function (x) { return '<option' + (x === C.sourceChannel ? ' selected' : '') + '>' + lpxEsc(x) + '</option>'; }).join('') + '</select></label>'
         + refHtml
         + '<label>' + lpxEsc(CL.caseTypeInterest) + ' <select id="lpp-c-type"' + (edit ? '' : ' disabled') + '><option value="">' + lpxEsc(W.NOT_SURE) + '</option>' + (C.caseTypeInterest ? '<option selected>' + lpxEsc(C.caseTypeInterest) + '</option>' : '') + '</select></label>'
+        + (C.preferredContact != null ? '<label>' + lpxEsc(CL.preferredContact) + ' <select id="lpp-c-pref"' + (edit ? '' : ' disabled') + '><option value="">' + lpxEsc(W.PREF_NOT_SET) + '</option>' + lppPrefOpts(C.preferredContact) + '</select></label>' : '')
         + (C.locks.fullName ? '<div class="lpx-sub">' + lpxEsc(W.CONTACT_LOCK) + '</div>' : '')
         + (edit ? '<div><button type="button" class="lpx-btn" id="lpp-c-save">' + lpxEsc(W.SAVE_DETAILS) + '</button> <span id="lpp-c-msg" class="lpx-msg" role="status"></span></div>' : '') + '</div>'));
     }
@@ -371,6 +372,12 @@ function lppKeepContact() {
   if (v('lpp-c-phone') != null) C.phone = v('lpp-c-phone');
   if (v('lpp-c-type') != null) C.caseTypeInterest = v('lpp-c-type');
   if (v('lpp-c-ref') != null) C.referredBy = v('lpp-c-ref');
+  if (v('lpp-c-pref') != null) C.preferredContact = v('lpp-c-pref');
+}
+/** Preferred contact's choices (the board's three labels), the current one picked; an old other label kept as it is. */
+function lppPrefOpts(cur) {
+  var list = ['Email', 'Phone', 'WhatsApp']; if (cur && list.indexOf(cur) < 0) list.push(cur);
+  return list.map(function (x) { return '<option' + (x === cur ? ' selected' : '') + '>' + lpxEsc(x) + '</option>'; }).join('');
 }
 /** The case-type list: today's address of the lead page's Basic details box (fetched once per page). */
 function lppCaseTypes(keep) {
@@ -427,6 +434,9 @@ function lppSaveContact() {
     sourceChannel: lppEl('lpp-c-source').value, caseTypeInterest: lppEl('lpp-c-type').value };
   var ref = LPX.panel.options.referral || { clients: [] }, rk = lppEl('lpp-c-ref');
   if (rk && (body.sourceChannel === ref.employee || (ref.clients || []).indexOf(body.sourceChannel) >= 0)) { body.referredBy = rk.value; body.referredFrom = body.sourceChannel === ref.employee ? 'list' : 'typed'; }
+  // Preferred contact: sent only when changed (absent = unchanged; '' = cleared).
+  var pf = lppEl('lpp-c-pref'), pw = LPX.panel.was ? LPX.panel.was.preferredContact : null;
+  if (pf && pw != null && pf.value !== pw) body.preferredContact = pf.value;
   body.was = LPX.panel.was || null;
   lppBusy(b, 'lpp-c-msg');
   lppFetch('/api/leads-portal/panel/' + encodeURIComponent(L.id) + '/contact', body)

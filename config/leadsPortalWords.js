@@ -101,8 +101,8 @@ module.exports = Object.freeze({
   PANEL_BACK: 'Back',
   MATCHES: 'Possible matches',
   // Today's words, reused as they are (the lead page's Basic details box, adminLeads.js; the remark box).
-  CONTACT_LABELS: Object.freeze({ fullName: 'Full name', email: 'Email', phone: 'Phone', sourceChannel: 'Source / Reference', caseTypeInterest: 'Case type interest' }),
-  SAVE_DETAILS: 'Save details', NOT_SURE: '— not sure yet —',
+  CONTACT_LABELS: Object.freeze({ fullName: 'Full name', email: 'Email', phone: 'Phone', sourceChannel: 'Source / Reference', caseTypeInterest: 'Case type interest', preferredContact: 'Preferred contact' }),
+  SAVE_DETAILS: 'Save details', NOT_SURE: '— not sure yet —', PREF_NOT_SET: '— not set —',
   // New words (step 2) — all approved by the owner 12-20 ('all approved').
   MATCHES_MORE_A: 'and ', MATCHES_MORE_B: ' more',
   OPEN_LEAD: 'Open lead page',

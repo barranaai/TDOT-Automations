@@ -73,6 +73,7 @@ function addLeadHtml({ hint = '' } = {}) {
         <label class="al-l" for="al-email">Email *</label><input id="al-email" type="email" maxlength="200" autocomplete="off">
         <label class="al-l" for="al-phone">Phone *</label><input id="al-phone" type="tel" maxlength="40" autocomplete="off">
         <div class="al-hint">An email or a phone number — one of the two is enough.</div>
+        <label class="al-l" for="al-prefcontact">Preferred contact</label><select id="al-prefcontact"><option value="">— not set —</option><option>Email</option><option>Phone</option><option>WhatsApp</option></select>
         <label class="al-l" for="al-address">Residential address</label><input id="al-address" type="text" maxlength="500" autocomplete="off" placeholder="Street, city, province/state, postal code, country">
         <div class="al-l" id="al-incanada-l">In Canada now?</div>
         <div class="al-yn" role="radiogroup" aria-labelledby="al-incanada-l"><label><input type="radio" name="al-incanada" value="Yes"> Yes</label><label><input type="radio" name="al-incanada" value="No"> No</label></div>
@@ -119,6 +120,7 @@ function alOpen(){
   /* Always opens EMPTY (Faran 2026-11-05) — what was typed for the last caller never lands on the next one. */
   ['al-name','al-email','al-phone','al-address','al-note'].forEach(function(id){ var e=alEl(id); if(e) e.value=''; });
   alEl('al-casetype').selectedIndex=0; if(AL_CT) AL_CT.sync();
+  alEl('al-prefcontact').value='';
   var cb=alEl('al-create'); cb.disabled=false; cb.textContent='Create lead';
   var m=alEl('al-matches'); m.style.display='none'; m.innerHTML='';
   /* Where the client is + who is adding them: asked fresh each time (a shared front-desk PC must not credit the last person). */
@@ -151,7 +153,7 @@ function alSubmit(){
   var err=alEl('al-err'); err.textContent='';
   var body={ fullName:alEl('al-name').value, email:alEl('al-email').value, phone:alEl('al-phone').value,
     residentialAddress:alEl('al-address').value,
-    sourceChannel:alEl('al-source').value, referredBy:AL_REF.value(), referredFrom:AL_REF.from(), caseTypeInterest:alEl('al-casetype').value, note:alEl('al-note').value,
+    sourceChannel:alEl('al-source').value, referredBy:AL_REF.value(), referredFrom:AL_REF.from(), caseTypeInterest:alEl('al-casetype').value, preferredContact:alEl('al-prefcontact').value, note:alEl('al-note').value,
     inCanada:alLoc(), currentCountry:alEl('al-country').value, addedBy:alEl('al-addedby').value };
   var dlv=AL_DL.read(); body.deadlineType=dlv.deadlineType; body.actualDeadline=dlv.actualDeadline; body.promisedSubmissionDate=dlv.promisedSubmissionDate;
   /* Required (2026-11-04): the full name, an email OR a phone number, and the source; what IS typed must make sense. The server checks the same. */
@@ -627,6 +629,7 @@ ${buildNavHeader('leads')}
             <div><label class="al-l" for="bd-phone">Phone</label><input id="bd-phone" type="tel" maxlength="40" autocomplete="off"></div>
             <div><label class="al-l" for="bd-source">Source / Reference</label><select id="bd-source">${sourceOptionsHtml()}</select></div>
             <div><label class="al-l" for="bd-casetype">Case type interest</label><select id="bd-casetype"><option value="">— not sure yet —</option></select></div>
+            <div><label class="al-l" for="bd-prefcontact">Preferred contact</label><select id="bd-prefcontact"><option value="">— not set —</option><option>Email</option><option>Phone</option><option>WhatsApp</option></select></div>
           </div>
           <div class="bd-ref">${referralFieldsHtml('bd')}</div>
           <div class="al-hint" id="bd-lock" style="display:none;margin-top:8px"></div>
@@ -1127,6 +1130,7 @@ document.getElementById('btn-la-att').onclick=function(){
   });
 };
 var BD_LOADED={ src:'', ref:'', email:'', phone:'' };
+var BD_PREF='';   /* Preferred contact as loaded (a hint, not consent) */
 function bdEl(id){ return document.getElementById('bd-'+id); }
 function bdOption(sel,val){ if(val && ![].some.call(sel.options,function(o){ return o.value===val; })){ var o=document.createElement('option'); o.value=val; o.textContent=val; sel.appendChild(o); } }
 ${SEARCH_SELECT_UI_JS}
@@ -1147,6 +1151,7 @@ function hydrateBasic(d){
   bdEl('name').value=d.name||''; bdEl('email').value=d.email||''; bdEl('phone').value=d.phone||'';
   var src=bdEl('source'); bdOption(src,d.sourceChannel||''); src.value=d.sourceChannel||'Website';
   BD_REF.load(src.value, d.referredBy||''); BD_LOADED={ src:src.value, ref:d.referredBy||'', email:d.email||'', phone:d.phone||'' };
+  var pc=bdEl('prefcontact'); if(pc){ BD_PREF=d.preferredContact||''; bdOption(pc,BD_PREF); pc.value=BD_PREF; }
   var ct=bdEl('casetype'); bdOption(ct,d.caseTypeInterest||''); ct.value=d.caseTypeInterest||''; if(BD_CT) BD_CT.sync();
   if(!BD_TYPES){ var key=getKey(); if(!key) return;
     BD_TYPES='loading';
@@ -1158,10 +1163,13 @@ function hydrateBasic(d){
   }
 }
 ['name','email','phone','source','casetype'].forEach(function(k){ var el=bdEl(k); el.addEventListener(el.tagName==='SELECT'?'change':'input',function(){ BD_DIRTY=true; }); });
+(function(){ var pc=bdEl('prefcontact'); if(pc) pc.addEventListener('change',function(){ BD_DIRTY=true; }); })();
 document.getElementById('btn-bd-save').onclick=function(){
   var body={ fullName:bdEl('name').value, email:bdEl('email').value, phone:bdEl('phone').value, sourceChannel:bdEl('source').value, caseTypeInterest:bdEl('casetype').value };
   /* Same rule as Add lead (2026-11-04): a save may not CLEAR the last email / phone. A lead that never had either
      (added before the rule) can still be edited. The server refuses the same. */
+  /* Preferred contact: sent only when changed (absent = unchanged; '' = cleared). */
+  var pcEl=bdEl('prefcontact'); if(pcEl && pcEl.value!==BD_PREF) body.preferredContact=pcEl.value;
   var contactEdited=(body.email.trim()!==String(BD_LOADED.email).trim() || body.phone.trim()!==String(BD_LOADED.phone).trim());
   var pd=String(BD_LOADED.phone).replace(/[^0-9]/g,'').length;   /* the server's rule: a usable phone has 7–15 digits */
   var hadContact=(/^[^ @]+@[^ @]+[.][^ @]+$/.test(String(BD_LOADED.email).trim()) || (pd>=7 && pd<=15));
