@@ -135,6 +135,8 @@ function boardWorld(rows, extra) {
   ctx.lpxTable = function () { tableCalls++; };
   vm.runInContext('lppOpen = function (id) { __opened.panel.push(id); };', Object.assign(ctx, { __opened: opened }));
   vm.runInContext('lpkStart()', ctx);
+  // the board opens on Stage (exact-demo choice 8A); these flows test the Category board, as a person picking Category
+  if (!(extra && extra.stageBoard)) vm.runInContext("LPX.board.by = 'category'", ctx);
   return { ctx, dom, opened, tableCalls: () => tableCalls };
 }
 

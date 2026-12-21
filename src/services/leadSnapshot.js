@@ -84,6 +84,12 @@ const CONTACT = Symbol('leadContact');
 /** Where a snapshot lead keeps its Country / In Canada now (the new Leads page only, LEADS_NEW_LOOK). */
 const PLACE = Symbol('leadPlace');
 /**
+ * Where a snapshot lead keeps the new Leads page side panel's facts (LEADS_NEW_LOOK, exact-demo step 1, server only like
+ * CONTACT): { preferredContact, consentsAt, aiTierOpinion, aiDisagrees, priorityReasons }. Only filled while those
+ * columns are read (leadsNewLook.extraFactColumns) — off, the copy and the query are exactly as before.
+ */
+const FACTS = Symbol('leadFacts');
+/**
  * Where a snapshot lead keeps the case-gate facts (server only, like CONTACT):
  * { clientSignedVia, hasEnvelope, signedAt, m1Partial } — m1Partial: true / false, or null when the
  * payments record could not be read (no claim is made from it).
@@ -141,8 +147,12 @@ const io = {
     // The new Leads page (LEADS_NEW_LOOK, step 1a): Country and "In Canada now?" after the existing ids, only while that
     // page can show (none while off = today's query text exactly).
     const extra = require('./leadsNewLook').extraBoardColumns();
+    // … and the side panel's five facts (exact-demo step 1): after those, only while that page can show.
+    const factIds = require('./leadsNewLook').extraFactColumns();
+    const factKeys = factIds.length ? require('./leadsNewLook').FACT_KEYS : [];
     const base = cidCol && !FETCH_IDS.includes(cidCol) ? [...FETCH_IDS, cidCol] : FETCH_IDS;
-    const ids = (extra.length ? [...base, ...extra.filter((id) => !base.includes(id))] : base).map((id) => `"${id}"`).join(', ');
+    const withPlace = extra.length ? [...base, ...extra.filter((id) => !base.includes(id))] : base;
+    const ids = (factIds.length ? [...withPlace, ...factIds.filter((id) => !withPlace.includes(id))] : withPlace).map((id) => `"${id}"`).join(', ');
     do {
       const data = await mondayApi.query(
         `query($boardId: ID!, $cursor: String) {
@@ -184,6 +194,12 @@ const io = {
           Object.defineProperty(lead, PLACE, { value: Object.freeze({ country: String(lead.country || '').trim(), insideCanada: String(lead.insideCanada || '').trim() }), enumerable: false });
           if (!SNAPSHOT_KEYS.includes('country')) delete lead.country;
           if (!SNAPSHOT_KEYS.includes('insideCanada')) delete lead.insideCanada;
+        }
+        // The side panel's facts (exact-demo step 1): a symbol, like PLACE — every other reader gets today's row shape.
+        if (factKeys.length) {
+          const f = {};
+          for (const k of factKeys) { f[k] = String(lead[k] == null ? '' : lead[k]).trim(); if (!SNAPSHOT_KEYS.includes(k)) delete lead[k]; }
+          Object.defineProperty(lead, FACTS, { value: Object.freeze(f), enumerable: false });
         }
         out.push(lead);
       }
@@ -431,4 +447,4 @@ async function contactIndex(opts) {
 function _reset() { _copy = null; _inFlight = null; _gen = 0; _invalidatedAt = 0; _staleGen = 0; _lastViewAt = 0; _patches = []; }
 function _state() { return { gen: _gen, invalidatedAt: _invalidatedAt, copyGen: _copy ? _copy.gen : null, inFlight: !!_inFlight, staleGen: _staleGen, lastViewAt: _lastViewAt }; }
 
-module.exports = { getLeadSnapshot, leads, warmTrimOn, servedStale, peek, copyForJobs, contactIndex, invalidate, patchLead, runInBackground, warm, io, CONTACT, PLACE, GATE, PAY, gateFactsOf, SERVER_ONLY_KEYS, FETCH_IDS, SNAPSHOT_KEYS, SNAPSHOT_IDS, TTL_MS, HARD_MAX_MS, JOIN_MS, IDLE_MS, _reset, _state };
+module.exports = { getLeadSnapshot, leads, warmTrimOn, servedStale, peek, copyForJobs, contactIndex, invalidate, patchLead, runInBackground, warm, io, CONTACT, PLACE, FACTS, GATE, PAY, gateFactsOf, SERVER_ONLY_KEYS, FETCH_IDS, SNAPSHOT_KEYS, SNAPSHOT_IDS, TTL_MS, HARD_MAX_MS, JOIN_MS, IDLE_MS, _reset, _state };

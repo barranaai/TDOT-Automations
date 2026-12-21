@@ -267,7 +267,7 @@ test('dash view pure: report tables (demo columns, % of leads, — when not coun
   const ctx = lpdCtx();
   ctx.__d = sample();
   const T = JSON.parse(vm.runInContext('JSON.stringify(lpdTables(__d, LPX.W, LPX.CAT))', ctx));
-  assert.deepEqual(Object.keys(T), ['stages', 'qual', 'services', 'team']);
+  assert.deepEqual(Object.keys(T), ['stages', 'qual', 'services', 'team', 'sources'], 'the demo\'s Lead sources table (exact-demo step 3)');
   assert.deepEqual(T.stages.head, ['Stage', 'Leads', '% of leads', 'Overdue next action']);
   assert.deepEqual(T.stages.rows[0], ['New', 2, '100%', 0]);
   assert.deepEqual(T.stages.rows.at(-2), ['Booked', '1', '—', '—']);
@@ -289,7 +289,8 @@ test('dash view pure: report tables (demo columns, % of leads, — when not coun
   const full = JSON.parse(vm.runInContext('JSON.stringify(lpdFullRows(__d, LPX.W, LPX.CAT))', ctx));
   assert.deepEqual(full.slice(0, 3), [['TDOT Immigration lead report'], ['Dates', '1 Dec 2026 – 7 Dec 2026'], ['Leads received', 3]]);
   for (const t of ['Current stage', 'Qualification', 'Services requested', 'Team workload']) assert.ok(full.some((r) => r.length === 1 && r[0] === t), t);
-  assert.ok(!full.some((r) => /Webinar pipeline|Lead sources/.test(r.join(' '))), 'the webinar table and the sources table are left out');
+  assert.ok(!full.some((r) => /Webinar pipeline/.test(r.join(' '))), 'the webinar table is left out');
+  assert.ok(full.some((r) => r.length === 1 && r[0] === 'Lead sources'), 'the Lead sources table is in the full report (exact-demo step 3)');
 });
 
 test('dash view inline-script rules: no backtick, dollar-brace or backslash; no storage, width read or listener; no sentence outside the words file', () => {
@@ -314,7 +315,7 @@ test('dash words: the demo\'s own words verbatim; the three builder words approv
   assert.deepEqual({ ...W.DB_TILES }, { newLeads: 'New leads', review: 'Need review', urgent: 'Urgent', booked: 'Booked', consulted: 'Consulted', rate: 'Booking rate' });
   assert.equal(W.DB_SUB_URGENT, 'Urgent and Ready + Unclear');
   assert.equal(W.DB_STAGE_NOTE, 'Stage buttons open the list filtered by that stage for the same dates.', 'a stage opens the table, not the board (owner 12-21)');
-  assert.deepEqual([...W.PENDING_APPROVAL], [], 'approved by the owner 2026-12-21');
+  assert.ok([...W.PENDING_APPROVAL].every((k) => k.startsWith('DX_')), 'the dashboard words approved by the owner 2026-12-21; only exact-demo DX_ words wait');
   for (const k of ['DB_RATE_TIP', 'DB_COUNT_NOTE', 'DB_REPORT_HEAD']) assert.ok(typeof W[k] === 'string' && W[k], k);
   const all = JSON.stringify(Object.fromEntries(Object.entries(W).filter(([k]) => k.startsWith('DB_'))));
   for (const bad of ['credit', 'Webinar pipeline', 'Employee referral', 'Client referral', 'token', 'folder']) assert.ok(!all.toLowerCase().includes(bad.toLowerCase()), bad);

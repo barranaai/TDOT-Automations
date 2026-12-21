@@ -9,11 +9,19 @@
  *   GET  /dash      the Leads dashboard (services/leadsPortalDash): ?p=&month=&start=&end= — counted from memory, 0 Monday calls
  * Step 2 (the side panel and the single classify):
  *   GET  /panel/:id          the panel, from memory (0 Monday calls); contact details only for a Monday sign-in
- *   GET  /panel/:id/notes    "Load notes": ONE Monday call
+ *   GET  /panel/:id/notes    "Load notes": ONE Monday call (+ webinarSent: the Webinar email day found in those notes)
  *   POST /panel/:id/plan     owner / next step / due date — today's Lead plan save (applyAction 'leadPlanSave'), unchanged
  *   POST /panel/:id/note     a remark — today's remark save (applyAction 'remark'), the person's real name
  *   POST /panel/:id/contact  contact details — today's "Save details" (applyAction 'saveBasicInfo'), same checks and locks
  *   POST /classify           ONE lead: { target, reason, leads:[{ id, seen }] } (services/leadClassifyService)
+ * Exact-demo step 6 (choice 4A): four panel buttons. Each address runs ONE action fixed here in the route code, never
+ * read from the page, through the same runAction (sign-in, list, closed and applyAction's own checks):
+ *   POST /panel/:id/invite         'bookingInvite' — { message } optional text only (the app's one invite)
+ *   POST /panel/:id/webinar        'outcome' fixed to 'Webinar' — the body is never read (Retain / Not Wanted cannot pass)
+ *   POST /panel/:id/webinar-email  'webinarEmail' — the standard text; { again:true } only after "send it AGAIN?"
+ *   POST /panel/:id/close          'leadClose' — { rev, reason, text }, the app's reasons; only while LEAD_CLOSE is on
+ *                                  (off = answered as an unknown path)
+ * Step 5's row quick changes (owner / next step / due) use POST /panel/:id/plan above, unchanged.
  * Every change needs a Monday sign-in with an email (401 'Sign in with Monday to change leads' otherwise).
  * Off, not ready, or the person not allowed: the router is left before any handler (next), so the address answers
  * exactly as an unknown /api path. With the switch off the cookie is not read.
@@ -36,6 +44,11 @@ function contactsLimiter() {
 
 const CLASSIFY_PER_MIN = 30;
 const NOTES_PER_MIN = 30;
+const ACTIONS_PER_MIN = 10;   // the four panel buttons (step 6), per Monday sign-in
+/** The ONE action each step-6 address runs (fixed here; a test proves nothing else gets through). */
+const PANEL_ACTIONS = Object.freeze({ invite: 'bookingInvite', webinar: 'outcome', 'webinar-email': 'webinarEmail', close: 'leadClose' });
+/** The only outcome the webinar address can set. */
+const WEBINAR_OUTCOME = 'Webinar';
 
 function rateLimiter(perMin) {
   const hits = new Map();
@@ -163,6 +176,8 @@ function router(deps) {
   /** Today's action route's answers, word for word (server.js /api/consultation/:leadId/action). */
   const actionError = (res, err) => {
     if (err.conflict) return res.status(409).json({ error: err.message, code: err.code || '' });
+    // The Webinar email already went (step 6): the page then asks "send it AGAIN?" with the day (only webinarEmail sets it).
+    if (err.alreadySent) return res.status(409).json({ error: err.message, code: 'already-sent', sentDay: String(err.alreadySent) });
     if (err.badRequest) return res.status(400).json({ error: err.message });
     if (err.notFound) return res.status(404).json({ error: err.message });
     if (err.status === 401) return needSignIn(res);
@@ -214,7 +229,9 @@ function router(deps) {
     if (!allowNotes(String(who))) return res.status(429).json({ error: W.TOO_MANY });
     try {
       if (!(await rowOf(id))) return res.status(409).json({ error: W.PANEL_GONE, code: 'gone' });
-      res.json({ notes: await panel.notesRead(id) });
+      const notes = await panel.notesRead(id);
+      // "Webinar sent <day>" (exact-demo step 4): from these same notes, no other call; '' = none among them.
+      res.json({ notes, webinarSent: typeof panel.webinarSentOf === 'function' ? panel.webinarSentOf(notes) : '' });
     } catch (err) {
       console.error('[LeadsPortal] notes failed:', err.message);
       res.status(503).json({ error: W.NOTES_FAILED });
@@ -238,6 +255,48 @@ function router(deps) {
     const value = {};
     for (const k of ['fullName', 'email', 'phone', 'sourceChannel', 'caseTypeInterest', 'referredBy', 'referredFrom']) if (b[k] !== undefined) value[k] = b[k];
     return runAction(req, res, 'saveBasicInfo', value, b.was && typeof b.was === 'object' ? b.was : undefined);
+  });
+
+  // ── Exact-demo step 6: the four panel buttons (choice 4A). Every press is confirmed on the page first. ──
+  const allowAct = rateLimiter(ACTIONS_PER_MIN);
+  /** Signed in with Monday, then at most ACTIONS_PER_MIN presses a minute, then the press. */
+  const pressed = (req, res, go) => {
+    res.set('Cache-Control', 'private, no-store');
+    const actor = signedActor(req._lpStaff);
+    if (!actor) return needSignIn(res);
+    if (!allowAct(actor.email.toLowerCase())) return res.status(429).json({ error: W.TOO_MANY });
+    return go();
+  };
+
+  r.post('/panel/:id/invite', express.json({ limit: '8kb' }), (req, res) => pressed(req, res, () => {
+    const b = req.body || {};
+    // no message = the app's standard invite (as the Consultations page button sends it); any other type is refused
+    const message = b.message === undefined || b.message === null ? null : b.message;
+    if (message !== null && typeof message !== 'string') return res.status(400).json({ error: 'Bad request' });
+    return runAction(req, res, PANEL_ACTIONS.invite, message);
+  }));
+
+  // No body parser: nothing the page sends is read. The value is fixed to 'Webinar'.
+  r.post('/panel/:id/webinar', (req, res) => pressed(req, res, async () => {
+    const id = String(req.params.id || '');
+    const row = idOk(id) ? await rowOf(id) : null;
+    // already referred: a second press would only email the staff list again
+    if (row && (row.webinar === true || row.outcome === WEBINAR_OUTCOME)) return res.status(409).json({ error: W.DX_ALREADY_WEBINAR, code: 'already' });
+    return runAction(req, res, PANEL_ACTIONS.webinar, WEBINAR_OUTCOME);
+  }));
+
+  r.post('/panel/:id/webinar-email', express.json({ limit: '1kb' }), (req, res) => pressed(req, res, () => {
+    const b = req.body || {};
+    // the standard text ('' = the standard text); again only when the page asked "send it AGAIN?"
+    return runAction(req, res, PANEL_ACTIONS['webinar-email'], { text: '', again: b.again === true });
+  }));
+
+  r.post('/panel/:id/close', express.json({ limit: '2kb' }), (req, res, next) => {
+    if (!require('../services/leadPlanGate').closeOn()) return next();   // LEAD_CLOSE off: as an unknown path
+    return pressed(req, res, () => {
+      const b = req.body || {};
+      return runAction(req, res, PANEL_ACTIONS.close, { rev: b.rev, reason: b.reason, text: b.text });
+    });
   });
 
   r.post('/classify', express.json({ limit: '4kb' }), async (req, res) => {
@@ -272,4 +331,4 @@ function router(deps) {
   };
 }
 
-module.exports = { router, MAX_CONTACT_IDS, CONTACTS_PER_MIN, CLASSIFY_PER_MIN, NOTES_PER_MIN };
+module.exports = { router, MAX_CONTACT_IDS, CONTACTS_PER_MIN, CLASSIFY_PER_MIN, NOTES_PER_MIN, ACTIONS_PER_MIN, PANEL_ACTIONS, WEBINAR_OUTCOME };

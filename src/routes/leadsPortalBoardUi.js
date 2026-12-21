@@ -77,7 +77,7 @@ function lpkCard(row, by, drag) {
   var other = by === 'stage'
     ? lpxPill('cat cat-' + lpxEsc(row.home || 'none'), lpxCatWord(row.home))
     : lpxPill('stg st-' + lpxEsc(lpxStageOf(row)), lpxStageWord(lpxStageOf(row)));
-  var booking = row.bookingStatus && row.bookingStatus !== 'Cancelled' ? ' ' + lpxPill('blue', row.bookingStatus) : '';
+  var booking = ' ' + lpkBooking(row, W);
   var next = LPX.NEXT[row.nextStep] || row.nextStep || '';
   var held = lcBlock(row, W, LPX.CAT);
   return '<div class="lpk-card qa-' + lpxEsc(row.home || 'none') + (row.test ? ' test' : '') + '" data-card="' + lpxEsc(id) + '" tabindex="0" role="button"' + (drag ? ' draggable="true"' : '') + '>'
@@ -90,6 +90,21 @@ function lpkCard(row, by, drag) {
     + '<div class="lpk-f">' + lpxAvatar(row.owner, 'sm') + '<span class="lpx-sub">' + lpxEsc(row.owner || W.NO_OWNER) + '</span>'
     + '<button type="button" class="lpx-link lpk-move" data-move="' + lpxEsc(id) + '">' + lpxEsc(W.BD_MOVE) + '</button></div>'
     + '</div>';
+}
+/**
+ * PURE. The card's booking summary, as the demo's bookingOf (exact-demo step 3): a booked consultation, else the invite,
+ * else "Not invited". Only when the page has the demo words (W.DX_BOOKING); otherwise today's pill (Booked only). The
+ * cancelled booking keeps its red row label.
+ */
+function lpkBooking(row, W) {
+  var B = W.DX_BOOKING, bs = row.bookingStatus || '', ph = row.phase || '';
+  if (!B) return bs && bs !== 'Cancelled' ? lpxPill('blue', bs) : '';
+  if (bs === 'Cancelled') return '';
+  // the list row says 'Not Yet' for a lead with no booking (consultantPortalService loadLeadsQueue): that is not a booking
+  if (bs && bs !== 'Not Yet') return lpxPill('green', B.consult + ' · ' + bs);
+  if (ph === 'expired') return lpxPill('amber', B.expired);
+  if (ph === 'invite' || ph.indexOf('reminder') === 0) return lpxPill('grey', B.invited);
+  return lpxPill('grey', B.none);
 }
 /** PURE. The saved Table / Board choice -> true for the board; anything else (none, unreadable) -> the table. */
 function lpkModeOf(raw) { return raw === 'board'; }
@@ -209,7 +224,8 @@ function lpkDrop(id, toKey) {
 /** "Move to…": the same pop-up, nothing picked. */
 function lpkMoveTo(id) { lcOpen(id); }
 function lpkStart() {
-  LPX.board = { on: false, by: 'category', pick: '', more: {}, drag: '' };
+  // The board opens on Stage, as the demo (exact-demo choice 8A, owner 12-21); the switch to Category stays.
+  LPX.board = { on: false, by: 'stage', pick: '', more: {}, drag: '' };
   var tableDraw = lpxTable;
   lpxTable = function () { tableDraw(); if (!LPX.board.drag) lpkDraw(); };
   lpkEl('lpk-table').onclick = function () { lpkSetMode(false); };
@@ -219,7 +235,7 @@ function lpkStart() {
 }
 
 const PURE = [lpkOff, lpkColumns, lpkLimit, lpkCanDrop, lpkDropOk, lpkOffLine, lpkModeOf];
-const RUNTIME = [lpkEl, lpkWord, lpkCard, lpkModeRead, lpkModeSave, lpkSetMode, lpkDraw, lpkSay, lpkHover, lpkDrop, lpkMoveTo, lpkStart];
+const RUNTIME = [lpkEl, lpkWord, lpkBooking, lpkCard, lpkModeRead, lpkModeSave, lpkSetMode, lpkDraw, lpkSay, lpkHover, lpkDrop, lpkMoveTo, lpkStart];
 const LPK_FUNCTIONS = PURE.concat(RUNTIME);
 
 /** The board script (after the lpx, lpp and lpb scripts: it uses LPX and their helpers). */
@@ -231,7 +247,7 @@ function toggleHtml(e, W) {
 }
 /** The board's column picker (in the tools row, shown with the board). */
 function byHtml(e, W) {
-  return `<select id="lpk-by" aria-label="${e(W.BD_COLUMNS)}" style="display:none"><option value="category">${e(W.BD_BY_CATEGORY)}</option><option value="stage">${e(W.BD_BY_STAGE)}</option></select>`;
+  return `<select id="lpk-by" aria-label="${e(W.BD_COLUMNS)}" style="display:none"><option value="stage" selected>${e(W.BD_BY_STAGE)}</option><option value="category">${e(W.BD_BY_CATEGORY)}</option></select>`;
 }
 const LPK_HTML = '<div id="lpk" class="lpk" style="display:none"></div>';
 

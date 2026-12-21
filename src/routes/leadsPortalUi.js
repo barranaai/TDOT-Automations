@@ -278,7 +278,7 @@ function lpxBadges(row, today, nowMs, W) {
   if (row.test) out.push({ cls: 'grey', text: W.TEST });
   if (row.heldBy === 'review' && row.heldWhy && row.heldWhy.length) out.push({ cls: 'red', text: W.REVIEW_NEEDED + ' ' + lpxHeldWord(row.heldWhy[0], W) });
   if (row.nr24c && Date.parse(row.createdAt) + 24 * 3600 * 1000 <= nowMs) out.push({ cls: 'amber', text: W.NR24 });
-  if (row.matchN > 0) out.push({ cls: 'blue', text: W.MATCH + ' (' + row.matchN + ')' });
+  if (row.matchN > 0) out.push({ cls: 'blue', text: W.MATCH + (W.MATCH_NO_N ? '' : ' (' + row.matchN + ')') });   // the demo's words carry no number
   if (row.followUpDay && row.followUpDay === today) out.push({ cls: 'amber', text: W.FU_TODAY });
   else if (row.followUpDay && row.followUpDay < today) out.push({ cls: 'red', text: W.FU_PASSED });
   if (row.bookingStatus === 'Cancelled') out.push({ cls: 'red', text: W.CANCELLED });
@@ -465,6 +465,7 @@ function lpxRender() {
   Array.prototype.forEach.call(document.querySelectorAll('[data-vdel]'), function (b) { b.onclick = function () { lpxDeleteView(Number(b.getAttribute('data-vdel'))); }; });
   lpxFilters();
   lpxTable();
+  if (typeof lpsDraw === 'function') lpsDraw();   // the left menu's counts and current item (exact-demo step 2)
 }
 function lpxSetTab(t) {
   var S = LPX.st;
@@ -533,6 +534,9 @@ function lpxCell(row, col) {
   if (col === 'stage') return '<span class="lpx-stg">' + lpxEsc(lpxStageWord(lpxStageOf(row))) + '</span>';
   if (col === 'service') return lpxEsc(row.service || '—');
   if (col === 'source') return lpxSrcChip(row.source, W);
+  // exact-demo step 5 (choice 3A): Owner / Next action / Due change in the row (leadsPortalActUi); '' = today's text
+  var qc = (col === 'owner' || col === 'next' || col === 'due') && typeof lpaCell === 'function' ? lpaCell(row, col) : '';
+  if (qc) return col === 'owner' ? '<span class="lpx-own">' + lpxAvatar(row.owner, 'sm') + qc + '</span>' : qc;
   if (col === 'owner') return '<span class="lpx-own">' + lpxAvatar(row.owner, 'sm') + lpxEsc(row.owner || W.NO_OWNER) + '</span>';
   if (col === 'next') return lpxEsc(LPX.NEXT[row.nextStep] || row.nextStep || '—');
   if (col === 'due') return row.due ? '<span class="lpx-nowrap' + (row.overdue ? ' lpx-due-over' : '') + '">' + lpxEsc(lpxDayWords(row.due)) + '</span>' : '<span class="lpx-muted">—</span>';
@@ -603,10 +607,11 @@ function lpxTable() {
       var t = e && e.target;
       var cl = t && t.closest ? t.closest('[data-cl]') : null;
       if (cl) { lcOpen(cl.getAttribute('data-cl')); return; }
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'BUTTON' || t.tagName === 'A' || (t.closest && t.closest('button')))) return;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'OPTION' || t.tagName === 'BUTTON' || t.tagName === 'A' || (t.closest && t.closest('button')))) return;
       lppOpen(tr.getAttribute('data-id'));
     };
   });
+  if (typeof lpaBindRows === 'function') lpaBindRows();
   lpxTickBar(pageIds);
   if (me.signedIn && (S.cols.indexOf('email') >= 0 || S.cols.indexOf('phone') >= 0)) lpxContacts(pageIds);
 }
@@ -752,7 +757,8 @@ function lpxColumns() {
 }
 function lpxExport(selected) {
   var W = LPX.W, key = getKey(); if (!key) return;
-  var ids = selected ? Object.keys(LPX.ticks) : (LPX.shown || []).map(function (r) { return String(r.id); });
+  // an id list = the dashboard's "Lead list" (exact-demo step 3); true = the ticked rows; otherwise the rows shown
+  var ids = Array.isArray(selected) ? selected : selected ? Object.keys(LPX.ticks) : (LPX.shown || []).map(function (r) { return String(r.id); });
   var msg = lpxEl('lpx-export-msg');
   if (!ids.length) { msg.textContent = W.NO_EXPORT; return; }
   if (ids.length > MAX_EXPORT) { msg.textContent = W.EXPORT_LIMIT; return; }

@@ -45,6 +45,8 @@ function lpdBucketLabel(start, unit, twoYears) {
   return Number(String(start).slice(8, 10)) + ' ' + m;
 }
 /** The four report tables as text rows (the screen and the CSV files show the same values). */
+/** The report tabs: the demo's "Lead sources" first when the page has the demo words (exact-demo step 3). PURE. */
+function lpdTabsOf(W) { return W.DX_SOURCES_HEAD ? ['sources'].concat(LPD_TABS) : LPD_TABS.slice(); }
 function lpdTables(d, W, CAT) {
   var catWord = function (k) { return CAT[k] || (k === 'closed' ? W.CLOSED : k === 'not-wanted' ? W.NOT_WANTED : W.NOT_SET); };
   var total = d.tiles.newLeads.n, open = d.stages.open, T = {};
@@ -55,6 +57,12 @@ function lpdTables(d, W, CAT) {
   T.team = d.tables.team.map(function (x) { return [x.key || W.NO_OWNER, x.n, x.review, x.overdue, lpdNum(x.booked)]; });
   var out = {};
   LPD_TABS.forEach(function (k) { out[k] = { title: W.DB_TITLES[k], head: W.DB_HEADS[k].slice(), rows: T[k] }; });
+  // Lead sources (the demo's columns): channel, leads, % of leads, unique people, booked or consulted, booking rate
+  if (W.DX_SOURCES_HEAD) {
+    out.sources = { title: W.DX_SOURCES_TAB, head: W.DX_SOURCES_HEAD.slice(), rows: ((d.tables && d.tables.sources) || []).map(function (x) {
+      return [W.DB_CH[x.key] || x.key, x.n, lpdPct(x.n, total), x.people, lpdNum(x.booked), x.rate == null ? '—' : x.rate + '%'];
+    }) };
+  }
   return out;
 }
 /** One CSV cell: quoted when it holds a comma, a quote or a line break; a leading = + - @ is made harmless. */
@@ -69,7 +77,7 @@ function lpdStamp(r) { return r.from + '_to_' + r.to; }
 /** The full report (all four tables, one file), as the demo's: title, dates, leads received, then each table. */
 function lpdFullRows(d, W, CAT) {
   var T = lpdTables(d, W, CAT), parts = [[W.DB_REPORT_HEAD], [W.DB_DATES, lpdRangeLabel(d.range)], [W.DB_LEADS_RECEIVED, d.tiles.newLeads.n], []];
-  LPD_TABS.forEach(function (k) { parts.push([T[k].title]); parts.push(T[k].head); T[k].rows.forEach(function (r) { parts.push(r); }); parts.push([]); });
+  lpdTabsOf(W).forEach(function (k) { parts.push([T[k].title]); parts.push(T[k].head); T[k].rows.forEach(function (r) { parts.push(r); }); parts.push([]); });
   return parts;
 }
 /** The 'vs previous' line of New leads: arrow, size, words. */
@@ -167,7 +175,7 @@ function lpdQual(d) {
 }
 function lpdReports(d) {
   var W = LPX.W, D = LPX.dash, T = lpdTables(d, W, LPX.CAT), cur = T[D.tab] || T.stages;
-  var tabs = LPD_TABS.map(function (k) { var on = D.tab === k; return '<button type="button" role="tab" class="' + (on ? 'on' : '') + '" aria-selected="' + (on ? 'true' : 'false') + '" data-lpdtab="' + k + '">' + lpxEsc(W.DB_TABS[k]) + '</button>'; }).join('');
+  var tabs = lpdTabsOf(W).map(function (k) { var on = D.tab === k; return '<button type="button" role="tab" class="' + (on ? 'on' : '') + '" aria-selected="' + (on ? 'true' : 'false') + '" data-lpdtab="' + k + '">' + lpxEsc(k === 'sources' ? W.DX_SOURCES_TAB : W.DB_TABS[k]) + '</button>'; }).join('');
   var body = cur.rows.length ? cur.rows.map(function (r) { return '<tr class="lpx-static">' + r.map(function (v, i) { return i ? '<td class="num">' + lpxEsc(v) + '</td>' : '<th scope="row">' + lpxEsc(v) + '</th>'; }).join('') + '</tr>'; }).join('')
     : '<tr class="lpx-static"><td colspan="' + cur.head.length + '" class="lpx-muted">' + lpxEsc(W.DB_NO_DATA) + '</td></tr>';
   return '<section class="lpd-card lpd-reports"><div class="lpd-rhead"><div><h2>' + lpxEsc(W.DB_REPORTS) + '</h2><p class="lpx-sub">' + lpxEsc(lpdRangeName(D.range, W) + ' · ' + lpdRangeLabel(d.range) + ' · ' + d.tiles.newLeads.n + ' ' + W.DB_LEADS) + '</p></div>'
@@ -291,18 +299,25 @@ function lpdSet(on) {
 }
 function lpdStart() {
   var W = LPX.W;
-  LPX.dash = { on: false, range: { p: 'last3', month: '', start: '', end: '' }, data: null, tab: 'stages', seq: 0, keys: {}, n: 0, say: '' };
+  LPX.dash = { on: false, range: { p: 'last3', month: '', start: '', end: '' }, data: null, tab: lpdTabsOf(W)[0], seq: 0, keys: {}, n: 0, say: '' };
   var tb = lpxEl('lpk-table'), bb = lpxEl('lpk-board-btn'), t0 = tb.onclick, b0 = bb.onclick;
   tb.onclick = function () { lpdSet(false); if (t0) t0(); };
   bb.onclick = function () { lpdSet(false); if (b0) b0(); };
   lpxEl('lpd-btn').onclick = function () { lpdSet(true); };
+  // "Lead list" (the demo's dlLeads): the existing Excel export, on the leads received in the dashboard's dates
+  var ll = lpxEl('lpd-list');
+  if (ll) ll.onclick = function () {
+    var d = LPX.dash.data; if (!d) return;
+    var ids = lpxRows().filter(function (r) { return !r.test && lpxInRange(r.createdDay, { from: d.range.from, to: d.range.to }); }).map(function (r) { return String(r.id); });
+    lpxExport(ids);
+  };
   lpxEl('lpd-full').onclick = function () {
     var d = LPX.dash.data; if (!d) return;
     lpdDownload(W.DB_FILE_FULL + ' ' + lpdStamp(d.range) + '.csv', lpdCsv(lpdFullRows(d, W, LPX.CAT)));
   };
 }
 
-const PURE = [lpdPct, lpdNum, lpdRangeName, lpdRangeLabel, lpdBucketLabel, lpdTables, lpdCell, lpdCsv, lpdStamp, lpdFullRows, lpdDelta];
+const PURE = [lpdPct, lpdNum, lpdRangeName, lpdRangeLabel, lpdBucketLabel, lpdTabsOf, lpdTables, lpdCell, lpdCsv, lpdStamp, lpdFullRows, lpdDelta];
 const RUNTIME = [lpdKey, lpdTile, lpdTiles, lpdTrend, lpdFunnel, lpdSources, lpdQual, lpdReports, lpdDateBar, lpdRender, lpdDownload, lpdLoad, lpdGo, lpdSet, lpdStart];
 const LPD_FUNCTIONS = PURE.concat(RUNTIME);
 
@@ -317,7 +332,7 @@ function buildLpdScript() {
 function lpdHtml(e, W) {
   return `<section id="lpd" class="lpd" style="display:none" aria-label="${e(W.DB_VIEW)}">
     <div class="lpd-title"><div><h2>${e(W.DB_VIEW)}</h2><p class="lpx-lede">${e(W.DB_LEDE)}</p></div>
-      <span class="lpx-acts"><button type="button" class="lpx-btn primary" id="lpd-full">${e(W.DB_FULL)}</button></span></div>
+      <span class="lpx-acts">${W.DX_LEAD_LIST ? `<button type="button" class="lpx-btn" id="lpd-list" title="${e(W.EXPORT_LIMIT)}">${e(W.DX_LEAD_LIST)}</button>` : ''}<button type="button" class="lpx-btn primary" id="lpd-full">${e(W.DB_FULL)}</button></span></div>
     <div id="lpd-msg" class="lpx-msg" role="status" aria-live="polite"></div>
     <div id="lpd-body"></div>
   </section>`;
@@ -398,4 +413,4 @@ const LPD_CSS = `
   }
 `;
 
-module.exports = { buildLpdScript, LPD_FUNCTIONS, PURE, RUNTIME, LPD_CSS, lpdHtml, LPD_TABS, LPD_CH_C, LPD_Q_C, lpdPct, lpdNum, lpdRangeName, lpdBucketLabel, lpdTables, lpdCell, lpdCsv, lpdFullRows };
+module.exports = { lpdTabsOf, buildLpdScript, LPD_FUNCTIONS, PURE, RUNTIME, LPD_CSS, lpdHtml, LPD_TABS, LPD_CH_C, LPD_Q_C, lpdPct, lpdNum, lpdRangeName, lpdBucketLabel, lpdTables, lpdCell, lpdCsv, lpdFullRows };

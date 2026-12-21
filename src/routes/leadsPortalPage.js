@@ -6,7 +6,10 @@
  * the bulk bar on ticked leads (leadsPortalBulkUi.js) and the Table | Board toggle (leadsPortalBoardUi.js). The top menu is the app's own. Data comes from GET /api/leads-portal (team key + the Monday sign-in cookie).
  */
 
-const W = require('../../config/leadsPortalWords');
+const W0 = require('../../config/leadsPortalWords');
+const SUI = require('./leadsPortalSideUi');
+// The demo's words on this page (exact-demo step 2, choice 1A): today's words with the demo's in place.
+const W = SUI.demoWords(W0);
 const CW = require('../../config/leadCategoryWords');
 const { SHARED_CSS_VARS, NAV_CSS, buildNavHeader, SHARED_AUTH_JS, DELETE_UI_CSS, DELETE_UI_JS, BLACKLIST_UI_CSS, BLACKLIST_UI_JS, DIALOG_UI_JS } = require('./adminShared');
 const { REFERRAL_CSS } = require('./referralPicker');
@@ -18,6 +21,7 @@ const PUI = require('./leadsPortalPanelUi');
 const BUI = require('./leadsPortalBulkUi');
 const KUI = require('./leadsPortalBoardUi');
 const DUI = require('./leadsPortalDashUi');
+const AUI = require('./leadsPortalActUi');
 
 const e = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -48,14 +52,19 @@ function buildLeadsPortalHTML() {
   ${BUI.LPB_CSS}
   ${KUI.LPK_CSS}
   ${DUI.LPD_CSS}
+  ${SUI.LPS_CSS}
+  ${AUI.LPA_CSS}
 </style></head><body>
 ${buildNavHeader('leads')}
-<main class="wrap lpx">
+<main class="wrap lpx"><div class="lps-shell">
+  ${SUI.sideHtml(e, W)}
+  <div class="lps-main">
   ${preview ? `<div class="lpx-banner" role="note">${e(W.PREVIEW_BANNER)} <a href="/admin/leads?classic=1">${e(W.BACK)}</a></div>` : ''}
   <div id="lpx-lapsed" class="lpx-lapsed" role="alert" style="display:none"></div>
   <div class="lpx-title">
     <div><h1>${e(W.TITLE)}</h1><p class="lpx-lede">${e(W.DM_LEDE)}</p></div>
     <span class="lpx-acts">
+      ${SUI.menuButtonHtml(e, W)}
       ${KUI.toggleHtml(e, W)}
       <button class="lpx-btn" id="lpx-export" type="button" title="${e(W.EXPORT_LIMIT)}"><span aria-hidden="true">⤓</span> ${e(W.EXPORT_FILTERED)}</button>
       <button class="lpx-btn primary" id="btn-add-lead" type="button">${e(W.ADD_LEAD)}</button>
@@ -95,6 +104,7 @@ ${AL.addLeadHtml()}
     <div id="lpx-cols" class="lpx-cols" style="display:none"></div>
     <div id="lpx-chips" class="lpx-chips"></div>
     <div id="lpx-tickline" class="lpx-tickline" aria-live="polite"></div>
+    <div id="lpa-rowmsg" class="lpx-msg lpa-rowmsg" role="status" aria-live="polite"></div>
     <div class="lpx-card" id="lpx-tablecard"><table><thead><tr id="lpx-head"></tr></thead><tbody id="lpx-body"></tbody></table></div>
     <div id="lpx-pager" class="lpx-pager"></div>
     ${KUI.LPK_HTML}
@@ -108,6 +118,7 @@ ${AL.addLeadHtml()}
   </div></div>
   ${DUI.lpdHtml(e, W)}
   ${PUI.LPP_HTML}
+  </div></div>
 </main>
 <script>
 ${SHARED_AUTH_JS}
@@ -120,11 +131,12 @@ ${PUI.buildLppScript()}
 ${BUI.buildLpbScript()}
 ${KUI.buildLpkScript()}
 ${DUI.buildLpdScript()}
-${AL.addLeadScript()}${BLACKLIST_UI_JS}
+${SUI.buildLpsScript()}
+${AUI.buildLpaScript(AUI.pageCfg())}${AL.addLeadScript()}${BLACKLIST_UI_JS}
 ${DELETE_UI_JS}
 tdotBindDelete(function(){ lpxLoad(); });
 window.addEventListener('pageshow',function(ev){ if(ev.persisted) lpxLoad(); });
-startClock(); checkApiStatus(); lpkStart(); lpxStart(); lpbStart(); lpdStart();
+startClock(); checkApiStatus(); lpkStart(); lpxStart(); lpbStart(); lpdStart(); lpsStart();
 </script></body></html>`;
 }
 

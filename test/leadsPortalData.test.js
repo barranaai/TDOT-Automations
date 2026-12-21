@@ -261,7 +261,8 @@ test('offListOf: the late Booked/Consulted rules', () => {
 
 test('words waiting for approval are listed (cannot ship unnoticed) — step 3 approved 2026-12-20; the dashboard\'s builder words approved 2026-12-21', () => {
   const W = require('../config/leadsPortalWords');
-  assert.deepEqual([...W.PENDING_APPROVAL], [], 'a new builder-written word must be listed here until the owner approves it');
+  // exact-demo round (12-21): the builder-written DX_ words wait for the owner; nothing else does
+  assert.deepEqual([...W.PENDING_APPROVAL], ['DX_LATEST_NOTE', 'DX_BRAND_SUB', 'DX_PUBLIC', 'DX_COMING_LATER', 'DX_LEAD_LIST', 'DX_SUGG_A', 'DX_FROM_PRIORITY', 'DX_AI_VIEW', 'DX_WEBINAR_SINCE', 'DX_WEBINAR_SENT', 'DX_CONSENT_SRC', 'DX_NOT_WANTED_LINE', 'DX_BTN_BOOKING_AS', 'DX_BOOKING_AS_TIP', 'DX_BOOK_TIP', 'DX_LINK_TIP', 'DX_BTN_WEBINAR_EMAIL', 'DX_SEND_INVITE', 'DX_INVITE_MSG', 'DX_FX_INVITE', 'DX_FX_REFER', 'DX_FX_WEBEMAIL', 'DX_NO_CONSENT', 'DX_FX_CLOSE', 'DX_SURE', 'DX_AGAIN_A', 'DX_AGAIN_B', 'DX_ALREADY_WEBINAR', 'DX_SAY_WHY'], 'a new builder-written word must be listed here until the owner approves it');
   assert.ok(Object.isFrozen(W.PENDING_APPROVAL));
   for (const k of ['BK_OWNER', 'BK_START', 'BK_TOO_MANY', 'BK_RESTART_CLOSED', 'BD_TABLE', 'BD_BOARD', 'BD_STAGE_NOTE', 'DB_RATE_TIP', 'DB_COUNT_NOTE', 'DB_REPORT_HEAD']) assert.ok(typeof W[k] === 'string' && W[k], k + ' is a real key');
 });

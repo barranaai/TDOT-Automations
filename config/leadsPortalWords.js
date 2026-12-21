@@ -258,7 +258,93 @@ module.exports = Object.freeze({
   DB_RATE_TIP: 'Booked (consulted included), divided by the new leads in these dates plus the booked leads that have left the Leads list.',
   DB_COUNT_NOTE: 'Booked and Consulted are counted as on the Leads page: everyone since 10 Nov 2026, Not Wanted left out. The Reporting page counts consultations differently, so its numbers can differ.',
   DB_REPORT_HEAD: 'TDOT Immigration lead report',
+  // ── Exact-demo round (owner 12-21 'approve all ★, build it' on demo-exact-plan.md; choices 1A, 6A, 7A+B, 8A). Every DX_
+  // word is the demo's own, verbatim from TDOT Lead Portal Demo (file:line given), unless it is listed in PENDING_APPROVAL
+  // below. The page puts the table / filter / panel ones in place of today's words (leadsPortalPage pageWords) — the
+  // services keep today's words, so no Monday note or email changes.
+  // The demo's left menu (ui.js:76-88)
+  DX_NAV: Object.freeze({ dashboard: 'Dashboard', leads: 'Leads', calendar: 'Calendar', marketing: 'Marketing', webinar: 'Webinar Pipeline', nurture: 'Nurturing', campaigns: 'Campaigns', settings: 'Settings' }),
+  DX_NAV_LABEL: 'Main navigation', DX_BRAND: 'TDOT Immigration', DX_MENU: '☰ Menu',               // ui.js:73-75, 91
+  DX_RESTRICTED: '· restricted', DX_UNREVIEWED: 'unreviewed', DX_OPEN_N: 'open',                    // ui.js:72, 79, 82
+  DX_WEBSITE_FORM: 'Website intake form',                                                           // ui.js:88
+  // Row labels (pages-leads.js:62): the badge still only means "same email or phone"; nothing is ever merged
+  DX_DUP: 'Possible duplicate', DX_DEADLINE: 'deadline passed', DX_DEADLINE_TIP: 'No human action within the first-action deadline',
+  // Table, filters, toolbar (ui.js:9; pages-leads.js:56-63, 129-130); priority, last remark and "Any service" keep today's
+  // approved words (the demo has none); "Current status" becomes DX_LATEST_NOTE (builder word, below)
+  DX_COLS: Object.freeze({
+    lead: 'Contact', category: 'Qualification', stage: 'Current stage', service: 'Service requested', source: 'Source', owner: 'Owner', next: 'Next action',
+    due: 'Due', received: 'Received', referredBy: 'Referred by', country: 'Country', email: 'Email', phone: 'Phone',
+  }),
+  DX_FILTERS: Object.freeze({ category: 'Qualification', stage: 'Stage', source: 'Source', owner: 'Owner', service: 'Service' }),
+  DX_ANY: Object.freeze({ category: 'Any qualification', stage: 'Any stage', source: 'Any source', owner: 'Any owner' }),
+  DX_GROUPS: Object.freeze({ '': 'No grouping', owner: 'Group: owner', source: 'Group: source', category: 'Group: qualification', stage: 'Group: stage' }),
+  DX_SAVE_VIEW: 'Save view', DX_BOOKED_TAB: 'Booked', DX_SEARCH_PH: 'Search name, email, phone or ref', DX_SEARCH_LABEL: 'Search leads',
+  // The classify pop-up (pages-leads.js:173-179)
+  DX_CL_TITLE: 'Qualification — ', DX_CL_SAVE: 'Save qualification', DX_CL_REASON: 'Reason for this decision', DX_CHANGE_QUAL: 'Change qualification',
+  // Board cards' booking summary (logic.js:387-389)
+  DX_BOOKING: Object.freeze({ none: 'Not invited', invited: 'Invited', expired: 'Invite expired', consult: 'Consult' }),
+  // Side panel (pages-leads.js:212-301)
+  DX_TABS: Object.freeze({ overview: 'Enquiry & actions', history: 'Activity timeline', appts: 'Appointments & payments', comms: 'Communications', consent: 'Consent & preferences' }),
+  DX_IN_CANADA: '(in Canada)', DX_OUTSIDE: '(outside Canada)', DX_PREFERS: 'prefers', DX_SINCE: 'contact since',
+  DX_STEPS: Object.freeze({ enquiry: 'Enquiry', assessment: 'Team assessment', consultation: 'Consultation', followup: 'Follow-up', retainer: 'Signed retainer' }),
+  DX_SOURCE_NONE: 'source not recorded', DX_NOT_REVIEWED: 'Not yet reviewed', DX_BOOKED_NOT_ATT: 'Booked, not yet attended', DX_NONE_YET: 'None yet',
+  DX_ATTENDED: 'Attended', DX_SENT_SIG: 'Sent for signature', DX_SIGNED: 'Signed',
+  DX_ENQ: Object.freeze({ title: 'Enquiry', received: 'Received', service: 'Service requested', source: 'Source', referredBy: 'Referred by', asked: 'What they asked', status: 'Current status', expires: 'expires', deadline: 'Deadline' }),
+  DX_NOT_RECORDED: 'Not recorded',
+  DX_Q: Object.freeze({ title: 'Qualification & ownership', qual: 'Qualification', suggestion: 'Suggestion', stage: 'Stage', owner: 'Owner', next: 'Next action', due: 'Due', first: 'First human action', webinar: 'Webinar pipeline', by: 'by' }),
+  DX_NOT_APPLIED: 'not applied', DX_REVIEW_SUGG: 'Review using this suggestion', DX_AUTO_ACK: 'Automatic acknowledgements are not counted.',
+  DX_AFTER: 'after receipt', DX_DUR: Object.freeze({ min: 'min', h: 'h', days: 'days' }), DX_NOT_REFERRED: 'Not referred',
+  DX_TASKS: 'Tasks', DX_TASK_HEAD: Object.freeze(['Task', 'Owner', 'Due', 'Status']), DX_TASK_OPEN: 'Open', DX_NO_TASKS: 'No tasks.',
+  DX_INVITATIONS: 'Invitations', DX_INV_TITLE: 'Consultation invitation', DX_PREPARED: 'prepared', DX_FOLLOWUPS: 'Follow-ups:', DX_NO_INV: 'No invitations yet.',
+  DX_INV_STATUS: Object.freeze({ sent: 'sent', expired: 'expired', booked: 'booked' }),
+  DX_APPTS: 'Appointments', DX_APPT_HEAD: Object.freeze(['When', 'Type', 'Practitioner', 'Status', 'Outcome', 'Payment']), DX_NO_APPTS: 'No appointments.',
+  DX_PAYMENTS: 'Payments', DX_PAY_HEAD: Object.freeze(['Date', 'Status']), DX_NO_PAYMENTS: 'No payments.',
+  DX_RETAINERS: 'Retainers', DX_NO_RETAINERS: 'No retainers.', DX_NO_COMMS: 'No communications.',
+  DX_ENQ_HANDLING: 'Enquiry handling', DX_PERMISSION: 'Permission to handle this enquiry:', DX_MKT: 'Marketing permission', DX_STATUS: 'Status:',
+  DX_NO_MKT: 'No marketing permission recorded', DX_REVIEW: 'Review',
+  // Dashboard (pages-dash.js:132-135): the Lead sources tab
+  DX_SOURCES_TAB: 'Lead sources', DX_SOURCES_HEAD: Object.freeze(['Channel', 'Leads', '% of leads', 'Unique people', 'Booked or consulted', 'Booking rate']),
+  // Exact-demo steps 5-7 (choices 3A, 4A, 5A): the demo's button and field words (pages-leads.js:78-80, 247-252, 298,
+  // 306, 344; ui.js modal Cancel)
+  DX_QC_OWNER_FOR: 'Owner for ', DX_QC_NEXT_FOR: 'Next action for ', DX_QC_DUE: 'Due date',          // pages-leads.js:78-80
+  DX_BTN_INVITE: 'Prepare booking invitation', DX_BTN_REFER: 'Refer to webinar pipeline',             // pages-leads.js:247-248
+  DX_BTN_BOOK: 'Book consultation', DX_BTN_CLOSE: 'Record closure', DX_BTN_RETAINER: 'Create retainer', // pages-leads.js:249-251
+  DX_BTN_REFUND: 'Record refund', DX_BTN_SIGNED: 'Mark signed', DX_CANCEL: 'Cancel',                  // pages-leads.js:298, 306
+  DX_CLOSE_OK: 'Close enquiry', DX_REASON: 'Reason', DX_CHOOSE: 'Choose…',                             // pages-leads.js:344
+  // Builder-written (not verbatim in the demo) — each listed in PENDING_APPROVAL:
+  DX_LATEST_NOTE: 'Latest note',                       // choice 1A: "Current status" becomes "Latest note" (the column's new name is DX_COLS.status)
+  DX_BRAND_SUB: 'Lead portal',                         // the demo's 'Lead portal · demo' without 'demo'
+  DX_PUBLIC: 'Public pages:',                          // the demo's 'Public pages (demo):' without '(demo)'
+  DX_COMING_LATER: '· coming later',                   // choice 1A: Campaigns greyed
+  DX_LEAD_LIST: '⤓ Lead list',                         // the demo's '⤓ Lead list (CSV)': ours is the existing Excel export
+  DX_SUGG_A: 'Suggested urgency: ', DX_FROM_PRIORITY: ' (from Priority)',   // choice 7A
+  DX_AI_VIEW: 'The AI’s view:',                        // choice 7B: the lead page's own words
+  DX_WEBINAR_SINCE: 'Webinar since ', DX_WEBINAR_SENT: 'Webinar sent ',   // plan note 5
+  DX_CONSENT_SRC: 'Website form consent (Lead Board):',                   // plan note 7: says which source it shows
+  DX_NOT_WANTED_LINE: 'On the Not Wanted list',
+  // Exact-demo steps 5-7, builder-written (each in PENDING_APPROVAL). The four presses name what happens (plan note 10).
+  DX_BTN_BOOKING_AS: 'Open booking page as this client',   // the demo's label without '(demo)': it opens the Consultations page
+  DX_BOOKING_AS_TIP: 'Opens the Consultations page. The client’s own booking link is never shown here.',
+  DX_BOOK_TIP: 'Opens the Consultations page. Use ＋ Direct consultation there for a booking made outside the app.',
+  DX_LINK_TIP: 'Opens this lead’s consultation page.',
+  DX_BTN_WEBINAR_EMAIL: 'Send webinar email',
+  DX_SEND_INVITE: 'Send invitation',
+  DX_INVITE_MSG: 'Personal message (optional)',
+  DX_FX_INVITE: 'The client is emailed the booking invitation now. Reminder emails follow, the first after 48 hours, unless they book. The lead’s stage moves to Invite sent.',
+  DX_FX_REFER: 'The outcome is set to Webinar and the lead moves to the Webinar Pipeline. The staff outcome email goes out and the booking reminders stop. No email goes to the client.',
+  DX_FX_WEBEMAIL: 'The Webinar email goes to the client now.',
+  DX_NO_CONSENT: 'No marketing consent is recorded for this client — the website form does not ask for it yet. You can still send the webinar email.',   // the lead page's own words (leadPlanUi.js:127)
+  DX_FX_CLOSE: 'The lead moves to Closed and its booking reminders stop. No email is sent. Contact the client yourself if they should hear from us.',
+  DX_SURE: 'Are you sure?',
+  DX_AGAIN_A: 'The Webinar email was already sent to this client on ', DX_AGAIN_B: '. Send it AGAIN?',   // the lead page's own words (adminLeads.js:1024)
+  DX_ALREADY_WEBINAR: 'This lead is already in the Webinar Pipeline. Nothing was changed.',
+  DX_SAY_WHY: 'Say why',                                   // the lead page's Close window (leadPlanUi.js:608)
   // Builder-written texts waiting for the owner's approval (a test lists them so they cannot ship unnoticed).
   // Every step-3 word approved by the owner (Faran, 2026-12-20); the dashboard's three builder words approved 2026-12-21.
-  PENDING_APPROVAL: Object.freeze([]),
+  // Exact-demo round (12-21): the builder-written DX_ words below wait for the owner.
+  PENDING_APPROVAL: Object.freeze(['DX_LATEST_NOTE', 'DX_BRAND_SUB', 'DX_PUBLIC', 'DX_COMING_LATER', 'DX_LEAD_LIST', 'DX_SUGG_A', 'DX_FROM_PRIORITY',
+    'DX_AI_VIEW', 'DX_WEBINAR_SINCE', 'DX_WEBINAR_SENT', 'DX_CONSENT_SRC', 'DX_NOT_WANTED_LINE',
+    'DX_BTN_BOOKING_AS', 'DX_BOOKING_AS_TIP', 'DX_BOOK_TIP', 'DX_LINK_TIP', 'DX_BTN_WEBINAR_EMAIL', 'DX_SEND_INVITE', 'DX_INVITE_MSG',
+    'DX_FX_INVITE', 'DX_FX_REFER', 'DX_FX_WEBEMAIL', 'DX_NO_CONSENT', 'DX_FX_CLOSE', 'DX_SURE', 'DX_AGAIN_A', 'DX_AGAIN_B',
+    'DX_ALREADY_WEBINAR', 'DX_SAY_WHY']),
 });

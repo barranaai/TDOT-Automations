@@ -15,6 +15,7 @@
  *   - Booking rate = Booked ÷ (New leads + the booked leads that have left the Leads list), so it can never pass 100%:
  *     a booked lead leaves the list, and is then no longer one of the New leads.
  *   - The demo's webinar pipeline table and its employee-vs-client referral split are left out (no data / decision 7).
+ *   - Lead sources (exact-demo step 3): unique people by the "Possible match" rule, server side — only counts leave here.
  * Never sends a name, an email, a phone, a remark, a token, a folder id or a client account id: only ids and counts.
  */
 
@@ -90,8 +91,34 @@ function bookedOf(copyLeads, listRows, known, deps) {
     out.push({
       id: String(l.id), day: one[0][0], kind: one[0][1], onList: onIds.has(String(l.id)),
       service: s(l.confirmedCaseType || l.serviceRequired || l.caseTypeInterest), owner: s(l.leadOwner),
+      source: s(l.sourceChannel),   // the Lead sources table's "Booked or consulted" per channel (exact-demo step 3)
     });
   }
+  return out;
+}
+
+/**
+ * One person per lead id, by the "Possible match" rule (same email or same phone, leadsPortalMatches.keysOf), joined
+ * through shared keys (a lead sharing an email with one and a phone with another is one person). Server only: the
+ * answer carries counts, never a key. Test records and leads with no key count as their own person.
+ * @param {{id, email?, phone?, test?}[]} recs
+ * @returns {Map<string,string>} id -> person key (an id)
+ */
+function peopleOf(recs) {
+  const M = require('./leadsPortalMatches');
+  const parent = new Map();
+  const find = (x) => { let r = x; while (parent.get(r) !== r) r = parent.get(r); let y = x; while (parent.get(y) !== r) { const n = parent.get(y); parent.set(y, r); y = n; } return r; };
+  const join = (a, b) => { const x = find(a), y = find(b); if (x !== y) parent.set(x < y ? y : x, x < y ? x : y); };
+  const byKey = new Map();
+  for (const r of recs || []) {
+    if (!r) continue;
+    const id = String(r.id);
+    if (!parent.has(id)) parent.set(id, id);
+    if (r.test) continue;
+    for (const k of M.keysOf(r.email, r.phone)) { if (byKey.has(k)) join(byKey.get(k), id); else byKey.set(k, id); }
+  }
+  const out = new Map();
+  for (const id of parent.keys()) out.set(id, find(id));
   return out;
 }
 
@@ -182,6 +209,17 @@ function dashOf(input) {
     const list = rows.filter((r) => s(r.owner) === k);
     return { key: k, n: list.length, review: count(list, (r) => r.home === 'none'), overdue: count(list, (r) => isOpen(r) && !!r.overdue), booked: bookedBy((b) => b.owner, k) };
   }).sort((a, b) => b.n - a.n || (b.booked || 0) - (a.booked || 0) || (!a.key - !b.key) || a.key.localeCompare(b.key));
+  // Lead sources (the demo's report tab, exact-demo step 3): per channel, its leads, % of leads, unique people (same email
+  // or phone, server side), booked or consulted (the strip's rule, by booking day) and the booking rate on the tiles' rule.
+  const people = input.people instanceof Map ? input.people : null;
+  const chKeys = [...new Set(rows.map((r) => channelOf(r.source)).concat(bk.map((b) => channelOf(b.source))))];
+  const srcTable = chKeys.map((k) => {
+    const list = rows.filter((r) => channelOf(r.source) === k);
+    const who = new Set(list.map((r) => (people && people.get(String(r.id))) || String(r.id)));
+    const b = known ? bk.filter((x) => channelOf(x.source) === k) : null;
+    const den = list.length + (b ? count(b, (x) => !x.onList) : 0);
+    return { key: k, n: list.length, people: who.size, booked: b ? b.length : null, rate: b ? (den ? Math.round((b.length / den) * 100) : null) : null };
+  }).sort((a, b) => b.n - a.n || (b.booked || 0) - (a.booked || 0) || CHANNEL_ORDER.indexOf(a.key) - CHANNEL_ORDER.indexOf(b.key));
   return {
     v: 1, range: R, since: input.since || '', known,
     tiles,
@@ -189,7 +227,7 @@ function dashOf(input) {
     stages: { open: open.length, rows: stages, booked: nB, consulted: nC },
     sources: { rows: src, top: src[0] ? src[0].key : '', referrals },
     qual,
-    tables: { services, team },
+    tables: { services, team, sources: srcTable },
   };
 }
 
@@ -210,7 +248,10 @@ async function dashAnswer(q, { now } = {}) {
   for (const r of rows) if (!r.test && isDay(r.createdDay) && (!firstDay || r.createdDay < firstDay)) firstDay = r.createdDay;
   for (const b of booked || []) if (isDay(b.day) && (!firstDay || b.day < firstDay)) firstDay = b.day;
   const range = rangeOf(q || {}, today, firstDay);
-  return { ...dashOf({ rows, booked, range, r3: !!body.r3, since: (body.offList && body.offList.since) || data.SINCE_DAY }), today, at: body.at };
+  const { CONTACT } = snap;
+  const isTest = require('./leadsGlanceService').isTestLead;
+  const people = peopleOf(((copy && copy.leads) || []).map((l) => ({ id: l.id, email: (l[CONTACT] || {}).email, phone: (l[CONTACT] || {}).phone, test: isTest(l) })));
+  return { ...dashOf({ rows, booked, range, people, r3: !!body.r3, since: (body.offList && body.offList.since) || data.SINCE_DAY }), today, at: body.at };
 }
 
 /** A query is fine: a known preset, a month YYYY-MM, days YYYY-MM-DD (each may be empty). */
@@ -222,4 +263,4 @@ function queryOk(q) {
   return true;
 }
 
-module.exports = { dashAnswer, dashOf, rangeOf, bookedOf, bucketsOf, channelOf, queryOk, CHANNEL_ORDER, CATS, PRESETS };
+module.exports = { dashAnswer, dashOf, rangeOf, bookedOf, peopleOf, bucketsOf, channelOf, queryOk, CHANNEL_ORDER, CATS, PRESETS };

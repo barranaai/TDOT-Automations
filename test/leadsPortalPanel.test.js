@@ -304,5 +304,5 @@ test('panel UI: possible matches show the first 10, then "and N more" (owner 12-
   assert.ok(/msAll\.slice\(0, 10\)/.test(src), 'cap at 10');
   const W = require('../config/leadsPortalWords');
   assert.equal(W.MATCHES_MORE_A + 3 + W.MATCHES_MORE_B, 'and 3 more');
-  assert.ok([...W.PENDING_APPROVAL].every((k) => k.startsWith('BK_') || k.startsWith('BD_') || k.startsWith('DB_')), 'every step-2 word approved (only step-3 bulk / board and dashboard words wait)');
+  assert.ok([...W.PENDING_APPROVAL].every((k) => k.startsWith('BK_') || k.startsWith('BD_') || k.startsWith('DB_') || k.startsWith('DX_')), 'every step-2 word approved (only later bulk / board / dashboard / exact-demo words wait)');
 });

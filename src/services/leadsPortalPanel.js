@@ -74,6 +74,67 @@ function matchLines(all, rec, isTest) {
 }
 
 /**
+ * The demo's side-panel sections, read only (exact-demo plan step 4; owner 12-21 'approve all ★'): what the app already
+ * knows, in the demo's places. PURE apart from the rules modules. 0 Monday calls. Never a contact detail (those stay in
+ * `contact`), a token, a folder id or a client account id; the consultation payment is its kind and day only (no amount,
+ * reference, note or staff name).
+ *   steps        the demo's five journey steps: enquiry, assessment (= the first Lead plan save), consultation, follow-up
+ *                (an Outcome), retainer (signed, else sent)
+ *   firstAction  the first Lead plan save { at, ms } (ms = after arrival) or null
+ *   suggestion   choice 7A+B: the rules' urgency from Priority ('urgent' | 'standard' | ''), the priority reasons, the AI's
+ *                view only when it disagrees; pick = the one category the urgency alone fixes ('urgent-unclear') or ''
+ *   webinar      { since } = the Toronto day the Outcome Webinar was set (never the sent day: that needs the notes)
+ *   consent      the website-form consent column (Lead Board), Not Wanted list, Newsletter outcome
+ */
+function demoOf({ row, lead, plan, facts, place }) {
+  const l = lead || {}, F = facts || {};
+  const rules = require('./leadPlanRules');
+  const outcomes = require('../../config/outcomes');
+  const LS = require('./leadStatusService');
+  const fAt = plan && plan.f && s(plan.f.at);
+  const created = Date.parse(s(l.createdAt || row.createdAt));
+  const fMs = fAt ? Date.parse(fAt) : NaN;
+  const oc = outcomes.canonicalOutcome(l.outcome) || s(l.outcome);
+  const booked = s(l.bookingStatus) === 'Booked' || LS.bookedByHand(l);
+  const held = s(l.consultationHeld);
+  const urg = plan ? rules.prefillUrgency(l, plan) : rules.prefillUrgency(l, {});
+  const sugg = urg === 'urgent' || urg === 'standard' ? urg : '';
+  const pay = require('./consultPaymentService').parseConsultPayment(l);
+  const insideCanada = s(place && place.insideCanada);
+  return {
+    preferred: s(F.preferredContact),
+    inCanada: insideCanada === 'Yes' ? 'yes' : insideCanada === 'No' ? 'no' : '',
+    steps: [
+      { key: 'enquiry', done: true, source: s(row.source), day: tDay(l.createdAt || row.createdAt) },
+      { key: 'assessment', done: !!fAt, cat: fAt ? s(row.home) : '', day: fAt ? tDay(fAt) : '' },
+      { key: 'consultation', done: !!held, state: held ? 'held' : booked ? 'booked' : 'none', day: held ? day(held) : day(l.bookedSlot) },
+      { key: 'followup', done: !!oc, outcome: oc },
+      { key: 'retainer', done: !!s(l.retainerSigned), state: s(l.retainerSigned) ? 'signed' : s(l.retainerSent) ? 'sent' : '', day: day(l.retainerSigned) || day(l.retainerSent) },
+    ],
+    firstAction: fAt && Number.isFinite(fMs) ? { at: fAt, day: tDay(fAt), ms: Number.isFinite(created) ? Math.max(0, fMs - created) : null } : null,
+    suggestion: {
+      urgency: sugg, label: sugg ? rules.URGENCY[sugg] : '', priority: s(l.priority), reasons: s(F.priorityReasons),
+      ai: s(F.aiDisagrees) === 'Yes' ? s(F.aiTierOpinion) : '',
+      pick: sugg === 'urgent' ? 'urgent-unclear' : '',
+    },
+    webinar: s(l.webinar) === 'Yes' ? { since: tDay(l.webinarAt) } : null,
+    consent: { website: s(F.consentsAt), notWanted: row.home === 'not-wanted', newsletter: oc === 'Newsletter' },
+    currentStatus: s(l.currentStatus), statusExpiry: day(l.statusExpiry),
+    asked: s(l.whatDoYouWant),
+    // the consultation payment: its kind (the app's own words) and day — never the amount, reference, note or who
+    payment: pay ? { kind: pay.kind, label: require('./consultPaymentService').KINDS[pay.kind] || '', day: pay.on } : null,
+  };
+}
+
+/** "Webinar sent <day>": the newest Webinar email note among the notes just loaded ('' = none among them — never "not sent"). */
+function webinarSentOf(notes) {
+  const re = require('./webinarEmailService').SENT_RE;
+  let best = '';
+  for (const n of notes || []) { const m = re.exec(String((n && n.body) || '')); if (m && m[1] > best) best = m[1]; }
+  return best;
+}
+
+/**
  * The panel answer for one lead. row = the list answer's row (leadsPortalData.rowsOf copy), lead = the board copy row.
  * @returns {object}
  */
@@ -81,7 +142,7 @@ function panelOf({ row, lead, all, signedIn, isTest, now }) {
   const l = lead || {};
   const rules = require('./leadPlanRules');
   const LS = require('./leadStatusService');
-  const { CONTACT, PLACE } = require('./leadSnapshot');
+  const { CONTACT, PLACE, FACTS } = require('./leadSnapshot');
   const parsed = rules.parse(l.leadPlan);
   const plan = parsed.ok ? parsed.plan : null;
   const act = LS.activityFor(row.id);
@@ -124,6 +185,8 @@ function panelOf({ row, lead, all, signedIn, isTest, now }) {
     matches: matchLines(all, { id: row.id, email: c.email, phone: c.phone, test: !!row.test }, isTest),
     contact: null,
   };
+  // The demo's read-only sections (exact-demo step 4): from the same copy, 0 calls.
+  try { out.demo = demoOf({ row, lead: l, plan, facts: l[FACTS], place }); } catch (err) { console.warn(`[LeadsPortal] panel sections for lead ${row.id}: ${err.message}`); out.demo = null; }
   if (signedIn) {
     out.contact = {
       fullName: s(l.fullName || row.name), email: s(c.email), phone: s(c.phone), sourceChannel: s(l.sourceChannel),
@@ -169,4 +232,4 @@ async function notesRead(id) {
   return (list || []).map((u) => ({ at: u.at, by: u.by, body: String(u.body || '').slice(0, 2000) }));
 }
 
-module.exports = { panelRead, panelOf, notesRead, journeyOf, typeOf, matchLines };
+module.exports = { panelRead, panelOf, demoOf, webinarSentOf, notesRead, journeyOf, typeOf, matchLines };

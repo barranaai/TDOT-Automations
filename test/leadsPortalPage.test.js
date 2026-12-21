@@ -87,11 +87,12 @@ test('2b the page: approved words verbatim; the preview banner only in preview; 
   has('These buttons count from 10 Nov 2026 only.');
   has('You have 12 saved views — delete one to save a new one.');
   has('Saved on this browser only.');
-  has('Consultation booked');
+  has('Booked');   // the demo's tab word (exact-demo choice 1A, owner 12-21)
   has('Export filtered'); has('+ Add lead'); has('id="btn-add-lead"');
   for (const w of ['All time', 'This month', 'Last month', 'Last 3 months', 'Year to date']) has(w);
   assert.ok(!page('on').replace(/<script>[\s\S]*?<\/script>/g, '').includes('Preview of the new Leads page'));
   const visible = html.replace(/<script>[\s\S]*?<\/script>/g, '');
+  // 'deadline passed' is the demo's row word since choice 1A (owner 12-21); it is drawn by the script, never in the static page
   for (const bad of ['Import CSV', 'deadline passed', 'credits', 'Urgent + ', 'Not classified']) assert.ok(!visible.includes(bad), bad);
   const script = (html.match(/<script>([\s\S]*?)<\/script>/) || [])[1];
   assert.ok(!/LEADS_NEW_LOOK|LEAD_QUALIFY/.test(script), 'no switch name in the page script');

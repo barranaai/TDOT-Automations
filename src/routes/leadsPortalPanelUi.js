@@ -97,10 +97,45 @@ function lppHeadButtons() {
 function lppKv(label, value) { return value ? '<div class="lpp-kv"><span>' + lpxEsc(label) + '</span><b>' + lpxEsc(value) + '</b></div>' : ''; }
 function lppSec(title, inner) { return inner ? '<section class="lpp-sec"><h3>' + lpxEsc(title) + '</h3>' + inner + '</section>' : ''; }
 function lppDay(d) { return d && d !== '?' ? lpxDayWords(d) : (d === '?' ? '—' : ''); }
+/** The demo's dur(): minutes, hours (one decimal) under 48 h, else days (one decimal). PURE. */
+function lppDur(ms, W) {
+  if (ms == null || !(ms >= 0)) return '—';
+  var h = ms / 3600000;
+  if (h < 1) return Math.max(1, Math.round(ms / 60000)) + ' ' + W.DX_DUR.min;
+  if (h < 48) return (Math.round(h * 10) / 10) + ' ' + W.DX_DUR.h;
+  return (Math.round(h / 24 * 10) / 10) + ' ' + W.DX_DUR.days;
+}
+/** The demo's header line: email · phone · country (in/outside Canada) · prefers X · contact since <day>. PURE. */
+function lppHeadLine(L, W) {
+  var C = L.contact, F = L.facts || {}, X = L.demo || {}, line = [];
+  if (C) { line.push(C.email || W.DM_NO_EMAIL); line.push(C.phone || W.DM_NO_PHONE); }
+  var where = X.inCanada === 'yes' ? W.DX_IN_CANADA : X.inCanada === 'no' ? W.DX_OUTSIDE : '';
+  if (F.country || where) line.push([F.country, where].filter(Boolean).join(' '));
+  if (X.preferred) line.push(W.DX_PREFERS + ' ' + X.preferred);
+  if (L.createdDay) line.push(W.DX_SINCE + ' ' + lpxDayWords(L.createdDay));
+  return line.join(' · ');
+}
+/** The demo's five journey steps (Enquiry, Team assessment, Consultation, Follow-up, Signed retainer). PURE. */
+function lppSteps(X, W, catWord) {
+  return (X.steps || []).map(function (s) {
+    var sub = '';
+    if (s.key === 'enquiry') sub = (s.source || W.DX_SOURCE_NONE) + (s.day ? ' · ' + lpxDayWords(s.day) : '');
+    else if (s.key === 'assessment') sub = s.done ? [catWord(s.cat), s.day ? lpxDayWords(s.day) : ''].filter(Boolean).join(' · ') : W.DX_NOT_REVIEWED;
+    else if (s.key === 'consultation') sub = s.state === 'held' ? W.DX_ATTENDED + (s.day ? ' · ' + lpxDayWords(s.day) : '') : s.state === 'booked' ? W.DX_BOOKED_NOT_ATT : W.DX_NONE_YET;
+    else if (s.key === 'followup') sub = s.outcome || '—';
+    else if (s.key === 'retainer') sub = s.state === 'signed' ? (s.day ? lpxDayWords(s.day) : W.DX_SIGNED) : s.state === 'sent' ? W.DX_SENT_SIG : '—';
+    return { key: s.key, done: !!s.done, title: W.DX_STEPS[s.key], sub: sub };
+  });
+}
+/** The demo's badge (.b .t-tone). */
+function lppB(text, tone) { return '<span class="lpp-b t-' + (tone || 'muted') + '">' + lpxEsc(text) + '</span>'; }
+function lppTh(cols) { return '<thead><tr>' + cols.map(function (c) { return '<th scope="col">' + lpxEsc(c) + '</th>'; }).join('') + '</tr></thead>'; }
+function lppSecT(title) { return '<div class="lpp-sect"><h2>' + lpxEsc(title) + '</h2></div>'; }
+function lppEmpty(t) { return '<p class="lpx-muted lpp-small">' + lpxEsc(t) + '</p>'; }
 function lppTabs() {
   var W = LPX.W, on = LPX.panelTab || 'overview';
-  return '<div class="lpp-tabs" role="tablist">' + ['overview', 'history', 'appts', 'comms'].map(function (k) {
-    return '<button type="button" role="tab" aria-selected="' + (on === k ? 'true' : 'false') + '" class="' + (on === k ? 'on' : '') + '" data-ptab="' + k + '">' + lpxEsc(W.DM_TABS[k]) + '</button>';
+  return '<div class="lpp-tabs" role="tablist">' + ['overview', 'history', 'appts', 'comms', 'consent'].map(function (k) {
+    return '<button type="button" role="tab" aria-selected="' + (on === k ? 'true' : 'false') + '" class="' + (on === k ? 'on' : '') + '" data-ptab="' + k + '">' + lpxEsc(W.DX_TABS[k]) + '</button>';
   }).join('') + '</div>';
 }
 function lppDl(pairs) {
@@ -109,60 +144,90 @@ function lppDl(pairs) {
 }
 function lppDraw() {
   var W = LPX.W, P = LPX.panel, L = P.lead, can = lppCan(), edit = can && L.open && !L.closed, tab = LPX.panelTab || 'overview';
-  var row = lppRowOf(L.id) || L, C = L.contact, F = L.facts;
+  var row = lppRowOf(L.id) || L, C = L.contact, F = L.facts, X = L.demo || { steps: [], suggestion: {}, consent: {} };
+  var sent = (LPX.panelSent && LPX.panelSent[String(L.id)]) || '';
   var h = [];
-  // the white header band: name, contact line, labels, Close; the journey; the tabs
-  var badges = lpxBadges(row, LPX.data.today, Date.now(), W).map(function (x) { return ' ' + lpxPill(x.cls, x.text); }).join('');
-  var line = [];
-  if (C) { line.push(C.email || W.DM_NO_EMAIL); line.push(C.phone || W.DM_NO_PHONE); }
-  if (F.country) line.push(F.country);
-  if (L.createdDay) line.push(W.COLS.received + ' ' + lpxDayWords(L.createdDay));
+  // the white header band (the demo's .dh): name, the contact line, Close; the journey; the five tabs
+  var line = lppHeadLine(L, W);
   h.push('<div class="lpp-dh"><div class="lpp-dhrow"><div class="lpp-head"><h2>' + lpxEsc(L.name || '—') + '</h2>'
-    + (line.length ? '<div class="lpx-msg lpp-cline">' + lpxEsc(line.join(' · ')) + '</div>' : '')
-    + '<div class="lpp-labels">' + lpxCatBtn(L.home, ' id="lpp-cat" title="' + lpxEsc(W.CHANGE_CAT) + '"') + ' '
-    + lpxPill('stg st-' + lpxEsc(lpxStageOf(L)), lpxStageWord(lpxStageOf(L))) + badges + '</div></div>'
+    + (line ? '<div class="lpx-msg lpp-cline">' + lpxEsc(line) + '</div>' : '') + '</div>'
     + lppHeadButtons() + '</div>'
-    + '<div class="lpp-journey" aria-label="' + lpxEsc(W.SEC.journey) + '">' + L.journey.map(function (s) {
-      return '<div class="lpp-js ' + (s.done ? 'done' : 'na') + '"><b>' + (s.done ? '✓ ' : '') + lpxEsc(W.JOURNEY[s.key]) + '</b>' + lpxEsc(s.done && s.day ? lpxDayWords(s.day) : '') + '</div>';
+    + '<div class="lpp-journey" aria-label="' + lpxEsc(W.SEC.journey) + '">' + lppSteps(X, W, lpxCatWord).map(function (s) {
+      return '<div class="lpp-js ' + (s.done ? 'done' : 'na') + '"><b>' + (s.done ? '✓ ' : '') + lpxEsc(s.title) + '</b>' + lpxEsc(s.sub) + '</div>';
     }).join('') + '</div>' + lppTabs() + '</div>');
   var b = [];
   if (L.closed) b.push('<div class="lpp-note">' + lpxEsc(W.CLOSED_RO) + '</div>');
   else if (!can) b.push('<div class="lpp-note"><a href="/q/auth/monday">' + lpxEsc(W.SIGN_IN_CHANGE) + '</a></div>');
   if (L.heldBy === 'review') b.push('<div class="lpp-note red">' + lpxEsc(lcHeldText(L.heldWhy, W)) + '</div>');
   if (tab === 'overview') {
+    // possible duplicates first (the demo's warn notes): a link to the other record, never joined
+    var msAll = L.matches || [], ms = msAll.slice(0, 10), msMore = msAll.length - ms.length;   // owner 12-20: first 10, then 'and N more'
+    ms.forEach(function (m) {
+      var link = String(m.link || '').indexOf('/admin/') === 0 ? m.link : '';
+      b.push('<div class="lpp-warn">' + lpxEsc(W.DX_DUP + ': ' + (m.name || '—') + ' — ' + lppMatchWords(m, W) + '.') + (m.caseMissing ? ' ' + lpxPill('grey', W.CASE_NOT_FOUND) : '')
+        + (link ? ' <a class="lpx-btn sm" href="' + lpxEsc(link) + '" target="_blank" rel="noopener">' + lpxEsc(W.DX_REVIEW) + '</a>' : '') + '</div>');
+    });
+    if (ms.length) b.push('<div class="lpx-sub lpp-mnote">' + lpxEsc((msMore > 0 ? W.MATCHES_MORE_A + msMore + W.MATCHES_MORE_B + ' ' : '') + W.MATCHES_NOTE) + '</div>');
     // action buttons in a row (demo), then the two cards side by side
     b.push('<div class="lpp-acts"><button type="button" class="lpx-btn" id="lpp-cat2">' + lpxEsc(W.CHANGE_CAT) + '</button>'
       + (edit ? '<button type="button" class="lpx-btn" id="lpp-note-go">' + lpxEsc(W.DM_ADD_NOTE) + '</button>' : '')
-      + '<a class="lpx-btn" href="/admin/lead/' + encodeURIComponent(L.id) + '" target="_blank" rel="noopener">' + lpxEsc(W.OPEN_LEAD) + ' ↗</a></div>');
-    var tm = lpxTimeWords(row.createdAt);
+      + (typeof lpaPanelButtons === 'function' ? lpaPanelButtons(L, row, edit) : '')
+      + '<a class="lpx-btn" href="/admin/lead/' + encodeURIComponent(L.id) + '" target="_blank" rel="noopener">' + lpxEsc(W.OPEN_LEAD) + ' ↗</a>'
+      + (typeof lpaPanelButtons === 'function' ? ' <span id="lpa-msg" class="lpx-msg" role="status"></span>' : '') + '</div>'
+      + (typeof lpaPanelButtons === 'function' ? '<div id="lpa-box"></div>' : ''));
+    var tm = lpxTimeWords(row.createdAt), E = W.DX_ENQ;
     var enq = lppDl([
-      [W.COLS.received, L.createdDay ? lpxEsc(lpxDayWords(L.createdDay) + (tm ? ' · ' + tm : '')) : ''],
-      [W.FACT.service, lpxEsc(F.service)],
-      [W.FACT.source, F.source ? lpxSrcChip(F.source, W) : ''],
-      [W.FACT.referredBy, lpxEsc(F.referredBy)],
-      [W.FACT.priority, lpxEsc(F.priority)],
-      [W.FACT.country, lpxEsc(F.country)],
-      [W.FACT.status, L.status && L.status.label ? lpxEsc(L.status.label) : ''],
-      [W.DATES.deadline, L.dates.deadline ? lpxEsc(lpxDayWords(L.dates.deadline)) : ''],
+      [E.received, L.createdDay ? lpxEsc(lpxDayWords(L.createdDay) + (tm ? ' · ' + tm : '')) : '—'],
+      [E.service, lpxEsc(F.service || '—')],
+      [E.source, F.source ? lpxSrcChip(F.source, W) : lppB(W.DX_NOT_RECORDED, 'warn')],
+      [E.referredBy, lpxEsc(F.referredBy || '—')],
+      [E.asked, lpxEsc(X.asked || '—')],
+      [E.status, X.currentStatus ? lpxEsc(X.currentStatus + (X.statusExpiry ? ' · ' + E.expires + ' ' + lpxDayWords(X.statusExpiry) : '')) : ''],
+      [E.deadline, L.dates.deadline ? lpxEsc(lpxDayWords(L.dates.deadline)) : '—'],
     ]);
-    var pl = L.plan, rs = pl.reason;
+    var pl = L.plan, rs = pl.reason, Q = W.DX_Q, sg = X.suggestion || {};
+    var sugg = '';
+    if (sg.urgency || sg.ai) {
+      sugg = (sg.urgency ? lppB(W.DX_SUGG_A + sg.label + W.DX_FROM_PRIORITY, sg.urgency === 'urgent' ? 'bad' : 'muted') + ' <span class="lpp-tiny">— ' + lpxEsc(W.DX_NOT_APPLIED) + '</span>' : '')
+        + (sg.reasons ? '<div class="lpp-small lpx-muted">' + lpxEsc(sg.reasons) + '</div>' : '')
+        + (sg.ai ? '<div class="lpp-small"><b>' + lpxEsc(W.DX_AI_VIEW) + '</b> ' + lpxEsc(sg.ai) + '</div>' : '')
+        + (row.home === 'none' && !L.closed ? '<button type="button" class="lpx-btn sm lpp-sugg" id="lpp-sugg" data-pick="' + lpxEsc(sg.pick || '') + '">' + lpxEsc(W.DX_REVIEW_SUGG) + '</button>' : '');
+    }
+    var fa = X.firstAction;
     var qual = lppDl([
-      [W.PLAN.category, lpxCatBtn(L.home, ' data-lppcat="1"') + (rs ? '<div class="lpx-sub">' + lpxEsc([rs.by, rs.at ? lpxDayWords(new Date(rs.at).toISOString().slice(0, 10)) : ''].filter(Boolean).join(' · ')) + '</div>' + (rs.why ? '<div class="lpp-why">“' + lpxEsc(rs.why) + '”</div>' : '') : '<div class="lpx-sub">' + lpxEsc(W.PLAN.none) + '</div>')],
-      [W.FACT.stage, lpxEsc(lpxStageWord(lpxStageOf(L)))],
-      [W.FACT.owner, '<span class="lpx-own">' + lpxAvatar(L.owner, 'sm') + lpxEsc(L.owner || W.NO_OWNER) + '</span>'],
-      [W.PLAN.next, lpxEsc(LPX.NEXT[pl.next] || pl.next || '—')],
-      [W.PLAN.due, pl.due ? '<span class="' + (L.overdue ? 'lpx-due-over' : '') + '">' + lpxEsc(lpxDayWords(pl.due)) + '</span>' : '—'],
+      [Q.qual, lpxCatBtn(L.home, ' data-lppcat="1"') + (rs ? '<div class="lpx-sub">' + lpxEsc([rs.by ? Q.by + ' ' + rs.by : '', rs.at ? lpxDayWords(new Date(rs.at).toISOString().slice(0, 10)) : ''].filter(Boolean).join(' · ')) + '</div>' + (rs.why ? '<div class="lpp-why">“' + lpxEsc(rs.why) + '”</div>' : '') : '')],
+      [Q.suggestion, sugg],
+      [Q.stage, lpxEsc(lpxStageWord(lpxStageOf(L)))],
+      [Q.owner, '<span class="lpx-own">' + lpxAvatar(L.owner, 'sm') + lpxEsc(L.owner || W.NO_OWNER) + '</span>'],
+      [Q.next, lpxEsc(LPX.NEXT[pl.next] || pl.next || '—')],
+      [Q.due, pl.due ? '<span class="' + (L.overdue ? 'lpx-due-over' : '') + '">' + lpxEsc(lpxDayWords(pl.due)) + '</span>' : '—'],
+      [Q.first, (fa ? lpxEsc(lpxDayWords(fa.day) + (lpxTimeWords(fa.at) ? ' ' + lpxTimeWords(fa.at) : '') + (fa.ms != null ? ' · ' + lppDur(fa.ms, W) + ' ' + W.DX_AFTER : '')) : lppB(W.DX_NONE_YET, 'warn')) + '<div class="lpp-tiny">' + lpxEsc(W.DX_AUTO_ACK) + '</div>'],
+      [Q.webinar, X.webinar ? lppB(W.DX_WEBINAR_SINCE + (X.webinar.since ? lpxDayWords(X.webinar.since) : '—'), 'info') + (sent ? ' · ' + lpxEsc(W.DX_WEBINAR_SENT + lpxDayWords(sent)) : '') : lpxEsc(W.DX_NOT_REFERRED)],
     ]);
     if (edit && pl.ok) {
       var owners = ['<option value="">' + lpxEsc(W.OWNER_PICK) + '</option>'].concat(P.options.owners.map(function (o) { return '<option' + (o === L.owner ? ' selected' : '') + '>' + lpxEsc(o) + '</option>'; }));
       if (L.owner && P.options.owners.indexOf(L.owner) < 0) owners.push('<option selected>' + lpxEsc(L.owner) + '</option>');
       var nexts = ['<option value="">' + lpxEsc(W.NEXT_PICK) + '</option>'].concat(pl.nextChoices.map(function (k) { return '<option value="' + lpxEsc(k) + '"' + (k === pl.next ? ' selected' : '') + '>' + lpxEsc(LPX.NEXT[k] || k) + '</option>'; }));
-      qual += '<div class="lpp-form lpp-planform"><label>' + lpxEsc(W.FACT.owner) + ' <select id="lpp-owner">' + owners.join('') + '</select></label>'
-        + '<label>' + lpxEsc(W.PLAN.next) + ' <select id="lpp-next">' + nexts.join('') + '</select></label>'
-        + '<label>' + lpxEsc(W.PLAN.due) + ' <input type="date" id="lpp-due" min="' + lpxEsc(LPX.data.today) + '" value="' + lpxEsc(pl.due || '') + '"></label>'
+      qual += '<div class="lpp-form lpp-planform"><label>' + lpxEsc(Q.owner) + ' <select id="lpp-owner">' + owners.join('') + '</select></label>'
+        + '<label>' + lpxEsc(Q.next) + ' <select id="lpp-next">' + nexts.join('') + '</select></label>'
+        + '<label>' + lpxEsc(Q.due) + ' <input type="date" id="lpp-due" min="' + lpxEsc(LPX.data.today) + '" value="' + lpxEsc(pl.due || '') + '"></label>'
         + '<div><button type="button" class="lpx-btn" id="lpp-plan-save">' + lpxEsc(W.SAVE_PLAN) + '</button> <span id="lpp-plan-msg" class="lpx-msg" role="status"></span></div></div>';
     }
-    b.push('<div class="lpp-grid2"><div class="lpp-card"><h3>' + lpxEsc(W.DM_ENQUIRY) + '</h3>' + enq + '</div><div class="lpp-card"><h3>' + lpxEsc(W.DM_QUAL_OWN) + '</h3>' + qual + '</div></div>');
+    b.push('<div class="lpp-grid2"><div class="lpp-card"><h3>' + lpxEsc(E.title + ' ' + L.id) + '</h3>' + enq + '</div><div class="lpp-card"><h3>' + lpxEsc(Q.title) + '</h3>' + qual + '</div></div>');
+    // Tasks = the Lead plan's next step and date (choice 6A; nothing else is stored)
+    b.push(lppSecT(W.DX_TASKS));
+    var hasTask = pl.next && pl.next !== 'none' && !L.closed;
+    b.push(hasTask ? '<div class="lpp-tw"><table class="lpp-t">' + lppTh(W.DX_TASK_HEAD) + '<tbody><tr><td>' + lpxEsc(LPX.NEXT[pl.next] || pl.next) + '</td><td>' + lpxEsc(L.owner || W.NO_OWNER) + '</td><td class="' + (L.overdue ? 'lpx-due-over' : '') + '">' + lpxEsc(pl.due ? lpxDayWords(pl.due) : '—') + '</td><td>' + lppB(W.DX_TASK_OPEN, 'warn') + '</td></tr></tbody></table></div>' : lppEmpty(W.DX_NO_TASKS));
+    // Invitations: the app's one booking invite and its reminders
+    b.push(lppSecT(W.DX_INVITATIONS));
+    var I = L.invites || {};
+    if (I.invite) {
+      var ist = row.bookingStatus === 'Booked' ? 'booked' : I.expired ? 'expired' : 'sent';
+      var fu = [['r1', I.r1], ['r2', I.r2], ['r3', I.r3]].filter(function (x) { return x[1]; }).map(function (x) { return W.INV[x[0]] + ' ' + lppDay(x[1]); });
+      b.push('<div class="lpp-card lpp-inv"><div class="lpp-row"><b>' + lpxEsc(W.DX_INV_TITLE) + '</b>' + lppB(W.DX_INV_STATUS[ist], ist === 'expired' ? 'warn' : ist === 'booked' ? 'ok' : 'info')
+        + '<span class="lpp-small lpx-muted">' + lpxEsc(W.DX_PREPARED + ' ' + lppDay(I.invite)) + '</span></div>'
+        + '<div class="lpp-small">' + lpxEsc(W.DX_FOLLOWUPS + ' ' + (fu.length ? fu.join(' · ') : '—') + (I.expired ? ' · ' + W.INV.expired + ' ' + lppDay(I.expired) : '')) + '</div></div>');
+    } else b.push(lppEmpty(W.DX_NO_INV));
     // add a note (a remark)
     if (edit) {
       var pre = ['<option value="">' + lpxEsc(W.NOTE_PRESET) + '</option>'].concat(P.options.remarks.map(function (r) { return '<option value="' + lpxEsc(r.key) + '">' + lpxEsc(r.label) + '</option>'; }));
@@ -189,12 +254,6 @@ function lppDraw() {
         + (C.locks.fullName ? '<div class="lpx-sub">' + lpxEsc(W.CONTACT_LOCK) + '</div>' : '')
         + (edit ? '<div><button type="button" class="lpx-btn" id="lpp-c-save">' + lpxEsc(W.SAVE_DETAILS) + '</button> <span id="lpp-c-msg" class="lpx-msg" role="status"></span></div>' : '') + '</div>'));
     }
-    // possible matches
-    var msAll = L.matches || [], ms = msAll.slice(0, 10), msMore = msAll.length - ms.length;   // owner 12-20: first 10, then 'and N more'
-    b.push(lppSec(W.SEC.matches, ms.length ? '<ul class="lpp-matches">' + ms.map(function (m) {
-      return '<li><a href="' + lpxEsc(String(m.link || '').indexOf('/admin/') === 0 ? m.link : '#') + '" target="_blank" rel="noopener">' + lpxEsc(m.name || '—') + '</a> <span class="lpx-sub">' + lpxEsc(lppMatchWords(m, W)) + '</span>'
-        + (m.caseMissing ? ' ' + lpxPill('grey', W.CASE_NOT_FOUND) : '') + '</li>';
-    }).join('') + (msMore > 0 ? '<li class="lpx-sub">' + lpxEsc(W.MATCHES_MORE_A + msMore + W.MATCHES_MORE_B) + '</li>' : '') + '</ul><div class="lpx-sub">' + lpxEsc(W.MATCHES_NOTE) + '</div>' : '<div class="lpx-sub">' + lpxEsc(W.NO_MATCHES) + '</div>'));
   } else if (tab === 'history') {
     // key dates as the demo's timeline, newest first; the last remark in full; the notes (one Monday call, only when pressed)
     var D = L.dates, ev = [];
@@ -207,13 +266,27 @@ function lppDraw() {
     if (rm) b.push(lppSec(W.SEC.remark, '<div class="lpp-remark">' + lpxEsc(rm.text || rm.label) + '</div><div class="lpx-sub">' + lpxEsc([rm.by, rm.at ? lpxDayWords(new Date(rm.at).toISOString().slice(0, 10)) : ''].filter(Boolean).join(' · ')) + '</div>'));
     b.push(lppSec(W.SEC.notes, '<button type="button" class="lpx-btn" id="lpp-notes-btn">' + lpxEsc(W.LOAD_NOTES) + '</button><div id="lpp-notes"></div>'));
   } else if (tab === 'appts') {
-    var B = L.booking;
-    var bookHtml = lppDl([[W.BOOK.status, lpxEsc(B.status)], [W.BOOK.slot, lpxEsc(B.slot)], [W.BOOK.type, lpxEsc(B.type)], [W.BOOK.consultant, lpxEsc(B.consultant)], [W.BOOK.outcome, lpxEsc(B.outcome)], [W.BOOK.followUp, B.followUp ? lpxEsc(lpxDayWords(B.followUp)) : '']]);
-    b.push('<div class="lpp-card"><h3>' + lpxEsc(W.SEC.booking) + '</h3>' + (bookHtml || '<div class="lpx-sub">' + lpxEsc(W.BOOK.none) + '</div>') + '</div>');
+    // Appointments (the one consultation the lead carries), Payments (its kind and day only), Retainers (sent / signed)
+    var B = L.booking || {}, pay = X.payment;
+    b.push(lppSecT(W.DX_APPTS));
+    b.push(B.status || B.slot ? '<div class="lpp-tw"><table class="lpp-t">' + lppTh(W.DX_APPT_HEAD) + '<tbody><tr>' + [B.slot || '—', B.type || '—', B.consultant || '—', B.status || '—', B.outcome || '—', pay ? pay.label : '—'].map(function (v) { return '<td>' + lpxEsc(v) + '</td>'; }).join('') + '</tr></tbody></table></div>' : lppEmpty(W.DX_NO_APPTS));
+    b.push(lppSecT(W.DX_PAYMENTS));
+    var refund = typeof lpaRefundLink === 'function' ? lpaRefundLink(W, L.id, pay) : '';   // step 7: a link to the lead's own page
+    b.push(pay ? '<div class="lpp-tw"><table class="lpp-t">' + lppTh(W.DX_PAY_HEAD) + '<tbody><tr><td>' + lpxEsc(pay.day ? lpxDayWords(pay.day) : '—') + '</td><td>' + lppB(pay.label, pay.kind === 'waived' ? 'muted' : 'ok') + '</td>' + (refund ? '<td>' + refund + '</td>' : '') + '</tr></tbody></table></div>' : lppEmpty(W.DX_NO_PAYMENTS));
+    b.push(lppSecT(W.DX_RETAINERS));
+    var rSent = L.dates.retainerSent, rSig = L.dates.retainerSigned;
+    b.push(rSent || rSig ? '<div class="lpp-card lpp-inv"><div class="lpp-row"><b>' + lpxEsc(F.service || '—') + '</b>' + lppB(rSig ? W.DX_SIGNED : W.DX_SENT_SIG, rSig ? 'ok' : 'info') + '</div>'
+      + '<div class="lpp-small lpx-muted">' + lpxEsc([rSent ? W.DATES.retainerSent + ' ' + lpxDayWords(rSent) : '', rSig ? W.DATES.retainerSigned + ' ' + lpxDayWords(rSig) : ''].filter(Boolean).join(' · ')) + '</div>'
+      + (typeof lpaRetainerLinks === 'function' ? lpaRetainerLinks(W, L.id, rSent, rSig) : '') + '</div>' : lppEmpty(W.DX_NO_RETAINERS));
+  } else if (tab === 'comms') {
+    var IC = L.invites;
+    b.push(IC && IC.invite ? '<div class="lpp-card"><h3>' + lpxEsc(W.SEC.invites) + '</h3>' + lppDl([[W.INV.invite, lpxEsc(lppDay(IC.invite))], [W.INV.r1, lpxEsc(lppDay(IC.r1))], [W.INV.r2, lpxEsc(lppDay(IC.r2))], [W.INV.r3, lpxEsc(lppDay(IC.r3))], [W.INV.expired, lpxEsc(lppDay(IC.expired))]]) + '</div>' : lppEmpty(W.DX_NO_COMMS));
   } else {
-    var I = L.invites;
-    var invHtml = I && I.invite ? lppDl([[W.INV.invite, lpxEsc(lppDay(I.invite))], [W.INV.r1, lpxEsc(lppDay(I.r1))], [W.INV.r2, lpxEsc(lppDay(I.r2))], [W.INV.r3, lpxEsc(lppDay(I.r3))], [W.INV.expired, lpxEsc(lppDay(I.expired))]]) : '<div class="lpx-sub">' + lpxEsc(W.INV.none) + '</div>';
-    b.push('<div class="lpp-card"><h3>' + lpxEsc(W.SEC.invites) + '</h3>' + invHtml + '</div>');
+    // Consent & preferences (choice 6A): the website-form consent column, the Not Wanted list, the Newsletter outcome
+    var K = X.consent || {};
+    b.push('<div class="lpp-grid2"><div class="lpp-card"><h3>' + lpxEsc(W.DX_ENQ_HANDLING) + '</h3><p class="lpp-small">' + lpxEsc(W.DX_PERMISSION) + ' <b>' + lpxEsc(K.website || W.DX_NOT_RECORDED) + '</b></p>'
+      + '<p class="lpp-tiny">' + lpxEsc(W.DX_CONSENT_SRC) + '</p>' + (K.notWanted ? '<p class="lpp-small">' + lppB(W.DX_NOT_WANTED_LINE, 'bad') + '</p>' : '') + '</div>'
+      + '<div class="lpp-card"><h3>' + lpxEsc(W.DX_MKT) + '</h3>' + (K.newsletter ? '<p class="lpp-small">' + lpxEsc(W.DX_STATUS) + ' <b>' + lpxEsc(row.outcome || '—') + '</b></p>' : '<p class="lpp-small">' + lpxEsc(W.DX_NO_MKT) + '</p>') + '</div></div>');
   }
   h.push('<div class="lpp-dbody">' + b.join('') + '</div>');
   lppEl('lpp-body').innerHTML = h.join('');
@@ -225,6 +298,7 @@ function lppBind() {
   var c = lppEl('lpp-close'); if (c) c.onclick = lppClose;
   var cat = lppEl('lpp-cat'); if (cat) cat.onclick = function () { lcOpen(LPX.panel.lead.id); };
   var cat2 = lppEl('lpp-cat2'); if (cat2) cat2.onclick = function () { lcOpen(LPX.panel.lead.id); };
+  var sg = lppEl('lpp-sugg'); if (sg) sg.onclick = function () { lcOpen(LPX.panel.lead.id, sg.getAttribute('data-pick') || ''); };
   Array.prototype.forEach.call(document.querySelectorAll('[data-lppcat]'), function (x) { x.onclick = function () { lcOpen(LPX.panel.lead.id); }; });
   Array.prototype.forEach.call(document.querySelectorAll('[data-ptab]'), function (t) {
     t.onclick = function () { if (LPX.panel) { if (LPX.panelTab === 'overview' && LPX.panel.lead.contact) lppKeepContact(); LPX.panelTab = t.getAttribute('data-ptab'); lppDraw(); } };
@@ -234,6 +308,7 @@ function lppBind() {
   var ns = lppEl('lpp-note-save'); if (ns) ns.onclick = lppSaveNote;
   var cs = lppEl('lpp-c-save'); if (cs) cs.onclick = lppSaveContact;
   var nb = lppEl('lpp-notes-btn'); if (nb) nb.onclick = lppLoadNotes;
+  if (typeof lpaBind === 'function') lpaBind();   // exact-demo step 6: the four buttons
   var src = lppEl('lpp-c-source'); if (src) src.onchange = function () { if (LPX.panel && LPX.panel.lead.contact) { LPX.panel.lead.contact.sourceChannel = src.value; lppKeepContact(); lppDraw(); } };
 }
 /** Keep what was typed in the contact boxes across a redraw (the source picker redraws the referral box). */
@@ -315,9 +390,11 @@ function lppLoadNotes() {
     if (b) b.disabled = false;
     if (a.status !== 200) { box.textContent = (a.j && a.j.error) || W.NOTES_FAILED; return; }
     var list = a.j.notes || [];
-    box.innerHTML = list.length ? list.map(function (n) {
+    // "Webinar sent <day>" (plan note 5): only from these notes, shown in the Webinar pipeline row; none found = nothing said
+    if (a.j.webinarSent) { LPX.panelSent = LPX.panelSent || {}; LPX.panelSent[String(L.id)] = a.j.webinarSent; }
+    box.innerHTML = (a.j.webinarSent ? '<div class="lpp-small">' + lpxEsc(W.DX_WEBINAR_SENT + lpxDayWords(a.j.webinarSent)) + '</div>' : '') + (list.length ? list.map(function (n) {
       return '<div class="lpp-n"><div class="lpx-sub">' + lpxEsc([n.by, n.at ? lpxDayWords(String(n.at).slice(0, 10)) : ''].filter(Boolean).join(' · ')) + '</div><div class="lpp-remark">' + lpxEsc(n.body) + '</div></div>';
-    }).join('') : '<div class="lpx-sub">' + lpxEsc(W.NO_NOTES) + '</div>';
+    }).join('') : '<div class="lpx-sub">' + lpxEsc(W.NO_NOTES) + '</div>');
   }).catch(function () { if (b) b.disabled = false; box.textContent = W.NOTES_FAILED; });
 }
 
@@ -333,15 +410,17 @@ function lcTrap(ev, box, close) {
   if (ev.shiftKey && (at === first || !box.contains(at))) { ev.preventDefault(); last.focus(); }
   else if (!ev.shiftKey && (at === last || !box.contains(at))) { ev.preventDefault(); first.focus(); }
 }
-function lcOpen(id) {
+function lcOpen(id, pick) {
   var W = LPX.W, row = lppRowOf(id);
   if (!row) return;
+  // "Review using this suggestion" (choice 7A): pre-picked only for Urgent and Unclear; nothing is saved until Save
+  pick = pick === 'urgent-unclear' && LPX.CATORDER.indexOf(pick) >= 0 ? pick : '';
   LPX.lc = { id: String(id), row: row, pick: '', opener: document.activeElement };
   var block = lcBlock(row, W, LPX.CAT), can = lppCan();
   var opts = LPX.CATORDER.map(function (k) {
     return '<label class="lc-opt cat-' + lpxEsc(k) + '"><input type="radio" name="lc-cat" value="' + lpxEsc(k) + '"> ' + lpxEsc(LPX.CAT[k]) + '</label>';
   }).join('');
-  var h = '<div class="lc-box" role="dialog" aria-modal="true" aria-labelledby="lc-title"><h3 id="lc-title">' + lpxEsc(W.CL_TITLE) + '</h3>'
+  var h = '<div class="lc-box" role="dialog" aria-modal="true" aria-labelledby="lc-title"><h3 id="lc-title">' + lpxEsc(W.CL_TITLE + (W.CL_TITLE_NAME ? (row.name || '—') : '')) + '</h3>'
     + '<div class="lpx-name">' + lpxEsc(row.name || '—') + '</div><div class="lpx-sub">' + lpxEsc(W.CL_NOW + ' ' + lpxCatWord(row.home)) + '</div>';
   if (block) h += '<div class="lpp-note red" id="lc-block">' + lpxEsc(block) + '</div><div class="lc-acts"><a class="lpx-link" href="/admin/lead/' + encodeURIComponent(row.id) + '" target="_blank" rel="noopener">' + lpxEsc(W.OPEN_LEAD) + '</a> <button type="button" class="lpx-btn" id="lc-cancel">' + lpxEsc(W.CL_CANCEL) + '</button></div>';
   else {
@@ -362,6 +441,8 @@ function lcOpen(id) {
   ta.oninput = function () { lppEl('lc-count').textContent = lcReasonClean(ta.value).length + ' / 200'; };
   if (can) lppEl('lc-save').onclick = lcSubmit;
   var first = document.querySelectorAll('[name=lc-cat]')[0];
+  if (pick) Array.prototype.forEach.call(document.querySelectorAll('[name=lc-cat]'), function (r) { if (r.value === pick) { r.checked = true; LPX.lc.pick = pick; first = r; } });
+  if (LPX.lc.pick) lcWarn();
   if (first && first.focus) first.focus();
 }
 function lcWarn() {
@@ -400,8 +481,8 @@ function lcSubmit() {
     .catch(function () { b.disabled = false; msg.textContent = W.CL_FAILED; });
 }
 
-const PURE = [lcHeldText, lcResultText, lcReasonClean, lcBlock, lppMatchWords];
-const RUNTIME = [lppEl, lppCan, lppRowOf, lppFetch, lppOpen, lppClose, lppHeadButtons, lppKv, lppSec, lppDay, lppTabs, lppDl, lppDraw, lppBind, lppKeepContact,
+const PURE = [lcHeldText, lcResultText, lcReasonClean, lcBlock, lppMatchWords, lppDur, lppHeadLine, lppSteps];
+const RUNTIME = [lppEl, lppCan, lppRowOf, lppFetch, lppOpen, lppClose, lppHeadButtons, lppKv, lppSec, lppDay, lppB, lppTh, lppSecT, lppEmpty, lppTabs, lppDl, lppDraw, lppBind, lppKeepContact,
   lppCaseTypes, lppAfterSave, lppAnswer, lppBusy, lppSavePlan, lppSaveNote, lppSaveContact, lppLoadNotes, lcTrap, lcOpen, lcWarn, lcClose, lcSubmit];
 const LPP_FUNCTIONS = PURE.concat(RUNTIME);
 
@@ -469,6 +550,22 @@ const LPP_CSS = `
   .lpp-tl li { display:grid; grid-template-columns:120px 16px minmax(0, 1fr); gap:10px; padding:8px 0; font-size:14px; }
   .lpp-when { color:var(--lpx-muted); font-size:12.5px; text-align:right; }
   .lpp-dot { width:10px; height:10px; border-radius:50%; background:var(--lpx-gold); margin-top:5px; justify-self:center; box-shadow:0 0 0 3px var(--lpx-bg,#f5f4f0); }
+  .lpp-warn { border-left:3px solid #b54708; background:#fff1e5; color:#b54708; padding:10px 14px; border-radius:0 8px 8px 0; font-size:13.5px; margin-bottom:12px; }
+  .lpp-warn .lpx-btn { margin-left:6px; text-decoration:none; }
+  .lpp-mnote { margin:-6px 0 12px; }
+  .lpp-sect { display:flex; align-items:center; gap:10px; margin:22px 0 10px; }
+  .lpp-sect h2 { font-size:17px; margin:0; }
+  .lpp-b { display:inline-flex; align-items:center; gap:5px; border-radius:20px; padding:2px 10px; font-size:12.5px; font-weight:600; white-space:nowrap; line-height:1.5; }
+  .lpp-b.t-ok { background:#e7f6ee; color:#067647; } .lpp-b.t-warn { background:#fff1e5; color:#b54708; } .lpp-b.t-bad { background:#fdeceb; color:#b42318; }
+  .lpp-b.t-muted { background:#eeeff1; color:#4b5563; } .lpp-b.t-info { background:#e9effd; color:#1d4ed8; }
+  .lpp-small { font-size:13px; margin:4px 0 0; } .lpp-tiny { font-size:12px; color:var(--lpx-muted); margin:2px 0 0; }
+  .lpp-sugg { margin-top:6px; }
+  .lpp-tw { background:#fff; border:1px solid var(--lpx-line); border-radius:10px; overflow-x:auto; }
+  .lpp-t { width:100%; border-collapse:collapse; font-size:14px; }
+  .lpp-t th { text-align:left; font-size:12.5px; color:var(--lpx-muted); font-weight:600; padding:9px 12px; border-bottom:1px solid var(--lpx-line); background:var(--lpx-panel2,#faf9f6); }
+  .lpp-t td { padding:9px 12px; border-bottom:1px solid var(--lpx-line2); vertical-align:top; }
+  .lpp-t tr:last-child td { border-bottom:0; }
+  .lpp-inv { margin-bottom:8px; } .lpp-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
   .lc { position:fixed; inset:0; background:rgba(15,18,24,.4); z-index:320; display:flex; align-items:center; justify-content:center; padding:20px; }
   .lc-box { background:#fff; border-radius:14px; padding:18px 20px; width:min(620px, 100%); max-height:calc(100vh - 40px); overflow:auto; box-shadow:0 20px 60px rgba(0,0,0,.25); font-size:14px; }
   .lc-box h3 { margin:0 0 6px; font-size:17px; }

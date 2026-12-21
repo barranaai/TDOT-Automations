@@ -10,6 +10,8 @@
  *   pick({staff, classic}) -> { look:'new'|'old', why }   first match wins
  *   apiAllowed(staff) the new page's own addresses answer for this person
  *   extraBoardColumns() the two Lead Board columns the new page adds to the board copy ([] while off / not ready)
+ *   extraFactColumns()  the five Lead Board columns the side panel reads (exact-demo step 1), kept server-only on the copy
+ *                       ([] while off / not ready, so the board read is today's query text exactly)
  */
 
 const features = require('../../config/features');
@@ -67,6 +69,18 @@ function extraBoardColumns() {
   return [cols.country, cols.insideCanada].map((v) => String(v || '').trim()).filter(Boolean);
 }
 
+/**
+ * The side panel's facts (exact-demo plan step 1, owner 12-21 'approve all ★'): preferred contact, the website-form consent
+ * date column, the AI's tier opinion (with whether it disagrees) and the priority reasons. Read with the board copy only while
+ * the new page can show, and kept off the row's own keys (leadSnapshot FACTS) — no other page's answer changes.
+ */
+const FACT_KEYS = Object.freeze(['preferredContact', 'consentsAt', 'aiTierOpinion', 'aiDisagrees', 'priorityReasons']);
+function extraFactColumns() {
+  if (mode() === 'off' || !ready()) return [];
+  const cols = require('../data/newLeadsBoard.json').columns || {};
+  return FACT_KEYS.map((k) => String(cols[k] || '').trim()).filter(Boolean);
+}
+
 /** The Engine Controls line ('' while off): the approved words (design v3 new words) — a count of people, never an email. */
 function statusLine() {
   const m = mode();
@@ -78,4 +92,4 @@ function statusLine() {
   return `New Leads page: preview (LEADS_NEW_LOOK=preview). ${n} listed people see it; everyone else sees today's Leads page.`;
 }
 
-module.exports = { mode, ready, viewerEmails, pick, apiAllowed, extraBoardColumns, statusLine, MAX_VIEWERS };
+module.exports = { mode, ready, viewerEmails, pick, apiAllowed, extraBoardColumns, extraFactColumns, FACT_KEYS, statusLine, MAX_VIEWERS };

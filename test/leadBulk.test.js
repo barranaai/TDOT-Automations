@@ -222,7 +222,7 @@ test('words: the staff lines are byte-equal to the approved WORDS', () => {
   const mail = R.ncsfEmail({ byName: 'Melanie', rows: [{ name: 'A B', caseType: 'Study Permit' }], dayText: '19 Dec' });
   assert.equal(mail.subject, '1 leads marked No Current Service Fit');
   assert.equal(mail.text, 'Melanie marked these leads as No Current Service Fit today (19 Dec):\n• A B — Study Permit\nOpen the Leads page to see them or undo the change (Undo works for 30 days).');
-  for (const k of W.PENDING_APPROVAL) assert.ok((k.startsWith('BK_') || k.startsWith('BD_') || k.startsWith('DB_')) && W[k] !== undefined, k);   // BD_ = the board (part B), DB_ = the dashboard (12-21)
+  for (const k of W.PENDING_APPROVAL) assert.ok((k.startsWith('BK_') || k.startsWith('BD_') || k.startsWith('DB_') || k.startsWith('DX_')) && W[k] !== undefined, k);   // BD_ = the board (part B), DB_ = the dashboard (12-21), DX_ = the exact-demo round (12-21)
 });
 
 // ── T-meter ──────────────────────────────────────────────────────────────────
