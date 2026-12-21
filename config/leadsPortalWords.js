@@ -342,9 +342,5 @@ module.exports = Object.freeze({
   // Builder-written texts waiting for the owner's approval (a test lists them so they cannot ship unnoticed).
   // Every step-3 word approved by the owner (Faran, 2026-12-20); the dashboard's three builder words approved 2026-12-21.
   // Exact-demo round (12-21): the builder-written DX_ words below wait for the owner.
-  PENDING_APPROVAL: Object.freeze(['DX_LATEST_NOTE', 'DX_BRAND_SUB', 'DX_PUBLIC', 'DX_COMING_LATER', 'DX_LEAD_LIST', 'DX_SUGG_A', 'DX_FROM_PRIORITY',
-    'DX_AI_VIEW', 'DX_WEBINAR_SINCE', 'DX_WEBINAR_SENT', 'DX_CONSENT_SRC', 'DX_NOT_WANTED_LINE',
-    'DX_BTN_BOOKING_AS', 'DX_BOOKING_AS_TIP', 'DX_BOOK_TIP', 'DX_LINK_TIP', 'DX_BTN_WEBINAR_EMAIL', 'DX_SEND_INVITE', 'DX_INVITE_MSG',
-    'DX_FX_INVITE', 'DX_FX_REFER', 'DX_FX_WEBEMAIL', 'DX_NO_CONSENT', 'DX_FX_CLOSE', 'DX_SURE', 'DX_AGAIN_A', 'DX_AGAIN_B',
-    'DX_ALREADY_WEBINAR', 'DX_SAY_WHY']),
+  PENDING_APPROVAL: Object.freeze([])  // all exact-demo words approved by the owner 2026-12-21,
 });

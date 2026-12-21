@@ -450,7 +450,7 @@ test('steps 5-7: the inline-script rules hold; the page scripts parse (vm.Script
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   // the demo's own words (pages-leads.js:78-80, 247-252, 298, 306, 344) are not waiting; the builder words are
   for (const k of ['DX_QC_OWNER_FOR', 'DX_QC_NEXT_FOR', 'DX_QC_DUE', 'DX_BTN_INVITE', 'DX_BTN_REFER', 'DX_BTN_BOOK', 'DX_BTN_CLOSE', 'DX_BTN_RETAINER', 'DX_BTN_REFUND', 'DX_BTN_SIGNED', 'DX_CANCEL', 'DX_CLOSE_OK', 'DX_REASON', 'DX_CHOOSE']) assert.ok(!W0.PENDING_APPROVAL.includes(k), k);
-  for (const k of ['DX_BTN_BOOKING_AS', 'DX_BTN_WEBINAR_EMAIL', 'DX_SEND_INVITE', 'DX_INVITE_MSG', 'DX_FX_INVITE', 'DX_FX_REFER', 'DX_FX_WEBEMAIL', 'DX_NO_CONSENT', 'DX_FX_CLOSE', 'DX_SURE', 'DX_AGAIN_A', 'DX_AGAIN_B', 'DX_ALREADY_WEBINAR', 'DX_SAY_WHY', 'DX_BOOK_TIP', 'DX_LINK_TIP', 'DX_BOOKING_AS_TIP']) assert.ok(W0.PENDING_APPROVAL.includes(k), k);
+  for (const k of ['DX_BTN_BOOKING_AS', 'DX_BTN_WEBINAR_EMAIL', 'DX_SEND_INVITE', 'DX_INVITE_MSG', 'DX_FX_INVITE', 'DX_FX_REFER', 'DX_FX_WEBEMAIL', 'DX_NO_CONSENT', 'DX_FX_CLOSE', 'DX_SURE', 'DX_AGAIN_A', 'DX_AGAIN_B', 'DX_ALREADY_WEBINAR', 'DX_SAY_WHY', 'DX_BOOK_TIP', 'DX_LINK_TIP', 'DX_BOOKING_AS_TIP']) assert.ok(!W0.PENDING_APPROVAL.includes(k) && typeof W0[k] === 'string', k);
   assert.equal(W0.DX_BTN_INVITE, 'Prepare booking invitation'); assert.equal(W0.DX_BTN_REFER, 'Refer to webinar pipeline'); assert.equal(W0.DX_BTN_CLOSE, 'Record closure');
   const all = JSON.stringify(Object.fromEntries(Object.entries(W0).filter(([k]) => k.startsWith('DX_')))).toLowerCase();
   for (const bad of ['credit', 'token', 'folder', 'account id']) assert.ok(!all.includes(bad), bad);

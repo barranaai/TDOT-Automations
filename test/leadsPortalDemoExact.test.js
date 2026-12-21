@@ -121,7 +121,7 @@ test('step 2 words: the demo\'s words on this page only; builder words listed fo
   assert.deepEqual(UI.lpxBadges(row, '2026-12-07', now, W).map((x) => x.text), ['deadline passed', 'Possible duplicate']);
   assert.deepEqual(UI.lpxBadges(row, '2026-12-07', now, W0).map((x) => x.text), ['Not reviewed in 24 h', 'Possible match (2)']);
   for (const k of W0.PENDING_APPROVAL) assert.ok(k.startsWith('DX_') && W0[k] !== undefined, k);
-  for (const k of ['DX_LATEST_NOTE', 'DX_COMING_LATER', 'DX_LEAD_LIST', 'DX_SUGG_A', 'DX_WEBINAR_SINCE', 'DX_WEBINAR_SENT', 'DX_CONSENT_SRC']) assert.ok(W0.PENDING_APPROVAL.includes(k), k);
+  for (const k of ['DX_LATEST_NOTE', 'DX_COMING_LATER', 'DX_LEAD_LIST', 'DX_SUGG_A', 'DX_WEBINAR_SINCE', 'DX_WEBINAR_SENT', 'DX_CONSENT_SRC']) assert.ok(!W0.PENDING_APPROVAL.includes(k) && typeof W0[k] === 'string', k);
   const all = JSON.stringify(Object.fromEntries(Object.entries(W0).filter(([k]) => k.startsWith('DX_')))).toLowerCase();
   for (const bad of ['credit', 'token', 'folder', 'account id']) assert.ok(!all.includes(bad), bad);
 });
