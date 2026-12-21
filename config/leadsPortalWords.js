@@ -199,7 +199,65 @@ module.exports = Object.freeze({
   BD_TABLE: 'Table', BD_BOARD: 'Board', BD_COLUMNS: 'Board columns', BD_BY_CATEGORY: 'By category', BD_BY_STAGE: 'By stage',
   BD_PICK: 'Column to show',
   BD_STAGE_NOTE: 'Stage columns are for looking only. To move a lead, use Move to… or the By category board.',
+  // ── Demo-match round (owner 12-21 'approve all ★, build it'): every word below is the demo's own, taken verbatim
+  // from TDOT Lead Portal Demo (pages-leads.js / ui.js), so none waits for approval.
+  DM_LEDE: 'Every enquiry, its qualification, its stage and who owns the next action.',   // pages-leads.js:48 (first sentence)
+  DM_REMOVE_FILTER: 'Remove filter',                                                        // pages-leads.js:44 (chip ×)
+  DM_EMPTY_HINT: 'Try another saved view or clear filters.',                                // pages-leads.js:110
+  DM_BULK_OWNER: 'Assign owner…', DM_BULK_NEXT: 'Set next action…', DM_BULK_CLASSIFY: 'Classify…',   // pages-leads.js:106-108
+  DM_TABS: Object.freeze({ overview: 'Enquiry & actions', history: 'Activity timeline', appts: 'Appointments & payments', comms: 'Communications' }),   // pages-leads.js:218
+  DM_ENQUIRY: 'Enquiry', DM_QUAL_OWN: 'Qualification & ownership',                         // pages-leads.js:255, 267
+  DM_ADD_NOTE: 'Add note',                                                                  // pages-leads.js:247
+  DM_NO_EMAIL: 'No email', DM_NO_PHONE: 'No phone',                                         // pages-leads.js:221
+  DM_CLOSE_X: '✕ Close',                                                                    // pages-leads.js:222
+  // ── The Leads dashboard (owner 12-21, the third view). Every DB_ word is the demo's own, verbatim from
+  // TDOT Lead Portal Demo pages-dash.js / viz.js / pages-leads.js, except the three listed in PENDING_APPROVAL.
+  DB_VIEW: 'Dashboard',                                                                      // pages-dash.js:76 (h1)
+  DB_LEDE: 'Lead counts, stages and reports for the dates you choose. Every number comes straight from the lead board and opens the matching leads.',   // pages-dash.js:76
+  DB_PRINT: '⎙ Print / save PDF', DB_FULL: '⤓ Download full report', DB_TABLE_CSV: '⤓ This table (CSV)',   // pages-dash.js:77, 135
+  DB_RECEIVED_ONE: 'lead received', DB_RECEIVED_MANY: 'leads received',                      // pages-dash.js:42
+  DB_CUSTOM: 'Custom range',                                                                 // pages-dash.js:22
+  DB_SWAPPED: 'Start was after end, so the dates were swapped',                              // pages-dash.js:48
+  DB_KEY: 'Key figures',                                                                     // pages-dash.js:79
+  DB_TILES: Object.freeze({ newLeads: 'New leads', review: 'Need review', urgent: 'Urgent', booked: 'Booked', consulted: 'Consulted', rate: 'Booking rate' }),   // pages-dash.js:69-74
+  DB_VS_PREV: 'vs previous', DB_DAYS: 'days',                                                // pages-dash.js:69
+  DB_SUB_REVIEW: 'Not yet classified', DB_SUB_URGENT: 'Urgent and Ready + Unclear',          // pages-dash.js:70-71
+  DB_SUB_BOOKED: 'Stage = Booked', DB_SUB_CONSULTED: 'Stage = Consulted',                    // pages-dash.js:72-73
+  DB_OF: 'of', DB_LEADS: 'leads',                                                            // pages-dash.js:74 ('X of N leads')
+  DB_TIP_NEW: 'Enquiries received in the selected dates.',                                   // pages-dash.js:69
+  DB_TIP_REVIEW: 'Qualification is still Unreviewed.',                                       // pages-dash.js:70
+  DB_TIP_URGENT: 'Open leads qualified Urgent and Ready or Urgent and Unclear.',              // pages-dash.js:71
+  DB_OPEN_THESE: 'Open these leads.',                                                        // pages-dash.js:80
+  DB_TREND: 'Leads over time', DB_PER: 'Per', DB_PEAK: 'peak',                               // pages-dash.js:99
+  DB_UNITS: Object.freeze({ day: 'day', week: 'week', month: 'month' }),                     // pages-dash.js:99
+  DB_UNIT_HEAD: Object.freeze({ day: 'Day', week: 'Week starting', month: 'Month' }),        // pages-dash.js:104
+  DB_SHOW_TABLE: 'Show as data table', DB_RECEIVED: 'Received',                              // pages-dash.js:104, 102
+  DB_STAGE: 'Current stage', DB_WHERE: 'Where the', DB_ARE_NOW: 'leads are now',             // pages-dash.js:108
+  DB_STAGE_NOTE: 'Stage buttons open the board filtered by that stage for the same dates.',  // pages-dash.js:110
+  DB_SOURCES: 'Where leads came from', DB_TOP: 'Top channel:', DB_REFERRALS: 'Referrals',    // pages-dash.js:90, viz.js:76
+  DB_NO_LEADS: 'No leads in this view.', DB_SOURCE: 'Source:',                               // viz.js:78, 80
+  // the demo's channel names (viz.js CHANNELS; 'Referral' is the demo's own source word, seed.js); 'Other' is our own
+  // Source / Reference value (config/leadSources.js)
+  DB_CH: Object.freeze({ referral: 'Referral', website: 'Website', phone: 'Phone calls', social: 'Social media', whatsapp: 'WhatsApp', email: 'Email', webinar: 'Webinar', walkin: 'Walk-in', other: 'Other', none: 'Not recorded' }),
+  DB_QUAL: 'Qualification', DB_QUAL_NOTE: 'Human-reviewed category',                         // pages-dash.js:114
+  DB_REPORTS: 'Detailed reports',                                                            // pages-dash.js:134
+  DB_TABS: Object.freeze({ stages: 'Stages', qual: 'Qualification', services: 'Services', team: 'Team' }),   // pages-dash.js:120
+  DB_TITLES: Object.freeze({ stages: 'Current stage', qual: 'Qualification', services: 'Services requested', team: 'Team workload' }),   // pages-dash.js:125-129
+  DB_HEADS: Object.freeze({
+    stages: Object.freeze(['Stage', 'Leads', '% of leads', 'Overdue next action']),
+    qual: Object.freeze(['Qualification', 'Leads', '% of leads', 'Still open', 'Closed']),
+    services: Object.freeze(['Service', 'Leads', '% of leads', 'Urgent', 'Booked or consulted']),
+    team: Object.freeze(['Owner', 'Leads', 'Need review', 'Overdue', 'Booked or consulted']),
+  }),                                                                                        // pages-dash.js:125-129
+  DB_NO_DATA: 'No data for these dates.',                                                    // pages-dash.js:137
+  DB_FILE: 'TDOT', DB_FILE_FULL: 'TDOT lead report',                                     // pages-dash.js:144-146 (file names)
+  DB_DATES: 'Dates', DB_LEADS_RECEIVED: 'Leads received',                                    // pages-dash.js:145
+  DB_DRILL: 'Drill-down:', DB_DRILL_X: 'Remove drill-down filter',                           // pages-leads.js:45
+  // builder-written (PENDING_APPROVAL): the rate's hover, the counting note under the tiles, the report file's first line
+  DB_RATE_TIP: 'Booked (consulted included), divided by the new leads in these dates plus the booked leads that have left the Leads list.',
+  DB_COUNT_NOTE: 'Booked and Consulted are counted as on the Leads page: everyone since 10 Nov 2026, Not Wanted left out. The Reporting page counts consultations differently, so its numbers can differ.',
+  DB_REPORT_HEAD: 'TDOT Immigration lead report',
   // Builder-written texts waiting for the owner's approval (a test lists them so they cannot ship unnoticed).
-  // Empty: every step-3 word approved by the owner (Faran, 2026-12-20).
-  PENDING_APPROVAL: Object.freeze([]),
+  // Every step-3 word approved by the owner (Faran, 2026-12-20); the dashboard's three builder words wait.
+  PENDING_APPROVAL: Object.freeze(['DB_RATE_TIP', 'DB_COUNT_NOTE', 'DB_REPORT_HEAD']),
 });

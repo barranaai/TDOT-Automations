@@ -67,23 +67,28 @@ function lpkOffLine(n, W) { return n > 0 ? n + W.BD_OFF_B : ''; }
 
 // ── The page at run time (browser only) ──────────────────────────────────────
 
-/* global document, localStorage, LPK_MODE_KEY, LPX, lpxTable, lpxEl, lpxEsc, lpxCatWord, lpxStageWord, lpxStageOf, lpxPill, lpxBadges, lpxDayWords, lppOpen, lppRowOf, lcOpen, lcWarn, lcBlock */
+/* global document, localStorage, LPK_MODE_KEY, LPX, lpxTable, lpxEl, lpxEsc, lpxCatWord, lpxStageWord, lpxStageOf, lpxPill, lpxBadges, lpxDayWords, lpxAvatar, lpxSrcChip, lppOpen, lppRowOf, lcOpen, lcWarn, lcBlock */
 function lpkEl(id) { return document.getElementById(id); }
 function lpkWord(by, k) { return by === 'stage' ? lpxStageWord(k) : lpxCatWord(k); }
 function lpkCard(row, by, drag) {
   var W = LPX.W, id = String(row.id);
   var b = lpxBadges(row, LPX.data.today, Date.now(), W).map(function (x) { return ' ' + lpxPill(x.cls, x.text); }).join('');
+  // demo card: avatar + name with the service under it, the source chip, the other grouping's label (+ booking), next action + due, owner footer
   var other = by === 'stage'
     ? lpxPill('cat cat-' + lpxEsc(row.home || 'none'), lpxCatWord(row.home))
     : lpxPill('stg st-' + lpxEsc(lpxStageOf(row)), lpxStageWord(lpxStageOf(row)));
+  var booking = row.bookingStatus && row.bookingStatus !== 'Cancelled' ? ' ' + lpxPill('blue', row.bookingStatus) : '';
   var next = LPX.NEXT[row.nextStep] || row.nextStep || '';
   var held = lcBlock(row, W, LPX.CAT);
-  return '<div class="lpk-card' + (row.test ? ' test' : '') + '" data-card="' + lpxEsc(id) + '" tabindex="0" role="button"' + (drag ? ' draggable="true"' : '') + '>'
-    + '<div class="lpx-name">' + lpxEsc(row.name || '—') + '</div>' + (b ? '<div>' + b + '</div>' : '')
-    + '<div class="lpk-meta">' + other + ' <span>' + lpxEsc(row.owner || W.NO_OWNER) + '</span></div>'
-    + (next ? '<div class="lpx-sub">' + lpxEsc(next + (row.due ? ' · ' + lpxDayWords(row.due) : '')) + '</div>' : '')
+  return '<div class="lpk-card qa-' + lpxEsc(row.home || 'none') + (row.test ? ' test' : '') + '" data-card="' + lpxEsc(id) + '" tabindex="0" role="button"' + (drag ? ' draggable="true"' : '') + '>'
+    + '<div class="lpk-ch">' + lpxAvatar(row.name, '') + '<div><b class="lpx-name">' + lpxEsc(row.name || '—') + '</b><span class="lpx-sub">' + lpxEsc(row.service || '—') + '</span></div></div>'
+    + (b ? '<div>' + b + '</div>' : '')
+    + '<div>' + lpxSrcChip(row.source, W) + '</div>'
+    + '<div class="lpk-meta">' + other + booking + '</div>'
+    + (next ? '<div class="lpk-next">' + lpxEsc(next) + (row.due ? ' · <span class="' + (row.overdue ? 'lpx-due-over' : 'lpx-muted') + '">' + lpxEsc(lpxDayWords(row.due)) + '</span>' : '') + '</div>' : '')
     + (held ? '<div class="lpk-held">' + lpxEsc(held) + '</div>' : '')
-    + '<button type="button" class="lpx-link lpk-move" data-move="' + lpxEsc(id) + '">' + lpxEsc(W.BD_MOVE) + '</button>'
+    + '<div class="lpk-f">' + lpxAvatar(row.owner, 'sm') + '<span class="lpx-sub">' + lpxEsc(row.owner || W.NO_OWNER) + '</span>'
+    + '<button type="button" class="lpx-link lpk-move" data-move="' + lpxEsc(id) + '">' + lpxEsc(W.BD_MOVE) + '</button></div>'
     + '</div>';
 }
 /** PURE. The saved Table / Board choice -> true for the board; anything else (none, unreadable) -> the table. */
@@ -124,14 +129,14 @@ function lpkDraw() {
     var lim = lpkLimit(x.rows.length, (B.more[by + ':' + x.key]) || 0);
     var cls = by === 'stage' ? 'st-' + x.key : 'cat-' + x.key;
     return '<section class="lpk-col ' + lpxEsc(cls) + (x.key === B.pick ? ' pick' : '') + '" data-lpk-col="' + lpxEsc(x.key) + '" aria-label="' + lpxEsc(lpkWord(by, x.key)) + '">'
-      + '<h3 class="lpk-h"><span>' + lpxEsc(lpkWord(by, x.key)) + '</span> <span class="lpx-tn">' + x.rows.length + '</span></h3>'
+      + '<h3 class="lpk-h"><span>' + (by === 'stage' ? lpxEsc(lpkWord(by, x.key)) : lpxPill('cat cat-' + lpxEsc(x.key), lpkWord(by, x.key))) + '</span> <span class="lpx-tn">' + x.rows.length + '</span></h3>'
       + '<div class="lpk-cards">' + x.rows.slice(0, lim).map(function (row) { return lpkCard(row, by, drag); }).join('') + '</div>'
       + (lim < x.rows.length ? '<button type="button" class="lpx-btn lpk-more" data-more="' + lpxEsc(x.key) + '">' + lpxEsc(W.BD_MORE) + '</button>' : '')
       + '</section>';
   }).join('');
   var note = by === 'stage' ? '<div class="lpx-sub lpk-note">' + lpxEsc(W.BD_STAGE_NOTE) + '</div>' : '';
   var offLine = lpkOffLine(c.off, W);
-  box.innerHTML = pick + note + (shown.length ? '' : '<div class="lpx-empty">' + lpxEsc(W.EMPTY) + '</div>')
+  box.innerHTML = pick + note + (shown.length ? '' : '<div class="lpx-empty lpk-empty"><b>' + lpxEsc(W.EMPTY) + '</b>' + lpxEsc(W.DM_EMPTY_HINT) + '</div>')
     + '<div class="lpk-cols">' + cols + '</div>' + (offLine ? '<div class="lpx-msg lpk-off">' + lpxEsc(offLine) + '</div>' : '')
     + '<div id="lpk-msg" class="lpx-msg" role="status" aria-live="polite"></div>';
   lpkEl('lpk-pick').onchange = function () { B.pick = lpkEl('lpk-pick').value; lpkDraw(); };
@@ -220,43 +225,50 @@ const LPK_FUNCTIONS = PURE.concat(RUNTIME);
 /** The board script (after the lpx, lpp and lpb scripts: it uses LPX and their helpers). */
 function buildLpkScript() { return 'var BOARD_STEP = ' + BOARD_STEP + ';\nvar LPK_MODE_KEY = ' + JSON.stringify(MODE_KEY) + ';\n' + LPK_FUNCTIONS.map((f) => f.toString()).join('\n') + '\n'; }
 
-/** The toggle (in the tools row) and the by-picker; e = the page's HTML escaper. */
+/** The Table | Board | Dashboard toggle (top right, the demo's joined switch); e = the page's HTML escaper. */
 function toggleHtml(e, W) {
-  return `<span class="lpk-toggle" role="group" aria-label="${e(W.VIEW)}"><button type="button" class="lpx-btn on" id="lpk-table" aria-pressed="true">${e(W.BD_TABLE)}</button><button type="button" class="lpx-btn" id="lpk-board-btn" aria-pressed="false">${e(W.BD_BOARD)}</button></span>
-      <select id="lpk-by" aria-label="${e(W.BD_COLUMNS)}" style="display:none"><option value="category">${e(W.BD_BY_CATEGORY)}</option><option value="stage">${e(W.BD_BY_STAGE)}</option></select>`;
+  return `<span class="lpk-toggle" role="group" aria-label="${e(W.VIEW)}"><button type="button" class="lpx-btn on" id="lpk-table" aria-pressed="true">${e(W.BD_TABLE)}</button><button type="button" class="lpx-btn" id="lpk-board-btn" aria-pressed="false">${e(W.BD_BOARD)}</button><button type="button" class="lpx-btn" id="lpd-btn" aria-pressed="false">${e(W.DB_VIEW)}</button></span>`;
+}
+/** The board's column picker (in the tools row, shown with the board). */
+function byHtml(e, W) {
+  return `<select id="lpk-by" aria-label="${e(W.BD_COLUMNS)}" style="display:none"><option value="category">${e(W.BD_BY_CATEGORY)}</option><option value="stage">${e(W.BD_BY_STAGE)}</option></select>`;
 }
 const LPK_HTML = '<div id="lpk" class="lpk" style="display:none"></div>';
 
 // Demo colours as step 1 (the category and stage colours of leadsPortalUi). Phone: one column at a time + the picker.
 const LPK_CSS = `
-  .lpk-toggle { display:inline-flex; }
-  .lpk-toggle .lpx-btn { border-radius:0; } .lpk-toggle .lpx-btn:first-child { border-radius:9px 0 0 9px; } .lpk-toggle .lpx-btn:last-child { border-radius:0 9px 9px 0; border-left:0; }
-  .lpk-toggle .lpx-btn.on { background:var(--lpx-gold-bg); border-color:#e5cf96; color:var(--lpx-gold-ink); }
+  .lpk-toggle { display:inline-flex; border:1px solid var(--lpx-line); border-radius:8px; overflow:hidden; background:#fff; }
+  .lpk-toggle .lpx-btn { border:0; border-radius:0; min-height:38px; padding:6px 12px; font-size:13px; color:var(--lpx-ink2); background:none; }
+  .lpk-toggle .lpx-btn.on { background:#1f2733; color:#fff; }
   .lpk-pick { display:none; }
-  .lpk-cols { display:flex; gap:10px; overflow-x:auto; align-items:flex-start; padding-bottom:8px; }
-  .lpk-col { flex:0 0 260px; background:#faf9f6; border:1px solid var(--lpx-line); border-top:4px solid var(--kc,#94a3b8); border-radius:12px; padding:8px; min-height:80px; }
-  .lpk-col.over { background:var(--lpx-gold-bg); outline:2px dashed #e5cf96; }
-  .lpk-col.st-new, .lpk-col.st-invite, .lpk-col.st-reminder1, .lpk-col.st-reminder2, .lpk-col.st-reminder3, .lpk-col.st-expired, .lpk-col.st-other { --kc:var(--sc); }
-  .lpk-col.cat-none { --kc:#6b21a8; } .lpk-col.cat-urgent-ready { --kc:#d64545; } .lpk-col.cat-urgent-unclear { --kc:#e07a2e; }
-  .lpk-col.cat-standard-ready { --kc:#2f9e5b; } .lpk-col.cat-future { --kc:#3b6fe0; } .lpk-col.cat-no-fit { --kc:#64748b; } .lpk-col.cat-getting-info { --kc:#0f9488; }
-  .lpk-h { display:flex; justify-content:space-between; align-items:center; font-size:12.5px; margin:2px 4px 8px; color:var(--lpx-ink); }
-  .lpk-cards { display:flex; flex-direction:column; gap:6px; }
-  .lpk-card { background:#fff; border:1px solid var(--lpx-line); border-radius:10px; padding:8px 10px; font-size:12.5px; cursor:pointer; }
+  .lpk-cols { display:flex; gap:12px; overflow-x:auto; align-items:flex-start; padding-bottom:10px; }
+  .lpk-col { flex:0 0 268px; background:#faf9f6; border:1px solid var(--lpx-line); border-radius:10px; display:flex; flex-direction:column; max-height:calc(100vh - 250px); }
+  .lpk-col.over { outline:2px dashed var(--lpx-gold); outline-offset:-2px; }
+  .lpk-h { display:flex; justify-content:space-between; align-items:center; font-size:14px; margin:0; padding:12px 14px 8px; color:var(--lpx-ink); }
+  .lpk-h .lpx-tn { background:none; padding:0; font-size:14px; font-weight:400; color:var(--lpx-muted); }
+  .lpk-cards { overflow-y:auto; padding:4px 10px 10px; display:flex; flex-direction:column; gap:8px; min-height:60px; }
+  .lpk-card { background:#fff; border:1px solid var(--lpx-line); border-left:4px solid var(--qa,var(--lpx-line)); border-radius:8px; padding:10px 12px; font-size:13px; cursor:pointer; display:flex; flex-direction:column; gap:6px; box-shadow:0 1px 2px rgba(0,0,0,.04); transition:transform .12s, box-shadow .12s; }
+  .lpk-card:hover { border-color:var(--lpx-gold); border-left-color:var(--qa,var(--lpx-line)); transform:translateY(-2px); box-shadow:0 8px 20px rgba(0,0,0,.08); }
   .lpk-card[draggable=true] { cursor:grab; }
   .lpk-card.test { opacity:.6; }
-  .lpk-meta { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-top:4px; color:var(--lpx-ink2); }
-  .lpk-held { background:#fdeceb; color:#b42318; border-radius:6px; padding:4px 6px; margin-top:4px; font-size:11.5px; }
-  .lpk-move { margin-top:4px; padding:0; }
-  .lpk-more { margin-top:8px; width:100%; justify-content:center; }
+  .lpk-ch { display:flex; gap:10px; align-items:center; }
+  .lpk-ch > div { display:flex; flex-direction:column; }
+  .lpk-ch .lpx-name { font-size:14px; }
+  .lpk-meta { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .lpk-f { display:flex; gap:6px; align-items:center; border-top:1px solid var(--lpx-line2); padding-top:6px; }
+  .lpk-held { background:#fdeceb; color:#b42318; border-radius:6px; padding:4px 6px; font-size:12px; }
+  .lpk-move { margin-left:auto; padding:0; font-size:12.5px; }
+  .lpk-more { margin:0 10px 10px; justify-content:center; }
   .lpk-off, .lpk-note { margin:6px 2px; }
   @media (max-width: 760px) {
     .lpk-pick { display:block; width:100%; margin-bottom:8px; border:1px solid var(--lpx-line); border-radius:8px; padding:8px; font:inherit; font-size:16px; background:#fff; }
     .lpk-cols { display:block; overflow:visible; }
-    .lpk-col { display:none; }
+    .lpk-col { display:none; max-height:none; }
     .lpk-col.pick { display:block; }
+    .lpk-cards { overflow:visible; }
     .lpk-card[draggable=true] { cursor:pointer; }
   }
   @media (pointer: coarse) { .lpk-card[draggable=true] { -webkit-user-drag:none; cursor:pointer; } }
 `;
 
-module.exports = { buildLpkScript, LPK_FUNCTIONS, PURE, RUNTIME, LPK_HTML, LPK_CSS, toggleHtml, BOARD_STEP, lpkOff, lpkColumns, lpkLimit, lpkCanDrop, lpkDropOk, lpkOffLine, lpkModeOf, MODE_KEY };
+module.exports = { buildLpkScript, LPK_FUNCTIONS, PURE, RUNTIME, LPK_HTML, LPK_CSS, toggleHtml, byHtml, BOARD_STEP, lpkOff, lpkColumns, lpkLimit, lpkCanDrop, lpkDropOk, lpkOffLine, lpkModeOf, MODE_KEY };

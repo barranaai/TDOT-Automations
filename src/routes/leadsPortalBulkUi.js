@@ -58,8 +58,20 @@ function lpbButtons() {
     b.disabled = !can;
     b.title = can ? '' : W.SIGN_IN_CHANGE;
   });
+  // the demo's two pickers on the bar: a pick opens the same Start pop-up with that choice made
+  var o = lpbEl('lpb-owner'), roster = (LPX.data && LPX.data.roster) || [];
+  var rkey = roster.join('|');
+  if (o && o.getAttribute && o.getAttribute('data-n') !== rkey) {
+    o.innerHTML = '<option value="">' + lpxEsc(W.DM_BULK_OWNER) + '</option>' + roster.map(function (x) { return '<option value="' + lpxEsc(x) + '">' + lpxEsc(x) + '</option>'; }).join('');
+    if (o.setAttribute) o.setAttribute('data-n', rkey);
+  }
+  var nx = lpbEl('lpb-next');
+  if (nx && nx.getAttribute && nx.getAttribute('data-n') !== '1') {
+    nx.innerHTML = '<option value="">' + lpxEsc(W.DM_BULK_NEXT) + '</option>' + Object.keys(LPX.NEXT).filter(function (k) { return k !== 'close'; }).map(function (k) { return '<option value="' + lpxEsc(k) + '">' + lpxEsc(LPX.NEXT[k]) + '</option>'; }).join('');
+    if (nx.setAttribute) nx.setAttribute('data-n', '1');
+  }
 }
-function lpbOpen(kind) {
+function lpbOpen(kind, preset) {
   var W = LPX.W, n = Object.keys(LPX.ticks || {}).length;
   if (!n || !lpbCan()) return;
   LPX.lpb.kind = kind; LPX.lpb.pick = '';
@@ -89,7 +101,9 @@ function lpbOpen(kind) {
     var ta = lpbEl('lpb-reason');
     ta.oninput = function () { lpbEl('lpb-count').textContent = lcReasonClean(ta.value).length + ' / 200'; };
   }
-  var first = lpbEl('lpb-val') || document.querySelector('[name=lpb-cat]');
+  var val = lpbEl('lpb-val');
+  if (val && preset) val.value = preset;
+  var first = val || document.querySelector('[name=lpb-cat]');
   if (first && first.focus) first.focus();
 }
 function lpbClose() {
@@ -190,8 +204,9 @@ function lpbPoll(soon) {
 }
 function lpbStart() {
   LPX.lpb = { can: null, kind: '', pick: '', timer: null, last: null, ncsfOk: false };
-  lpbEl('lpb-owner').onclick = function () { lpbOpen('owner'); };
-  lpbEl('lpb-next').onclick = function () { lpbOpen('next'); };
+  var pickTo = function (id, kind) { var el = lpbEl(id); el.onchange = function () { var v = el.value; el.value = ''; if (v) lpbOpen(kind, v); }; };
+  pickTo('lpb-owner', 'owner');
+  pickTo('lpb-next', 'next');
   lpbEl('lpb-classify').onclick = function () { lpbOpen('classify'); };
   lpbButtons();
   lpbPoll(false);
@@ -205,9 +220,9 @@ function buildLpbScript() { return LPB_FUNCTIONS.map((f) => f.toString()).join('
 
 /** The three change buttons, put on the existing bar before Export selected (e = the page's HTML escaper). */
 function barButtonsHtml(e, W) {
-  return `<button type="button" class="lpx-btn" id="lpb-owner">${e(W.BK_OWNER)}</button>
-      <button type="button" class="lpx-btn" id="lpb-next">${e(W.BK_NEXT)}</button>
-      <button type="button" class="lpx-btn" id="lpb-classify">${e(W.BK_CLASSIFY)}</button>`;
+  return `<select id="lpb-owner" aria-label="${e(W.BK_OWNER)}"><option value="">${e(W.DM_BULK_OWNER)}</option></select>
+      <select id="lpb-next" aria-label="${e(W.BK_NEXT)}"><option value="">${e(W.DM_BULK_NEXT)}</option></select>
+      <button type="button" class="lpx-btn sm" id="lpb-classify">${e(W.DM_BULK_CLASSIFY)}</button>`;
 }
 const LPB_HTML = '<div id="lpb-status" class="lpb-status" style="display:none"></div>\n  <div id="lpb-dlg" class="lc" style="display:none"></div>';
 
@@ -218,7 +233,7 @@ const LPB_CSS = `
   .lpb-admin { margin-top:6px; }
   .lpb-ncsf { background:#fdeceb; border-radius:8px; padding:8px 10px; margin-top:6px; color:#7a1d14; }
   .lpb-ncsf div { margin:4px 0 8px; }
-  .lpx-bar .lpx-btn[disabled] { opacity:.45; cursor:not-allowed; }
+  .lpx-bar .lpx-btn[disabled], .lpx-bar select[disabled] { opacity:.45; cursor:not-allowed; }
   @media (max-width: 760px) {
     .lpb-status { position:fixed; left:8px; right:8px; bottom:64px; z-index:5; }
     .lpx-bar { flex-wrap:wrap; }

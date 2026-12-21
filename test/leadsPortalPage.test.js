@@ -250,7 +250,8 @@ test('2b the page script runs: load, render every tab, group, page, tick, contac
   vm.runInContext(UI.buildLpxScript({ words: W2, cat: require('../config/leadCategoryWords').DEMO, catOrder: require('../config/leadCategoryWords').ORDER, next: {} }), ctx);
   vm.runInContext('lpxStart()', ctx);
   await new Promise((r) => setImmediate(r));
-  assert.match(els['lpx-count'].textContent, /^1 open lead · all dates$/);
+  assert.match(els['lpx-count'].innerHTML.replace(/<[^>]+>/g, ''), /^1 open lead · all dates$/);   // the number is bold (demo look, 12-21)
+  assert.ok(els['lpx-count'].innerHTML.startsWith('<b>1</b>'));
   assert.ok(els['lpx-body'].innerHTML.includes('Not reviewed in 24 h'));
   for (const t of ['all', 'none', 'my', 'noresp', 'overdue', 'review', 'closed', 'urgent-ready']) vm.runInContext(`lpxSetTab(${JSON.stringify(t)})`, ctx);
   vm.runInContext("LPX.st.group='owner'; LPX.st.cols=DEFAULT_COLS.concat(['email','phone','country','remark']); lpxSetTab('all'); lpxSaveView(); lpxOpenView(0); lpxClear()", ctx);
@@ -267,4 +268,34 @@ test('2b the page script runs: load, render every tab, group, page, tick, contac
   assert.ok(els['lpx-lapsed'].innerHTML.includes('Your Monday sign-in has ended.'));
   vm.runInContext('lpxLoad()', ctx);
   assert.equal(calls.length, before + 1, 'never retries');
+});
+
+test('demo look (12-21): avatars, source chips, arrival time, month list, bold count, folded groups', () => {
+  assert.equal(UI.lpxInitials('asha  rani kumar'), 'AR');
+  assert.equal(UI.lpxInitials('  '), '?');
+  assert.equal(UI.lpxInitials('1st Floor'), 'F');
+  assert.ok(UI.lpxAvatar('Asha Rani', 'lg').includes('class="lpx-av lg"') && UI.lpxAvatar('Asha Rani', 'lg').includes('>AR<'));
+  assert.ok(UI.lpxAvatar('', 'sm').includes('lpx-av empty sm'));
+  assert.equal(UI.lpxAvatar('Asha Rani'), UI.lpxAvatar('Asha Rani'), 'same name, same colour');
+  assert.ok(UI.LPX_AV.some((c) => UI.lpxAvatar('Melanie').includes('--c:' + c)));
+  const W = require('../config/leadsPortalWords');
+  assert.ok(UI.lpxSrcChip('Website', W).includes('--c:#3b6fe0') && UI.lpxSrcChip('Website', W).includes('>Website</span>'));
+  assert.ok(UI.lpxSrcChip('Employee Referral', W).includes('#b8862b'));
+  assert.ok(UI.lpxSrcChip('', W).includes('#a3a3a3') && UI.lpxSrcChip('', W).includes(W.NO_SOURCE));
+  assert.ok(UI.lpxSrcChip('<b>', W).includes('&lt;b&gt;'));
+  assert.match(UI.lpxTimeWords('2026-12-05T15:05:00Z'), /^10:05/);
+  assert.equal(UI.lpxTimeWords('2026-12-05'), '');
+  assert.equal(UI.lpxTimeWords('nonsense value'), '');
+  assert.deepEqual(UI.lpxMonthList('2026-02-10').slice(0, 3), ['2026-02', '2026-01', '2025-12']);
+  assert.equal(UI.lpxMonthList('2026-02-10').length, 12);
+  assert.equal(UI.lpxPct(1, 3), '33%');
+  assert.equal(UI.lpxPct(0, 0), '0%');
+  assert.equal(UI.lpxCountHtml(12, 'all', { from: '', to: '' }, W, ''), '<b>12</b> open leads · all dates');
+  const rows = Array.from({ length: 30 }, (_, i) => row({ id: String(i + 1), owner: i < 25 ? 'A' : 'B' }));
+  const g = UI.lpxGroup(rows, 'owner', (by, k) => k || 'No owner');
+  const p = UI.lpxPage(g, 1, { A: true });
+  assert.equal(p.total, 5, 'a folded group leaves the pages');
+  assert.deepEqual(p.items.filter((x) => x.head).map((x) => [x.key, !!x.folded, x.total]), [['A', true, 25], ['B', false, 5]]);
+  assert.equal(UI.lpxPage(g, 1, { A: true, B: true }).items.length, 2, 'every group folded: the two headings stay');
+  assert.equal(UI.lpxPage(g, 2, {}).items.filter((x) => !x.head).length, 10, 'nothing folded: as before');
 });

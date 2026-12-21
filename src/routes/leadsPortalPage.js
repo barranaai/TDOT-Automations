@@ -17,6 +17,7 @@ const UI = require('./leadsPortalUi');
 const PUI = require('./leadsPortalPanelUi');
 const BUI = require('./leadsPortalBulkUi');
 const KUI = require('./leadsPortalBoardUi');
+const DUI = require('./leadsPortalDashUi');
 
 const e = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -46,15 +47,17 @@ function buildLeadsPortalHTML() {
   ${PUI.LPP_CSS}
   ${BUI.LPB_CSS}
   ${KUI.LPK_CSS}
+  ${DUI.LPD_CSS}
 </style></head><body>
 ${buildNavHeader('leads')}
 <main class="wrap lpx">
   ${preview ? `<div class="lpx-banner" role="note">${e(W.PREVIEW_BANNER)} <a href="/admin/leads?classic=1">${e(W.BACK)}</a></div>` : ''}
   <div id="lpx-lapsed" class="lpx-lapsed" role="alert" style="display:none"></div>
   <div class="lpx-title">
-    <h1>${e(W.TITLE)}</h1>
-    <span style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-      <button class="lpx-btn" id="lpx-export" type="button" title="${e(W.EXPORT_LIMIT)}">${e(W.EXPORT_FILTERED)}</button>
+    <div><h1>${e(W.TITLE)}</h1><p class="lpx-lede">${e(W.DM_LEDE)}</p></div>
+    <span class="lpx-acts">
+      ${KUI.toggleHtml(e, W)}
+      <button class="lpx-btn" id="lpx-export" type="button" title="${e(W.EXPORT_LIMIT)}"><span aria-hidden="true">⤓</span> ${e(W.EXPORT_FILTERED)}</button>
       <button class="lpx-btn primary" id="btn-add-lead" type="button">${e(W.ADD_LEAD)}</button>
     </span>
   </div>
@@ -62,21 +65,19 @@ ${buildNavHeader('leads')}
 ${AL.addLeadHtml()}
   <div id="lpx-loading" class="lpx-msg" style="padding:30px;text-align:center">${e(W.LOADING)}</div>
   <div id="lpx-failed" class="lpx-msg" style="display:none;padding:30px;text-align:center">${e(W.FAILED)} <button type="button" class="lpx-link" id="lpx-retry">${e(W.TRY_AGAIN)}</button></div>
-  <div id="lpx-content" style="display:none">
+  <div id="lpx-content" style="display:none"><div id="lpx-listview">
     <div id="lpx-datebar" class="lpx-datebar" role="group" aria-label="${e(W.DATE_RANGE)}">
       <button type="button" id="lpx-date-btn" class="lpx-rb">${e(R.all)} ▾</button>
-      <button type="button" class="lpx-rb on" data-range="all">${e(R.all)}</button>
-      <button type="button" class="lpx-rb" data-range="month">${e(R.month)}</button>
-      <button type="button" class="lpx-rb" data-range="last">${e(R.last)}</button>
-      <button type="button" class="lpx-rb" data-range="last3">${e(R.last3)}</button>
-      <button type="button" class="lpx-rb" data-range="ytd">${e(R.ytd)}</button>
-      <label class="lpx-msg">${e(W.MONTH)} <input type="month" id="lpx-month" aria-label="${e(W.PICK_MONTH)}"></label>
-      <label class="lpx-msg">${e(W.START)} <input type="date" id="lpx-start"></label>
-      <label class="lpx-msg">${e(W.END)} <input type="date" id="lpx-end"></label>
+      <div class="lpx-seg" role="group" aria-label="${e(W.DATE_RANGE)}">${['month', 'last', 'last3', 'ytd', 'all'].map((k) => `<button type="button" class="lpx-rb${k === 'all' ? ' on' : ''}" data-range="${k}" aria-pressed="${k === 'all'}">${e(R[k])}</button>`).join('')}</div>
+      <label class="lpx-dbf">${e(W.MONTH)} <select id="lpx-month"><option value="">${e(W.PICK_MONTH)}</option></select></label>
+      <label class="lpx-dbf">${e(W.START)} <input type="date" id="lpx-start"></label>
+      <label class="lpx-dbf">${e(W.END)} <input type="date" id="lpx-end"></label>
+      <p id="lpx-count" class="lpx-count" aria-live="polite"></p>
     </div>
-    <div id="lpx-count" class="lpx-count" aria-live="polite"></div>
-    <div class="lpx-h2">${e(W.BY_STAGE)}</div>
-    <div id="lpx-strip" class="lpx-strip"></div>
+    <section class="lpx-stagebar" aria-label="${e(W.BY_STAGE)}">
+      <div class="lpx-sbhead"><h2>${e(W.BY_STAGE)}</h2><span class="lpx-msg">${e(W.STAGE_TIP)}</span></div>
+      <div id="lpx-strip" class="lpx-strip"></div>
+    </section>
     <select id="lpx-tabpick" aria-label="${e(W.VIEW)}"></select>
     <div id="lpx-tabs" class="lpx-tabs" role="tablist"></div>
     <div id="lpx-view-note" class="lpx-msg" role="status"></div>
@@ -85,10 +86,10 @@ ${AL.addLeadHtml()}
       <input id="lpx-search" type="search" placeholder="${e(W.SEARCH_PH)}" aria-label="${e(W.SEARCH_LABEL)}" autocomplete="off">
       ${filters}
       <select id="lpx-group" aria-label="${e(W.GROUPS[''])}">${groups}</select>
-      ${KUI.toggleHtml(e, W)}
-      <button type="button" class="lpx-btn" id="lpx-colbtn">${e(W.COLUMNS)}</button>
-      <button type="button" class="lpx-btn" id="lpx-saveview" title="${e(W.VIEWS_NOTE)}">${e(W.SAVE_VIEW)}</button>
-      <label class="lpx-msg"><input type="checkbox" id="lpx-test"> ${e(W.SHOW_TEST)}</label>
+      ${KUI.byHtml(e, W)}
+      <button type="button" class="lpx-btn sm" id="lpx-colbtn">${e(W.COLUMNS)}</button>
+      <button type="button" class="lpx-btn sm ghost" id="lpx-saveview" title="${e(W.VIEWS_NOTE)}">${e(W.SAVE_VIEW)}</button>
+      <label class="lpx-msg lpx-chk"><input type="checkbox" id="lpx-test"> ${e(W.SHOW_TEST)}</label>
     </div>
     <div id="lpx-search-note" class="lpx-msg"></div>
     <div id="lpx-cols" class="lpx-cols" style="display:none"></div>
@@ -99,12 +100,13 @@ ${AL.addLeadHtml()}
     ${KUI.LPK_HTML}
     ${BUI.LPB_HTML}
     <div id="lpx-bar" class="lpx-bar" style="display:none" role="region">
-      <span id="lpx-bar-n"></span>
+      <b id="lpx-bar-n"></b>
       ${BUI.barButtonsHtml(e, W)}
-      <button type="button" class="lpx-btn" id="lpx-export-sel" title="${e(W.EXPORT_LIMIT)}">${e(W.EXPORT_SELECTED)}</button>
-      <button type="button" class="lpx-btn" id="lpx-bar-clear">${e(W.CLEAR)}</button>
+      <button type="button" class="lpx-btn sm" id="lpx-export-sel" title="${e(W.EXPORT_LIMIT)}">${e(W.EXPORT_SELECTED)}</button>
+      <button type="button" class="lpx-btn sm" id="lpx-bar-clear">${e(W.CLEAR)}</button>
     </div>
-  </div>
+  </div></div>
+  ${DUI.lpdHtml(e, W)}
   ${PUI.LPP_HTML}
 </main>
 <script>
@@ -117,11 +119,12 @@ ${script}
 ${PUI.buildLppScript()}
 ${BUI.buildLpbScript()}
 ${KUI.buildLpkScript()}
+${DUI.buildLpdScript()}
 ${AL.addLeadScript()}${BLACKLIST_UI_JS}
 ${DELETE_UI_JS}
 tdotBindDelete(function(){ lpxLoad(); });
 window.addEventListener('pageshow',function(ev){ if(ev.persisted) lpxLoad(); });
-startClock(); checkApiStatus(); lpkStart(); lpxStart(); lpbStart();
+startClock(); checkApiStatus(); lpkStart(); lpxStart(); lpbStart(); lpdStart();
 </script></body></html>`;
 }
 

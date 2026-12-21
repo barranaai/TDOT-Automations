@@ -259,9 +259,9 @@ test('offListOf: the late Booked/Consulted rules', () => {
   assert.equal(got.get('ocOld'), 'c', 'Outcome on/after 10 Nov counts with an earlier consultation date');
 });
 
-test('words waiting for approval are listed (cannot ship unnoticed) — none wait: step 3 approved 2026-12-20', () => {
+test('words waiting for approval are listed (cannot ship unnoticed) — step 3 approved 2026-12-20; only the dashboard\'s builder words wait (12-21)', () => {
   const W = require('../config/leadsPortalWords');
-  assert.deepEqual([...W.PENDING_APPROVAL], [], 'a new builder-written word must be listed here until the owner approves it');
+  assert.deepEqual([...W.PENDING_APPROVAL], ['DB_RATE_TIP', 'DB_COUNT_NOTE', 'DB_REPORT_HEAD'], 'a new builder-written word must be listed here until the owner approves it');
   assert.ok(Object.isFrozen(W.PENDING_APPROVAL));
   for (const k of ['BK_OWNER', 'BK_START', 'BK_TOO_MANY', 'BK_RESTART_CLOSED', 'BD_TABLE', 'BD_BOARD', 'BD_STAGE_NOTE']) assert.ok(typeof W[k] === 'string' && W[k], k + ' is a real key');
 });

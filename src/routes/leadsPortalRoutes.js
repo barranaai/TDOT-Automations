@@ -6,6 +6,7 @@
  *   GET  /          the list answer (services/leadsPortalData)
  *   POST /contacts  { ids } -> { contacts:{ id:{email, phone} } }  Monday sign-in with an email only, at most 20 ids
  *   POST /export    the Excel file (services/leadsPortalExport)
+ *   GET  /dash      the Leads dashboard (services/leadsPortalDash): ?p=&month=&start=&end= — counted from memory, 0 Monday calls
  * Step 2 (the side panel and the single classify):
  *   GET  /panel/:id          the panel, from memory (0 Monday calls); contact details only for a Monday sign-in
  *   GET  /panel/:id/notes    "Load notes": ONE Monday call
@@ -67,6 +68,22 @@ function router(deps) {
     } catch (err) {
       console.error('[Leads] Queue failed:', err.stack || err.message);
       res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  // The Leads dashboard (owner 12-21): counted from the loaded list, board copy and notes record — 0 Monday calls.
+  const dash = (deps && deps.dash) || require('../services/leadsPortalDash');
+  r.get('/dash', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    res.set('Vary', 'Cookie');
+    const q = {};
+    for (const k of ['p', 'month', 'start', 'end']) if (typeof req.query[k] === 'string' && req.query[k] !== '') q[k] = req.query[k];
+    if (!dash.queryOk(q)) return res.status(400).json({ error: 'Bad request' });
+    try {
+      res.json(await dash.dashAnswer(q));
+    } catch (err) {
+      console.error('[LeadsPortal] dashboard failed:', err.message);
+      res.status(503).json({ error: 'Not available right now' });
     }
   });
 
