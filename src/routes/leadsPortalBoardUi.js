@@ -72,7 +72,7 @@ function lpkEl(id) { return document.getElementById(id); }
 function lpkWord(by, k) { return by === 'stage' ? lpxStageWord(k) : lpxCatWord(k); }
 function lpkCard(row, by, drag) {
   var W = LPX.W, id = String(row.id);
-  var b = lpxBadges(row, LPX.data.today, Date.now(), W).map(function (x) { return ' ' + lpxPill(x.cls, x.text); }).join('');
+  var b = lpxBadges(row, LPX.data.today, Date.now(), W).map(function (x) { return ' ' + lpxPill(x.cls, x.text, x.tip); }).join('');
   // demo card: avatar + name with the service under it, the source chip, the other grouping's label (+ booking), next action + due, owner footer
   var other = by === 'stage'
     ? lpxPill('cat cat-' + lpxEsc(row.home || 'none'), lpxCatWord(row.home))

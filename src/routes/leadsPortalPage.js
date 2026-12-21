@@ -22,6 +22,9 @@ const BUI = require('./leadsPortalBulkUi');
 const KUI = require('./leadsPortalBoardUi');
 const DUI = require('./leadsPortalDashUi');
 const AUI = require('./leadsPortalActUi');
+const CUI = require('./leadsPortalCalUi');
+const WUI = require('./leadsPortalWebUi');
+const NUI = require('./leadsPortalNurUi');
 
 const e = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -52,6 +55,9 @@ function buildLeadsPortalHTML() {
   ${BUI.LPB_CSS}
   ${KUI.LPK_CSS}
   ${DUI.LPD_CSS}
+  ${CUI.LPC_CSS}
+  ${WUI.LPW_CSS}
+  ${NUI.LPN_CSS}
   ${SUI.LPS_CSS}
   ${AUI.LPA_CSS}
 </style></head><body>
@@ -62,7 +68,7 @@ ${buildNavHeader('leads')}
   ${preview ? `<div class="lpx-banner" role="note">${e(W.PREVIEW_BANNER)} <a href="/admin/leads?classic=1">${e(W.BACK)}</a></div>` : ''}
   <div id="lpx-lapsed" class="lpx-lapsed" role="alert" style="display:none"></div>
   <div class="lpx-title">
-    <div><h1>${e(W.TITLE)}</h1><p class="lpx-lede">${e(W.DM_LEDE)}</p></div>
+    <div><h1 id="lpx-h1">${e(W.TITLE)}</h1><p class="lpx-lede" id="lpx-lede">${e(W.DM_LEDE)}</p></div>
     <span class="lpx-acts">
       ${SUI.menuButtonHtml(e, W)}
       ${KUI.toggleHtml(e, W)}
@@ -117,6 +123,9 @@ ${AL.addLeadHtml()}
     </div>
   </div></div>
   ${DUI.lpdHtml(e, W)}
+  ${CUI.lpcHtml(e, W)}
+  ${WUI.lpwHtml(e, W)}
+  ${NUI.lpnHtml(e, W)}
   ${PUI.LPP_HTML}
   </div></div>
 </main>
@@ -131,12 +140,15 @@ ${PUI.buildLppScript()}
 ${BUI.buildLpbScript()}
 ${KUI.buildLpkScript()}
 ${DUI.buildLpdScript()}
+${CUI.buildLpcScript()}
 ${SUI.buildLpsScript()}
+${WUI.buildLpwScript()}
+${NUI.buildLpnScript()}
 ${AUI.buildLpaScript(AUI.pageCfg())}${AL.addLeadScript()}${BLACKLIST_UI_JS}
 ${DELETE_UI_JS}
 tdotBindDelete(function(){ lpxLoad(); });
 window.addEventListener('pageshow',function(ev){ if(ev.persisted) lpxLoad(); });
-startClock(); checkApiStatus(); lpkStart(); lpxStart(); lpbStart(); lpdStart(); lpsStart();
+startClock(); checkApiStatus(); lpkStart(); lpxStart(); lpbStart(); lpdStart(); lpcStart(); lpwStart(); lpnStart(); lpsStart();
 </script></body></html>`;
 }
 

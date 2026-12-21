@@ -100,6 +100,21 @@ function router(deps) {
     }
   });
 
+  // The Calendar view (group 2a): bookings from the board copy in memory — 0 Monday calls, read only.
+  const cal = (deps && deps.cal) || require('../services/leadsPortalCal');
+  r.get('/cal', (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    res.set('Vary', 'Cookie');
+    const q = { from: typeof req.query.from === 'string' ? req.query.from : '', to: typeof req.query.to === 'string' ? req.query.to : '' };
+    if (!cal.queryOk(q)) return res.status(400).json({ error: 'Bad request' });
+    try {
+      res.json(cal.calAnswer(q));
+    } catch (err) {
+      console.error('[LeadsPortal] calendar failed:', err.message);
+      res.status(503).json({ error: 'Not available right now' });
+    }
+  });
+
   r.post('/contacts', express.json({ limit: '4kb' }), async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     const staff = req._lpStaff;

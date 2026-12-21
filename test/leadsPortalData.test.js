@@ -65,7 +65,7 @@ test('1c list answer: named keys only, copies, 0 Monday calls, the base rows unt
   assert.equal(JSON.stringify(await portal.getLeadsQueue()), before, 'cached /api/leads rows unchanged');
   assert.equal(a.v, 1);
   assert.equal(a.today, '2026-12-07');
-  const want = [...D.COPIED, 'status', 'planRev', 'test', 'followUpDay', 'nr24c', 'matchN', 'heldBy', 'heldWhy', 'bp', 'country', 'lastRemark'].sort();   // bp: yes/no booking-or-payment (12-20)
+  const want = [...D.COPIED, 'status', 'planRev', 'test', 'followUpDay', 'nr24c', 'matchN', 'heldBy', 'heldWhy', 'bp', 'country', 'lastRemark', 'sugg', 'capture', 'webSince', 'webSent', 'webSlot', 'webPay'].sort();   // sugg / capture: codes (group 1a, 12-21); bp: yes/no booking-or-payment (12-20)
   for (const r of a.leads) for (const k of Object.keys(r)) assert.ok(want.includes(k), 'unexpected key ' + k);
   const text = JSON.stringify(a);
   for (const bad of ['TOKEN-SECRET', 'FOLDER-SECRET', 'ACCOUNT-SECRET', 'secret@mail.com', '416-555-0199', 'Same@Mail', 'SECRET CLOSE TEXT', 'detail']) assert.ok(!text.includes(bad), bad);
@@ -262,7 +262,10 @@ test('offListOf: the late Booked/Consulted rules', () => {
 test('words waiting for approval are listed (cannot ship unnoticed) — step 3 approved 2026-12-20; the dashboard\'s builder words approved 2026-12-21', () => {
   const W = require('../config/leadsPortalWords');
   // exact-demo round (12-21): the builder-written DX_ words wait for the owner; nothing else does
-  assert.deepEqual([...W.PENDING_APPROVAL], [], 'all words approved by the owner 2026-12-21');
+  // group 1a (12-21): its builder-written words wait for the owner
+  assert.deepEqual([...W.PENDING_APPROVAL], ['DX_ENQUIRIES_TIP', 'DX_MKT_NEWSLETTER', 'DX_CAPTURE', 'DX_CAPTURE_TIP', 'DX_SUGG_TIP', 'DX_MKT_TIP',
+    'DX_QH_NOTE', 'DX_QH', 'DX_STOP', 'DX_STOP_LINK', 'DX_TL_INTRO', 'DX_TL', 'DX_NOTES_IN_TL_A', 'DX_NOTES_IN_TL_B', 'DX_COMMS_INTRO', 'DX_COMMS_HEAD', 'DX_COMMS_OUT',
+    'DX_COMMS_WEBINAR', 'DX_COMMS_RETAINER', 'DX_COMMS_CASE', 'DX_COMMS_NOCASE', 'DX_DESC', 'DX_CAL', 'DX_WEB', 'DX_NUR', 'DX_MKT_NOTWANTED', 'DX_ROW_OPEN']);   // group 1a (6) + group 1b (15) + group 1c (1) + group 2a (1)
   assert.ok(Object.isFrozen(W.PENDING_APPROVAL));
   for (const k of ['BK_OWNER', 'BK_START', 'BK_TOO_MANY', 'BK_RESTART_CLOSED', 'BD_TABLE', 'BD_BOARD', 'BD_STAGE_NOTE', 'DB_RATE_TIP', 'DB_COUNT_NOTE', 'DB_REPORT_HEAD']) assert.ok(typeof W[k] === 'string' && W[k], k + ' is a real key');
 });

@@ -126,6 +126,70 @@ function demoOf({ row, lead, plan, facts, place }) {
   };
 }
 
+/** An instant (ISO text or epoch ms) as ISO text; '' when it is not a time (0 = "when is unknown" → ''). */
+function isoOf(v) {
+  if (v == null || v === '' || v === 0) return '';
+  const ms = typeof v === 'number' ? v : Date.parse(s(v));
+  return Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : '';
+}
+
+/**
+ * Group 1b (owner 12-21 'approve all ★'): the closure, the qualification history, the invitation's stop state and the
+ * activity timeline — all from what the panel already holds (the board copy row, its Lead plan cell, the notes copy's
+ * invite facts and last remark). PURE. 0 Monday calls. The Lead plan keeps the LATEST of each decision (f u r n h c ro q),
+ * so the history is those stamps, newest first — the page says so; notes join the timeline only after "Load notes".
+ * Never a contact detail, a token, a folder id, an account id, a booking link, an amount or a payment reference.
+ *   closure   { reason (its words), day, by, text } from the closure on record (leadPlanRules.closedInfo) — null when none
+ *   qualHist  [{ k, at, by, v, why }]  k: assessed | urgency | readiness | review | qualified | closed | reopened
+ *   invStop   '' | 'booked' | 'outcome' | 'closed' | 'expired' — why the booking reminders stopped (only with an invite)
+ *   trail     [{ k, at, by, v, why, auto }] newest first; `at` is ISO text or a 'YYYY-MM-DD' day
+ *   caseLink  the case page of a lead that is a client (its Emails tab lists the emails) — '' when none / not known
+ */
+function moreOf({ l, plan, inv, rm, row, pay, closedNow }) {
+  const rules = require('./leadPlanRules');
+  const P = plan || {};
+  const st = (part) => (part && (s(part.at) || s(part.by)) ? { at: isoOf(part.at) || s(part.at), by: s(part.by) } : null);
+  const hist = [];
+  const add = (k, part, v, why) => { const x = st(part); if (x && x.at) hist.push({ k, at: x.at, by: x.by, v: s(v), why: s(why) }); };
+  add('assessed', P.f);
+  const w = (map, k) => (k && map[k]) || s(k);   // the Lead plan's own words (the category stays a code: the page has its words)
+  add('urgency', P.u, P.u && w(rules.URGENCY, P.u.val));
+  add('readiness', P.r, P.r && w(rules.READINESS, P.r.val));
+  add('review', P.h, P.h && w(rules.URGENCY, P.h.to));
+  add('qualified', P.q, P.q && P.q.cat, P.q && P.q.why);
+  add('closed', P.c, P.c && w(rules.REASONS, P.c.reason));
+  add('reopened', P.ro);
+  const byNewest = (a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0);
+  hist.sort(byNewest);
+  const ci = plan ? rules.closedInfo(plan) : null;
+  const closure = ci && closedNow ? { reason: ci.words || ci.reason, day: tDay(ci.at), by: ci.by, text: ci.text } : null;
+  let invStop = '';
+  if (inv && inv.invite) {
+    const oc = require('../../config/outcomes').canonicalOutcome(l.outcome) || s(l.outcome);
+    if (s(l.bookingStatus) === 'Booked') invStop = 'booked';
+    else if (oc || s(l.webinar) === 'Yes') invStop = 'outcome';
+    else if (closedNow) invStop = 'closed';
+    else if (inv.expired) invStop = 'expired';
+  }
+  const trail = hist.map((h) => ({ ...h, auto: false }));
+  const ev = (k, at, extra) => { if (at) trail.push({ k, at, by: '', v: '', why: '', auto: true, ...(extra || {}) }); };
+  ev('created', isoOf(l.createdAt) || day(row.createdAt));
+  if (inv) {
+    ev('invite', inv.invite ? isoOf(inv.invite.at) : '');
+    for (const n of [1, 2, 3]) ev('r' + n, inv.reminders && inv.reminders[n] ? isoOf(inv.reminders[n].at) : '');
+    ev('expired', inv.expired ? isoOf(inv.expired.at) : '');
+  }
+  if (s(l.webinar) === 'Yes') ev('webinar', isoOf(l.webinarAt), { auto: false });
+  ev('slot', day(l.bookedSlot));
+  ev('held', day(l.consultationHeld), { auto: false });
+  ev('retainerSent', day(l.retainerSent));
+  ev('retainerSigned', day(l.retainerSigned));
+  if (pay && pay.day) ev('payment', day(pay.day), { v: pay.label || '', auto: false });
+  if (rm && (rm.at || rm.label)) ev('remark', isoOf(rm.at), { by: s(rm.by), v: s(rm.label), why: s(rm.text), auto: false });
+  trail.sort(byNewest);
+  return { closure, qualHist: hist, invStop, trail, caseLink: caseLink(l.clientMasterItemId) };
+}
+
 /** "Webinar sent <day>": the newest Webinar email note among the notes just loaded ('' = none among them — never "not sent"). */
 function webinarSentOf(notes) {
   const re = require('./webinarEmailService').SENT_RE;
@@ -187,6 +251,11 @@ function panelOf({ row, lead, all, signedIn, isTest, now }) {
   };
   // The demo's read-only sections (exact-demo step 4): from the same copy, 0 calls.
   try { out.demo = demoOf({ row, lead: l, plan, facts: l[FACTS], place }); } catch (err) { console.warn(`[LeadsPortal] panel sections for lead ${row.id}: ${err.message}`); out.demo = null; }
+  // Group 1b: closure, qualification history, the reminders' stop, the activity timeline, the case link — same copy, 0 calls.
+  if (out.demo) {
+    try { Object.assign(out.demo, moreOf({ l, plan, inv, rm, row, pay: out.demo.payment, closedNow: out.closed })); }
+    catch (err) { console.warn(`[LeadsPortal] panel history for lead ${row.id}: ${err.message}`); }
+  }
   if (signedIn) {
     out.contact = {
       fullName: s(l.fullName || row.name), email: s(c.email), phone: s(c.phone), sourceChannel: s(l.sourceChannel),
@@ -232,4 +301,4 @@ async function notesRead(id) {
   return (list || []).map((u) => ({ at: u.at, by: u.by, body: String(u.body || '').slice(0, 2000) }));
 }
 
-module.exports = { panelRead, panelOf, demoOf, webinarSentOf, notesRead, journeyOf, typeOf, matchLines };
+module.exports = { panelRead, panelOf, demoOf, moreOf, webinarSentOf, notesRead, journeyOf, typeOf, matchLines };

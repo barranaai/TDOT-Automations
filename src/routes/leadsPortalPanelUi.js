@@ -135,12 +135,52 @@ function lppEmpty(t) { return '<p class="lpx-muted lpp-small">' + lpxEsc(t) + '<
 function lppTabs() {
   var W = LPX.W, on = LPX.panelTab || 'overview';
   return '<div class="lpp-tabs" role="tablist">' + ['overview', 'history', 'appts', 'comms', 'consent'].map(function (k) {
-    return '<button type="button" role="tab" aria-selected="' + (on === k ? 'true' : 'false') + '" class="' + (on === k ? 'on' : '') + '" data-ptab="' + k + '">' + lpxEsc(W.DX_TABS[k]) + '</button>';
+    return '<button type="button" role="tab" aria-selected="' + (on === k ? 'true' : 'false') + '" tabindex="' + (on === k ? '0' : '-1') + '" class="' + (on === k ? 'on' : '') + '" data-ptab="' + k + '">' + lpxEsc(W.DX_TABS[k]) + '</button>';
   }).join('') + '</div>';
 }
 function lppDl(pairs) {
   var h = pairs.filter(function (p) { return p && p[1]; }).map(function (p) { return '<dt>' + lpxEsc(p[0]) + '</dt><dd>' + p[1] + '</dd>'; }).join('');
   return h ? '<dl class="lpp-dl">' + h + '</dl>' : '';
+}
+/** Group 1b: one qualification-history value in words (the server sends the Lead plan's words; the category is a code). */
+/** A same-site staff path only: '/admin/' then a letter, no '..', no '//' (else ''). PURE. */
+function lppAdminPath(p) {
+  var x = String(p || '');
+  if (x.indexOf('/admin/') !== 0 || x.indexOf('..') >= 0 || x.indexOf('//') >= 0) return '';
+  var c = x.charAt(7);
+  return c >= 'a' && c <= 'z' ? x : '';
+}
+function lppQhVal(h, W) { return h.k === 'qualified' ? (h.v ? lpxCatWord(h.v) : '') : (h.v || ''); }
+/** An event's day and time in words ('' when none). PURE apart from the page's helpers. */
+function lppWhen(at) { var d = String(at || '').slice(0, 10); return lpxDayWords(d) + (lpxTimeWords(at) ? ' ' + lpxTimeWords(at) : ''); }
+/** The activity timeline: the panel's events + the notes once loaded, newest first. Gold = a person, grey = automatic. */
+function lppTrailHtml(X, notes, W) {
+  var ev = (X.trail || []).slice();
+  (notes || []).forEach(function (n) { if (n && n.at) ev.push({ k: 'note', at: String(n.at), by: n.by || '', v: '', why: n.body || '', auto: false }); });
+  ev.sort(function (a, b) { return a.at < b.at ? 1 : a.at > b.at ? -1 : 0; });
+  if (!ev.length) return lppEmpty(W.DX_NONE_YET);
+  return '<ul class="lpp-tl" id="lpp-trail">' + ev.map(function (e) {
+    var label = W.DX_QH[e.k] || W.DX_TL[e.k] || W.DATES[e.k] || W.INV[e.k] || e.k;
+    var val = W.DX_QH[e.k] ? lppQhVal(e, W) : e.v;
+    var d = String(e.at).slice(0, 10), tm = lpxTimeWords(e.at);
+    return '<li><span class="lpp-when">' + lpxEsc(lpxDayWords(d)) + (tm ? '<br>' + lpxEsc(tm) : '') + '</span><span class="lpp-dot' + (e.auto ? ' a' : '') + '"></span><div><b>' + lpxEsc(label) + '</b>'
+      + (val ? ' — ' + lpxEsc(val) : '') + (e.why ? '<div class="lpp-remark lpp-small">' + lpxEsc(e.why) + '</div>' : '')
+      + (e.by ? '<div class="lpx-sub">' + lpxEsc(W.DX_TL.by + ' ' + e.by) + '</div>' : '') + '</div></li>';
+  }).join('') + '</ul>';
+}
+/** The Communications tab: the app's emails to this lead (kind, day, direction — never a text), then the case link. */
+function lppCommsHtml(L, X, W, sent) {
+  var I = L.invites || {}, rows = [];
+  [['invite', I.invite], ['r1', I.r1], ['r2', I.r2], ['r3', I.r3]].forEach(function (x) { if (x[1] && x[1] !== '?') rows.push([W.INV[x[0]], x[1]]); else if (x[1] === '?') rows.push([W.INV[x[0]], '']); });
+  if (sent) rows.push([W.DX_COMMS_WEBINAR, sent]);
+  if (L.dates && L.dates.retainerSent) rows.push([W.DX_COMMS_RETAINER, L.dates.retainerSent]);
+  rows.sort(function (a, b) { return a[1] < b[1] ? 1 : a[1] > b[1] ? -1 : 0; });
+  var link = lppAdminPath(X.caseLink);
+  return '<p class="lpp-small lpx-muted">' + lpxEsc(W.DX_COMMS_INTRO) + '</p>'
+    + (rows.length ? '<div class="lpp-tw"><table class="lpp-t">' + lppTh(W.DX_COMMS_HEAD) + '<tbody>' + rows.map(function (r) {
+      return '<tr><td>' + lpxEsc(r[0]) + '</td><td>' + lpxEsc(r[1] ? lpxDayWords(r[1]) : '—') + '</td><td>' + lppB(W.DX_COMMS_OUT, 'muted') + '</td></tr>';
+    }).join('') + '</tbody></table></div>' : lppEmpty(W.DX_NO_COMMS))
+    + '<p class="lpp-small">' + (link ? '<a href="' + lpxEsc(link) + '" target="_blank" rel="noopener">' + lpxEsc(W.DX_COMMS_CASE) + ' ↗</a>' : lpxEsc(W.DX_COMMS_NOCASE)) + '</p>';
 }
 function lppDraw() {
   var W = LPX.W, P = LPX.panel, L = P.lead, can = lppCan(), edit = can && L.open && !L.closed, tab = LPX.panelTab || 'overview';
@@ -163,7 +203,7 @@ function lppDraw() {
     // possible duplicates first (the demo's warn notes): a link to the other record, never joined
     var msAll = L.matches || [], ms = msAll.slice(0, 10), msMore = msAll.length - ms.length;   // owner 12-20: first 10, then 'and N more'
     ms.forEach(function (m) {
-      var link = String(m.link || '').indexOf('/admin/') === 0 ? m.link : '';
+      var link = lppAdminPath(m.link);
       b.push('<div class="lpp-warn">' + lpxEsc(W.DX_DUP + ': ' + (m.name || '—') + ' — ' + lppMatchWords(m, W) + '.') + (m.caseMissing ? ' ' + lpxPill('grey', W.CASE_NOT_FOUND) : '')
         + (link ? ' <a class="lpx-btn sm" href="' + lpxEsc(link) + '" target="_blank" rel="noopener">' + lpxEsc(W.DX_REVIEW) + '</a>' : '') + '</div>');
     });
@@ -203,7 +243,13 @@ function lppDraw() {
       [Q.due, pl.due ? '<span class="' + (L.overdue ? 'lpx-due-over' : '') + '">' + lpxEsc(lpxDayWords(pl.due)) + '</span>' : '—'],
       [Q.first, (fa ? lpxEsc(lpxDayWords(fa.day) + (lpxTimeWords(fa.at) ? ' ' + lpxTimeWords(fa.at) : '') + (fa.ms != null ? ' · ' + lppDur(fa.ms, W) + ' ' + W.DX_AFTER : '')) : lppB(W.DX_NONE_YET, 'warn')) + '<div class="lpp-tiny">' + lpxEsc(W.DX_AUTO_ACK) + '</div>'],
       [Q.webinar, X.webinar ? lppB(W.DX_WEBINAR_SINCE + (X.webinar.since ? lpxDayWords(X.webinar.since) : '—'), 'info') + (sent ? ' · ' + lpxEsc(W.DX_WEBINAR_SENT + lpxDayWords(sent)) : '') : lpxEsc(W.DX_NOT_REFERRED)],
+      [W.DX_CLOSURE, X.closure ? lpxEsc([X.closure.reason, X.closure.day ? lpxDayWords(X.closure.day) : '', X.closure.by ? Q.by + ' ' + X.closure.by : ''].filter(Boolean).join(' · ')) + (X.closure.text ? '<div class="lpp-why">“' + lpxEsc(X.closure.text) + '”</div>' : '') : ''],
     ]);
+    var QH = X.qualHist || [];
+    if (QH.length) qual += '<details class="lpp-qh"><summary class="lpp-small">' + lpxEsc(W.DX_QUAL_HIST + ' (' + QH.length + ')') + '</summary><ul class="lpp-small">' + QH.map(function (x) {
+      var v = lppQhVal(x, W);
+      return '<li>' + lpxEsc(lppWhen(x.at) + (x.by ? ' · ' + x.by : '') + ': ' + W.DX_QH[x.k] + (v ? ' — ' + v : '')) + (x.why ? ' — “' + lpxEsc(x.why) + '”' : '') + '</li>';
+    }).join('') + '</ul><div class="lpp-tiny">' + lpxEsc(W.DX_QH_NOTE) + '</div></details>';
     if (edit && pl.ok) {
       var owners = ['<option value="">' + lpxEsc(W.OWNER_PICK) + '</option>'].concat(P.options.owners.map(function (o) { return '<option' + (o === L.owner ? ' selected' : '') + '>' + lpxEsc(o) + '</option>'; }));
       if (L.owner && P.options.owners.indexOf(L.owner) < 0) owners.push('<option selected>' + lpxEsc(L.owner) + '</option>');
@@ -226,7 +272,8 @@ function lppDraw() {
       var fu = [['r1', I.r1], ['r2', I.r2], ['r3', I.r3]].filter(function (x) { return x[1]; }).map(function (x) { return W.INV[x[0]] + ' ' + lppDay(x[1]); });
       b.push('<div class="lpp-card lpp-inv"><div class="lpp-row"><b>' + lpxEsc(W.DX_INV_TITLE) + '</b>' + lppB(W.DX_INV_STATUS[ist], ist === 'expired' ? 'warn' : ist === 'booked' ? 'ok' : 'info')
         + '<span class="lpp-small lpx-muted">' + lpxEsc(W.DX_PREPARED + ' ' + lppDay(I.invite)) + '</span></div>'
-        + '<div class="lpp-small">' + lpxEsc(W.DX_FOLLOWUPS + ' ' + (fu.length ? fu.join(' · ') : '—') + (I.expired ? ' · ' + W.INV.expired + ' ' + lppDay(I.expired) : '')) + '</div></div>');
+        + '<div class="lpp-small">' + lpxEsc(W.DX_FOLLOWUPS + ' ' + (fu.length ? fu.join(' · ') : '—') + (I.expired ? ' · ' + W.INV.expired + ' ' + lppDay(I.expired) : '')) + (X.invStop && W.DX_STOP[X.invStop] ? ' · <b>' + lpxEsc(W.DX_STOPPED) + '</b> ' + lpxEsc(W.DX_STOP[X.invStop]) : '') + '</div>'
+        + (!X.invStop && !L.closed ? '<div class="lpp-tiny"><a href="/admin/lead/' + encodeURIComponent(L.id) + '" target="_blank" rel="noopener">' + lpxEsc(W.DX_STOP_LINK) + ' ↗</a></div>' : '') + '</div>');
     } else b.push(lppEmpty(W.DX_NO_INV));
     // add a note (a remark)
     if (edit) {
@@ -257,13 +304,16 @@ function lppDraw() {
   } else if (tab === 'history') {
     // key dates as the demo's timeline, newest first; the last remark in full; the notes (one Monday call, only when pressed)
     var D = L.dates, ev = [];
-    ['created', 'invite', 'slot', 'held', 'retainerSent', 'retainerSigned', 'deadline'].forEach(function (k) { if (D[k]) ev.push({ k: k, d: D[k] }); });
-    ev.sort(function (x, y) { return x.d < y.d ? 1 : x.d > y.d ? -1 : 0; });
-    b.push(lppSec(W.SEC.dates, ev.length ? '<ul class="lpp-tl">' + ev.map(function (e) {
-      return '<li><span class="lpp-when">' + lpxEsc(lpxDayWords(e.d)) + '</span><span class="lpp-dot"></span><div><b>' + lpxEsc(W.DATES[e.k]) + '</b></div></li>';
-    }).join('') + '</ul>' : ''));
-    var rm = L.lastRemark;
-    if (rm) b.push(lppSec(W.SEC.remark, '<div class="lpp-remark">' + lpxEsc(rm.text || rm.label) + '</div><div class="lpx-sub">' + lpxEsc([rm.by, rm.at ? lpxDayWords(new Date(rm.at).toISOString().slice(0, 10)) : ''].filter(Boolean).join(' · ')) + '</div>'));
+    if (X.trail) b.push('<p class="lpp-small lpx-muted">' + lpxEsc(W.DX_TL_INTRO) + '</p>' + lppTrailHtml(X, (LPX.panelNotes || {})[String(L.id)], W));
+    else {
+      ['created', 'invite', 'slot', 'held', 'retainerSent', 'retainerSigned', 'deadline'].forEach(function (k) { if (D[k]) ev.push({ k: k, d: D[k] }); });
+      ev.sort(function (x, y) { return x.d < y.d ? 1 : x.d > y.d ? -1 : 0; });
+      b.push(lppSec(W.SEC.dates, ev.length ? '<ul class="lpp-tl">' + ev.map(function (e) {
+        return '<li><span class="lpp-when">' + lpxEsc(lpxDayWords(e.d)) + '</span><span class="lpp-dot"></span><div><b>' + lpxEsc(W.DATES[e.k]) + '</b></div></li>';
+      }).join('') + '</ul>' : ''));
+      var rm = L.lastRemark;
+      if (rm) b.push(lppSec(W.SEC.remark, '<div class="lpp-remark">' + lpxEsc(rm.text || rm.label) + '</div><div class="lpx-sub">' + lpxEsc([rm.by, rm.at ? lpxDayWords(new Date(rm.at).toISOString().slice(0, 10)) : ''].filter(Boolean).join(' · ')) + '</div>'));
+    }
     b.push(lppSec(W.SEC.notes, '<button type="button" class="lpx-btn" id="lpp-notes-btn">' + lpxEsc(W.LOAD_NOTES) + '</button><div id="lpp-notes"></div>'));
   } else if (tab === 'appts') {
     // Appointments (the one consultation the lead carries), Payments (its kind and day only), Retainers (sent / signed)
@@ -280,7 +330,8 @@ function lppDraw() {
       + (typeof lpaRetainerLinks === 'function' ? lpaRetainerLinks(W, L.id, rSent, rSig) : '') + '</div>' : lppEmpty(W.DX_NO_RETAINERS));
   } else if (tab === 'comms') {
     var IC = L.invites;
-    b.push(IC && IC.invite ? '<div class="lpp-card"><h3>' + lpxEsc(W.SEC.invites) + '</h3>' + lppDl([[W.INV.invite, lpxEsc(lppDay(IC.invite))], [W.INV.r1, lpxEsc(lppDay(IC.r1))], [W.INV.r2, lpxEsc(lppDay(IC.r2))], [W.INV.r3, lpxEsc(lppDay(IC.r3))], [W.INV.expired, lpxEsc(lppDay(IC.expired))]]) + '</div>' : lppEmpty(W.DX_NO_COMMS));
+    if (X.trail) b.push(lppCommsHtml(L, X, W, sent));
+    else b.push(IC && IC.invite ? '<div class="lpp-card"><h3>' + lpxEsc(W.SEC.invites) + '</h3>' + lppDl([[W.INV.invite, lpxEsc(lppDay(IC.invite))], [W.INV.r1, lpxEsc(lppDay(IC.r1))], [W.INV.r2, lpxEsc(lppDay(IC.r2))], [W.INV.r3, lpxEsc(lppDay(IC.r3))], [W.INV.expired, lpxEsc(lppDay(IC.expired))]]) + '</div>' : lppEmpty(W.DX_NO_COMMS));
   } else {
     // Consent & preferences (choice 6A): the website-form consent column, the Not Wanted list, the Newsletter outcome
     var K = X.consent || {};
@@ -390,8 +441,16 @@ function lppLoadNotes() {
     if (b) b.disabled = false;
     if (a.status !== 200) { box.textContent = (a.j && a.j.error) || W.NOTES_FAILED; return; }
     var list = a.j.notes || [];
+    // group 1b: the notes join the activity timeline (newest first) — no other call
+    var tl = lppEl('lpp-trail');
+    if (tl && LPX.panel.lead.demo && LPX.panel.lead.demo.trail) { LPX.panelNotes = LPX.panelNotes || {}; LPX.panelNotes[String(L.id)] = list; }
     // "Webinar sent <day>" (plan note 5): only from these notes, shown in the Webinar pipeline row; none found = nothing said
     if (a.j.webinarSent) { LPX.panelSent = LPX.panelSent || {}; LPX.panelSent[String(L.id)] = a.j.webinarSent; }
+    if (tl && LPX.panelNotes && LPX.panelNotes[String(L.id)] === list) {
+      tl.outerHTML = lppTrailHtml(LPX.panel.lead.demo, list, W);
+      box.innerHTML = (a.j.webinarSent ? '<div class="lpp-small">' + lpxEsc(W.DX_WEBINAR_SENT + lpxDayWords(a.j.webinarSent)) + '</div>' : '') + '<div class="lpx-sub">' + lpxEsc(list.length ? W.DX_NOTES_IN_TL_A + list.length + W.DX_NOTES_IN_TL_B : W.NO_NOTES) + '</div>';
+      return;
+    }
     box.innerHTML = (a.j.webinarSent ? '<div class="lpp-small">' + lpxEsc(W.DX_WEBINAR_SENT + lpxDayWords(a.j.webinarSent)) + '</div>' : '') + (list.length ? list.map(function (n) {
       return '<div class="lpp-n"><div class="lpx-sub">' + lpxEsc([n.by, n.at ? lpxDayWords(String(n.at).slice(0, 10)) : ''].filter(Boolean).join(' · ')) + '</div><div class="lpp-remark">' + lpxEsc(n.body) + '</div></div>';
     }).join('') : '<div class="lpx-sub">' + lpxEsc(W.NO_NOTES) + '</div>');
@@ -482,7 +541,7 @@ function lcSubmit() {
 }
 
 const PURE = [lcHeldText, lcResultText, lcReasonClean, lcBlock, lppMatchWords, lppDur, lppHeadLine, lppSteps];
-const RUNTIME = [lppEl, lppCan, lppRowOf, lppFetch, lppOpen, lppClose, lppHeadButtons, lppKv, lppSec, lppDay, lppB, lppTh, lppSecT, lppEmpty, lppTabs, lppDl, lppDraw, lppBind, lppKeepContact,
+const RUNTIME = [lppAdminPath, lppQhVal, lppWhen, lppTrailHtml, lppCommsHtml, lppEl, lppCan, lppRowOf, lppFetch, lppOpen, lppClose, lppHeadButtons, lppKv, lppSec, lppDay, lppB, lppTh, lppSecT, lppEmpty, lppTabs, lppDl, lppDraw, lppBind, lppKeepContact,
   lppCaseTypes, lppAfterSave, lppAnswer, lppBusy, lppSavePlan, lppSaveNote, lppSaveContact, lppLoadNotes, lcTrap, lcOpen, lcWarn, lcClose, lcSubmit];
 const LPP_FUNCTIONS = PURE.concat(RUNTIME);
 
@@ -550,6 +609,8 @@ const LPP_CSS = `
   .lpp-tl li { display:grid; grid-template-columns:120px 16px minmax(0, 1fr); gap:10px; padding:8px 0; font-size:14px; }
   .lpp-when { color:var(--lpx-muted); font-size:12.5px; text-align:right; }
   .lpp-dot { width:10px; height:10px; border-radius:50%; background:var(--lpx-gold); margin-top:5px; justify-self:center; box-shadow:0 0 0 3px var(--lpx-bg,#f5f4f0); }
+  .lpp-dot.a { background:#9ca3af; }
+  .lpp-qh { margin-top:10px; } .lpp-qh ul { padding-left:18px; margin:6px 0; }
   .lpp-warn { border-left:3px solid #b54708; background:#fff1e5; color:#b54708; padding:10px 14px; border-radius:0 8px 8px 0; font-size:13.5px; margin-bottom:12px; }
   .lpp-warn .lpx-btn { margin-left:6px; text-decoration:none; }
   .lpp-mnote { margin:-6px 0 12px; }

@@ -118,7 +118,7 @@ test('step 2 words: the demo\'s words on this page only; builder words listed fo
   assert.equal(W0.MATCH, 'Possible match', 'the words file keeps today\'s words for everything else');
   const now = Date.parse('2026-12-07T15:30:00Z');
   const row = { id: '1', matchN: 2, nr24c: true, createdAt: '2026-12-05T15:00:00Z' };
-  assert.deepEqual(UI.lpxBadges(row, '2026-12-07', now, W).map((x) => x.text), ['deadline passed', 'Possible duplicate']);
+  assert.deepEqual(UI.lpxBadges(row, '2026-12-07', now, W).map((x) => x.text), ['deadline passed', '3 enquiries', 'Possible duplicate']);   // group 1a (12-21): the demo's N enquiries
   assert.deepEqual(UI.lpxBadges(row, '2026-12-07', now, W0).map((x) => x.text), ['Not reviewed in 24 h', 'Possible match (2)']);
   for (const k of W0.PENDING_APPROVAL) assert.ok(k.startsWith('DX_') && W0[k] !== undefined, k);
   for (const k of ['DX_LATEST_NOTE', 'DX_COMING_LATER', 'DX_LEAD_LIST', 'DX_SUGG_A', 'DX_WEBINAR_SINCE', 'DX_WEBINAR_SENT', 'DX_CONSENT_SRC']) assert.ok(!W0.PENDING_APPROVAL.includes(k) && typeof W0[k] === 'string', k);
@@ -139,7 +139,7 @@ test('step 2 menu: the demo\'s items and links; Campaigns greyed; Settings locke
   assert.ok(side.includes('<a href="/lead/new" target="_blank" rel="noopener">Website intake form</a>'));
   assert.ok(!/<a [^>]*>[^<]*<span class="ic" aria-hidden="true">✉/.test(side), 'Campaigns is not a link');
   assert.ok(!/href="\/book|token=|bookingToken/i.test(html), 'no client booking link');
-  assert.ok(html.includes('lpdStart(); lpsStart();'));
+  assert.ok(html.includes('lpdStart(); lpcStart(); lpwStart(); lpnStart(); lpsStart();'));   // groups 2a/2b: the Calendar and Webinar Pipeline views start between them
   for (const src of [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1])) assert.doesNotThrow(() => new vm.Script(src));
   const last = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].pop()[1];
   const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lps-')), 'page.js');
@@ -156,7 +156,7 @@ test('step 2 menu functions: current item and counts are pure; the inline-script
   assert.equal((SUI.LPS_CSS.match(/@media/g) || []).length, 1);
   assert.equal(SUI.lpsCurrent(true, null, 'all'), 'dashboard');
   assert.equal(SUI.lpsCurrent(false, { lps: 'webinar' }, 'all'), 'webinar');
-  assert.equal(SUI.lpsCurrent(false, null, 'future'), 'nurture');
+  assert.equal(SUI.lpsCurrent(false, null, 'future'), 'leads', 'the table on Future Potential is the Leads table (Nurturing is its own view)');
   assert.equal(SUI.lpsCurrent(false, { ids: [] }, 'future'), 'leads', 'a dashboard drill-down is the Leads table');
   const ctx = { lpxInTab: (r, t) => t === 'none' && r.home === 'none' };
   vm.createContext(ctx);

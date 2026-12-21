@@ -175,7 +175,7 @@ function lpdQual(d) {
 }
 function lpdReports(d) {
   var W = LPX.W, D = LPX.dash, T = lpdTables(d, W, LPX.CAT), cur = T[D.tab] || T.stages;
-  var tabs = lpdTabsOf(W).map(function (k) { var on = D.tab === k; return '<button type="button" role="tab" class="' + (on ? 'on' : '') + '" aria-selected="' + (on ? 'true' : 'false') + '" data-lpdtab="' + k + '">' + lpxEsc(k === 'sources' ? W.DX_SOURCES_TAB : W.DB_TABS[k]) + '</button>'; }).join('');
+  var tabs = lpdTabsOf(W).map(function (k) { var on = D.tab === k; return '<button type="button" role="tab" class="' + (on ? 'on' : '') + '" aria-selected="' + (on ? 'true' : 'false') + '" tabindex="' + (on ? '0' : '-1') + '" data-lpdtab="' + k + '">' + lpxEsc(k === 'sources' ? W.DX_SOURCES_TAB : W.DB_TABS[k]) + '</button>'; }).join('');
   var body = cur.rows.length ? cur.rows.map(function (r) { return '<tr class="lpx-static">' + r.map(function (v, i) { return i ? '<td class="num">' + lpxEsc(v) + '</td>' : '<th scope="row">' + lpxEsc(v) + '</th>'; }).join('') + '</tr>'; }).join('')
     : '<tr class="lpx-static"><td colspan="' + cur.head.length + '" class="lpx-muted">' + lpxEsc(W.DB_NO_DATA) + '</td></tr>';
   return '<section class="lpd-card lpd-reports"><div class="lpd-rhead"><div><h2>' + lpxEsc(W.DB_REPORTS) + '</h2><p class="lpx-sub">' + lpxEsc(lpdRangeName(D.range, W) + ' · ' + lpdRangeLabel(d.range) + ' · ' + d.tiles.newLeads.n + ' ' + W.DB_LEADS) + '</p></div>'
@@ -283,7 +283,12 @@ function lpdGo(k) {
 }
 /** Dashboard on / off. Off is followed by the Table or Board button's own work (lpkSetMode). */
 function lpdSet(on) {
-  var D = LPX.dash;
+  var D = LPX.dash, was = D.on;
+  // one shared date range (demo pages-dash.js:4): the table's choice opens the Dashboard (its own Last 3 months until a
+  // date is chosen on the table); leaving the Dashboard takes its range back to the table. Never stored.
+  if (on && !was && LPX.rangeTouched) D.range = lpxRangeCopy(LPX.range);
+  if (!on && was && D.seen) lpxUseRange(D.range);
+  if (on) D.seen = true;
   D.on = !!on;
   lpxEl('lpx-listview').style.display = D.on ? 'none' : '';
   lpxEl('lpd').style.display = D.on ? '' : 'none';

@@ -97,11 +97,56 @@ function offListOf(leads, onListIds, deps) {
   return out;
 }
 
+/**
+ * The Suggestion column (group 1a): the rules' urgency from Priority ('urgent' | 'standard'), for a lead nobody has
+ * reviewed yet (no first Lead plan save) — '' otherwise. Never applied: a hint, as the side panel's "not applied".
+ */
+function suggOf(lead, parsed) {
+  const rules = require('./leadPlanRules');
+  const plan = parsed && parsed.ok ? parsed.plan : null;
+  if (plan && plan.f && plan.f.at) return '';
+  const u = rules.prefillUrgency(lead || {}, plan || {});
+  return u === 'urgent' || u === 'standard' ? u : '';
+}
+
+/**
+ * The Capture method column (group 1a), derived only — never typed, no new column:
+ *   'form'    the website form's consent date is saved (only the website form fills it, intakeFormService)
+ *   'email'   Source Email (the info@ inbox's email-to-lead, or a person who chose Email)
+ *   'walkin'  Source Walk-in
+ *   'staff'   any other Source except Website (only a person picks those)
+ *   'unknown' Source Website without the form's consent date, or no Source
+ */
+function captureOf(source, consentsAt) {
+  const src = s(source);
+  if (s(consentsAt)) return 'form';
+  if (src === 'Email') return 'email';
+  if (src === 'Walk-in') return 'walkin';
+  if (src && src !== 'Website') return 'staff';
+  return 'unknown';
+}
+
+/** The Webinar row's booked slot as 'YYYY-MM-DD' or 'YYYY-MM-DD HH:MM' Toronto, '' when there is no booking. PURE. */
+function webSlotOf(r) {
+  const bs = s(r && r.bookingStatus);
+  if (!bs || bs === 'Not Yet' || bs === 'Cancelled' || bs === 'Abandoned') return '';
+  const sl = require('./leadsPortalCal').slotOf(s(r.bookedSlot));
+  return sl ? sl.day + (sl.time ? ' ' + sl.time : '') : '';
+}
+/** The consultation fee as a status code only: 'paid' | 'waived' | 'invoice' | 'none'. PURE. */
+function webPayOf(l) {
+  let p = '';
+  try { p = require('./consultPaymentService').paidState(l || {}).paid || ''; } catch (_) { p = ''; }
+  if (!p) return 'none';
+  if (p === 'waived' || p === 'invoice') return p;
+  return 'paid';
+}
+
 /** The list rows (copies). leadsById: the board copy by id. */
 function rowsOf(baseRows, leadsById, ctx) {
   const rules = require('./leadPlanRules');
   const M = require('./leadsPortalMatches');
-  const { CONTACT, PLACE } = require('./leadSnapshot');
+  const { CONTACT, PLACE, FACTS } = require('./leadSnapshot');
   const out = [];
   for (const r of baseRows || []) {
     const l = leadsById.get(String(r.id)) || {};
@@ -126,6 +171,20 @@ function rowsOf(baseRows, leadsById, ctx) {
     const act = ctx.activityFor(r.id);
     const rm = act && act.remark;
     row.lastRemark = rm ? { label: remarkLabel({ key: 'remark', label: rm.label }), by: s(rm.by), at: rm.at || null } : null;
+    // group 1a (owner 12-21): the Suggestion and Capture method columns — codes only, from the copy already loaded (0 Monday calls)
+    row.sugg = suggOf(l, parsed);
+    // the form's consent date is only read while the extra fact columns are on: without them, no claim ('' -> '—')
+    row.capture = l[FACTS] ? captureOf(row.source, l[FACTS].consentsAt) : '';
+    // group 2b (12-21): the Webinar Pipeline view — Webinar leads only, two days already on the base row (0 Monday calls):
+    // webSince = the Toronto day the Outcome Webinar was set; webSent = the day the app's "Webinar email sent" note was
+    // seen in the board-wide notes copy ('' = not seen there: never "not sent" — the copy looks back 45 days only).
+    if (r.webinar === true || s(r.outcome) === 'Webinar') {
+      row.webSince = realDay(r.webinarDay); row.webSent = realDay(r.webinarEmailDay);
+      // demo columns (12-21): Appointment = the booked slot's Toronto day and time, only while there is a booking;
+      // Payment = a status code only (never an amount, a reference or who) — both from rows already loaded.
+      row.webSlot = webSlotOf(r);
+      row.webPay = webPayOf(l);
+    }
     out.push(row);
   }
   return out;
@@ -161,6 +220,7 @@ async function listAnswer({ now } = {}) {
   const body = {
     v: 1, at: copy ? copy.at : t, today, close: gate.closeOn(), r3: !!r3,
     offList: { known, since: SINCE_DAY, rows: known ? offRows : [] },
+    webNotes: (() => { try { return !!LS.ready(); } catch (_) { return false; } })(),   // group 2b: the notes copy has been read once
     leads,
   };
   _cache = { base, key, at: t, body };
@@ -187,4 +247,4 @@ function lastAnswer() { return _cache ? _cache.body : null; }
 
 function _reset() { _cache = null; }
 
-module.exports = { listAnswer, lastAnswer, meOf, rowsOf, offListOf, consultDayOf, statusOf, heldByOf, heldWhyOf, COPIED, SINCE_DAY, NR24_FROM, CONSULT_OUTCOMES, _reset };
+module.exports = { listAnswer, lastAnswer, meOf, rowsOf, webSlotOf, webPayOf, suggOf, captureOf, offListOf, consultDayOf, statusOf, heldByOf, heldWhyOf, COPIED, SINCE_DAY, NR24_FROM, CONSULT_OUTCOMES, _reset };

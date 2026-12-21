@@ -274,6 +274,8 @@ module.exports = Object.freeze({
   DX_COLS: Object.freeze({
     lead: 'Contact', category: 'Qualification', stage: 'Current stage', service: 'Service requested', source: 'Source', owner: 'Owner', next: 'Next action',
     due: 'Due', received: 'Received', referredBy: 'Referred by', country: 'Country', email: 'Email', phone: 'Phone',
+    // group 1a (ui.js:10): the demo's optional columns
+    booking: 'Booking summary', ref: 'Enquiry ref', capture: 'Capture method', suggestion: 'Suggestion', marketing: 'Marketing permission',
   }),
   DX_FILTERS: Object.freeze({ category: 'Qualification', stage: 'Stage', source: 'Source', owner: 'Owner', service: 'Service' }),
   DX_ANY: Object.freeze({ category: 'Any qualification', stage: 'Any stage', source: 'Any source', owner: 'Any owner' }),
@@ -342,5 +344,103 @@ module.exports = Object.freeze({
   // Builder-written texts waiting for the owner's approval (a test lists them so they cannot ship unnoticed).
   // Every step-3 word approved by the owner (Faran, 2026-12-20); the dashboard's three builder words approved 2026-12-21.
   // Exact-demo round (12-21): the builder-written DX_ words below wait for the owner.
-  PENDING_APPROVAL: Object.freeze([])  // all exact-demo words approved by the owner 2026-12-21,
+  // Group 1a (owner 12-21 'approve all ★'): the Leads table and search. DX_SUGGESTS is the demo's own (pages-leads.js:88);
+  // the rest are builder-written and wait in PENDING_APPROVAL.
+  DX_MKT_NOTWANTED: 'Outcome Not Wanted',
+  DX_ROW_OPEN: 'open details',
+  DX_SUGGESTS: 'Suggests',                                                    // pages-leads.js:88
+  DX_URGENCY: Object.freeze({ urgent: 'Urgent', standard: 'Standard' }),   // the Lead plan's own words (leadPlanRules.URGENCY)
+  DX_ENQUIRIES: ' enquiries',                                                 // "<n> enquiries" (pages-leads.js:72 has the same words)
+  DX_ENQUIRIES_TIP: 'Leads with the same email or phone (this one included). A hint only: nothing is merged.',
+  DX_MKT_NEWSLETTER: 'Newsletter outcome',
+  DX_CAPTURE: Object.freeze({ form: 'Website form', email: 'Email', walkin: 'Walk-in', staff: 'Added by staff', unknown: 'Not known' }),
+  DX_CAPTURE_TIP: 'Worked out from what is saved, never typed: Website form = the website form’s consent date is saved; Email = Source is Email (the info@ inbox or a person); Walk-in = Source is Walk-in; Added by staff = any other Source except Website; otherwise Not known.',
+  DX_SUGG_TIP: 'The rules’ urgency from Priority, for a lead nobody has reviewed yet. It is not applied until someone saves the Lead plan.',
+  DX_MKT_TIP: 'Only what is recorded: the Newsletter outcome or the Outcome Not Wanted. The website form does not ask for marketing consent yet.',
+  // Group 1b (owner 12-21 'approve all ★'): the side panel's closure, qualification history, reminders' stop, activity
+  // timeline and Communications. DX_CLOSURE, DX_QUAL_HIST and DX_STOPPED are the demo's own (pages-leads.js:272, 273,
+  // 283); the rest are builder-written and wait in PENDING_APPROVAL.
+  DX_CLOSURE: 'Closure', DX_QUAL_HIST: 'Qualification history', DX_STOPPED: 'Stopped:',
+  DX_QH_NOTE: 'The Lead plan keeps the latest of each decision. Earlier changes are in the notes.',
+  DX_QH: Object.freeze({ assessed: 'First assessed', urgency: 'Urgency set', readiness: 'Readiness set', review: 'Review cleared', qualified: 'Qualification set', closed: 'Closed', reopened: 'Reopened' }),
+  DX_STOP: Object.freeze({ booked: 'booked', outcome: 'an Outcome was set', closed: 'the lead was closed', expired: 'the invitation expired' }),
+  DX_STOP_LINK: 'Reminders stop when an Outcome is set on the lead page',
+  DX_TL_INTRO: 'What the app knows for this lead, newest first. Gold = a person, grey = automatic. Notes join the timeline after Load notes.',
+  DX_TL: Object.freeze({ webinar: 'Outcome set to Webinar', payment: 'Consultation payment recorded', remark: 'Remark', note: 'Note', by: 'by' }),
+  DX_NOTES_IN_TL_A: 'Notes loaded: ', DX_NOTES_IN_TL_B: ' added to the timeline above.',
+  DX_COMMS_INTRO: 'Emails the app sent to this lead, from what is recorded. No email text is shown here.',
+  DX_COMMS_HEAD: Object.freeze(['Email', 'Date', 'Direction']), DX_COMMS_OUT: 'Sent by the app',
+  DX_COMMS_WEBINAR: 'Webinar email', DX_COMMS_RETAINER: 'Retainer sent for signature',
+  DX_COMMS_CASE: 'Open the case: its Emails tab lists the client’s emails and replies',
+  DX_COMMS_NOCASE: 'Client replies and staff emails are listed on the case’s Emails tab once this lead is a client.',
+  // group 1c (12-21): a one-line description under the page header for the Webinar Pipeline and Nurturing menu items (the
+  // demo's pages-mkt.js:15 / pages-dash.js:211 lines describe screens the app does not have, so these are builder-written)
+  DX_DESC: Object.freeze({
+    webinar: 'Leads whose outcome is Webinar, by what is recorded. Being in the pipeline is not a booking.',
+    nurture: 'Leads in Future Potential, to keep in touch with later. Nothing is sent from this page.',
+    calendar: 'Consultations booked on the Lead Board, in Toronto time. Read only: book and change them on the Consultations page.',
+  }),
+  // group 2a (12-21): the Calendar view. DX_CAL_DEMO is verbatim from the demo (pages-dash.js:180-197); DX_CAL is
+  // builder-written and waits in PENDING_APPROVAL (the demo's legend names appointment types and webinar sessions the app
+  // does not have, so the legend here is the booking's state).
+  DX_CAL_DEMO: Object.freeze({
+    month: 'Month', week: 'Week', today: 'Today', show: 'Show', next: 'Next appointments', nothing: 'Nothing booked.', more: ' more',
+    days: Object.freeze(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']), view: 'Calendar view',
+  }),
+  DX_CAL: Object.freeze({
+    pastTip: 'The slot time has passed and no consultation-held date is recorded. Mark it on the Consultations page.',
+    allTypes: 'All meeting types', consultant: 'Consultant', allConsultants: 'All consultants', prev: 'Previous', nextP: 'Next',
+    status: Object.freeze({ booked: 'Booked', held: 'Slot held (paying now)', done: 'Consultation held', past: 'Time passed, not marked held', cancelled: 'Cancelled' }),
+    noTime: 'time not set', openConsult: 'Open Consultations page', notOnList: 'Opens the lead page (this lead has left the Leads list)',
+    notReady: 'The Lead Board copy is still being read. Try again in a minute.', count: ' bookings in view',
+  }),
+  // group 2b (12-21): the Webinar Pipeline view. DX_WEB_DEMO is verbatim from the demo (pages-mkt.js:16-18, 23, 28, 32);
+  // DX_WEB is builder-written and waits in PENDING_APPROVAL (the demo's seven pipeline stages are typed by hand; here the
+  // four stages are worked out from what is recorded, and nothing moves by hand).
+  DX_WEB_DEMO: Object.freeze({ all: 'All', table: 'Table', kanban: 'Kanban', search: 'Search name', searchLabel: 'Search pipeline', notBooked: 'Not booked', referred: 'Referred', booking: 'Booking',
+    // the table's columns (pages-mkt.js:25, 32) and the payment words (app.js:19 payBadge)
+    head: Object.freeze({ name: 'Contact', qual: 'Qualification', referred: 'Referred', booking: 'Booking', appt: 'Appointment', pay: 'Payment' }),
+    pay: Object.freeze({ waived: 'Waived', none: 'No payment' }) }),
+  DX_WEB: Object.freeze({
+    stages: Object.freeze({ referred: 'Referred', sent: 'Webinar email sent', booked: 'Slot held or booking', closed: 'Closed' }),
+    head: Object.freeze({ sent: 'Webinar email', owner: 'Owner' }),
+    how: 'How stages are worked out',
+    pay: Object.freeze({ paid: 'Paid', invoice: 'Invoice sent by the team' }),
+    payTip: 'The consultation fee: whether it is recorded as paid. Open the lead for more.',
+    apptTip: 'The booked time, in Toronto time.',
+    stageTip: 'Worked out from what is recorded, never typed: Closed = the lead is closed, Outcome Not Wanted or no longer open; Slot held or booking = a time held while paying, or another booking status still on the Leads list (a lead whose consultation is Booked leaves this list for the Consultations page); Webinar email sent = the app’s “Webinar email sent” note seen in the last 45 days of notes; Referred = the rest. Nothing moves by hand here.',
+    notSeen: 'Not seen in recent notes — open to check',
+    notesLoading: 'Notes still loading — open to check',
+    notSeenTip: 'Only the last 45 days of notes are read here. The lead’s own page reads all its notes.',
+    noMark: '—',
+    noMarkTip: 'Outcome Webinar without the Webinar mark: the day it was set and the email day are not recorded here. Open the lead to check its notes.',
+    unknownN: ' of these: email not seen in recent notes',
+    empty: 'No Webinar leads in this stage.',
+    action: 'Open a lead to send the Webinar email from its panel.',
+    view: 'Webinar Pipeline view',
+  }),
+  // group 2c (12-21): the Nurturing view. DX_NUR_DEMO is verbatim from the demo (pages-mkt.js:96 'Future Potential',
+  // pages-dash.js:214/218 'Audiences', 'In audience'); DX_NUR is builder-written and waits in PENDING_APPROVAL (the demo's
+  // audiences count marketing permission the app does not record, so here the line says plainly that none is recorded).
+  DX_NUR_DEMO: Object.freeze({ future: 'Future Potential', audiences: 'Audiences', inAud: 'In audience', awaiting: 'Leads awaiting future outreach' }),   // pages-mkt.js:98
+  DX_NUR: Object.freeze({
+    aud: Object.freeze({ newsletter: 'Newsletter', nofit: 'No current service fit' }),   // future: DX_NUR_DEMO.future
+    desc: Object.freeze({
+      future: 'Open leads in the Future Potential category: classified Future Potential, or the Outcome is Webinar.',
+      newsletter: 'Leads whose Outcome is Newsletter.',
+      nofit: 'Open leads in the No current service fit category. The app marks No Current Service Fit by setting the Outcome to Newsletter, so these people are also in Newsletter.',
+    }),
+    exAud: 'Excluded', inWord: 'In', exWord: 'Excluded',
+    why: Object.freeze({ classified: 'Classified Future Potential', webinar: 'Outcome Webinar', newsletter: 'Outcome Newsletter' }),
+    excl: Object.freeze({ closed: 'Excluded: the lead is closed', notWanted: 'Excluded: Outcome Not Wanted', notOpen: 'Excluded: no longer open (a direct consultation)' }),
+    exNote: 'Every audience leaves out closed leads, Outcome Not Wanted and leads no longer open. They are listed after the members, with the reason.',
+    consent: 'No marketing consent is recorded for anyone yet: the website form does not ask for it. Being in an audience is not permission to send marketing email. Nothing is sent from this page.',
+    head: Object.freeze({ name: 'Name', service: 'Service', source: 'Source', received: 'Received', reason: 'In or excluded' }),
+    empty: 'No leads in this audience.',
+    awaitDesc: 'Webinar Pipeline leads still at Referred: the Webinar email not seen in recent notes and no booking (the pipeline’s own rule).',
+    whyAwait: 'Referred: no booking, Webinar email not seen in recent notes',
+  }),
+  PENDING_APPROVAL: Object.freeze(['DX_ENQUIRIES_TIP', 'DX_MKT_NEWSLETTER', 'DX_CAPTURE', 'DX_CAPTURE_TIP', 'DX_SUGG_TIP', 'DX_MKT_TIP',
+    'DX_QH_NOTE', 'DX_QH', 'DX_STOP', 'DX_STOP_LINK', 'DX_TL_INTRO', 'DX_TL', 'DX_NOTES_IN_TL_A', 'DX_NOTES_IN_TL_B', 'DX_COMMS_INTRO', 'DX_COMMS_HEAD', 'DX_COMMS_OUT',
+    'DX_COMMS_WEBINAR', 'DX_COMMS_RETAINER', 'DX_COMMS_CASE', 'DX_COMMS_NOCASE', 'DX_DESC', 'DX_CAL', 'DX_WEB', 'DX_NUR', 'DX_MKT_NOTWANTED', 'DX_ROW_OPEN'])  // all exact-demo words approved by the owner 2026-12-21,
 });

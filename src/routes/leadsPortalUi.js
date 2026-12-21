@@ -22,8 +22,9 @@ const VIEW_NAME_MAX = 40;
 const VIEWS_MAX_CHARS = 20000;
 const MAX_EXPORT = 5000;
 const CONSULT_LINK = '/admin/consultations?from=leads&list=';   // + booked | consulted (the Consultations page's link reader, LEADS_NEW_LOOK)
-const DEFAULT_COLS = ['lead', 'category', 'stage', 'service', 'source', 'owner', 'next', 'due', 'received', 'status'];
-const OPTIONAL_COLS = ['referredBy', 'priority', 'country', 'remark', 'email', 'phone'];
+// 'booking' (group 1a): on by default, as in the demo (ui.js:9); the other four new ones are off by default
+const DEFAULT_COLS = ['lead', 'category', 'stage', 'service', 'source', 'owner', 'next', 'due', 'booking', 'received', 'status'];
+const OPTIONAL_COLS = ['referredBy', 'priority', 'country', 'remark', 'email', 'phone', 'ref', 'suggestion', 'marketing', 'capture'];
 const STAGE_ORDER = ['new', 'invite', 'reminder1', 'reminder2', 'reminder3', 'expired'];
 const TAB_ORDER = ['all', 'none', 'urgent-ready', 'urgent-unclear', 'standard-ready', 'future', 'no-fit', 'getting-info', 'my', 'noresp', 'overdue', 'review', 'booked', 'closed'];
 // Demo look (12-21 demo-match round): the demo's avatar colours (viz.js AV_COLORS), its channel colours and icons
@@ -155,25 +156,39 @@ function lpxFilter(rows, f) {
     return true;
   });
 }
-/** The search in the browser: name, service, source, owner, referred by. ids = extra ids from the phone / email search. */
+/** A whole enquiry ref typed in the search ('1234567890' or '#1234567890', 6-20 digits) -> its digits; else ''.
+ *  (No regular expression here: the inline-script rules forbid backslashes in lpx functions.) */
+function lpxRefOf(t) {
+  var x = String(t == null ? '' : t).trim();
+  if (x.charAt(0) === '#') x = x.slice(1).trim();
+  if (x.length < 6 || x.length > 20) return '';
+  for (var i = 0; i < x.length; i++) { var ch = x.charAt(i); if (ch < '0' || ch > '9') return ''; }
+  return x;
+}
+/** The search in the browser: name, service, source, owner, referred by, and the enquiry ref (the lead's number, typed
+ *  whole, '#' allowed — never part of it, so a phone number's digits do not hit refs). ids = extra ids from the server's
+ *  phone / email / Client ID search. */
 function lpxSearch(rows, q, ids) {
   var t = lpxNorm(q);
   if (!t) return rows;
   var extra = {};
   (ids || []).forEach(function (id) { extra[String(id)] = true; });
+  var ref = lpxRefOf(t);
   return rows.filter(function (row) {
     if (extra[String(row.id)]) return true;
+    if (ref && String(row.id) === ref) return true;
     var hay = [row.name, row.service, row.source, row.owner, row.referredBy].map(lpxNorm).join(' | ');
     return hay.indexOf(t) >= 0;
   });
 }
 var LPX_SORTS = { lead: 'name', category: 'home', stage: 'phase', service: 'service', source: 'source', owner: 'owner', next: 'nextStep',
-  due: 'due', received: 'createdAt', status: 'status', referredBy: 'referredBy', priority: 'priority', country: 'country', remark: 'lastRemark' };
+  due: 'due', received: 'createdAt', status: 'status', referredBy: 'referredBy', priority: 'priority', country: 'country', remark: 'lastRemark', ref: 'id' };
 function lpxSortVal(row, key) {
   var f = LPX_SORTS[key] || 'createdAt';
   var v = row[f];
   if (f === 'status') v = row.status ? row.status.label : '';
   if (f === 'lastRemark') v = row.lastRemark ? row.lastRemark.at : '';
+  if (f === 'id') v = Number(row.id) || 0;
   if (f === 'priority') v = ({ High: 0, Medium: 1, Low: 2 })[v] !== undefined ? ({ High: 0, Medium: 1, Low: 2 })[v] : 9;
   if (f === 'phase') v = STAGE_ORDER.indexOf(row.phase) < 0 ? 99 : STAGE_ORDER.indexOf(row.phase);
   return v == null ? '' : v;
@@ -278,6 +293,7 @@ function lpxBadges(row, today, nowMs, W) {
   if (row.test) out.push({ cls: 'grey', text: W.TEST });
   if (row.heldBy === 'review' && row.heldWhy && row.heldWhy.length) out.push({ cls: 'red', text: W.REVIEW_NEEDED + ' ' + lpxHeldWord(row.heldWhy[0], W) });
   if (row.nr24c && Date.parse(row.createdAt) + 24 * 3600 * 1000 <= nowMs) out.push({ cls: 'amber', text: W.NR24 });
+  if (row.matchN > 0 && W.ENQ_N && W.DX_ENQUIRIES) out.push({ cls: 'grey', text: (row.matchN + 1) + W.DX_ENQUIRIES, tip: W.DX_ENQUIRIES_TIP });   // group 1a (demo pages-leads.js:72)
   if (row.matchN > 0) out.push({ cls: 'blue', text: W.MATCH + (W.MATCH_NO_N ? '' : ' (' + row.matchN + ')') });   // the demo's words carry no number
   if (row.followUpDay && row.followUpDay === today) out.push({ cls: 'amber', text: W.FU_TODAY });
   else if (row.followUpDay && row.followUpDay < today) out.push({ cls: 'red', text: W.FU_PASSED });
@@ -348,7 +364,22 @@ function lpxTicksGone(ticks, rows) {
   return Object.keys(ticks).filter(function (id) { return !ids[id]; }).length;
 }
 
-const PURE = [lpxEsc, lpxPad, lpxIsDay, lpxRange, lpxInRange, lpxIsOpen, lpxStageOf, lpxNorm, lpxInTab, lpxTabCounts, lpxStageCounts,
+/** A copy of a date-bar choice, only its four known parts (the Leads table and the Dashboard share one range). PURE. */
+function lpxRangeCopy(R) {
+  var x = R || {}, ok = ['month', 'last', 'last3', 'ytd', 'all', 'pick', 'custom'];
+  var str = function (v) { return typeof v === 'string' ? v : ''; };
+  return { p: ok.indexOf(x.p) >= 0 ? x.p : 'all', month: str(x.month), start: str(x.start), end: str(x.end) };
+}
+/** A tab list's arrow keys: the index to move to (ArrowLeft/ArrowRight wrap, Home, End), or -1 for any other key. PURE. */
+function lpxTabNext(n, i, key) {
+  if (!(n > 0) || i < 0) return -1;
+  if (key === 'ArrowRight') return (i + 1) % n;
+  if (key === 'ArrowLeft') return (i - 1 + n) % n;
+  if (key === 'Home') return 0;
+  if (key === 'End') return n - 1;
+  return -1;
+}
+const PURE = [lpxRefOf, lpxRangeCopy, lpxTabNext, lpxEsc, lpxPad, lpxIsDay, lpxRange, lpxInRange, lpxIsOpen, lpxStageOf, lpxNorm, lpxInTab, lpxTabCounts, lpxStageCounts,
   lpxOpenCount, lpxOffCounts, lpxCountLine, lpxDayWords, lpxMonthWords, lpxFieldOf, lpxFilter, lpxSearch, lpxSortVal, lpxSort, lpxGroup,
   lpxPage, lpxInitials, lpxAvatar, lpxSrcChip, lpxTimeWords, lpxPct, lpxMonthList, lpxCountHtml,
   lpxBadges, lpxHeldWord, lpxViewClean, lpxViewsRead, lpxViewsAdd, lpxTick, lpxTicksGone];
@@ -450,7 +481,7 @@ function lpxRender() {
     if (t === 'my' && !me.signedIn) { tabs.push('<span class="lpx-tab lpx-grey" title="' + lpxEsc(W.MY_SIGN_IN) + '">' + lpxEsc(label) + '</span>'); return; }
     if (t === 'booked') { tabs.push('<a href="' + LPX_CONSULT_LINK + 'booked" class="lpx-tab lpx-off" title="' + lpxEsc(known ? W.BOOKED_TIP : W.NOT_COUNTED_TIP) + '">' + lpxEsc(label) + ' <span class="lpx-tn">' + n + '</span></a>'); return; }
     var tip = t === 'my' && !me.onRoster ? ' title="' + lpxEsc(W.MY_NOT_ROSTER) + '"' : '';
-    tabs.push('<button type="button" role="tab" aria-selected="' + (S.tab === t ? 'true' : 'false') + '" class="lpx-tab' + (S.tab === t ? ' on' : '') + ' tab-' + t + '" data-tab="' + t + '"' + tip + '>' + lpxEsc(label) + ' <span class="lpx-tn">' + n + '</span></button>');
+    tabs.push('<button type="button" role="tab" aria-selected="' + (S.tab === t ? 'true' : 'false') + '" tabindex="' + (S.tab === t ? '0' : '-1') + '" class="lpx-tab' + (S.tab === t ? ' on' : '') + ' tab-' + t + '" data-tab="' + t + '"' + tip + '>' + lpxEsc(label) + ' <span class="lpx-tn">' + n + '</span></button>');
     pick.push('<option value="' + t + '"' + (S.tab === t ? ' selected' : '') + '>' + lpxEsc(label + ' (' + n + ')') + '</option>');
   });
   var views = lpxMyViews();
@@ -520,14 +551,14 @@ function lpxClear() {
   S.f = { category: '', stage: '', source: '', owner: '', service: '' };
   LPX.q = ''; LPX.qIds = []; lpxEl('lpx-search').value = '';
   LPX.drill = null;
-  LPX.range = { p: 'all', month: '', start: '', end: '' };
+  lpxSetRange({ p: 'all' });
   lpxEl('lpx-month').value = ''; lpxEl('lpx-start').value = ''; lpxEl('lpx-end').value = '';
   S.page = 1; lpxStore(); lpxRender();
 }
 function lpxCell(row, col) {
   var W = LPX.W;
   if (col === 'lead') {
-    var b = lpxBadges(row, LPX.data.today, Date.now(), W).map(function (x) { return ' ' + lpxPill(x.cls, x.text); }).join('');
+    var b = lpxBadges(row, LPX.data.today, Date.now(), W).map(function (x) { return ' ' + lpxPill(x.cls, x.text, x.tip); }).join('');
     return '<div class="lpx-who">' + lpxAvatar(row.name, 'lg') + '<div><span class="lpx-name">' + lpxEsc(row.name || '—') + '</span>' + b + '</div></div>';
   }
   if (col === 'category') return lpxCatBtn(row.home, ' data-cl="' + lpxEsc(String(row.id)) + '"');
@@ -546,10 +577,35 @@ function lpxCell(row, col) {
   if (col === 'priority') return lpxEsc(row.priority || '—');
   if (col === 'country') return lpxEsc(row.country || '');
   if (col === 'remark') { var m = row.lastRemark; return m ? lpxEsc([m.label, m.by, m.at ? lpxDayWords(new Date(m.at).toISOString().slice(0, 10)) : ''].filter(Boolean).join(' · ')) : '—'; }
+  if (col === 'booking' || col === 'ref' || col === 'suggestion' || col === 'marketing' || col === 'capture') return lpxCellMore(row, col, W);
   if (col === 'email' || col === 'phone') {
     if (LPX.contactsOff) return '<a href="/q/auth/monday">' + lpxEsc(W.CONTACT_SIGN_IN) + '</a>';
     var c = LPX.contacts[String(row.id)];
     return c ? lpxEsc(c[col] || '—') : '…';
+  }
+  return '';
+}
+/** PURE. Group 1a's columns (owner 12-21): Booking summary (the board card's lpkBooking), Enquiry ref (the lead's number),
+ *  Suggestion (row.sugg, never applied), Marketing permission (only what is recorded: Not Wanted list / Newsletter outcome),
+ *  Capture method (row.capture, derived on the server). '—' when a word set lacks them. */
+function lpxCellMore(row, col, W) {
+  var none = '<span class="lpx-muted">—</span>';
+  if (col === 'booking') { var bk = typeof lpkBooking === 'function' ? lpkBooking(row, W) : ''; return bk || none; }
+  if (col === 'ref') return '<span class="lpx-nowrap">' + lpxEsc(String(row.id == null ? '' : row.id)) + '</span>';
+  if (col === 'suggestion') {
+    var U = W.DX_URGENCY || {};
+    if (!row.sugg || !U[row.sugg] || !W.DX_SUGGESTS) return none;
+    return '<span class="lpx-sub">' + lpxEsc(W.DX_SUGGESTS) + '</span> ' + lpxPill(row.sugg === 'urgent' ? 'red' : 'grey', U[row.sugg], W.DX_SUGG_TIP) + ' <span class="lpx-muted lpx-sub">' + lpxEsc(W.DX_NOT_APPLIED || '') + '</span>';
+  }
+  if (col === 'marketing') {
+    if (String(row.outcome || '').trim().toLowerCase() === 'not wanted' && W.DX_MKT_NOTWANTED) return lpxPill('red', W.DX_MKT_NOTWANTED, W.DX_MKT_TIP);
+    if (row.outcome === 'Newsletter' && W.DX_MKT_NEWSLETTER) return lpxPill('blue', W.DX_MKT_NEWSLETTER, W.DX_MKT_TIP);
+    return '<span class="lpx-muted" title="' + lpxEsc(W.DX_MKT_TIP || '') + '">' + lpxEsc(W.DX_NOT_RECORDED || '—') + '</span>';
+  }
+  if (col === 'capture') {
+    var C = W.DX_CAPTURE || {};
+    var w = row.capture ? (C[row.capture] || C.unknown || '—') : '—';
+    return '<span class="lpx-nowrap" title="' + lpxEsc(W.DX_CAPTURE_TIP || '') + '">' + lpxEsc(w) + '</span>';
   }
   return '';
 }
@@ -559,7 +615,7 @@ function lpxTable() {
   LPX.shown = shown;
   var cols = S.cols.filter(function (c) { return (c !== 'email' && c !== 'phone') || me.signedIn; });
   var head = '<th class="lpx-tk"><input type="checkbox" id="lpx-tick-page" aria-label="' + lpxEsc(W.TICK_PAGE) + '"></th>' + cols.map(function (c) {
-    var sortable = c !== 'email' && c !== 'phone';
+    var sortable = !!LPX_SORTS[c];   // email, phone, booking, suggestion, marketing, capture do not sort
     var arrow = S.sort.key === c ? (S.sort.dir === 1 ? ' ▲' : ' ▼') : '';
     return '<th' + (sortable ? ' class="lpx-sort" data-sort="' + c + '"' : '') + '>' + lpxEsc(W.COLS[c]) + arrow + '</th>';
   }).join('') + (me.bin ? '<th></th>' : '');
@@ -784,12 +840,14 @@ function lpxExport(selected) {
 function lpxStart() {
   LPX.st = lpxState();
   LPX.range = { p: 'all', month: '', start: '', end: '' };   // the date bar opens on All time every load; never stored
+  LPX.rangeTouched = false;   // until a date is chosen here, the Dashboard opens on its own Last 3 months
+  if (document.addEventListener && !LPX.keyBound) { LPX.keyBound = true; document.addEventListener('keydown', lpxTabKeydown); }
   LPX.ticks = {}; LPX.contacts = {}; LPX.q = ''; LPX.qIds = []; LPX.qSeq = 0; LPX.showTest = false;
   Array.prototype.forEach.call(document.querySelectorAll('[data-range]'), function (b) {
-    b.onclick = function () { LPX.drill = null; LPX.range = { p: b.getAttribute('data-range'), month: '', start: '', end: '' }; lpxEl('lpx-month').value = ''; lpxEl('lpx-start').value = ''; lpxEl('lpx-end').value = ''; LPX.st.page = 1; lpxRender(); };
+    b.onclick = function () { LPX.drill = null; lpxSetRange({ p: b.getAttribute('data-range') }); lpxEl('lpx-month').value = ''; lpxEl('lpx-start').value = ''; lpxEl('lpx-end').value = ''; LPX.st.page = 1; lpxRender(); };
   });
-  lpxEl('lpx-month').onchange = function () { var v = lpxEl('lpx-month').value; LPX.drill = null; LPX.range = v ? { p: 'pick', month: v, start: '', end: '' } : { p: 'all', month: '', start: '', end: '' }; LPX.st.page = 1; lpxRender(); };
-  var custom = function () { var s = lpxEl('lpx-start').value, e = lpxEl('lpx-end').value; LPX.drill = null; LPX.range = (s || e) ? { p: 'custom', month: '', start: s, end: e } : { p: 'all', month: '', start: '', end: '' }; LPX.st.page = 1; lpxRender(); };
+  lpxEl('lpx-month').onchange = function () { var v = lpxEl('lpx-month').value; LPX.drill = null; lpxSetRange(v ? { p: 'pick', month: v } : { p: 'all' }); LPX.st.page = 1; lpxRender(); };
+  var custom = function () { var s = lpxEl('lpx-start').value, e = lpxEl('lpx-end').value; LPX.drill = null; lpxSetRange((s || e) ? { p: 'custom', start: s, end: e } : { p: 'all' }); LPX.st.page = 1; lpxRender(); };
   lpxEl('lpx-start').onchange = custom; lpxEl('lpx-end').onchange = custom;
   lpxEl('lpx-date-btn').onclick = function () { var d = lpxEl('lpx-datebar'); d.className = d.className.indexOf(' open') >= 0 ? d.className.replace(' open', '') : d.className + ' open'; };
   var timer = null;
@@ -804,7 +862,32 @@ function lpxStart() {
   lpxLoad();
 }
 
-const RUNTIME = [lpxState, lpxStore, lpxEl, lpxCatWord, lpxStageWord, lpxLabelOf, lpxRangeNow, lpxRows, lpxShown, lpxPill, lpxRender,
+/** A date choice made on the table: kept for the Dashboard too (one shared range while the page is open; never stored). */
+function lpxSetRange(R) { LPX.range = lpxRangeCopy(R); LPX.rangeTouched = true; }
+/** Use a range chosen on the Dashboard in the table: the range, and the month / Start / End boxes to match. */
+function lpxUseRange(R) {
+  lpxSetRange(R);
+  var x = LPX.range, mo = lpxEl('lpx-month'), st = lpxEl('lpx-start'), en = lpxEl('lpx-end');
+  if (mo) mo.value = x.p === 'pick' ? x.month : '';
+  if (st) st.value = x.p === 'custom' ? x.start : '';
+  if (en) en.value = x.p === 'custom' ? x.end : '';
+  if (LPX.st) LPX.st.page = 1;
+}
+/** Arrow keys on the page's tab lists (category, panel and report tabs): move to the next tab, open it, keep the focus on it. */
+function lpxTabKeydown(e) {
+  var t = e && e.target, list = t && t.parentNode;
+  if (!t || !list || !t.getAttribute || t.getAttribute('role') !== 'tab' || !list.getAttribute || list.getAttribute('role') !== 'tablist') return;
+  var tabs = Array.prototype.filter.call(list.children, function (x) { return x.getAttribute && x.getAttribute('role') === 'tab'; });
+  var j = lpxTabNext(tabs.length, tabs.indexOf(t), e.key);
+  if (j < 0) return;
+  if (e.preventDefault) e.preventDefault();
+  var a = ['data-tab', 'data-ptab', 'data-lpdtab'].filter(function (k) { return tabs[j].hasAttribute(k); })[0];
+  var v = a ? tabs[j].getAttribute(a) : '';
+  tabs[j].click();
+  var again = a ? document.querySelector('[role="tab"][' + a + '="' + v + '"]') : tabs[j];
+  if (again && again.focus) again.focus();
+}
+const RUNTIME = [lpxSetRange, lpxUseRange, lpxTabKeydown, lpxCellMore, lpxState, lpxStore, lpxEl, lpxCatWord, lpxStageWord, lpxLabelOf, lpxRangeNow, lpxRows, lpxShown, lpxPill, lpxRender,
   lpxCatBtn, lpxSetTab, lpxOptions, lpxFilters, lpxClear, lpxCell, lpxTable, lpxTickBar, lpxContacts, lpxLapsed, lpxLoad, lpxDoSearch, lpxViewsWho,
   lpxViewsAll, lpxMyViews, lpxSaveView, lpxOpenView, lpxDeleteView, lpxColumns, lpxExport, lpxStart];
 
@@ -976,7 +1059,7 @@ const LPX_CSS = `
   }
 `;
 
-module.exports = { CONSULT_LINK, LPX_CSS, buildLpxScript, LPX_FUNCTIONS, PURE, RUNTIME, SESSION_KEY, VIEWS_KEY, DEFAULT_COLS, OPTIONAL_COLS, STAGE_ORDER, TAB_ORDER, PAGE_SIZE, MAX_VIEWS,
+module.exports = { lpxCellMore, CONSULT_LINK, LPX_CSS, buildLpxScript, LPX_FUNCTIONS, PURE, RUNTIME, SESSION_KEY, VIEWS_KEY, DEFAULT_COLS, OPTIONAL_COLS, STAGE_ORDER, TAB_ORDER, PAGE_SIZE, MAX_VIEWS,
   lpxEsc, lpxRange, lpxInRange, lpxInTab, lpxTabCounts, lpxStageCounts, lpxOpenCount, lpxOffCounts, lpxCountLine, lpxFilter, lpxSearch, lpxSort,
   lpxGroup, lpxPage, lpxBadges, lpxViewClean, lpxViewsRead, lpxViewsAdd, lpxTick, lpxTicksGone, lpxDayWords, lpxStageOf,
   lpxInitials, lpxAvatar, lpxSrcChip, lpxTimeWords, lpxPct, lpxMonthList, lpxCountHtml, LPX_SRC, LPX_AV };

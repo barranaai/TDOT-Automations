@@ -5,9 +5,9 @@
  * The demo's left menu (TDOT Lead Portal Demo ui.js shell) INSIDE the Leads page only — the app's top menu stays above it:
  *   Dashboard         the page's own Dashboard view (lpdSet)
  *   Leads             the table (red count = open leads in "New & unreviewed")
- *   Calendar          the Consultations page, Booked list (a link; the page's own reader)
- *   Webinar Pipeline  the table on exactly the leads whose outcome is Webinar (a drill-down chip, like a dashboard number)
- *   Nurturing         the Future Potential tab
+ *   Calendar          the page's own read-only Calendar view (lpcSet, group 2a); the link stays for a new tab
+ *   Webinar Pipeline  the page's own read-only Webinar Pipeline view (lpwSet, group 2b): derived stages, Table / Kanban
+ *   Nurturing         the page's own read-only Nurturing view (lpnSet, group 2c): three audiences, In / Excluded
  *   Campaigns         greyed out, "coming later" (nothing behind it)
  *   Settings          Engine Controls — a link for admins only (me.bin, the same rule as the delete button); others see it
  *                     greyed with the demo's "· restricted"
@@ -29,6 +29,7 @@ function demoWords(W) {
   out.FILTERS = Object.freeze({ ...W.FILTERS, ...W.DX_FILTERS });
   out.ANY = Object.freeze({ ...W.ANY, ...W.DX_ANY });
   out.GROUPS = Object.freeze({ ...W.GROUPS, ...W.DX_GROUPS });
+  out.ENQ_N = true;                                      // group 1a: the demo's "N enquiries" label (pages-leads.js:72)
   out.MATCH = W.DX_DUP; out.MATCH_NO_N = true;          // the demo's badge carries no number
   out.NR24 = W.DX_DEADLINE; out.NR24_TIP = W.DX_DEADLINE_TIP;
   out.SAVE_VIEW = W.DX_SAVE_VIEW; out.BOOKED_TAB = W.DX_BOOKED_TAB;
@@ -65,11 +66,19 @@ function menuButtonHtml(e, W) {
 }
 
 // ── browser functions ──
-/** The current menu item: Dashboard / Webinar Pipeline / Nurturing / Leads. PURE. */
-function lpsCurrent(dashOn, drill, tab) {
+/** The page header for a menu item: the item's name and its one-line description (Leads keeps the page's own). PURE. */
+function lpsHead(cur, W) {
+  var D = W.DX_DESC || {};
+  if ((cur === 'webinar' || cur === 'nurture' || cur === 'calendar') && D[cur]) return { title: W.DX_NAV[cur], lede: D[cur] };
+  return { title: W.TITLE, lede: W.DM_LEDE };
+}
+/** The current menu item: Calendar / Dashboard / Webinar Pipeline / Nurturing / Leads. PURE. */
+function lpsCurrent(dashOn, drill, tab, calOn, webOn, nurOn) {
+  if (nurOn) return 'nurture';
+  if (webOn) return 'webinar';
+  if (calOn) return 'calendar';
   if (dashOn) return 'dashboard';
   if (drill && drill.lps === 'webinar') return 'webinar';
-  if (!drill && tab === 'future') return 'nurture';
   return 'leads';
 }
 /** A Webinar lead: the list row's Webinar mark (true; the board's 'Yes' read the same) or the outcome Webinar. PURE. */
@@ -88,13 +97,16 @@ function lpsDraw() {
   var W = LPX.W, d = LPX.data;
   if (!d || !lpxEl('lps-side')) return;
   var me = d.me || {}, c = lpsCounts(d.leads, me);
-  var cur = lpsCurrent(!!(LPX.dash && LPX.dash.on), LPX.drill, LPX.st && LPX.st.tab);
+  var cur = lpsCurrent(!!(LPX.dash && LPX.dash.on), LPX.drill, LPX.st && LPX.st.tab, !!(LPX.cal && LPX.cal.on), !!(LPX.web && LPX.web.on), !!(LPX.nur && LPX.nur.on));
   Array.prototype.forEach.call(document.querySelectorAll('[data-lps]'), function (a) {
     var k = a.getAttribute('data-lps'), on = k === cur;
     if (k === 'settings') return;
     a.className = on ? 'on' : '';
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
+  var hd = lpsHead(cur, W), h1 = lpxEl('lpx-h1'), le = lpxEl('lpx-lede');
+  if (h1) h1.textContent = hd.title;
+  if (le) le.textContent = hd.lede;
   var un = lpxEl('lps-un'), web = lpxEl('lps-web');
   un.style.display = c.un ? '' : 'none';
   un.innerHTML = c.un ? String(c.un) + '<span class="sr"> ' + lpxEsc(W.DX_UNREVIEWED) + '</span>' : '';
@@ -105,24 +117,22 @@ function lpsDraw() {
   st.className = me.bin ? '' : 'locked';
   if (me.bin) st.removeAttribute('aria-disabled'); else st.setAttribute('aria-disabled', 'true');
   lpxEl('lps-restricted').style.display = me.bin ? 'none' : '';
-}
-/** Webinar Pipeline: the table on exactly the open Webinar leads (a drill-down chip; a tab or a date choice ends it). */
-function lpsWebinar() {
-  var W = LPX.W, set = {}, ids = [];
-  lpxRows().forEach(function (r) { if (lpsIsWebinar(r) && r.home !== 'closed' && !r.test) { set[String(r.id)] = true; ids.push(String(r.id)); } });
-  LPX.drill = { ids: ids, set: set, label: W.DX_NAV.webinar, lps: 'webinar' };
-  var S = LPX.st;
-  S.tab = 'all'; S.f = { category: '', stage: '', source: '', owner: '', service: '' }; S.page = 1;
-  LPX.ticks = {};
+  if (LPX.web && LPX.web.on && typeof lpwRender === 'function') lpwRender();   // a reload redraws the open Webinar Pipeline
+  if (LPX.nur && LPX.nur.on && typeof lpnRender === 'function') lpnRender();   // ... and the open Nurturing view
 }
 function lpsGo(k) {
   if (!LPX.data) return;
+  if (k === 'nurture') { lpnSet(true); lpsDraw(); return; }
+  if (LPX.nur && LPX.nur.on) lpnSet(false);
+  if (k === 'webinar') { lpwSet(true); lpsDraw(); return; }
+  if (LPX.web && LPX.web.on) lpwSet(false);
+  if (k === 'calendar') { lpcSet(true); lpsDraw(); return; }
+  if (LPX.cal && LPX.cal.on) lpcSet(false);
   if (k === 'dashboard') { lpdSet(true); lpsDraw(); return; }
   if (LPX.dash && LPX.dash.on) lpdSet(false);
   lpkSetMode(false, true);
-  if (k === 'webinar') { lpsWebinar(); lpxStore(); lpxRender(); }
-  else if (k === 'nurture') lpxSetTab('future');
-  else { if (LPX.drill && LPX.drill.lps) LPX.drill = null; lpxRender(); }
+  if (LPX.drill && LPX.drill.lps) LPX.drill = null;
+  lpxRender();
   lpsDraw();
 }
 function lpsOpen(on) {
@@ -135,7 +145,6 @@ function lpsStart() {
   if (!lpxEl('lps-side')) return;
   Array.prototype.forEach.call(document.querySelectorAll('[data-lps]'), function (a) {
     var k = a.getAttribute('data-lps');
-    if (k === 'calendar') return;   // a plain link
     a.onclick = function (ev) {
       if (k === 'settings') { var me = LPX.data && LPX.data.me; if (me && me.bin) return true; if (ev && ev.preventDefault) ev.preventDefault(); return false; }
       if (ev && ev.preventDefault) ev.preventDefault();
@@ -148,7 +157,7 @@ function lpsStart() {
   lpxEl('lps-scrim').onclick = function () { lpsOpen(false); };
 }
 
-const LPS_FUNCTIONS = [lpsCurrent, lpsIsWebinar, lpsCounts, lpsDraw, lpsWebinar, lpsGo, lpsOpen, lpsStart];
+const LPS_FUNCTIONS = [lpsHead, lpsCurrent, lpsIsWebinar, lpsCounts, lpsDraw, lpsGo, lpsOpen, lpsStart];
 function buildLpsScript() { return LPS_FUNCTIONS.map((f) => f.toString()).join('\n') + '\n'; }
 
 // ── The demo's menu look (app.css .shell/.side/.brand/.mark/.nav/.side-foot). Phone: the demo's one 860px block. ──
@@ -177,4 +186,4 @@ const LPS_CSS = `
   @media (max-width: 860px) { .lps-shell { grid-template-columns:minmax(0,1fr); } .lps-shell > .lps-main { padding-left:0; } .lps-side { position:fixed; left:0; top:0; z-index:50; width:260px; max-height:none; height:100vh; border-radius:0; transform:translateX(-100%); transition:transform .2s; } .lps-side.open { transform:none; box-shadow:0 8px 30px rgb(15 18 24 / .18); } .lps-menu { display:inline-flex; } }
 `;
 
-module.exports = { demoWords, sideHtml, menuButtonHtml, buildLpsScript, LPS_FUNCTIONS, LPS_CSS, lpsCurrent, lpsIsWebinar, lpsCounts };
+module.exports = { demoWords, sideHtml, menuButtonHtml, buildLpsScript, LPS_FUNCTIONS, LPS_CSS, lpsHead, lpsCurrent, lpsIsWebinar, lpsCounts };
