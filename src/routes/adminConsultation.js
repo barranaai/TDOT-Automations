@@ -1172,6 +1172,8 @@ function buildDetailHTML(leadId, opts) {
   .kv:first-child { border-top:none; }
   .kv .k { color:var(--muted); min-width:150px; flex-shrink:0; }
   .kv .v { color:var(--navy); font-weight:600; }
+  .kv .v .edit-email { font-size:12.5px; font-weight:600; color:#1d4ed8; text-decoration:underline; white-space:nowrap; margin-left:6px; }
+  .kv .v .email-locked { display:block; font-size:12px; font-weight:400; color:var(--muted); margin-top:2px; }
   /* Flow dense key/value rows into responsive columns so wide cards use the
      horizontal space; subheads, free-text and rrows still span the full width. */
   .kvgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); column-gap:30px; align-items:start; }
@@ -1559,6 +1561,19 @@ var CS_RC_DONE=false, CS_RC_SENT=false;
 // Progressive-enablement state for the retainer send flow: you must Set fee →
 // Save plan → Retain & send, in order. Each disabled button explains the due step.
 var RP_FEE_SET=false, RP_PLAN_SAVED=false, PERSISTED_FEE='';
+/* "Change email" (2026-12-21, team ask): the email is changed on the lead's own page (Basic details); the link
+   lands on that edit box. Same rule as the lead page: once the lead has a case, a non-empty email is locked there. */
+function emailRowHtml(d){
+  var em=String(d.email||'').trim(), id=String(d.leadId||d.id||'');
+  var href='/admin/lead/'+encodeURIComponent(id)+'#edit-email';
+  var locked=Boolean(d.clientMasterItemId)&&Boolean(em);
+  var tail='';
+  if(!id) tail='';
+  else if(locked) tail=' <span class="email-locked">This lead has a case — the email can no longer be changed here. Ask an admin to correct it on the case in Monday.</span>';
+  else tail=' <a class="edit-email" href="'+escHtml(href)+'">'+(em?'Change email':'Add email')+'</a>';
+  if(!em && !tail) return '';
+  return '<div class="kv"><span class="k">Email</span><span class="v">'+escHtml(em)+tail+'</span></div>';
+}
 function kv(k,v){ return v&&String(v).trim()?'<div class="kv"><span class="k">'+escHtml(k)+'</span><span class="v">'+escHtml(v)+'</span></div>':''; }
 function scores(arr){ var p=(arr||[]).map(function(v){return String(v||'').trim();}); return p.some(Boolean)?p.map(function(v){return v||'—';}).join(' / '):''; }
 function initials(n){ var p=String(n||'').trim().split(/\\s+/).filter(Boolean); return (p.length?(p[0][0]+(p.length>1?p[p.length-1][0]:'')):'?').toUpperCase(); }
@@ -2058,7 +2073,7 @@ function render(d){
   applyRetainerLock();
 
   document.getElementById('c-intake').innerHTML=
-    kv('Email',d.email)+kv('Phone',d.phone)+kv('Country',d.country)+
+    emailRowHtml(d)+kv('Phone',d.phone)+kv('Country',d.country)+
     kv('Service',d.serviceRequired)+kv('Inside Canada',d.insideCanada)+kv('Current status',d.currentStatus)+
     kv('Spouse',d.hasSpouse)+kv('Children',d.childrenCount)+
     (d.situationDescription?'<div class="subhead" style="margin-top:10px">Their inquiry</div><div style="font-size:13px;color:var(--navy);line-height:1.6;max-width:var(--read-max)">'+escHtml(d.situationDescription)+'</div>':'');

@@ -800,6 +800,13 @@ window.tdotEditEmail=function(){
   if(el){ try{ el.focus({preventScroll:true}); }catch(e){ el.focus(); } if(el.select && el.value) el.select(); }
   return false;
 };
+/* Arrived from the consultation page's "Change email" link (#edit-email): go to the email box once
+   (the hash is cleared, so a re-load after a save does not jump again). Only scroll + focus — nothing is saved. */
+function goEmailHash(d){
+  if(String(location.hash||'')!=='#edit-email') return;
+  try{ history.replaceState(null,'',location.pathname+location.search); }catch(e){}
+  if(emailEditable(d)) window.tdotEditEmail();
+}
 function kv(k,v){ return '<div class="kv"><div class="k">'+escHtml(k)+'</div><div class="v">'+escHtml(v)+'</div></div>'; }
 
 ${cklOn ? cklLine.CONSULT_LEAD_AI_NOTE_JS + '\n' : ''}function render(d){
@@ -1089,6 +1096,7 @@ function load(){
      document.getElementById('loading').style.display='none';
      document.getElementById('content').style.display='block';
      if(LEAD_FILES) LEAD_FILES.start();   /* the files are looked up once, after the page is there — not on every re-load */
+     try{ goEmailHash(d); }catch(e){}
    })
    .catch(function(e){ if(e.message==='x')return;
      document.getElementById('loading').style.display='none';
