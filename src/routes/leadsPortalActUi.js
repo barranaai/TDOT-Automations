@@ -63,16 +63,18 @@ function lpaPlanBody(row, col, value, today) {
   return b;
 }
 /** The words of the box and of the "Are you sure?" for a press: what happens (emails, reminders, stage). */
-function lpaFx(kind, W) {
+/** mk = the lead's marketing permission status; the 'Not asked' line only when it is not known to be recorded. */
+function lpaNoConsent(mk) { return !mk || mk === 'Not asked'; }
+function lpaFx(kind, W, mk) {
   if (kind === 'invite') return [W.DX_FX_INVITE];
   if (kind === 'webinar') return [W.DX_FX_REFER];
-  if (kind === 'webemail') return [W.DX_FX_WEBEMAIL, W.DX_NO_CONSENT];
+  if (kind === 'webemail') return lpaNoConsent(mk) ? [W.DX_FX_WEBEMAIL, W.DX_NO_CONSENT] : [W.DX_FX_WEBEMAIL];
   if (kind === 'close') return [W.DX_FX_CLOSE];
   return [];
 }
-function lpaAsk(kind, W, sentDay) {
-  if (kind === 'webemail' && sentDay) return W.DX_AGAIN_A + sentDay + W.DX_AGAIN_B + ' ' + W.DX_NO_CONSENT;
-  return lpaFx(kind, W).join(' ') + ' ' + W.DX_SURE;
+function lpaAsk(kind, W, sentDay, mk) {
+  if (kind === 'webemail' && sentDay) return W.DX_AGAIN_A + sentDay + W.DX_AGAIN_B + (lpaNoConsent(mk) ? ' ' + W.DX_NO_CONSENT : '');
+  return lpaFx(kind, W, mk).join(' ') + ' ' + W.DX_SURE;
 }
 /** The four addresses (fixed; the page never names an action). */
 function lpaPath(kind, id) {
@@ -99,7 +101,7 @@ function lpaButtons(ctx) {
   return h.join('');
 }
 /** The box a press opens: what happens, the optional message / the reason, Cancel and the main button. */
-function lpaBoxHtml(kind, W, reasons) {
+function lpaBoxHtml(kind, W, reasons, mk) {
   var title = { invite: W.DX_BTN_INVITE, webinar: W.DX_BTN_REFER, webemail: W.DX_BTN_WEBINAR_EMAIL, close: W.DX_BTN_CLOSE }[kind];
   var ok = { invite: W.DX_SEND_INVITE, webinar: W.DX_BTN_REFER, webemail: W.DX_BTN_WEBINAR_EMAIL, close: W.DX_CLOSE_OK }[kind];
   if (!title) return '';
@@ -110,7 +112,7 @@ function lpaBoxHtml(kind, W, reasons) {
       + '<label class="lpa-f" id="lpa-why-l" style="display:none">' + lpaEsc(W.DX_SAY_WHY) + ' <textarea id="lpa-why" rows="2" maxlength="200"></textarea></label>';
   }
   if (kind === 'invite') h += '<label class="lpa-f">' + lpaEsc(W.DX_INVITE_MSG) + ' <textarea id="lpa-text" rows="4" maxlength="2000"></textarea></label>';
-  h += lpaFx(kind, W).map(function (t, i) { return '<p class="lpp-small' + (kind === 'webemail' && i === 1 ? ' lpa-warn' : '') + '">' + lpaEsc(t) + '</p>'; }).join('');
+  h += lpaFx(kind, W, mk).map(function (t, i) { return '<p class="lpp-small' + (kind === 'webemail' && i === 1 ? ' lpa-warn' : '') + '">' + lpaEsc(t) + '</p>'; }).join('');
   h += '<div class="lpa-row"><button type="button" class="lpx-btn" id="lpa-x">' + lpaEsc(W.DX_CANCEL) + '</button><button type="button" class="lpx-btn primary" id="lpa-go" data-kind="' + lpaEsc(kind) + '">' + lpaEsc(ok) + '</button> <span id="lpa-box-msg" class="lpx-msg" role="status"></span></div></div>';
   return h;
 }
@@ -164,9 +166,14 @@ function lpaPanelButtons(L, row, edit) {
 function lpaBind() {
   Array.prototype.forEach.call(document.querySelectorAll('[data-lpa]'), function (b) { b.onclick = function () { lpaOpenBox(b.getAttribute('data-lpa')); }; });
 }
+/** The open lead's marketing permission status from the panel data ('' when not read). */
+function lpaMk() {
+  var L = LPX.panel && LPX.panel.lead, c = L && L.demo && L.demo.consent, m = c && c.marketing;
+  return (m && m.status) || '';
+}
 function lpaOpenBox(kind) {
   var box = lpxEl('lpa-box'); if (!box) return;
-  box.innerHTML = lpaBoxHtml(kind, LPX.W, LPA_CFG.reasons);
+  box.innerHTML = lpaBoxHtml(kind, LPX.W, LPA_CFG.reasons, lpaMk());
   var x = lpxEl('lpa-x'); if (x) x.onclick = function () { box.innerHTML = ''; };
   var go = lpxEl('lpa-go'); if (go) go.onclick = function () { lpaGo(kind, false, ''); };
   var rs = lpxEl('lpa-reason'); if (rs) rs.onchange = function () { var l = lpxEl('lpa-why-l'); if (l) l.style.display = rs.value === 'other' ? '' : 'none'; };
@@ -183,7 +190,7 @@ function lpaGo(kind, again, sentDay) {
   }
   if (kind === 'invite') { var tx = lpxEl('lpa-text'); var v = tx ? String(tx.value || '').trim() : ''; if (v) body.message = v; }
   if (kind === 'webemail') body.again = !!again;
-  if (!window.confirm(lpaAsk(kind, W, again ? sentDay : ''))) return;
+  if (!window.confirm(lpaAsk(kind, W, again ? sentDay : '', lpaMk()))) return;
   if (go) go.disabled = true;
   if (m) m.textContent = W.SAVING;
   lppFetch(lpaPath(kind, L.id), body).then(function (a) {
@@ -196,8 +203,8 @@ function lpaGo(kind, again, sentDay) {
   }).catch(function () { if (go) go.disabled = false; if (m) m.textContent = W.CL_FAILED; });
 }
 
-const PURE = [lpaEsc, lpaRowOpen, lpaChoices, lpaQuick, lpaPlanBody, lpaFx, lpaAsk, lpaPath, lpaLeadPage, lpaButtons, lpaBoxHtml, lpaRefundLink, lpaRetainerLinks];
-const RUNTIME = [lpaCell, lpaBindRows, lpaRowMsg, lpaQuickSave, lpaPanelButtons, lpaBind, lpaOpenBox, lpaGo];
+const PURE = [lpaNoConsent, lpaEsc, lpaRowOpen, lpaChoices, lpaQuick, lpaPlanBody, lpaFx, lpaAsk, lpaPath, lpaLeadPage, lpaButtons, lpaBoxHtml, lpaRefundLink, lpaRetainerLinks];
+const RUNTIME = [lpaMk, lpaCell, lpaBindRows, lpaRowMsg, lpaQuickSave, lpaPanelButtons, lpaBind, lpaOpenBox, lpaGo];
 const LPA_FUNCTIONS = PURE.concat(RUNTIME);
 
 /**

@@ -335,7 +335,7 @@ module.exports = Object.freeze({
   DX_FX_INVITE: 'The client is emailed the booking invitation now. Reminder emails follow, the first after 48 hours, unless they book. The lead’s stage moves to Invite sent.',
   DX_FX_REFER: 'The outcome is set to Webinar and the lead moves to the Webinar Pipeline. The staff outcome email goes out and the booking reminders stop. No email goes to the client.',
   DX_FX_WEBEMAIL: 'The Webinar email goes to the client now.',
-  DX_NO_CONSENT: 'No marketing consent is recorded for this client — the website form does not ask for it yet. You can still send the webinar email.',   // the lead page's own words (leadPlanUi.js:127)
+  DX_NO_CONSENT: 'This client has not given marketing permission (Not asked). You can still send the webinar email.',   // the lead page's own words (leadPlanUi.js:127)
   DX_FX_CLOSE: 'The lead moves to Closed and its booking reminders stop. No email is sent. Contact the client yourself if they should hear from us.',
   DX_SURE: 'Are you sure?',
   DX_AGAIN_A: 'The Webinar email was already sent to this client on ', DX_AGAIN_B: '. Send it AGAIN?',   // the lead page's own words (adminLeads.js:1024)
@@ -434,7 +434,7 @@ module.exports = Object.freeze({
     why: Object.freeze({ classified: 'Classified Future Potential', webinar: 'Outcome Webinar', newsletter: 'Outcome Newsletter' }),
     excl: Object.freeze({ closed: 'Excluded: the lead is closed', notWanted: 'Excluded: Outcome Not Wanted', notOpen: 'Excluded: no longer open (a direct consultation)' }),
     exNote: 'Every audience leaves out closed leads, Outcome Not Wanted and leads no longer open. They are listed after the members, with the reason.',
-    consent: 'No marketing consent is recorded for anyone yet: the website form does not ask for it. Being in an audience is not permission to send marketing email. Nothing is sent from this page.',
+    consent: 'Only leads who ticked the website box, or whose permission staff recorded, have marketing permission. Being in an audience is not permission to send marketing email. Nothing is sent from this view.',
     head: Object.freeze({ name: 'Name', service: 'Service', source: 'Source', received: 'Received', reason: 'In or excluded' }),
     empty: 'No leads in this audience.',
     awaitDesc: 'Webinar Pipeline leads still at Referred: the Webinar email not seen in recent notes and no booking (the pipeline’s own rule).',

@@ -352,7 +352,8 @@ test('step 6 page: the demo\'s buttons by state; every press asks "Are you sure?
   assert.equal(AUI.lpaAsk('invite', W), W0.DX_FX_INVITE + ' Are you sure?');
   assert.ok(W0.DX_FX_INVITE.includes('emailed') && W0.DX_FX_INVITE.includes('Reminder emails') && W0.DX_FX_INVITE.includes('Invite sent'));
   assert.ok(W0.DX_FX_REFER.includes('Webinar') && W0.DX_FX_REFER.includes('staff') && W0.DX_FX_REFER.includes('reminders stop') && W0.DX_FX_REFER.includes('No email goes to the client'));
-  assert.ok(AUI.lpaAsk('webemail', W).includes('No marketing consent is recorded'));
+  assert.ok(AUI.lpaAsk('webemail', W).includes('has not given marketing permission (Not asked)'));
+  assert.ok(!AUI.lpaAsk('webemail', W, '', 'Opted in').includes('Not asked') && !AUI.lpaAsk('webemail', W, '2026-12-03', 'Opted in').includes('Not asked'));
   assert.equal(AUI.lpaAsk('webemail', W, '2026-12-03'), 'The Webinar email was already sent to this client on 2026-12-03. Send it AGAIN? ' + W0.DX_NO_CONSENT);
   assert.ok(W0.DX_FX_CLOSE.includes('Closed') && W0.DX_FX_CLOSE.includes('No email is sent') && W0.DX_FX_CLOSE.includes('reminders stop'));
   assert.equal(AUI.lpaPath('webinar', '5'), '/api/leads-portal/panel/5/webinar');

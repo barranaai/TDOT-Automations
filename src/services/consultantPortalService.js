@@ -1323,7 +1323,7 @@ async function notifyOutcomeChange({ leadId, lead = {}, from = '', to = '', staf
  * The Webinar email card's consent facts (group 3 items 2+3), from the Marketing consent column on the lead read.
  * { consent: true } for Opted in; Declined / Unsubscribed: consent false + a line saying the send is refused; otherwise
  * (Not asked, or the column not read) consent null = the card's standard warning, as before (a line only while
- * MARKETING_OPTIN is on, when "the website form does not ask for it yet" is no longer true).
+ * MARKETING_OPTIN is on: the approved "Not asked" line).
  */
 function webinarConsentOf(lead) {
   const M = require('./marketingConsent');
@@ -1331,7 +1331,7 @@ function webinarConsentOf(lead) {
   const m = M.parse(lead.marketingConsent);
   if (m.status === 'Opted in') return { consent: true };
   if (M.blocks(lead)) return { consent: false, consentLine: require('./webinarEmailService').marketingRefusal(lead) };
-  return M.formOn() ? { consent: null, consentLine: 'No marketing consent is recorded for this client. You can still send the webinar email.' } : { consent: null };
+  return M.formOn() ? { consent: null, consentLine: 'This client has not given marketing permission (Not asked). You can still send the webinar email.' } : { consent: null };
 }
 
 /** Post a portal-origin audit note on the lead (best-effort; never blocks the action). → true when it was posted. */

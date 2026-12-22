@@ -335,7 +335,7 @@ test('webinar route answers: a conflict is a 409 with the message (the panel rou
 });
 
 test('lead page warning: the render reads WEBINAR.consent / consentLine; with nothing new it is the old warning exactly', () => {
-  assert.ok(LQ.WEB_CONSENT_HTML.includes('No marketing consent is recorded for this client — the website form does not ask for it yet. You can still send the webinar email.'));
+  assert.ok(LQ.WEB_CONSENT_HTML.includes('This client has not given marketing permission (Not asked). You can still send the webinar email.'));
   for (const bad of ['`', '${']) assert.ok(!LQ.WEB_CONSENT_RENDER_JS.includes(bad));
   const vm = require('node:vm');
   const div = { style: {}, firstChild: { textContent: 'old' } };
@@ -355,5 +355,5 @@ test('lead page facts (webinarConsentOf): column not read / Not asked = consent 
     const d = webinarConsentOf({ marketingConsent: 'Declined · Email · call · 2026-12-21 09:00 · —' });
     assert.equal(d.consent, false); assert.match(d.consentLine, /Declined \(since 2026-12-21\).*cannot be sent/);
   });
-  LB.withEnv({ MARKETING_OPTIN: 'on' }, () => assert.equal(webinarConsentOf({ marketingConsent: '' }).consentLine, 'No marketing consent is recorded for this client. You can still send the webinar email.'));
+  LB.withEnv({ MARKETING_OPTIN: 'on' }, () => assert.equal(webinarConsentOf({ marketingConsent: '' }).consentLine, 'This client has not given marketing permission (Not asked). You can still send the webinar email.'));
 });

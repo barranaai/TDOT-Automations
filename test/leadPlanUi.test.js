@@ -547,7 +547,7 @@ test('the Webinar card warns that no marketing consent is recorded — only with
   const on = panel(() => adminLeads.buildLeadDetailHTML('501'));
   const offHtml = withEnv({ mode: null, col: '' }, () => adminLeads.buildLeadDetailHTML('501'));
   assert.ok(on.includes('<div id="inv-webinar" style="display:none">\n            ' + UI.WEB_CONSENT_HTML));
-  assert.ok(on.includes('No marketing consent is recorded for this client — the website form does not ask for it yet. You can still send the webinar email.'));
+  assert.ok(on.includes('This client has not given marketing permission (Not asked). You can still send the webinar email.'));
   assert.ok(on.includes("else WEB_DIRTY=false;\n  " + UI.WEB_CONSENT_RENDER_JS));
   assert.ok(on.includes(":'Email this client the webinar invitation with this message?';\n  " + UI.WEB_CONSENT_ASK_JS));
   assert.ok(!offHtml.includes('web-consent') && !offHtml.includes('marketing consent'));

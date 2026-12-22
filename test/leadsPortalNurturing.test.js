@@ -76,7 +76,7 @@ test('cards and table: counts, reasons, escaping, row opens the panel; never cla
   assert.ok(c.lpnTable(rows, 'newsletter', W).includes(W0.DX_NUR.excl.notOpen));
   assert.ok(c.lpnTable([], 'future', W).includes(W0.DX_NUR.empty));
   const all = JSON.stringify(W0.DX_NUR) + JSON.stringify(W0.DX_NUR_DEMO);
-  assert.ok(/No marketing consent is recorded/.test(W0.DX_NUR.consent) && /not permission/.test(W0.DX_NUR.consent));
+  assert.ok(/Only leads who ticked the website box/.test(W0.DX_NUR.consent) && /not permission/.test(W0.DX_NUR.consent));
   assert.ok(!/opted in|has consented|consent given|eligible for email|can be emailed/i.test(all), 'never implies consent');
 });
 

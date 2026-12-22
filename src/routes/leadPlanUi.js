@@ -124,7 +124,7 @@ ${selectHtml}
 }
 
 /** The Webinar email card: shown unless the Marketing consent column says Opted in. A Declined / Unsubscribed send is refused by the server. */
-const WEB_CONSENT_HTML = '<div id="web-consent" class="alert amber" role="status" style="display:none"><div>No marketing consent is recorded for this client — the website form does not ask for it yet. You can still send the webinar email.</div></div>';
+const WEB_CONSENT_HTML = '<div id="web-consent" class="alert amber" role="status" style="display:none"><div>This client has not given marketing permission (Not asked). You can still send the webinar email.</div></div>';
 // group 3 items 2+3: WEBINAR.consent is true for a Marketing consent "Opted in"; WEBINAR.consentLine (server words) replaces the text.
 const WEB_CONSENT_RENDER_JS = "var wcn=document.getElementById('web-consent'); if(wcn){ wcn.style.display=(WEBINAR&&WEBINAR.consent!==true)?'':'none'; if(WEBINAR&&WEBINAR.consentLine&&wcn.firstChild) wcn.firstChild.textContent=WEBINAR.consentLine; }";
 const WEB_CONSENT_ASK_JS = "if(WEBINAR.consent!==true) ask+=' (no marketing consent recorded)';";
