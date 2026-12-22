@@ -102,6 +102,20 @@ function cacheRetainerPdf(leadId, buf) {
 // regenerate.
 const RETAINER_PDF = { subfolder: 'Retainer', filename: 'retainer-agreement.pdf' };
 
+/**
+ * The staff note's reason for a failed agreement, in neutral words (Faran: never "credits" to the team; never the raw
+ * error text, which can name the provider, carry a signed link or a billing word). '' when there is nothing useful.
+ */
+function pdfProblemWords(err) {
+  const raw = String((err && err.message) || '');
+  const status = Number(err && (err.status || err.statusCode || (err.response && err.response.status))) || 0;
+  if (status === 402 || /payment required|credit|quota|billing/i.test(raw)) return '<br>(the PDF service is not available just now)';
+  if (status === 429) return '<br>(the PDF service is busy — it will be tried again)';
+  if (/timed? ?out|ETIMEDOUT|ECONNRESET|ENOTFOUND/i.test(raw)) return '<br>(the PDF service did not answer in time)';
+  if (/annex|scope/i.test(raw)) return '<br>(the scope annex could not be read)';
+  return '<br>(the PDF could not be made)';
+}
+
 async function storeRetainerPdf(lead, buf) {
   try {
     const oneDrive = require('./oneDriveService');
@@ -528,7 +542,7 @@ async function _doMaybeSendRetainerAgreement(leadId, { notifyIfMissing = false, 
       console.warn(`[Retainer2] v2 generation FAILED for lead ${leadId}: ${err.message}`);
       await postLeadNote(leadId,
         `⚠ <b>Retainer agreement generation FAILED</b> — NOT sent; the lead was left un-sent so it retries. ` +
-        `Check the scope annex is available and CloudConvert credits.<br>(error: ${esc(err.message)})`);
+        `Check that the scope annex is available and that the PDF service is working.${pdfProblemWords(err)}`);
       return { status: 'failed', reason: err.message };
     }
   }
@@ -928,4 +942,4 @@ async function _doMaybeSendRetainerPaymentLink(leadId, { notifyIfMissing = false
   }
 }
 
-module.exports = { onOutcomeRetain, maybeSendRetainerAgreement, sendBlocker, agreementPrintsAddress, voidAndReissueRetainer, buildRetainerPdf, getRetainerDocument, onRetainerSigned, maybeSendRetainerPaymentLink, feeToCents, retainerSigners };
+module.exports = { onOutcomeRetain, maybeSendRetainerAgreement, pdfProblemWords, sendBlocker, agreementPrintsAddress, voidAndReissueRetainer, buildRetainerPdf, getRetainerDocument, onRetainerSigned, maybeSendRetainerPaymentLink, feeToCents, retainerSigners };
