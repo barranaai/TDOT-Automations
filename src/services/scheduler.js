@@ -8,7 +8,11 @@ const cron = { schedule: (expr, fn, opts) => nodeCron.schedule(expr, (...a) => r
 // below changes). Off: the job is called straight through, nothing else happens. The line above is left as it is.
 const callMeter = require('./mondayCallMeter');
 const scheduleJob = cron.schedule;
-cron.schedule = (expr, fn, opts) => scheduleJob(expr, callMeter.jobFn(fn, expr), opts);
+// The System page's "last run" record (2026-12-22): in memory only, it watches each scheduled job's start, end and
+// result and hands the job's own return value straight back (node-cron already awaits and catches it). The name is
+// the meter's own job name, worked out once from the job itself. Start-up warm-ups (bootDelay) are not recorded.
+const jobRuns = require('./jobRuns');
+cron.schedule = (expr, fn, opts) => scheduleJob(expr, jobRuns.track(callMeter.jobFn(fn, expr), () => callMeter.jobLabel(fn, expr).replace(/^job /, '')), opts);
 const bootDelay = (fn, ms) => setTimeout(() => runInBackground(callMeter.jobFn(fn)), ms);
 const caseReadinessService      = require('./caseReadinessService');
 const slaRiskEngine             = require('./slaRiskEngine');

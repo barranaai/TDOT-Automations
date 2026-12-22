@@ -685,7 +685,8 @@ test('wiring: one counted line in query() (after the send and in the catch), the
   assert.match(apiSrc, /if \(metered && !counted\) callMeter\.countAttempt\(attempt, callMeter\.outcomeOfError\(err\)\);/);
   const sched = read('src/services/scheduler.js');
   assert.match(sched, /const cron = \{ schedule: \(expr, fn, opts\) => nodeCron\.schedule\(expr, \(\.\.\.a\) => runInBackground\(\(\) => fn\(\.\.\.a\)\), opts\) \};/, 'the pinned wrapper line is unchanged');
-  assert.match(sched, /cron\.schedule = \(expr, fn, opts\) => scheduleJob\(expr, callMeter\.jobFn\(fn, expr\), opts\);/);
+  // the System page's last-run record (2026-12-22) sits OUTSIDE the meter's wrapper: the meter still wraps every job
+  assert.match(sched, /cron\.schedule = \(expr, fn, opts\) => scheduleJob\(expr, jobRuns\.track\(callMeter\.jobFn\(fn, expr\), \(\) => callMeter\.jobLabel\(fn, expr\)\.replace\(\/\^job \/, ''\)\), opts\);/);
   assert.match(sched, /const bootDelay = \(fn, ms\) => setTimeout\(\(\) => runInBackground\(callMeter\.jobFn\(fn\)\), ms\);/);
   const server = read('src/server.js');
   assert.match(server, /app\.use\(cookieParser\(\)\);\n(\/\/.*\n)+app\.use\(require\('\.\/services\/mondayCallMeter'\)\.middleware\);/);

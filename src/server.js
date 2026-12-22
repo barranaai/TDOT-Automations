@@ -2065,6 +2065,18 @@ app.get('/admin/lead-history/status', async (req, res, next) => {
   app.use('/admin/monday-calls', mondayCalls().router(mcDeps));
 }
 
+// The System page (2026-12-22, switch SYSTEM_PAGE off | on): see the switches, the scheduled jobs' last runs, Monday
+// usage, the prices in use and who can do what — READ ONLY. OUTSIDE /api, NAMED admins only (signed in with Monday AND
+// on ADMIN_EMAILS — the shared team key alone is refused), never cached. Off: the router is never entered — the
+// ordinary "not found" for every method. See routes/systemPageRoutes.js.
+{
+  const systemPage = () => require('./routes/systemPageRoutes');
+  const spDeps = {
+    namedAdminCheck: (req, what) => require('./utils/staffIdentity').namedAdminCheck(tryStaffAuth(req), caseAccess.isAdminEmail, { what, hint: '' }),
+  };
+  app.use('/admin/system', systemPage().router(spDeps));
+}
+
 // Prove on production that OneDrive honours the two write conditions the Client ID
 // counter relies on (create-only; only over this version) — on a scratch file beside
 // the counter, never the counter itself, which is only read. Named admins only (it writes a file).

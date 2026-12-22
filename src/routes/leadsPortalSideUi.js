@@ -39,6 +39,13 @@ function demoWords(W) {
   return Object.freeze(out);
 }
 
+/** Where Settings goes: the System page while SYSTEM_PAGE is on (2026-12-22), else Engine Controls as before. */
+function settingsHref() {
+  let on = false;
+  try { on = require('../../config/features').systemPageOn() === true; } catch (_) { on = false; }
+  return on ? '/admin/system' : '/admin/engines';
+}
+
 /** The menu (server side; the counts, the current item and Settings are set by lpsDraw once the list is in). */
 function sideHtml(e, W) {
   const N = W.DX_NAV;
@@ -54,7 +61,7 @@ function sideHtml(e, W) {
       ${item('nurture', '◎', N.nurture)}
       <span class="lps-off" aria-disabled="true"><span class="ic" aria-hidden="true">✉</span>${e(N.campaigns)} <span class="tiny">${e(W.DX_COMING_LATER)}</span></span>
       <div class="grp" role="presentation">&nbsp;</div>
-      <a href="/admin/engines" data-lps="settings" id="lps-settings" class="locked" aria-disabled="true"><span class="ic" aria-hidden="true">⚙</span>${e(N.settings)} <span class="tiny" id="lps-restricted">${e(W.DX_RESTRICTED)}</span></a>
+      <a href="${e(settingsHref())}" data-lps="settings" id="lps-settings" class="locked" aria-disabled="true"><span class="ic" aria-hidden="true">⚙</span>${e(N.settings)} <span class="tiny" id="lps-restricted">${e(W.DX_RESTRICTED)}</span></a>
     </nav>
     <div class="lps-foot">${e(W.DX_PUBLIC)}<br><a href="/lead/new" target="_blank" rel="noopener">${e(W.DX_WEBSITE_FORM)}</a></div>
   </aside>
@@ -186,4 +193,4 @@ const LPS_CSS = `
   @media (max-width: 860px) { .lps-shell { grid-template-columns:minmax(0,1fr); } .lps-shell > .lps-main { padding-left:0; } .lps-side { position:fixed; left:0; top:0; z-index:50; width:260px; max-height:none; height:100vh; border-radius:0; transform:translateX(-100%); transition:transform .2s; } .lps-side.open { transform:none; box-shadow:0 8px 30px rgb(15 18 24 / .18); } .lps-menu { display:inline-flex; } }
 `;
 
-module.exports = { demoWords, sideHtml, menuButtonHtml, buildLpsScript, LPS_FUNCTIONS, LPS_CSS, lpsHead, lpsCurrent, lpsIsWebinar, lpsCounts };
+module.exports = { demoWords, sideHtml, settingsHref, menuButtonHtml, buildLpsScript, LPS_FUNCTIONS, LPS_CSS, lpsHead, lpsCurrent, lpsIsWebinar, lpsCounts };

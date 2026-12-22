@@ -293,6 +293,16 @@ function leadsNewLookMode() {
   return v === 'on' ? 'on' : v === 'preview' ? 'preview' : 'off';
 }
 
+/**
+ * 'off' | 'on' — the SYSTEM_PAGE switch (the read-only System page, owner 2026-12-22 "approve all ★"). Unset or any
+ * other word is off. Read on every call. Off: /admin/system answers "not found" and the new Leads page's Settings
+ * item links to Engine Controls as before. On: the page answers for NAMED admins only and Settings links to it.
+ */
+function systemPageMode() {
+  const v = String(process.env.SYSTEM_PAGE == null ? '' : process.env.SYSTEM_PAGE).trim().toLowerCase();
+  return v === 'on' ? 'on' : 'off';
+}
+
 module.exports = {
   // Default ON (user decision 2026-08-04: accounts accrete from future
   // applications; no backfill). Set CLIENT_ACCOUNTS_ENABLED=false to kill.
@@ -349,4 +359,7 @@ module.exports = {
   subtypeChangeNoteOn,
   // The new Leads page (2026-12-19). Default OFF. Ask services/leadsNewLook, never this alone.
   leadsNewLookMode,
+  // The read-only System page (2026-12-22). Default OFF.
+  systemPageMode,
+  systemPageOn: () => systemPageMode() === 'on',
 };
