@@ -617,7 +617,7 @@ function lppMkHist() {
 }
 
 const PURE = [lcHeldText, lcResultText, lcReasonClean, lcBlock, lppMatchWords, lppDur, lppHeadLine, lppSteps];
-const RUNTIME = [lppAdminPath, lppQhVal, lppWhen, lppTrailHtml, lppCommsHtml, lppEl, lppCan, lppRowOf, lppFetch, lppOpen, lppClose, lppHeadButtons, lppKv, lppSec, lppDay, lppB, lppTh, lppSecT, lppEmpty, lppTabs, lppDl, lppDraw, lppBind, lppKeepContact,
+const RUNTIME = [lppAdminPath, lppQhVal, lppWhen, lppTrailHtml, lppCommsHtml, lppEl, lppCan, lppRowOf, lppFetch, lppOpen, lppClose, lppHeadButtons, lppKv, lppSec, lppDay, lppB, lppTh, lppSecT, lppEmpty, lppTabs, lppDl, lppDraw, lppBind, lppKeepContact, lppPrefOpts,
   lppCaseTypes, lppAfterSave, lppAnswer, lppBusy, lppSavePlan, lppSaveNote, lppSaveContact, lppLoadNotes, lppMkCard, lppMkOpen, lppMkSave, lppMkHist, lcTrap, lcOpen, lcWarn, lcClose, lcSubmit];
 const LPP_FUNCTIONS = PURE.concat(RUNTIME);
 
