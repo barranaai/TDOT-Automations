@@ -26,6 +26,23 @@ function client() {
  * @returns {Promise<Buffer>} the PDF
  */
 async function docxToPdf(docxBuffer, filename = 'document.docx') {
+  let pdf;
+  try {
+    pdf = await docxToPdfInner(docxBuffer, filename);
+  } catch (err) {
+    try {
+      const sh = require('./serviceHealth');
+      const st = sh.statusFromError(err);
+      const quota = st === 402 || (err && (err.code === 'QUOTA_EXCEEDED' || err.code === 'CREDITS_EXCEEDED'));
+      sh.note('pdf', 'convert', false, quota ? 'not-available' : sh.codeFromError(err), st);
+    } catch (_) { /* watch only */ }
+    throw err;
+  }
+  try { require('./serviceHealth').note('pdf', 'convert', true); } catch (_) { /* watch only */ }
+  return pdf;
+}
+
+async function docxToPdfInner(docxBuffer, filename) {
   const cc = client();
 
   let job = await cc.jobs.create({

@@ -99,6 +99,7 @@ async function probe(path, scheme, key) {
  */
 async function check({ now = Date.now() } = {}) {
   const info = keyInfo(io.env());
+  if (!info) { try { require('./serviceHealth').note('otter', 'key-check', false, 'not-configured'); } catch (_) { /* watch only */ } }
   if (!info) return { keyFound: false, looked: KEY_NAMES, note: 'No Otter key is set on the server. Add OTTER_API_KEY in the hosting environment and restart.', checkedAt: new Date(now).toISOString() };
   const results = [];
   for (const p of PROBES) {
@@ -106,6 +107,13 @@ async function check({ now = Date.now() } = {}) {
     results.push(first);
     if (first.status === 401 || first.status === 403) results.push(await probe(p.path, SCHEMES[1], info.key));
   }
+  try {
+    const sh = require('./serviceHealth');
+    const good = results.some((r) => r.status >= 200 && r.status < 300 && r.json);
+    const last = results.length ? results[results.length - 1].status : null;
+    if (good) sh.note('otter', 'key-check', true);
+    else sh.note('otter', 'key-check', false, Number.isInteger(last) ? sh.codeFromError({ status: last }) : 'other', last);
+  } catch (_) { /* watch only */ }
   return {
     keyFound: true, keyName: info.name, keyLength: info.length, host: HOST,
     works: results.some((r) => r.status >= 200 && r.status < 300 && r.json),

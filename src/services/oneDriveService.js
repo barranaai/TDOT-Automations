@@ -73,7 +73,31 @@ function tagTransient(err) {
  * re-opens the class of bugs where the first hop of a composite flow 401s
  * with no retry and the poisoned cache is never invalidated.
  */
+// System page Health tab: one watch-only record per withGraphAuth call at its final outcome.
+let _health = null;
+function graphHealth(ok, err) {
+  try {
+    if (!_health) _health = require('./serviceHealth');
+    if (ok) return void _health.note('files', 'graph', true);
+    const status = _health.statusFromError(err);
+    if (status === 404) return void _health.note('files', 'graph', true, 'not-found-ok', 404);   // "not there" is an answer
+    _health.note('files', 'graph', false, _health.codeFromError(err), status);
+  } catch (_) { /* the record never gets in the way */ }
+}
+
 async function withGraphAuth(label, fn) {
+  let out;
+  try {
+    out = await withGraphAuthOnce(label, fn);
+  } catch (err) {
+    graphHealth(false, err);   // watch only — the SAME error goes on
+    throw err;
+  }
+  graphHealth(true);
+  return out;
+}
+
+async function withGraphAuthOnce(label, fn) {
   let token;
   try {
     token = await getCachedToken();

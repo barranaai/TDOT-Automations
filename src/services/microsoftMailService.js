@@ -82,16 +82,34 @@ async function getAccessToken() {
   // Bounded like every other Microsoft call: a sign-in request that never
   // answers must fail (and be retried by the caller), not hang everything
   // waiting on a token — case numbering waits on it inside its one-at-a-time lock.
-  const response = await axios.post(
-    `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`,
-    params.toString(),
-    { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeout: TOKEN_TIMEOUT_MS }
-  );
+  let response;
+  try {
+    response = await axios.post(
+      `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`,
+      params.toString(),
+      { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeout: TOKEN_TIMEOUT_MS }
+    );
+  } catch (err) {
+    healthNote('signin', 'token', false, err);   // watch only — the SAME error goes on
+    throw err;
+  }
+  healthNote('signin', 'token', true);
 
   _cachedToken = response.data.access_token;
   _tokenExpiry = now + (response.data.expires_in * 1000);   // expires_in is seconds
 
   return _cachedToken;
+}
+
+// ─── System page Health tab: watch-only records (never throw, never await) ───
+let _health = null;
+function health() { if (!_health) _health = require('./serviceHealth'); return _health; }
+function healthNote(service, part, ok, err) {
+  try {
+    const h = health();
+    if (ok) h.note(service, part, true);
+    else h.note(service, part, false, h.codeFromError(err), h.statusFromError(err));
+  } catch (_) { /* the record never gets in the way */ }
 }
 
 /** Drop the cached token — callers retry after a Graph 401 (revocation, drift). */
@@ -144,7 +162,30 @@ const statusOf = (err) => err && err.response && err.response.status;
  * @param {string}          [options.testClientFrom] — /api/test-email only (see the header)
  * @returns {Promise<{ sendId: ?string, via: 'client'|'fallback'|'default', stamped: boolean }>}
  */
-async function sendEmail({ to, subject, html, replyTo, attachments, tag, testClientFrom }) {
+/**
+ * System page Health tab (watch only): one record per sendEmail call at its final outcome.
+ * Never changes what sendEmail returns or throws; reads only the status number of the raw error.
+ */
+async function sendEmail(args) {
+  const seen = { raw: null, paused: false, refusedStatus: null };
+  let out;
+  try {
+    out = await sendEmailOnce(args, seen);
+  } catch (err) {
+    healthNote('email', 'send', false, seen.raw || err);   // watch only — the SAME error goes on
+    throw err;
+  }
+  try {
+    healthNote('email', 'send', true);
+    const via = out && out.via;
+    if (via === 'client') healthNote('email', 'send-as', true);
+    else if (via === 'fallback' && seen.paused) health().noteState('email', 'send-as', 'paused');
+    else if (via === 'fallback') health().note('email', 'send-as', false, 'fallback-used', seen.refusedStatus);
+  } catch (_) { /* the record never gets in the way */ }
+  return out;
+}
+
+async function sendEmailOnce({ to, subject, html, replyTo, attachments, tag, testClientFrom }, seen) {
   const fromEmail = process.env.MS_FROM_EMAIL;
   if (!fromEmail) {
     throw new Error('Microsoft Mail: MS_FROM_EMAIL must be set in .env');
@@ -207,6 +248,7 @@ async function sendEmail({ to, subject, html, replyTo, attachments, tag, testCli
     }
   );
   const failure = (err) => {
+    seen.raw = err;
     const detail = err.response?.data ? JSON.stringify(err.response.data) : err.message;
     return new Error(`sendMail failed (${err.response?.status}): ${detail}`);
   };
@@ -226,7 +268,8 @@ async function sendEmail({ to, subject, html, replyTo, attachments, tag, testCli
    * The refusal is logged (at most once an hour) whether that resend goes or fails — otherwise a failed
    * resend would leave the next hour of client emails skipping the office mailbox with no log line.
    */
-  const sendAsRefused = async () => {
+  const sendAsRefused = async (st) => {
+    seen.refusedStatus = st;
     _mem.sendAsRefusedAt = io.now(); _mem.sendAsBox = box;
     const note = (how) => {
       if (io.now() - _mem.sendAsLoggedAt < SEND_AS_PAUSE_MS) return;
@@ -245,7 +288,7 @@ async function sendEmail({ to, subject, html, replyTo, attachments, tag, testCli
   };
 
   if (!box) return usualWay('default');
-  if (!testing && sendAsPaused(box)) return usualWay('fallback');
+  if (!testing && sendAsPaused(box)) { seen.paused = true; return usualWay('fallback'); }
 
   let stamp = { props: [], sendId: null };
   if (testing || !_mem.stampRefused) {
@@ -263,7 +306,7 @@ async function sendEmail({ to, subject, html, replyTo, attachments, tag, testCli
         await post(box, { message });   // the same mailbox, still kept — without the stamp
       } catch (err2) {
         const st2 = statusOf(err2);
-        if (st2 === 403 || st2 === 404) return sendAsRefused();
+        if (st2 === 403 || st2 === 404) return sendAsRefused(st2);
         throw failure(err2);
       }
       if (!_mem.stampRefused) {
@@ -272,7 +315,7 @@ async function sendEmail({ to, subject, html, replyTo, attachments, tag, testCli
       }
       return { sendId: null, via: 'client', stamped: false };
     }
-    if (st === 403 || st === 404) return sendAsRefused();
+    if (st === 403 || st === 404) return sendAsRefused(st);
     throw failure(err);
   }
 }

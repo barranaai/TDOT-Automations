@@ -135,10 +135,17 @@ async function listRecordingFiles() {
       `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(user)}/drive/root:/Recordings:/children?$top=50&$orderby=createdDateTime desc`,
       { headers: { Authorization: `Bearer ${token}` } }
     );
+    try { require('./serviceHealth').note('teams', 'recordings', true); } catch (_) {}
     return (res.data.value || []).map((f) => ({
       id: f.id, name: f.name, webUrl: f.webUrl, createdMs: Date.parse(f.createdDateTime || '') || 0, driveId: f.parentReference?.driveId,
     }));
   } catch (err) {
+    // Health tab (watch only): 404 = "nothing recorded yet", not a failure.
+    try {
+      const h = require('./serviceHealth'); const st = h.statusFromError(err);
+      if (st === 404) h.note('teams', 'recordings', true, 'nothing-yet', 404);
+      else h.note('teams', 'recordings', false, h.codeFromError(err), st);
+    } catch (_) {}
     // 404 = no Recordings folder yet (nothing ever recorded) — quiet no-op.
     if (err.response?.status !== 404) console.warn(`[PostConsult] Recordings listing failed for ${user}: ${err.message}`);
     return [];
@@ -186,7 +193,12 @@ async function findTeamsRecordings() {
     !l.recordingUrl && /teams\.microsoft\.com/.test(l.meetingUrl) && l.bookedSlot);
   if (!leads.length) return 0;
 
-  const files = await listRecordingFiles();
+  let files;
+  try { files = await listRecordingFiles(); } catch (err) {
+    // token failure etc. — watch only, rethrow the SAME error
+    try { const h = require('./serviceHealth'); h.note('teams', 'recordings', false, h.codeFromError(err), h.statusFromError(err)); } catch (_) {}
+    throw err;
+  }
   if (!files.length) return 0;
 
   const leadService = require('./leadService');

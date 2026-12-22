@@ -54,6 +54,8 @@ app.use(cookieParser());
 // The Monday call meter (MONDAY_CALL_METER = off | count, plan v2 step 1): while it counts, the Monday calls a
 // request causes are counted under "<METHOD> <route pattern>". Off: next() and nothing else.
 app.use(require('./services/mondayCallMeter').middleware);
+// Health tab (System page): watch-only note of Square calls on the default axios — never changes a response or error.
+require('./services/squareHealthWatch').install();
 
 // ── Canonical host ───────────────────────────────────────────────────────────
 // The service answers on BOTH its Render hostname and the branded domain, but

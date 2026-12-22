@@ -26,6 +26,7 @@
 
 const express  = require('express');
 const axios    = require('axios');
+const serviceHealth = require('../services/serviceHealth');
 const router   = express.Router();
 
 const svc    = require('../services/htmlQuestionnaireService');
@@ -212,6 +213,7 @@ router.get('/auth/monday/callback', async (req, res) => {
     );
     accessToken = tokenRes.data.access_token;
   } catch (err) {
+    try { serviceHealth.note('monday', 'login', false, serviceHealth.codeFromError(err), serviceHealth.statusFromError(err)); } catch (_) {}
     console.error('[StaffAuth] Token exchange failed:', err.response?.data || err.message);
     return res.status(500).type('html').send(
       svc.buildErrorPage('Login failed — could not exchange code for token. Please try again.')
@@ -227,7 +229,9 @@ router.get('/auth/monday/callback', async (req, res) => {
       { headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' } }
     );
     me = meRes.data?.data?.me;
+    try { serviceHealth.note('monday', 'login', true); } catch (_) {}
   } catch (err) {
+    try { serviceHealth.note('monday', 'login', false, serviceHealth.codeFromError(err), serviceHealth.statusFromError(err)); } catch (_) {}
     console.error('[StaffAuth] Monday user lookup failed:', err.response?.data || err.message);
     return res.status(500).type('html').send(
       svc.buildErrorPage('Login failed — could not verify your Monday identity.')

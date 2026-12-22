@@ -394,9 +394,11 @@ router.post('/webhook/square', express.raw({ type: '*/*' }), async (req, res) =>
     // subscription URL move independently).
     const squareUrls = bookingService.squareNotificationUrls();
     if (!squareUrls.some((u) => bookingService.verifySquareSignature(raw, sig, u))) {
+      try { require('../services/serviceHealth').note('square', 'webhook', false, 'rejected'); } catch (_) { /* watch only */ }
       console.warn(`[Square Webhook] Bad signature — ignoring (urls tried: ${squareUrls.join(', ')}; sig present: ${!!sig}, secret set: ${!!process.env.SQUARE_WEBHOOK_SECRET})`);
       return;
     }
+    try { require('../services/serviceHealth').note('square', 'webhook', true); } catch (_) { /* watch only */ }
     await bookingService.handleSquarePaymentWebhook(JSON.parse(raw));
   } catch (err) {
     console.error('[Square Webhook] Error:', err.message);

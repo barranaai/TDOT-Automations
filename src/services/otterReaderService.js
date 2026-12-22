@@ -649,9 +649,11 @@ async function runOnce({ mode: m = mode() } = {}) {
   try {
     const r = await run(m);
     _last = { at: r.at, mode: m, ok: r.ok, outcome: r.outcome, totals: r.totals, ...(r.listCapped ? { listCapped: true, filesNotListed: r.filesNotListed } : {}) };
+    try { require('./serviceHealth').note('otter', 'run', r.ok !== false, r.ok === false ? 'other' : 'ok'); } catch (_) { /* watch only */ }
     return r;
   } catch (err) {
     _last = { at: new Date(io.now()).toISOString(), mode: m, ok: false, outcome: 'failed', totals: null };
+    try { const sh = require('./serviceHealth'); sh.note('otter', 'run', false, sh.codeFromError(err), sh.statusFromError(err)); } catch (_) { /* watch only */ }
     return { ok: false, mode: m, outcome: 'The run failed — nothing more was done.', problem: safeErr(err) };
   } finally { _running = false; }
 }

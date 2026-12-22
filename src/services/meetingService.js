@@ -251,8 +251,17 @@ async function preflightTeams() {
  * @returns {Promise<{ meetingId, joinUrl, password, provider }>}
  */
 async function createMeeting(lead, slotStr, duration = 30) {
-  if (provider() === 'teams') return createTeamsMeeting(lead, slotStr, duration);
-  return createZoomMeeting(lead, slotStr, duration);
+  const part = provider() === 'teams' ? 'teams' : 'zoom';
+  let r;
+  try {
+    r = part === 'teams' ? await createTeamsMeeting(lead, slotStr, duration) : await createZoomMeeting(lead, slotStr, duration);
+  } catch (err) {
+    // Health tab: watch only — fixed code + status number, then rethrow the SAME error.
+    try { const h = require('./serviceHealth'); h.note('meetings', part, false, h.codeFromError(err), h.statusFromError(err)); } catch (_) {}
+    throw err;
+  }
+  try { require('./serviceHealth').note('meetings', part, true); } catch (_) {}
+  return r;
 }
 
 module.exports = {

@@ -551,6 +551,7 @@ async function pageOn(first, enough = () => false, maxPages = MAX_PAGES) {
 
 let _running = false;
 let _status = { at: null, ok: null, outcome: 'not run yet', error: '', hint: '', counts: null };
+let _lastOkAt = null;   // the last run that went through (System page Health tab; memory only)
 const _quietUntil = {};   // the same warning at most once an hour, not every 5 minutes
 function warnQuiet(text, kind = 'access') {
   if (io.now() < (_quietUntil[kind] || 0)) return;
@@ -917,10 +918,13 @@ async function runOnce({ reason = 'schedule' } = {}) {
   try {
     const r = await run();
     _status = { at: new Date(io.now()).toISOString(), reason, ok: r.ok, outcome: r.outcome, error: r.error || '', hint: r.hint || '', counts: r.counts };
+    if (r.ok) _lastOkAt = _status.at;
+    try { require('./serviceHealth').note('infomail', 'run', !!r.ok, r.ok ? 'ok' : 'other'); } catch (_) { /* watch only */ }
   } catch (err) {
     const g = graphError(err);
     warnQuiet(`[EmailLeads] run failed: ${g.message}`, 'run');
     _status = { at: new Date(io.now()).toISOString(), reason, ok: false, outcome: 'failed', error: g.message, hint: accessHint(g.status), counts: null };
+    try { const sh = require('./serviceHealth'); sh.note('infomail', 'run', false, sh.codeFromError({ status: g.status }), g.status); } catch (_) { /* watch only */ }
   } finally { _running = false; }
   return _status;
 }
@@ -975,13 +979,16 @@ async function checkAccess() {
   }
 }
 
+/** The last run as held in memory, for the System page Health tab — reads nothing (unlike getStatus). */
+function lastRun() { return { enabled: enabled(), running: _running, lastOkAt: _lastOkAt, ..._status }; }
+
 module.exports = {
-  runOnce, getStatus, checkAccess,
+  runOnce, getStatus, checkAccess, lastRun,
   // the case page's Emails tab reads the same mailbox and uses the same "our own" lists; the old no-reply
   // replies list (oldRepliesService) also drops the same automatic senders
   mailbox, skipDomains, skipAddresses, AUTOMATED_LOCAL,
   // pure helpers + seams (tests)
   classify, skipReason, subjectSkipWord, normalSubject, skipWords, senderOf, headerMap, leadNameFor, bodyText, situationText, noteHtml, messageRef, pickTargets, subjectCaseRefs, listUrl, rescueUrl, byMessageIdUrl, accessHint,
   DEFAULT_SKIP_DOMAINS, FINISHED_STAGES, FOREIGN_SENDER_LINE, STATE_PATH, MAX_TRIES, MAX_PER_RUN, LEASE_MS, GIVE_UP_AFTER_MS, INSTANCE, io,
-  _reset: () => { _running = false; _status = { at: null, ok: null, outcome: 'not run yet', error: '', hint: '', counts: null }; for (const k of Object.keys(_quietUntil)) delete _quietUntil[k]; _folders = { at: 0, box: '', ids: new Set(), junk: '', sent: '' }; },
+  _reset: () => { _running = false; _lastOkAt = null; _status = { at: null, ok: null, outcome: 'not run yet', error: '', hint: '', counts: null }; for (const k of Object.keys(_quietUntil)) delete _quietUntil[k]; _folders = { at: 0, box: '', ids: new Set(), junk: '', sent: '' }; },
 };

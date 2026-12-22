@@ -1,6 +1,7 @@
 const axios = require('axios');
 const { apiKey, apiUrl } = require('../../config/monday');
 const callMeter = require('./mondayCallMeter');
+const serviceHealth = require('./serviceHealth');
 
 const MAX_RETRIES = 3;
 const TIMEOUT_MS  = 30000; // 30 seconds
@@ -64,11 +65,45 @@ const _final = new WeakSet();   // errors MONDAY_RETRY_FIX says are not sent aga
  * @returns {object} response.data.data
  */
 async function query(gql, variables = {}, retries = MAX_RETRIES) {
+  // Health watch (System page Health tab): one note per call — ok when it resolves, one fail when the whole
+  // retry loop gives up. Watch only: the same value / the same error object, no change in timing.
+  const st = { data: null };
+  let out;
+  try {
+    out = await queryLoop(gql, variables, retries, st);
+  } catch (err) {
+    noteFail(err, st);
+    throw err;
+  }
+  try { serviceHealth.note('monday', 'api', true); } catch (_) {}
+  return out;
+}
+
+const METER_TO_HEALTH = {
+  'daily-limit': 'daily-limit', 'rate-limited': 'rate-limited', 'graphql-error': 'refused-change',
+};
+function noteFail(err, st) {
+  try {
+    let code;
+    if (err && err.response) {
+      const o = callMeter.outcomeOfError(err);
+      code = METER_TO_HEALTH[o] || serviceHealth.codeFromError(err);
+    } else if (st.data) {
+      code = METER_TO_HEALTH[st.data] || 'other';
+    } else {
+      code = serviceHealth.codeFromError(err);
+    }
+    serviceHealth.note('monday', 'api', false, code, serviceHealth.statusFromError(err));
+  } catch (_) {}
+}
+
+async function queryLoop(gql, variables, retries, st) {
   const metered = callMeter.isCounting();
   const fix = retryFixOn();
   const version = apiVersion();
   for (let attempt = 0; attempt <= retries; attempt++) {
     let counted = false;
+    st.data = null; // the health label describes the LAST attempt only
     try {
       const response = await axios.post(
         apiUrl,
@@ -85,6 +120,7 @@ async function query(gql, variables = {}, retries = MAX_RETRIES) {
       if (metered) { counted = true; callMeter.countAttempt(attempt, callMeter.outcomeOfData(response.data)); }
 
       if (response.data.errors) {
+        try { st.data = callMeter.outcomeOfData(response.data); } catch (_) {}
         // Check if it's a rate-limit or transient error worth retrying
         // Extract only the message field — avoids leaking query paths / extensions into logs
         const errMsg = response.data.errors.map(e => e.message || 'Unknown error').join('; ');

@@ -330,3 +330,14 @@ test('Reminder texts: a board problem that names a board id never shows the id',
   assert.ok(!d.problem.includes('18402406604'), d.problem);
   assert.match(d.problem, /could not be read/);
 });
+
+test('Health tab: its code asks nothing — no Monday, no axios, no file I/O, no getStatus()', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'src/routes/systemPageRoutes.js'), 'utf8');
+  const body = (name) => { const i = src.indexOf(`function ${name}(`); assert.ok(i >= 0, name); const j = src.indexOf('\n}\n', i); return src.slice(i, j); };
+  const code = body('healthData') + body('healthHtml');
+  for (const bad of [/mondayApi/, /\baxios\b/, /oneDrive/i, /getStatus\s*\(/, /\bfetch\s*\(/, /readState|loadTemplates|refresh/]) assert.doesNotMatch(code, bad, String(bad));
+  const sh = fs.readFileSync(path.join(ROOT, 'src/services/serviceHealth.js'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  assert.doesNotMatch(sh, /require\(/, 'serviceHealth requires nothing');
+  assert.doesNotMatch(sh, /\.message\b|\.config\b|response\.data/, 'serviceHealth never reads error text');
+  assert.equal(routes.TABS[1][0], 'health');
+});

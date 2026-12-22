@@ -3,7 +3,7 @@
 /**
  * The System page (step 1 of the System plan, owner 2026-12-22 "approve all ★"): see everything in one place, READ ONLY.
  *
- *   GET /admin/system?tab=switches|jobs|monday|prices|people|reminders|links   (no tab = switches)
+ *   GET /admin/system?tab=switches|health|jobs|monday|prices|people|reminders|links   (no tab = switches)
  *
  * NAMED admins only (signed in with Monday AND on ADMIN_EMAILS — the shared team key alone is refused, as a header or
  * as ?key=); the gate is the app's own (server.js namedAdminCheck). Never cached. Switch SYSTEM_PAGE (off | on, default
@@ -24,6 +24,7 @@
 const WHAT = 'see the System page';
 const TABS = Object.freeze([
   ['switches', 'Switches'],
+  ['health', 'Health'],
   ['jobs', 'Scheduled jobs'],
   ['monday', 'Monday usage'],
   ['prices', 'Prices'],
@@ -112,6 +113,40 @@ function pricesData() {
     lastOkAt: st.lastOkAt, lastError: st.lastError ? String(st.lastError).slice(0, 140) : '', lastErrorAt: st.lastErrorAt,
     options: st.options.map((o) => ({ consultant: o.consultant, durationMin: o.durationMin, inUseCents: o.inUseCents, codeCents: o.codeCents, source: o.source, readAt: o.readAt, rejected: o.rejected })),
   };
+}
+
+/**
+ * The Health tab (step 2): the outside services' last ok / last fail, from memory only — services/serviceHealth.js plus
+ * the states the app already holds (Square prices, the info@ reader's last run, the Otter reader, the meter). It never
+ * calls a service, never reads Monday or a file, and never shows error text: fixed words and status numbers only.
+ */
+function healthData(env) {
+  const ask = (fn) => { try { return fn(); } catch (_) { return null; } };
+  const sh = require('../services/serviceHealth');
+  const cards = sh.snapshot();
+  const prices = ask(() => {
+    const st = require('../services/consultPriceService').status();
+    const fromSquare = st.options.filter((o) => o.source === 'square').length;
+    return { enabled: st.enabled, lastOkAt: st.lastOkAt, lastErrorAt: st.lastErrorAt, fromSquare, total: st.options.length };
+  });
+  const info = ask(() => {
+    const r = require('../services/emailLeadsService').lastRun();
+    const c = r.counts || null;
+    return { enabled: r.enabled, running: r.running, at: r.at, ok: r.ok, lastOkAt: r.lastOkAt,
+      counts: c ? { lead: Number(c.lead) || 0, notes: (Number(c['lead-note']) || 0) + (Number(c['case-note']) || 0), failed: Number(c.failed) || 0 } : null };
+  });
+  const otter = ask(() => {
+    const st = require('../services/otterReaderService').status();
+    const l = st.lastRun || {};
+    return { mode: String(st.mode || ''), running: !!st.running, at: l.at || null, ok: l.ok == null ? null : !!l.ok };
+  });
+  const meter = ask(() => {
+    const m = require('../services/mondayCallMeter').mode();
+    if (m !== 'count') return { counting: false, today: null };
+    const d = mondayData(env);
+    return { counting: true, today: d.today ? d.today.total : 0 };
+  });
+  return { startedAt: sh.startedAt(), cards, prices, info, otter, meter };
 }
 
 function listOf(raw) {
@@ -228,7 +263,50 @@ function pricesHtml(d) {
     ? `<p class="k">The prices in use, from the last reading of Square the app already holds — opening this page does not ask Square. Prices are changed in Square. Last good reading: ${esc(when(d.lastOkAt) || 'none yet')}${d.lastError ? ` · last problem ${esc(when(d.lastErrorAt))}: ${esc(d.lastError)}` : ''}.</p>`
     : `<p class="k">Prices from Square are off (${esc(d.switchText)}): the app's own prices are used.</p>`;
   const rows = d.options.map((o) => `<tr><td>${esc(o.consultant)}</td><td class="n">${esc(o.durationMin)} min</td><td class="n"><b>${money(o.inUseCents)}</b></td><td>${o.source === 'square' ? pill('Square', 'on') : pill("app's own", 'off')}${o.rejected ? ` <span class="muted">Square's price not used: ${esc(o.rejected)}</span>` : ''}</td><td class="n muted">${money(o.codeCents)}</td><td>${esc(when(o.readAt))}</td></tr>`).join('');
-  return `${head}<div class="wrap"><table><tr><th>Consultant</th><th>Length</th><th>Price in use (before HST)</th><th>From</th><th>App's own price</th><th>Read</th></tr>${rows}</table></div>`;
+  return `${head}<p class="k">How Square itself is doing (prices, payments, bookings) is on the <a href="/admin/system?tab=health">Health tab →</a></p><div class="wrap"><table><tr><th>Consultant</th><th>Length</th><th>Price in use (before HST)</th><th>From</th><th>App's own price</th><th>Read</th></tr>${rows}</table></div>`;
+}
+
+const HEALTH_PILL = { green: ['worked', 'on'], amber: ['failed, worked since', 'warn'], red: ['last call failed', 'bad'], grey: ['not used since the app last started', 'off'] };
+
+function healthHtml(d, now) {
+  const t = (v) => (v ? `${esc(when(v))} <span class="muted">(${esc(ago(Date.parse(v), now))})</span>` : '<span class="muted">—</span>');
+  const extra = {
+    monday: () => (d.meter && d.meter.counting ? `Monday calls counted today: <b>${num(d.meter.today)}</b>` : ''),
+    square: () => {
+      const p = d.prices;
+      if (!p) return '';
+      if (!p.enabled) return "Prices: Square prices are off, the app's own prices are used.";
+      return `Prices: ${num(p.fromSquare)} of ${num(p.total)} from Square · last good reading ${t(p.lastOkAt)}${p.lastErrorAt ? ` · last problem ${t(p.lastErrorAt)}` : ''} · <a href="/admin/system?tab=prices">price list →</a>`;
+    },
+    infomail: () => {
+      const i = d.info;
+      if (!i) return '';
+      if (!i.enabled) return `Last run: ${pill('switched off', 'off')}`;
+      if (!i.at) return 'Last run: <span class="muted">not run since the app last started</span>';
+      const c = i.counts ? ` · ${num(i.counts.lead)} new lead(s), ${num(i.counts.notes)} note(s), ${num(i.counts.failed)} given up` : '';
+      return `Last run ${t(i.at)}: ${i.ok === false ? pill('did not work', 'bad') : pill('worked', 'on')}${c}${i.running ? ' · running now' : ''} · last run that worked ${t(i.lastOkAt)}`;
+    },
+    otter: () => {
+      const o = d.otter;
+      if (!o) return '';
+      const m = o.mode === 'on' ? pill('on', 'on') : o.mode === 'report' ? pill('preview only', 'warn') : pill('switched off', 'off');
+      const last = o.at ? ` · last run ${t(o.at)}: ${o.ok === false ? pill('did not work', 'bad') : pill('worked', 'on')}` : ' · not run since the app last started';
+      return `Reader: ${m}${last}${o.running ? ' · running now' : ''}`;
+    },
+  };
+  const card = (c) => {
+    const rows = c.parts.map((p) => {
+      const [label, kind] = HEALTH_PILL[p.colour] || HEALTH_PILL.grey;
+      const why = p.lastWords ? `${esc(p.lastWords)}${p.lastStatus ? ` <span class="muted">(status ${esc(p.lastStatus)})</span>` : ''}` : '';
+      const state = p.stateWords ? ` ${pill(p.stateWords, 'warn')} <span class="muted">since ${esc(when(p.stateAt))}</span>` : '';
+      const limit = p.limitAt ? `<div class="muted">Today's calls used up at ${esc(when(p.limitAt))}</div>` : '';
+      return `<tr><td>${esc(p.title)}</td><td>${pill(label, kind)}${state}</td><td class="t">${t(p.lastOkAt)}</td><td class="t">${t(p.lastFailAt)}</td><td>${why}${limit}</td><td class="n">${num(p.okCount)}</td><td class="n">${num(p.failCount)}</td></tr>`;
+    }).join('');
+    const x = extra[c.service] ? extra[c.service]() : '';
+    const [cl, ck] = HEALTH_PILL[c.colour] || HEALTH_PILL.grey;
+    return `<h2>${esc(c.title)} ${pill(cl, ck)}</h2>${x ? `<p class="k">${x}</p>` : ''}<div class="wrap"><table><tr><th>Part</th><th>Now</th><th>Last worked</th><th>Last failed</th><th>Last result</th><th>Worked</th><th>Failed</th></tr>${rows}</table></div>`;
+  };
+  return `<p class="k">Each outside service the app uses: when it last worked and when it last failed, with the reason in plain words. Counts are since the app last started (${esc(when(d.startedAt))}); the record is kept in memory only. Opening this page asks no service anything. Green: the last call worked. Amber: a call failed, but it has worked since. Red: the last call failed. Grey: not used since the app last started, or off.</p>${d.cards.map(card).join('')}`;
 }
 
 function peopleHtml(rows) {
@@ -285,6 +363,7 @@ async function page(req, res, next, deps) {
   let body;
   try {
     if (tab === 'switches') body = switchesHtml(switchesData(env));
+    else if (tab === 'health') body = healthHtml(healthData(env), now);
     else if (tab === 'jobs') body = jobsHtml(jobsData(), startedAt, now);
     else if (tab === 'monday') body = mondayHtml(mondayData(env));
     else if (tab === 'prices') body = pricesHtml(pricesData());
@@ -308,4 +387,4 @@ function router(deps) {
   return function systemPageGate(req, res, next) { return on() ? r(req, res, next) : next(); };
 }
 
-module.exports = { router, page, shownValue, listValue, switchesData, jobsData, mondayData, pricesData, peopleData, remindersData, TABS };
+module.exports = { router, page, shownValue, listValue, switchesData, jobsData, mondayData, pricesData, peopleData, remindersData, healthData, healthHtml, TABS };

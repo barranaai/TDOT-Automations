@@ -686,22 +686,35 @@ Source: ${lead.sourceChannel || 'Website'}`
   // max_tokens, hence 16000 (still non-streaming: under the SDK's 10-minute rule).
   // effort 'low' — this is a classification. No thinking / temperature params
   // (both rejected on this model).
-  const response = await getAnthropic().messages.create({
-    model: resolveQualifyModel(),
-    max_tokens: 16000,
-    output_config: { effort: 'low' },
-    system: QUALIFY_SYSTEM_PROMPT,
-    messages: [{ role: 'user', content: userPrompt }],
-  });
+  const aiNote = (ok, code, status) => { try { require('./serviceHealth').note('ai', 'lead-opinion', ok, code, status); } catch (_) { /* watch only */ } };
+  let response;
+  try {
+    response = await getAnthropic().messages.create({
+      model: resolveQualifyModel(),
+      max_tokens: 16000,
+      output_config: { effort: 'low' },
+      system: QUALIFY_SYSTEM_PROMPT,
+      messages: [{ role: 'user', content: userPrompt }],
+    });
+  } catch (err) {
+    try {
+      const sh = require('./serviceHealth');
+      const st = sh.statusFromError(err);
+      aiNote(false, st === 402 ? 'not-available' : sh.codeFromError(err), st);
+    } catch (_) { /* watch only */ }
+    throw err;
+  }
 
   // Nothing is written to the lead unless the answer is complete and usable.
   const stop = response && response.stop_reason;
   if (stop === 'refusal') {
     const category = (response.stop_details && response.stop_details.category) || 'none given';
+    aiNote(false, 'unusable-answer');
     console.warn(`[Lead] AI opinion for ${leadId}: the model declined (refusal, category ${category}) — nothing written`);
     return null;
   }
   if (stop === 'max_tokens') {
+    aiNote(false, 'unusable-answer');
     console.warn(`[Lead] AI opinion for ${leadId}: the answer was cut off (max_tokens) — nothing written`);
     return null;
   }
@@ -711,6 +724,7 @@ Source: ${lead.sourceChannel || 'Website'}`
     .map((b) => b.text)
     .join('');
   if (!text.trim()) {
+    aiNote(false, 'unusable-answer');
     console.warn(`[Lead] AI opinion for ${leadId}: no text in the answer (stop_reason ${stop || 'none'}) — nothing written`);
     return null;
   }
@@ -718,13 +732,17 @@ Source: ${lead.sourceChannel || 'Website'}`
   try {
     result = parseJsonLoose(text);
   } catch (e) {
+    aiNote(false, 'unusable-answer');
     console.warn(`[Lead] AI opinion for ${leadId}: the answer was not valid JSON (${e && e.name ? e.name : 'error'}) — nothing written`);
     return null;
   }
   if (!result || typeof result.tier !== 'string' || !result.tier.trim()) {
+    aiNote(false, 'unusable-answer');
     console.warn(`[Lead] AI opinion for ${leadId}: the answer had no tier — nothing written`);
     return null;
   }
+
+  aiNote(true);
 
   // The AI is a SECOND OPINION: the deterministic rules engine
   // (leadPriorityService) owns the Tier/Priority columns. The AI writes its

@@ -62,7 +62,14 @@ async function api(path, { method = 'GET', json, form, raw } = {}) {
   else if (form) { body = form; } // fetch sets the multipart boundary itself
   // Bounded: the capture calls this while holding the lead lock (which Mark
   // paid, Undo and the status sync wait on), and undici's own limits are 300 s.
-  const res = await fetch(`${c.baseUrl}${path}`, { method, headers, body, signal: AbortSignal.timeout(60_000) });
+  let res;
+  try {
+    res = await fetch(`${c.baseUrl}${path}`, { method, headers, body, signal: AbortSignal.timeout(60_000) });
+  } catch (err) {
+    try { const sh = require('./serviceHealth'); sh.note('esign', 'api', false, err && err.name === 'TimeoutError' ? 'timeout' : sh.codeFromError(err)); } catch (_) { /* watch only */ }
+    throw err;
+  }
+  try { const sh = require('./serviceHealth'); if (res.ok) sh.note('esign', 'api', true); else if (res.status === 404 && method === 'GET') sh.note('esign', 'api', true, 'not-found-ok', 404); else sh.note('esign', 'api', false, sh.codeFromError({ status: res.status }), res.status); } catch (_) { /* watch only */ }
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     const e = new Error(`Documenso ${method} ${path} → ${res.status}: ${text.slice(0, 300)}`);
@@ -335,6 +342,7 @@ function todayISO() { return require('../utils/torontoTime').stampDay(); }
 // calibration test can confirm the round-trip without server log access.
 let _lastWebhook = null;
 function recordWebhook(body) {
+  try { require('./serviceHealth').note('esign', 'webhook', true); } catch (_) { /* watch only: the time only */ }
   const p = (body && body.payload) || {};
   _lastWebhook = {
     at: new Date().toISOString(),

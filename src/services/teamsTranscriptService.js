@@ -120,11 +120,14 @@ async function findTeamsTranscripts() {
 
   const { getAccessToken } = require('./microsoftMailService');
   let token;
-  try { token = await getAccessToken(); } catch (err) { console.warn(`[Transcript] token failed: ${err.message}`); return 0; }
+  try { token = await getAccessToken(); } catch (err) {
+    try { const h = require('./serviceHealth'); h.note('teams', 'transcripts', false, h.codeFromError(err), h.statusFromError(err)); } catch (_) {}
+    console.warn(`[Transcript] token failed: ${err.message}`); return 0; }
 
   const oneDrive    = require('./oneDriveService');
   const leadService = require('./leadService');
   let linked = 0;
+  let failErr = null; // Health tab: last per-lead failure this run (watch only)
 
   for (const lead of candidates) {
     try {
@@ -153,9 +156,16 @@ async function findTeamsTranscripts() {
       linked++;
       console.log(`[Transcript] Linked transcript for lead ${lead.id} (${transcript.id})`);
     } catch (err) {
+      failErr = err;
       console.warn(`[Transcript] ${lead.id}: ${graphErr(err)}`);
     }
   }
+  // Health tab, run end: 403 → 'no-access' (Teams access not granted); fixed code + status only.
+  try {
+    const h = require('./serviceHealth');
+    if (failErr) h.note('teams', 'transcripts', false, h.codeFromError(failErr), h.statusFromError(failErr));
+    else h.note('teams', 'transcripts', true);
+  } catch (_) {}
   if (linked) console.log(`[Transcript] Linked ${linked} Teams transcript(s)`);
   return linked;
   } finally { _running = false; }
