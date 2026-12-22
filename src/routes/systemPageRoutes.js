@@ -138,6 +138,7 @@ async function remindersData() {
   let problem = '';
   try { templates = await t.loadTemplates(); } catch (_) { problem = 'The reminder texts could not be read just now.'; }
   try { if (!problem) problem = (t.boardProblems() || []).join(' '); } catch (_) { /* none */ }
+  problem = require('../services/jobRuns').cleanError(problem);   // a board id, address or token in the text is masked
   const rows = (t.ROW_NAMES || []).map((n) => templates[n]).filter(Boolean).map((x) => ({ name: x.name, subject: x.subject, body: x.body, source: x.source }));
   const ask = (fn) => { try { return fn(); } catch (_) { return null; } };
   const feat = require('../../config/features');

@@ -60,7 +60,9 @@ function countCalls(t) {
     saved[m] = axios[m];
     axios[m] = async () => { n.calls++; throw new Error('no outside calls in this test'); };
   }
-  t.after(() => { Object.assign(axios, saved); });
+  const realFetch = global.fetch;
+  global.fetch = (u, ...r) => { if (!/^http:\/\/127\.0\.0\.1:/.test(String(u))) { n.calls++; return Promise.reject(new Error('no outside calls')); } return realFetch(u, ...r); };
+  t.after(() => { Object.assign(axios, saved); global.fetch = realFetch; });
   return n;
 }
 
@@ -316,4 +318,15 @@ test('Who can do what: the lists as the app reads them; the shared key is never 
   assert.deepEqual(by.REPORT_VIEWERS, ['r@x.com']);
   assert.deepEqual(by.LEADS_NEW_LOOK_VIEWERS, ['v@x.com']);
   assert.ok(rows.find((r) => r.what === 'Consultants').who.length >= 2);
+});
+
+test('Reminder texts: a board problem that names a board id never shows the id', async (t) => {
+  const tpl = require('../src/services/docReminderTemplates');
+  const keep = { load: tpl.loadTemplates, probs: tpl.boardProblems };
+  tpl.loadTemplates = async () => ({});
+  tpl.boardProblems = () => ['The Reminder Templates board could not be read (board 18402406604 was not found) — the built-in texts are in use.'];
+  t.after(() => { tpl.loadTemplates = keep.load; tpl.boardProblems = keep.probs; });
+  const d = await routes.remindersData();
+  assert.ok(!d.problem.includes('18402406604'), d.problem);
+  assert.match(d.problem, /could not be read/);
 });
