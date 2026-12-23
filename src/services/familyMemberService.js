@@ -394,6 +394,7 @@ async function addOne({ caseRef, cmItemId, clientName, boardType, name = '', sou
     // "No checklist yet" only when the flag says so AND no row a checklist build
     // made (schema "code:" or Template-id rows — never a hand-added row) exists:
     // a Monday automation used to reset the flag on cases whose rows were there.
+    else if (require('../../config/caseTypes').isDocsOutsideApp(state.caseType)) result.reseed = { outside: true };   // H & C, Faran 2026-12-24: no checklist in the app, ever
     else if (state.checklistApplied !== 'Yes' && !(shape && (shape.schema.length + shape.templateRows) > 0)) result.reseed = { deferred: true };
     else {
       // Rows of another Sub Type of the SAME Case Type: the re-seed moves each
@@ -477,6 +478,7 @@ function note({ caseRef, boardType, rowName, who, manifestState, reseed, stage, 
           : reseed.manual === 'casetype' ? `no document rows added — the checklist was built for Case Type "${esc(reseed.from)}" and the case now says "${esc(reseed.to || 'nothing')}" (an automatic re-seed would lay a second checklist beside it); the member\'s Family Members row and questionnaire section are in place, so do not add them again; if the Case Type is wrong, correct it and set Re-seed Checklist to Run on the Client Master (it adds this member\'s documents), otherwise ask an admin to rebuild the checklist`
           : reseed.manual === 'no-schema' ? 'no document rows added — this case type has no automatic checklist; add the member\'s documents by hand'
           : reseed.unknown ? 'the checklist state could not be read — set Re-seed Checklist to Run on the Client Master if its checklist exists'
+          : reseed.outside ? 'no document rows — this case type has no checklist in the app; send the client the member\'s documents list by email with the rest'
           : reseed.deferred ? `no document rows yet — the checklist has not been created (the case is at "${esc(stage || 'Not Started')}"); they come with the checklist at Document Collection`
           : reseed.error ? `checklist re-seed FAILED (${esc(reseed.error)}) — set Re-seed Checklist to Run on the Client Master`
           : `checklist re-seeded (rows only added, never removed): ${reseed.created} new document row(s)${reseed.migrated ? `, ${reseed.migrated} moved over from Sub Type "${esc(reseed.from || 'the old one')}" (uploads kept)` : ''}${reseed.toCheck ? `, ${reseed.toCheck} document(s) of the old Sub Type to check (listed in the separate "Checklist moved" note)` : ''}, ${reseed.skipped} existing left as they were${reseed.failed ? `, ${reseed.failed} failed — set Re-seed Checklist to Run on the Client Master` : ''}`;

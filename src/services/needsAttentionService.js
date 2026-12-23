@@ -67,6 +67,9 @@ const { TEST_GROUP_ID, NOT_CASE_GROUPS, isTestGroup } = require('../utils/caseGr
 const docReminders = require('./docReminderService');
 // The Reminder Templates board's state (block 2, §3b): a row the reminders could not use is listed here (review 2026-11-07 [23]).
 const reminderTemplates = require('./docReminderTemplates');
+// A case type whose documents are collected outside the app (H & C, Faran 2026-12-24): no checklist,
+// no Doc Uploaded %, no document reminders — so nothing document-related is ever listed for it.
+const { isDocsOutsideApp } = require('../../config/caseTypes');
 // Clients retained before the app ran (staff-managed): only the case-number and
 // folder checks apply — the app never set them up, so "no checklist", "no case
 // number" or "payment not marked" says nothing about them.
@@ -572,14 +575,17 @@ function detect({ cases, checklist = new Map(), folders = null, workFolders = ne
       }
     }
 
+    // Documents collected outside the app (H & C, Faran 2026-12-24): no checklist, no reminders, no Doc % rules.
+    const docsOut = isDocsOutsideApp(c.caseType);
+
     // 4. The document checklist (one item per case at most).
     const before = out.length;
-    if (rows === false) checklistProblem(c, notes);
+    if (rows === false && !docsOut) checklistProblem(c, notes);
     const checklistListed = out.length > before;   // the case is on the list under some kind (no checklist / Sub Type / on hold)
 
     // 5. The client's intake email.
     // 4b. Document reminders (block 2): what the automatic email leaves to a person.
-    reminderRules(c, notes, rows, checklistListed);
+    if (!docsOut) reminderRules(c, notes, rows, checklistListed);
 
     const unconf = newest(notes, NOTE.unconfirmed);
     if (unconf && !after(notes, NOTE.intakeSent, unconf.at) && !after(notes, NOTE.intakeFailed, unconf.at)) {
@@ -637,13 +643,13 @@ function detect({ cases, checklist = new Map(), folders = null, workFolders = ne
     const famSub = famSubRaw === '(none)' ? '' : famSubRaw;          // a case type with no Sub Types
     const famSettled = fam && famSub !== undefined && norm(c.subType) !== norm(famSub)
       && after(notes, NOTE.checklistOk, fam.at + SAME_RUN_MS);
-    if (fam && !famSettled) {
+    if (fam && !famSettled && !docsOut) {
       other(c, fam, 'Some family members on the Family Members board have no documents on this case\'s checklist (the Case Sub Type has no role for them).',
         'If they are accompanying this application, change the Case Sub Type to the accompanying variant and flip Re-seed Checklist → Run.');
     }
     const rf = newest(notes, NOTE.reseedFailed);
     const builtSince = rf && (checklistNewest.get(c.ref) || 0) > rf.at;   // the normal DCS build posts no note
-    if (rf && rows !== false && !builtSince && !after(notes, NOTE.checklistOk, rf.at)) {
+    if (rf && rows !== false && !docsOut && !builtSince && !after(notes, NOTE.checklistOk, rf.at)) {
       other(c, rf, `A checklist re-seed failed on ${dateWord(rf.at)}: "${oneLine(rf.text.replace(/^\W+/, ''), 110)}"`,
         'Fix what the note names, then flip Re-seed Checklist → Run again. If it keeps failing, tell an admin.');
     }
@@ -688,7 +694,7 @@ function detect({ cases, checklist = new Map(), folders = null, workFolders = ne
         why: 'No deadline is set for this client — neither a real deadline nor an imaginary one with a promised submission date.',
         todo: 'Open the client\'s record (Retainers → the client) and set the Deadline box; it lands on the case row too.',
       });
-    } else if (!isLegacy(c) && c.created < DEADLINE_SINCE && c.stage === DCS && isPaid(c) && (!s(c.deadlineType) || blank) && under50(c.docUploaded)) {
+    } else if (!docsOut && !isLegacy(c) && c.created < DEADLINE_SINCE && c.stage === DCS && isPaid(c) && (!s(c.deadlineType) || blank) && under50(c.docUploaded)) {
       // An older case still collecting documents under 50 %: the automatic reminder
       // (block 2) runs only with a recorded deadline — a softer nudge than the rule above.
       add('no-deadline', c, `${c.id}|${blank ? blank.tag : 'deadline-old'}`, {
@@ -1137,6 +1143,7 @@ function refsNeedingChecklist(cases) {
   const refs = new Set();
   for (const c of cases) {
     if (!c.ref || isTestCase(c) || isClosed(c)) continue;
+    if (isDocsOutsideApp(c.caseType)) continue;   // H & C, Faran 2026-12-24: no checklist in the app — never asked
     if ((isPaid(c) && BEFORE_DOCS.includes(c.stage) && !isLegacy(c)) || c.notes.some((n) => family.some((re) => re.test(n.text)))) refs.add(c.ref);
     // a legacy case set up for the document reminders (a typed deadline): its rows matter too
     else if (isPaid(c) && c.stage === DCS && isLegacy(c) && s(c.deadlineType)) refs.add(c.ref);

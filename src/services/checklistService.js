@@ -232,6 +232,28 @@ async function postNoChecklistNote(itemId, caseRef, caseType, subType) {
   } catch (err) { console.warn(`[ChecklistService] no-list note failed for ${caseRef}: ${err.message}`); }
 }
 
+// ─── Documents collected OUTSIDE the app (H & C, Faran 2026-12-24) ───────────
+// Some case types have no checklist in the app on purpose: staff email the client
+// a OneDrive folder link and the checklist by hand, and move the stage by hand.
+// One note per case — the DCS triggers fire several times in one burst.
+const DOCS_OUTSIDE_MARKER = 'checklist-docs-outside-app';
+async function postDocsOutsideAppNote(itemId, caseRef) {
+  try {
+    const d = await mondayApi.query(
+      `query($ids:[ID!]){ items(ids:$ids){ updates(limit:30){ body } } }`, { ids: [String(itemId)] });
+    const updates = (d?.items?.[0]?.updates) || [];
+    if (updates.some((u) => String(u.body || '').includes(DOCS_OUTSIDE_MARKER))) return;
+    await mondayApi.query(
+      `mutation($i: ID!, $body: String!){ create_update(item_id: $i, body: $body){ id } }`,
+      { i: String(itemId),
+        body: `⚠️ <b>This case type has no checklist in the app.</b> ` +
+          `Share the client's OneDrive folder link and send the checklist by email. ` +
+          `The app does not track these documents. Move the stage by hand when ready. ` +
+          `<span style="display:none">${DOCS_OUTSIDE_MARKER}</span>` }
+    );
+  } catch (err) { console.warn(`[ChecklistService] docs-outside-app note failed for ${caseRef}: ${err.message}`); }
+}
+
 async function markChecklistApplied(itemId) {
   await mondayApi.query(
     `mutation($boardId: ID!, $itemId: ID!, $colValues: JSON!) {
@@ -421,6 +443,14 @@ async function _doOnDocumentCollectionStarted({ itemId, boardId }) {
 
   if (!caseType) {
     console.warn(`[ChecklistService] No Primary Case Type found for item ${itemId}. Skipping.`);
+    return;
+  }
+
+  // Documents collected outside the app (H & C, Faran 2026-12-24): seed nothing
+  // (no schema, no template, no folders), leave Applied as is, tell staff once.
+  if (require('../../config/caseTypes').isDocsOutsideApp(caseType)) {
+    console.log(`[ChecklistService] ${caseRef}: "${caseType}" keeps its documents outside the app — no checklist seeded`);
+    await postDocsOutsideAppNote(itemId, caseRef);
     return;
   }
 
@@ -639,6 +669,13 @@ async function reseedByCaseRef(caseRef, { prune = true, composition: composition
   const caseType = (cv[CM_COLS.primaryCaseType] || '').trim();
   const subType  = (cv[CM_COLS.caseSubType] || '').trim() || null;
 
+  // H & C, Faran 2026-12-24: documents are collected outside the app — nothing to re-seed.
+  if (require('../../config/caseTypes').isDocsOutsideApp(caseType)) {
+    const e = new Error(`“${caseType}” has no checklist in the app — staff share the client's OneDrive folder link and send the checklist by email, so there is nothing to re-seed`);
+    e.code = 'DOCS_OUTSIDE_APP';
+    throw e;
+  }
+
   const schema = caseSchemaService.lookup(caseType, subType);
   if (!schema) {
     const e = new Error(`No code schema registered for "${caseType} / ${subType}" — re-seed only supports schema-driven case types`);
@@ -814,4 +851,4 @@ async function noteWorkFoldersFailed(itemId, err) {
 }
 
 module.exports = { onDocumentCollectionStarted, reseedByCaseRef, resumeSeedingAfterSubType,
-  _internal: { variantCheckNote, isSchemaDrivenEnabled, markQuestionnaireApplied, caseTypeHasSubTypeVariants, resumeDeps, knownSubTypeLabels, checkSubTypeKnown, displayedSubTypeLabels, postNoChecklistNote } };
+  _internal: { variantCheckNote, isSchemaDrivenEnabled, markQuestionnaireApplied, caseTypeHasSubTypeVariants, resumeDeps, knownSubTypeLabels, checkSubTypeKnown, displayedSubTypeLabels, postNoChecklistNote, postDocsOutsideAppNote } };

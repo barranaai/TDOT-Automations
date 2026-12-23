@@ -994,6 +994,8 @@ function describeForCase({ overview, items, notes, notesLimit, docsUnavailable, 
   const h = readReminderHistory(notes || []);
   const base = { available: true, reason: '', message: '', canSend: true, blocked: '', recentNotes: Number(notesLimit) > 0 ? Number(notesLimit) : 0, ...historyView(h) };
   if (o.cmUnavailable) return { ...base, available: false, reason: 'cm-unavailable', message: 'Case data is temporarily unavailable — reload in a moment.', canSend: false };
+  // no checklist in the app for this case type — staff send the OneDrive link + checklist by hand (H & C, Faran 2026-12-24)
+  if (o.docsOutsideApp === true) return { ...base, available: false, reason: 'docs-outside-app', message: 'Documents for this case type are collected outside the app — no reminders.', canSend: false };
   if (docsUnavailable) return { ...base, available: false, reason: 'docs-unavailable', message: 'The checklist could not be read just now — reload in a moment.', canSend: false };
   if (!s(o.clientEmail)) return { ...base, available: false, reason: 'no-email', message: 'No client email on the case — reminders cannot be sent.', canSend: false };
   if (!s(o.accessToken)) return { ...base, available: false, reason: 'no-token', message: 'No access code on the case — no portal link can be made, so no reminder.', canSend: false };

@@ -107,6 +107,8 @@ test('the case page shows a red "Case number shared" pill only when shared', () 
 });
 
 // ── Q4: the staff note when no checklist can be made ─────────────────────────
+// "Appeal" (no list yet) is the example: "H & C" now keeps its documents outside
+// the app and gets its own note (H & C, Faran 2026-12-24 — hcDocsOutsideChecklist.test.js).
 
 function freshChecklist(templateFn) {
   const restoreT = stub(templateService, 'getTemplateItemsByCaseType', templateFn);
@@ -119,7 +121,7 @@ function seedStub(notes, existingBodies = []) {
   return async (q, vars) => {
     if (/query getItem/.test(q)) {
       return { items: [{ id: '777', name: 'First holder', column_values: [
-        { id: 'text_mm142s49', text: '2026-HC-001' }, { id: 'dropdown_mm0xd1qn', text: 'H & C' },
+        { id: 'text_mm142s49', text: '2026-HC-001' }, { id: 'dropdown_mm0xd1qn', text: 'Appeal' },
         { id: 'dropdown_mm0x4t91', text: '' }, { id: 'color_mm0xs7kp', text: 'No' },
       ] }] };
     }
@@ -138,15 +140,15 @@ test('empty template group → one staff note, Applied stays No, and a re-fire s
     await svc.onDocumentCollectionStarted({ itemId: '777', boardId: 'b' });
     await svc.onDocumentCollectionStarted({ itemId: '777', boardId: 'b' });
     assert.equal(notes.length, 1);
-    assert.match(notes[0], /Document checklist NOT created — the app has no document list for “H &amp; C” yet/);
+    assert.match(notes[0], /Document checklist NOT created — the app has no document list for “Appeal” yet/);
     assert.match(notes[0], /info@tdotimm\.com/);
     assert.match(notes[0], /Re-seed Checklist → Run/);
-    assert.match(notes[0], /checklist-blocked-no-list:h-c:;/);
+    assert.match(notes[0], /checklist-blocked-no-list:appeal:;/);
   } finally { restoreM(); restore(); }
 });
 
 test('no template group at all → the same note', async () => {
-  const { svc, restore } = freshChecklist(async () => { throw new Error('No template group found for case type "H & C". Check the board.'); });
+  const { svc, restore } = freshChecklist(async () => { throw new Error('No template group found for case type "Appeal". Check the board.'); });
   const notes = [];
   const restoreM = stub(mondayApi, 'query', seedStub(notes));
   try {

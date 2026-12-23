@@ -450,6 +450,9 @@ async function getCaseOverview(caseRef, opts = {}) {
   const composition = await compositionP;
 
   const documents = summariseDocuments(docSummary.items || []);
+  // No checklist and no questionnaire in the app for this case type: documents go through a OneDrive folder link
+  // staff send by hand, so the page shows "not tracked" instead of 0 % (H & C, Faran 2026-12-24)
+  const docsOutsideApp = require('../../config/caseTypes').isDocsOutsideApp(caseType);
 
   const { lead, payments } = await leadP;
 
@@ -478,7 +481,7 @@ async function getCaseOverview(caseRef, opts = {}) {
   // with the Client Master columns). Hidden with its reason when the case has
   // no email / no access code / no checklist rows, or the CM read failed.
   const reminders = require('./docReminderService').describeForCase({
-    overview: { cmUnavailable: cm._unavailable === true, clientEmail: cm.clientEmail || '', accessToken, group, automationLock, manualOverride, caseStage, paymentStatus },
+    overview: { cmUnavailable: cm._unavailable === true, clientEmail: cm.clientEmail || '', accessToken, group, automationLock, manualOverride, caseStage, paymentStatus, docsOutsideApp },
     items: docSummary.items || [],
     docsUnavailable: docSummary._unavailable === true,
     notes: cm.notes || [],
@@ -525,6 +528,7 @@ async function getCaseOverview(caseRef, opts = {}) {
     docReviewedPct:  cm.docReviewedPct || 0,
     portalLink:      cm.portalLink || '',
     folderLink:      cm.folderLink || '',
+    docsOutsideApp,             // true = documents/questionnaire handled outside the app (H & C, Faran 2026-12-24)
     family: (composition.members || []).map((m) => ({
       role:      m.role,
       name:      m.name || '',

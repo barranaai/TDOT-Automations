@@ -45,6 +45,7 @@ const { actorFromStaff } = require('../utils/staffIdentity');
 const { torontoTime } = require('../utils/torontoTime');
 const { clientMasterBoardId } = require('../../config/monday');
 const features = require('../../config/features');
+const { isDocsOutsideApp } = require('../../config/caseTypes');
 
 const STAGE_COL = 'color_mm0x8faa';
 const LOCK_COL = 'color_mm0x3x1x';           // Automation Lock (Yes / No)
@@ -52,6 +53,7 @@ const PAY_COL = 'color_mm0x9fnn';            // Payment Status (the webhook's "P
 const APPLIED_COL = 'color_mm0xs7kp';        // Checklist Template Applied
 const STAGE_START_COL = 'date_mm0xjm1z';     // Stage Start Date
 const CASE_REF_COL = 'text_mm142s49';
+const CASE_TYPE_COL = 'dropdown_mm0xd1qn';    // Case Type (H & C has no checklist in the app)
 const EMPTY_INDEX = 5;                       // Monday's blank status
 
 const DCS = 'Document Collection Started';
@@ -91,6 +93,10 @@ const T = Object.freeze({
   heldUnknown: 'Could not check whether onboarding is on hold for signatures — if it is, the app will NOT start it by itself after this change.',
   backward: 'This is a backward move.',
   dcsEmail: 'The client is emailed “Your case is ready” now, and the document checklist is set up.',
+  // H & C, Faran 2026-12-24: no checklist in the app — the email tells the client the team sends the folder link + checklist
+  dcsEmailOutside: 'The client is emailed “Your case is ready” now, telling them their case team will email a OneDrive folder link and their document checklist (no checklist is set up in the app).',
+  // H & C, Faran 2026-12-24: no checklist or reminders in the app for this type
+  dcsWaitsPaymentOutside: 'Waits for payment: Payment Status is not Paid, so nothing is sent now. The intake email goes by itself when the payment is marked Paid (no checklist in the app for this case type).',
   dcsWaitsPayment: 'Waits for payment: Payment Status is not Paid, so nothing is sent now. The intake email, document checklist and reminders start by themselves when the payment is marked Paid.',
   dcsWaitsSignatures: (missing) => `Waits for signatures (missing: ${missing}). Nothing is sent now; onboarding starts by itself when the agreement is fully signed.`,
   dcsSigUnknown: 'The signatures could not be checked just now. If they are complete — or Monday cannot check them either — the client is emailed “Your case is ready” at once.',
@@ -119,12 +125,12 @@ const T = Object.freeze({
  * backward move, and anything that waits. Plain lines (the clock, "stays locked", leaving a stage…) are not warnings.
  */
 const WARN_LINES = new Set([T.backward, T.locks, T.srTeam, T.cancelledPortal, T.unlocks, T.notPaid, T.held, T.heldUnknown,
-  T.dcsEmail, T.dcsSigUnknown, T.dcsWaitsPayment]);
+  T.dcsEmail, T.dcsEmailOutside, T.dcsSigUnknown, T.dcsWaitsPayment, T.dcsWaitsPaymentOutside]);
 const SIG_WAIT_HEAD = T.dcsWaitsSignatures('').split('(')[0];
 function isWarnLine(t) { return WARN_LINES.has(t) || String(t).startsWith(SIG_WAIT_HEAD); }
 
 function mondayApi() { return require('./mondayApi'); }
-const READ_COLS = () => [...caseAccess.PEOPLE_COLUMNS, CASE_REF_COL, STAGE_COL, LOCK_COL, PAY_COL, APPLIED_COL, STAGE_START_COL];
+const READ_COLS = () => [...caseAccess.PEOPLE_COLUMNS, CASE_REF_COL, STAGE_COL, LOCK_COL, PAY_COL, APPLIED_COL, STAGE_START_COL, CASE_TYPE_COL];
 
 const io = {
   /** The case as Monday has it now: state, board, the seven people columns, the case number, stage, lock, payment, checklist flag, stage start. */
@@ -269,6 +275,7 @@ function factsOf(item, labels) {
     onboarded: onboardedOf(cv(APPLIED_COL)),
     stageStart: s((cv(STAGE_START_COL) || {}).text),
     caseRef: s((cv(CASE_REF_COL) || {}).text),
+    caseType: s((cv(CASE_TYPE_COL) || {}).text),
   };
 }
 
@@ -308,12 +315,12 @@ function effectsOf(target, facts, r) {
   if (to === DCS) {
     // DCS is allowed only for a case never onboarded (rule()), so the client is emailed for the first time — now, or
     // when the payment / the signatures come in
-    if (!facts.paid) lines.push(T.dcsWaitsPayment);
+    if (!facts.paid) lines.push(isDocsOutsideApp(facts.caseType) ? T.dcsWaitsPaymentOutside : T.dcsWaitsPayment);   // H & C, Faran 2026-12-24
     else {
       const sg = facts.signatures || { state: 'unknown', missing: [] };
       if (sg.state === 'missing') lines.push(T.dcsWaitsSignatures((sg.missing || []).join(' and ') || 'signatures'));
       else if (sg.state === 'unknown') lines.push(T.dcsSigUnknown);
-      else lines.push(T.dcsEmail);
+      else lines.push(isDocsOutsideApp(facts.caseType) ? T.dcsEmailOutside : T.dcsEmail);   // H & C, Faran 2026-12-24
     }
   }
   if (r.locks) lines.push(T.locks);

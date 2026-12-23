@@ -174,7 +174,7 @@ const OVERVIEW_KEYS = [
   // document reminders (block 2, 2026-11-06): the stored deadline answer, the board group, the lock, Manual Override
   // (the send gate, review 2026-11-07) and the escalation engine's stamp (a preview warning only), and the Reminders card's facts
   'clientDeadlineRaw', 'group', 'automationLock', 'manualOverride', 'escalationLastNotified', 'reminders',
-  'qReadinessPct', 'docReadinessPct', 'docReviewedPct', 'portalLink', 'folderLink',
+  'qReadinessPct', 'docReadinessPct', 'docReviewedPct', 'portalLink', 'folderLink', 'docsOutsideApp',
   'family', 'questionnaire', 'documents', 'lead', 'payments', 'timeline',
 ];
 

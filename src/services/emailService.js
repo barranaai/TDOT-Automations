@@ -5,6 +5,7 @@ const { clientMasterBoardId } = require('../../config/monday');
 const { LOGO_URL } = require('../branding');  // self-hosted logo on the CURRENT public domain
 const { CLIENT_REPLY_TO, replyNoticeHtml } = require('../utils/clientContact');
 const { caseSubject } = require('../utils/clientSubject');
+const { isDocsOutsideApp } = require('../../config/caseTypes');
 
 const CM_COLS = {
   clientEmail:   'text_mm0xw6bp',
@@ -61,7 +62,11 @@ function buildEmailHtml({ clientName, caseRef, caseType, accessToken, portalUrl,
   // A RESEND (staff button on the case page — Gauri 2026-09-04, point 03) is
   // the same links for a client who already has a case: no onboarding wording,
   // and the token is carried by the links only, never printed separately.
-  const intro = resend
+  // H & C, Faran 2026-12-24: no checklist or questionnaire in the app for this type — the team
+  // emails the OneDrive folder link and the checklist by hand, so no "complete / upload" lines.
+  const outside = isDocsOutsideApp(caseType);
+  const outsideText = 'Your case team will email you a OneDrive folder link and your document checklist shortly. You can follow your case in your portal.';
+  const intro = outside ? outsideText : resend
     ? `Here is your Client Portal link again. From the portal you can continue your questionnaire,
           upload any documents we have asked for, and see what still needs your attention.`
     : `Your case has been set up. We've created a single Client Portal where you can complete your
@@ -101,9 +106,9 @@ function buildEmailHtml({ clientName, caseRef, caseType, accessToken, portalUrl,
             <div style="font-size:32px;margin-bottom:8px;">🏠</div>
             <div style="font-size:16px;font-weight:700;color:#1e293b;margin-bottom:6px;">Your Client Portal</div>
             <p style="font-size:14px;color:#64748b;margin:0 0 18px;line-height:1.6;">
-              From the portal you can complete your questionnaire, upload requested documents,
+              ${outside ? 'Check your case\'s progress here at any time.' : `From the portal you can complete your questionnaire, upload requested documents,
               and check what still needs your attention. Save your progress at any time and
-              return whenever you're ready.
+              return whenever you're ready.`}
             </p>
             <a href="${portalUrl}" style="display:inline-block;background:#8B0000;color:#fff;font-size:15px;font-weight:700;padding:13px 28px;border-radius:8px;text-decoration:none;">
               Open Your Portal →
@@ -132,7 +137,7 @@ function buildEmailHtml({ clientName, caseRef, caseType, accessToken, portalUrl,
           </td></tr>
         </table>
 
-        ${replyNoticeHtml(resend ? 'case' : 'items', { margin: '0' })}
+        ${outside ? replyNoticeHtml('case', { margin: '0' }) : replyNoticeHtml(resend ? 'case' : 'items', { margin: '0' })}
 
       </td></tr>
 

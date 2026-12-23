@@ -266,7 +266,7 @@ app.post('/api/checklist/reseed/:caseRef', async (req, res) => {
     const result = await checklistService.reseedByCaseRef(caseRef);
     res.json({ status: 'ok', ...result });
   } catch (err) {
-    const map = { BAD_REQUEST: 400, NOT_FOUND: 404, NO_SCHEMA: 422 };
+    const map = { BAD_REQUEST: 400, NOT_FOUND: 404, NO_SCHEMA: 422, DOCS_OUTSIDE_APP: 422 };   // H & C, Faran 2026-12-24
     const status = map[err.code] || 500;
     console.error(`[Reseed] ${caseRef}: ${err.message}`);
     res.status(status).json({ status: 'error', code: err.code || 'ERROR', error: err.message });

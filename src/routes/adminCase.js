@@ -971,6 +971,13 @@ function render(d) {
   document.getElementById('q-sub').textContent =
     (d.questionnaire.submitted || 0) + ' of ' + (d.questionnaire.total || 0) + ' member section(s) submitted';
   document.getElementById('d-sub').textContent = docSubtitle(d.documents.counts, d.docReviewedPct);
+  // No checklist and no questionnaire in the app for this case type: say so, never a red 0 % (H & C, Faran 2026-12-24)
+  if (d.docsOutsideApp) {
+    qp.textContent = '—'; qp.style.color = '#94a3b8'; qb.style.width = '0%';
+    dp.textContent = '—'; dp.style.color = '#94a3b8'; db.style.width = '0%';
+    document.getElementById('q-sub').textContent = 'No questionnaire for this case type';
+    document.getElementById('d-sub').textContent = 'Not tracked in the app (documents via OneDrive)';
+  }
 
   // Family
   var fam = d.family || [];

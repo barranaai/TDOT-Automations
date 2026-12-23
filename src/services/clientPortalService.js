@@ -26,6 +26,7 @@
 const mondayApi    = require('./mondayApi');
 const docFormSvc   = require('./documentFormService');
 const htmlQ        = require('./htmlQuestionnaireService');
+const { isDocsOutsideApp } = require('../../config/caseTypes');
 const { clientMasterBoardId } = require('../../config/monday');
 const { LOGO_URL } = require('../branding');  // self-hosted logo on the CURRENT public domain
 const uploadLimits = require('../utils/uploadLimits');
@@ -130,14 +131,16 @@ const DECISION_LABEL = {
  * PURE: internal Case Stage → the client journey position.
  * @returns {{ step: number, steps: string[], label: string, tone: 'good'|'active'|'end' }}
  */
-function clientStage(caseStage) {
+function clientStage(caseStage, { docsOutsideApp = false } = {}) {
   const key = String(caseStage || '').trim().toLowerCase();
   const step = (key in STAGE_TO_STEP) ? STAGE_TO_STEP[key] : 2; // unrecognised = in progress with TDOT
+  // H & C, Faran 2026-12-24: no questionnaire in the app — step 1 says documents only
+  const steps = docsOutsideApp ? JOURNEY_STEPS.map((s, i) => (i === 1 ? 'Your documents' : s)) : JOURNEY_STEPS;
   if (step === 4) {
     const d = DECISION_LABEL[key] || { label: 'Decision', tone: 'end' };
-    return { step, steps: JOURNEY_STEPS, label: d.label, tone: d.tone };
+    return { step, steps, label: d.label, tone: d.tone };
   }
-  return { step, steps: JOURNEY_STEPS, label: SUBMITTED_NOTE[key] || JOURNEY_STEPS[step], tone: step === 3 ? 'good' : 'active' };
+  return { step, steps, label: SUBMITTED_NOTE[key] || steps[step], tone: step === 3 ? 'good' : 'active' };
 }
 
 // ─── Client timeline ────────────────────────────────────────────────────────
@@ -304,6 +307,9 @@ async function getPortalSnapshot({ caseRef, validatedCase }) {
     caseType:    validatedCase.caseType,
     caseSubType: validatedCase.caseSubType,
     caseStage,
+    // H & C, Faran 2026-12-24: no checklist and no questionnaire in the app — staff email the
+    // OneDrive folder link + checklist by hand, so the page hides both progress cards.
+    docsOutsideApp: isDocsOutsideApp(validatedCase.caseType),
     accessToken: validatedCase.accessToken,
     clientId:    cidCol ? require('./clientIdDisplay').shownId(colTxt(cidCol)) : '',   // '' = none: the line is left out
     qReadinessPct,
@@ -318,7 +324,7 @@ async function getPortalSnapshot({ caseRef, validatedCase }) {
     docItems: clientDocs,
     totalMembers,
     submittedMembers,
-    journey: clientStage(caseStage),
+    journey: clientStage(caseStage, { docsOutsideApp: isDocsOutsideApp(validatedCase.caseType) }),
     timeline,
     payments,
   };
@@ -398,15 +404,21 @@ function buildPortalPage(snap, opts) {
   // (client mode links to the standalone page inline under the checklist, so
   // only the staff button needs a label)
   const docBtnText    = 'Open Document Review →';
+  // H & C, Faran 2026-12-24: documents + questionnaire are handled outside the app for this
+  // case type — no counts, %, upload rows or questionnaire nudges anywhere on the page.
+  const docsOutside   = snap.docsOutsideApp === true;
+  const DOCS_OUTSIDE_TEXT = 'Your case team will email you a OneDrive folder link and your document checklist. Please upload your documents to that folder.';
 
   // Pending actions list — role-aware copy
   const pending = [];
-  if (snap.docCounts.rework > 0) {
+  if (!docsOutside && snap.docCounts.rework > 0) {
     pending.push(isStaff
       ? `📂 ${snap.docCounts.rework} document${snap.docCounts.rework === 1 ? '' : 's'} flagged for rework — awaiting client re-upload`
       : `📂 ${snap.docCounts.rework} document${snap.docCounts.rework === 1 ? '' : 's'} need${snap.docCounts.rework === 1 ? 's' : ''} re-upload (rework requested)`);
   }
-  if (!qDone && qPct < 100) {
+  if (docsOutside) {
+    // H & C, Faran 2026-12-24: no questionnaire lines — there is no questionnaire in the app.
+  } else if (!qDone && qPct < 100) {
     pending.push(isStaff
       ? `📝 Questionnaire is ${qPct}% complete — client still has fields to finish`
       : `📝 Questionnaire is ${qPct}% complete — please finish remaining fields`);
@@ -417,13 +429,13 @@ function buildPortalPage(snap, opts) {
       ? '📝 Questionnaire is filled in but not yet submitted by the client'
       : '📝 Your questionnaire is filled in — please open it and click Submit');
   }
-  if (snap.totalMembers > 1 && snap.submittedMembers < snap.totalMembers) {
+  if (!docsOutside && snap.totalMembers > 1 && snap.submittedMembers < snap.totalMembers) {
     const remaining = snap.totalMembers - snap.submittedMembers;
     pending.push(isStaff
       ? `👥 ${remaining} of ${snap.totalMembers} family member${snap.totalMembers === 1 ? '' : 's'} have not submitted yet`
       : `👥 ${remaining} family member${remaining === 1 ? '' : 's'} still need${remaining === 1 ? 's' : ''} their questionnaire submitted`);
   }
-  if (snap.docCounts.received > 0) {
+  if (!docsOutside && snap.docCounts.received > 0) {
     if (isStaff) pending.push(`🟡 ${snap.docCounts.received} document${snap.docCounts.received === 1 ? '' : 's'} awaiting your review`);
   }
   if (!pending.length) {
@@ -435,7 +447,7 @@ function buildPortalPage(snap, opts) {
   const pendingHtml = pending.map(p => `<li style="margin:6px 0;">${escHtml(p)}</li>`).join('');
 
   // ── Journey stepper (from the pure clientStage mapping) ────────────────────
-  const journey = snap.journey || clientStage(snap.caseStage);
+  const journey = snap.journey || clientStage(snap.caseStage, { docsOutsideApp: snap.docsOutsideApp === true });
   const stepperHtml = `<section class="journey" aria-label="Your case progress">
       <div class="j-steps">
         ${journey.steps.map((label, i) => {
@@ -779,7 +791,7 @@ function buildPortalPage(snap, opts) {
       <div>📋 <strong>Case:</strong> ${escHtml(snap.caseRef)}</div>
       ${snap.clientId ? `<div class="client-number">🪪 <strong>Client number:</strong> ${escHtml(snap.clientId)}</div>` : ''}
       <div>📌 <strong>Stage:</strong> ${escHtml(isStaff ? snap.caseStage : journey.label)}</div>
-      ${snap.totalMembers > 1 ? `<div>👥 <strong>Applicants:</strong> ${snap.submittedMembers} / ${snap.totalMembers} submitted</div>` : ''}
+      ${(!docsOutside && snap.totalMembers > 1) ? `<div>👥 <strong>Applicants:</strong> ${snap.submittedMembers} / ${snap.totalMembers} submitted</div>` : ''}
     </div>
 
     ${stepperHtml}
@@ -796,7 +808,7 @@ function buildPortalPage(snap, opts) {
       <ul>${pendingHtml}</ul>
     </section>
 
-    <!-- Questionnaire card -->
+    ${docsOutside ? '' : `<!-- Questionnaire card -->
     <section class="card">
       <div class="card-head">
         <div>
@@ -815,9 +827,17 @@ function buildPortalPage(snap, opts) {
         </div>
       </div>
       <a href="${escHtml(qUrl)}" class="btn">${escHtml(qBtnText)}</a>
-    </section>
+    </section>`}
 
-    <!-- Documents card -->
+    ${docsOutside ? `<!-- Documents card (H & C, Faran 2026-12-24: handled outside the app) -->
+    <section class="card" id="docs-outside-app">
+      <div class="card-head">
+        <div>
+          <h3>📂 Documents</h3>
+          <div class="sub">${escHtml(DOCS_OUTSIDE_TEXT)}</div>
+        </div>
+      </div>
+    </section>` : `<!-- Documents card -->
     <section class="card">
       <div class="card-head">
         <div>
@@ -841,7 +861,7 @@ function buildPortalPage(snap, opts) {
       ${isStaff
         ? `<a href="${escHtml(docUrl)}" class="btn" style="margin-top:14px">${escHtml(docBtnText)}</a>`
         : (docListHtml ? `<div style="margin-top:12px;font-size:12px;color:#9AA3AF;">Files upload securely straight from this page. Prefer the full page with detailed instructions? <a href="${escHtml(docUrl)}" style="color:#8B0000;font-weight:700;">Open it here</a>.</div>` : '')}
-    </section>
+    </section>`}
 
     ${isStaff ? `<!-- Client access (staff only) — Gauri 2026-09-04, point 03: re-send the portal link
          from the case, for ANY case, e.g. a client returning months later to upload more. -->
