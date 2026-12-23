@@ -542,7 +542,7 @@ test('Retainers & follow-ups table, drawn by the page\'s own code: the pill sits
 test('Consultations list row, drawn by the page\'s own code: the same pill in the Outcome cell (a completed consultation set to Follow-Up with no date)', () => {
   const { ctx, js } = listCode(ac.buildQueueHTML());
   ctx.TDOT_DEL_SVG = '<svg/>';
-  vm.runInContext(['dParts', 'dAdd', 'dLabel', 'dateCell', 'timeCell', 'directPill', 'nowCell', 'readyPill', 'rowHtml'].map((n) => pickFn(js, n)).join('\n'), ctx);
+  vm.runInContext(['dParts', 'dAdd', 'dLabel', 'dateCell', 'timeCell', 'bookedOnCell', 'directPill', 'nowCell', 'readyPill', 'rowHtml'].map((n) => pickFn(js, n)).join('\n'), ctx);
   const row = { id: '1', name: 'Test Client', bookedSlot: '2026-11-10 10:00', outcome: 'Follow-Up', followUpDate: '', done: true };
   const off = ctx.rowHtml(row, '');
   assert.ok(!off.includes('no follow-up date'));
@@ -597,7 +597,7 @@ test('Consultations page, from the board\'s real answer: a client set to Follow-
   assert.deepEqual([byId['102'].outcome, byId['102'].followUpDate, byId['102'].now], ['Follow-Up', '', 'Following up']);
   const { ctx, js } = listCode(ac.buildQueueHTML());
   ctx.TDOT_DEL_SVG = '<svg/>';
-  vm.runInContext(['dParts', 'dAdd', 'dLabel', 'dateCell', 'timeCell', 'directPill', 'nowCell', 'readyPill', 'rowHtml'].map((n) => pickFn(js, n)).join('\n'), ctx);
+  vm.runInContext(['dParts', 'dAdd', 'dLabel', 'dateCell', 'timeCell', 'bookedOnCell', 'directPill', 'nowCell', 'readyPill', 'rowHtml'].map((n) => pickFn(js, n)).join('\n'), ctx);
   const offRows = board.completed.map((r) => ctx.rowHtml(r, ''));
   ctx.fuDateRule(board);
   const drawn = Object.fromEntries(board.completed.map((r) => [r.id, ctx.rowHtml(r, '')]));

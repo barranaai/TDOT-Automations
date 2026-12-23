@@ -120,12 +120,12 @@ const LIST_PAGE_CSS = `
 `;
 
 const CONSULT_PAGE_CSS = `
-  /* One table, five tabs: the Now column only on Completed and All; Completed has no delete button (deleting stays on the other tabs). By position: 13 columns. */
-  #cq-table:not(.tab-done):not(.tab-all) th:nth-child(12), #cq-table:not(.tab-done):not(.tab-all) td.c-now { display:none; }
-  #cq-table.tab-done th:nth-child(13), #cq-table.tab-done td.c-del { display:none; }
+  /* One table, five tabs: the Now column only on Completed and All; Completed has no delete button (deleting stays on the other tabs). By position: 14 columns (Booked on, the 3rd, since 2026-12-23). */
+  #cq-table:not(.tab-done):not(.tab-all) th:nth-child(13), #cq-table:not(.tab-done):not(.tab-all) td.c-now { display:none; }
+  #cq-table.tab-done th:nth-child(14), #cq-table.tab-done td.c-del { display:none; }
   /* The Ready column (2026-11-20) is for consultations still to happen: not on Needs outcome and Completed. */
-  #cq-table.tab-needs th:nth-child(7), #cq-table.tab-needs td.c-ready, #cq-table.tab-done th:nth-child(7), #cq-table.tab-done td.c-ready { display:none; }
-  /* 13 columns: a little less side space in each cell, so the All tab still fits a 1280px-wide window. */
+  #cq-table.tab-needs th:nth-child(8), #cq-table.tab-needs td.c-ready, #cq-table.tab-done th:nth-child(8), #cq-table.tab-done td.c-ready { display:none; }
+  /* 14 columns: a little less side space in each cell, so the All tab still fits a 1280px-wide window. */
   #cq-table th, #cq-table td { padding-left:10px; padding-right:10px; }
   /* The Completed tab's month chooser */
   .cq-month { align-items:center; gap:6px; flex-wrap:wrap; margin:0 0 10px; }
@@ -286,6 +286,17 @@ function timeCell(c){
   var slot=String(c.bookedSlot||''); var t=dParts(slot)?slot.slice(11,16):'';
   return t?'<span class="time">'+escHtml(t)+'</span>':'<span class="muted">—</span>';
 }
+/* The "Booked on" cell (2026-12-23): when the booking was added, Toronto day and time; the hover says which clue the
+   server used (c.bookedAtFrom). Nothing known = a grey "Not known". */
+function bookedOnCell(c){
+  var ms=Date.parse(String(c.bookedAt||''));
+  if(!isFinite(ms)) return '<span class="muted" title="There is no record of when this booking was added">Not known</span>';
+  var at=new Date(ms), d=at.toLocaleDateString('en-CA',{timeZone:'America/Toronto'});
+  var hm=at.toLocaleTimeString('en-GB',{timeZone:'America/Toronto',hour:'2-digit',minute:'2-digit',hour12:false});
+  var W={ app:'Saved by the app when the booking was made', direct:'When staff added this direct consultation', status:'Last change of Booking status in Monday (best guess)', hold:'When the client picked a time online (best guess)' };
+  var tip=W[String(c.bookedAtFrom||'')]||'When the booking was added';
+  return '<span class="time" title="'+escHtml(tip)+'">'+escHtml(dLabel(d,d.slice(0,4)!==todayStr().slice(0,4))+' '+hm)+'</span>';
+}
 /* A consultation added by hand with "＋ Direct consultation" (step 2): the "direct" pill, who booked it and its kind on hover. */
 function directPill(c){
   if(!c.direct) return '';
@@ -321,7 +332,7 @@ function rowHtml(c,ready){
   var unpaid=!c.paid&&!c.done&&!!dParts(String(c.bookedSlot||'').slice(0,10));
   var pd=unpaid?'<span class="pill red" title="No payment is recorded and the consultation is not marked free. Open it and use “Record payment / Waived”.">Not paid</span>':paidPill(c);
   return '<tr class="row" data-id="'+escHtml(c.id)+'">'+
-    '<td>'+dateCell(c)+'</td><td>'+timeCell(c)+'</td>'+
+    '<td>'+dateCell(c)+'</td><td>'+timeCell(c)+'</td><td class="c-booked">'+bookedOnCell(c)+'</td>'+
     '<td style="font-weight:600;color:var(--navy)">'+escHtml(c.name)+directPill(c)+(c.clientId?'<span class="rec-code" title="Client ID: type it as the Otter recording title before you stop the recording">Otter: '+escHtml(c.clientId)+'</span>':c.recCode?'<span class="rec-code" title="Recording code (this client has no Client ID yet): type it as the Otter recording title before you stop the recording">Otter: '+escHtml(c.recCode)+'</span>':'')+'</td>'+
     '<td style="color:var(--muted)">'+escHtml(c.service||'—')+'</td>'+
     '<td>'+escHtml(c.consultant||'—')+'</td>'+
@@ -451,7 +462,7 @@ function renderConsultList(keep,why,st,h){
     var core=window.ConsultTable?ConsultTable.core:null, rg=core?core.range(st):['',''], dated=!!(rg[0]||rg[1]);
     var msg=consultEmptyMsg({ tab:tab, T:T, inTab:inTab.length, byMonth:(tab==='done'||(tab==='all'&&month!=='all'))&&months.length>0, month:month,
       dated:dated, onlyToday:dated&&rg[0]===t&&rg[1]===t, others:core?core.chips(st).some(function(c){ return c.key!=='date'; }):false });
-    tb.innerHTML='<tr><td colspan="13" class="empty">'+escHtml(msg)+'</td></tr>';
+    tb.innerHTML='<tr><td colspan="14" class="empty">'+escHtml(msg)+'</td></tr>';
   }
   /* each row with its Ready filter value from the engine (an explicit function: map would hand rowHtml the row's position) */
   else tb.innerHTML=rows.map(function(r){ return rowHtml(r, window.ConsultTable?ConsultTable.core.valuesOf('ready',r)[0]:''); }).join('');
@@ -943,7 +954,7 @@ ${buildNavHeader('consultations')}
     <div id="cq-chips" class="q-chips" style="display:none" aria-live="polite"></div>
     <div class="card"><div class="tbl-wrap">
       <table id="cq-table" class="tab-booked">
-        <thead><tr id="cq-headrow"><th>Date</th><th>Time</th><th>Client</th><th>Service</th><th>Consultant</th><th>Mode</th><th>Ready</th><th>Agreement</th><th>Pre-consult</th><th>Paid</th><th>Outcome</th><th>Now</th><th></th></tr></thead>
+        <thead><tr id="cq-headrow"><th>Date</th><th>Time</th><th>Booked on</th><th>Client</th><th>Service</th><th>Consultant</th><th>Mode</th><th>Ready</th><th>Agreement</th><th>Pre-consult</th><th>Paid</th><th>Outcome</th><th>Now</th><th></th></tr></thead>
         <tbody id="qbody"></tbody>
       </table>
     </div></div>

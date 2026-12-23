@@ -35,7 +35,7 @@ const BASE = {
 };
 const FILE_PINS = {
   'src/routes/listFilters.js': 'fca5983143b6f720988ba2c02085450e7cc8b94dd2cea50e66122520c80c4c6f',
-  'src/routes/listSpecs.js': '044e988d7f097dd89e29d1c1035cc2055ae4918ed35141157bcceb66a1e43542',
+  'src/routes/listSpecs.js': 'd323279e17d3b5126a234b054d4766677009e20f4cd8042de6367899d007b3aa',   // + the Consultations "Booked on" column (2026-12-23, not the Lead plan)
   'src/routes/todoPage.js': 'cdea512e1350b833e1995ea20b0921d528d1ba420e19c7772424b883ad88d3e3',
   'src/routes/todoUi.js': '1776de24cdf4a3234039f7c2586fb9f98126b1354b6e3072456613461edab7eb',
   'src/routes/clientMasterUi.js': 'f92da57202589a793202a20c8e9c0bcc7c89a22508925265f05131cf0ff7ba30',

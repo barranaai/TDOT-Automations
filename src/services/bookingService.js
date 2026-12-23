@@ -79,12 +79,10 @@ const TIER_TO_POOLS = {
   T4: ['newClient'],
 };
 
+// 15 min under a day away, 24 h under a week, 72 h under 30 days, else 7 days. The one rule lives in
+// utils/consultBookedAt (the Consultations list's "Booked on" works a hold's start back from it).
 function getExpirationHours(slotDate) {
-  const daysOut = (slotDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24);
-  if (daysOut < 1)  return 15 / 60; // 15 min
-  if (daysOut < 7)  return 24;      // 24 hours
-  if (daysOut < 30) return 72;      // 72 hours
-  return 24 * 7;                    // 7 days
+  return require('../utils/consultBookedAt').holdHoursFor(slotDate.getTime(), Date.now());
 }
 
 function ymd(d) {
@@ -934,6 +932,22 @@ function paidConsultationAccount(leadId, lead) {
   catch (err) { console.warn(`[Booking] client account step not started for ${leadId}: ${err.message}`); }
 }
 
+/**
+ * The consultation option with bookedAt (now) added: the stored value spread first, the reconciled one (if any) over
+ * it, so no key is ever dropped. '' when there is nothing safe to write: a stored option that is not a JSON object
+ * (and no reconciled one) is never replaced.
+ */
+function withBookedAt(storedRaw, reconciledRaw, now = new Date()) {
+  const parse = (raw) => {
+    const t = String(raw == null ? '' : raw).trim();
+    if (!t) return {};
+    try { const o = JSON.parse(t); return (o && typeof o === 'object' && !Array.isArray(o)) ? o : null; } catch (_) { return null; }
+  };
+  const stored = parse(storedRaw), rec = parse(reconciledRaw);
+  if (rec === null || (stored === null && !String(reconciledRaw || '').trim())) return '';
+  return JSON.stringify({ ...(stored || {}), ...(rec || {}), bookedAt: now.toISOString() });
+}
+
 /** Mark a booking confirmed after the consultation fee is paid. */
 async function confirmSlot(leadId, txnId, meetingType, amountCents) {
   const key = String(leadId);
@@ -1043,10 +1057,16 @@ async function _confirmSlot(leadId, txnId, meetingType, amountCents) {
     try { consultOption = (await reconcileConsultOptionWithPayment(lead, amountCents)) || ''; }
     catch (err) { console.warn(`[Booking] consultOption reconcile failed for ${leadId}: ${err.message}`); }
   }
+  // "Booked on" (2026-12-23): the exact booking moment, kept in the consultation option in the SAME write that sets
+  // Booked — no new Monday column. Every key already there stays (the open invoice id, the meeting stamp …): the
+  // value read is spread first and the reconciled one over it. A stored option that is not JSON is left as it is.
+  const bookedOption = withBookedAt(lead && lead.consultOption, consultOption);
+  if (bookedOption) consultOption = bookedOption;
   await leadService.updateLead(leadId, {
     bookingStatus:      'Booked',
     squareConsultTxnId: txnId,
     conversionStatus:   'Booked',
+    ...(bookedOption ? { consultOption: bookedOption } : {}),
   });
   _recentConfirm.set(leadId, { txnId: String(txnId || ''), at: Date.now() });
   require('./leadSnapshot').invalidate();   // the Consultations tab must show the booking on its next load
@@ -1272,7 +1292,7 @@ module.exports = {
   holdSlot, holdSlotIfFree, readSlotClaims, claimsOnSlot, takenSlotKeys, releaseExpiredSlots, createCheckout,
   handleSquarePaymentWebhook, confirmSlot, cancelledPaymentNoted, verifySquareSignature, squareNotificationUrls, sendBookingInvite,
   bookingUrl, inviteFeeLine, bookingEmailHtml,
-  dropBufferConflicts, reconcileConsultOptionWithPayment,
+  dropBufferConflicts, reconcileConsultOptionWithPayment, withBookedAt,
   CONSULT_FEE_CENTS, CONSULT_HST_PCT, consultTotalWithTax,
   isConsultHstExemptCountry, consultHstPctForLead, consultTotalWithTaxForLead,
   consultInvoicesEnabled, createConsultInvoiceCheckout,

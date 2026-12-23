@@ -38,7 +38,7 @@ function consultListSpec(ctx) {
   var MODES = ['In-person', 'Virtual', 'Phone Call'], AGREEMENTS = ['signed', 'sent', 'none'], PRECONSULTS = ['submitted', 'pending'],
     PAIDS = ['app', 'staff', 'waived', 'none'], OUTCOMES = ['Retain', 'Follow-Up', 'Newsletter', 'Not Wanted'],
     NOWS = ['Retained', 'Retainer paid', 'Retainer signed', 'Retainer sent', 'Retainer to send', 'Following up', 'Newsletter list', 'Closed', 'Existing client', 'upcoming'],
-    TIMES = ['morning', 'afternoon', 'evening', 'none'], READYS = ['notready', 'ready', 'notasked'];
+    TIMES = ['morning', 'afternoon', 'evening', 'none'], READYS = ['notready', 'ready', 'notasked'], BOOKEDONS = ['today', '7d', '30d', 'older'];
   function agreementOf(r) { return r.agreementSigned ? 'signed' : r.agreementSent ? 'sent' : 'none'; }
   function preconsultOf(r) { return r.preConsultSubmitted ? 'submitted' : 'pending'; }
   function paidOf(r) { return !s(r.paid) ? 'none' : r.paid === 'waived' ? 'waived' : r.paid === 'app' ? 'app' : 'staff'; }
@@ -58,6 +58,19 @@ function consultListSpec(ctx) {
     var t = day(r) ? s(r.bookedSlot).slice(11, 16) : '';
     if (!/^\d{2}:\d{2}$/.test(t)) return 'none';
     return t < '12:00' ? 'morning' : t < '17:00' ? 'afternoon' : 'evening';
+  }
+  /* "Booked on" (2026-12-23): when the booking was added (r.bookedAt, an ISO time the server works out —
+     utils/consultBookedAt), in Toronto days counted back from today: today | 7d (1 to 6 days ago) | 30d (7 to 29 days
+     ago) | older (30 days or more) | '' not known. A time after today (a clock a little ahead) counts as today. */
+  function bookedDay(r) {
+    var ms = Date.parse(s(r.bookedAt)); if (!isFinite(ms)) return '';
+    return new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/Toronto' });
+  }
+  function bookedOnOf(r) {
+    var d = bookedDay(r); if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return '';
+    var t = today(), a = Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)), b = Date.UTC(+t.slice(0, 4), +t.slice(5, 7) - 1, +t.slice(8, 10));
+    var n = Math.round((b - a) / 86400000);
+    return n <= 0 ? 'today' : n < 7 ? '7d' : n < 30 ? '30d' : 'older';
   }
   /* A sort value in a column's meaning order: its place in the list, then the text (a value the list does not know comes
      after the known ones, A → Z); '' for a blank — the blank ones go last both ways (sortBlanksLast). */
@@ -87,6 +100,9 @@ function consultListSpec(ctx) {
       // The Time column's filter (Faran 2026-11-12): the part of the day — always these four, in this order.
       time: { label: 'Time', get: timeOf,
         text: function (v) { return ({ morning: 'Morning (before 12:00)', afternoon: 'Afternoon (12:00 to 16:59)', evening: 'Evening (17:00 and later)', none: 'No time' })[v] || v; }, order: TIMES, fixed: true },
+      // "Booked on" (2026-12-23): when the booking was added — always these four and Not known, in this order.
+      bookedOn: { label: 'Booked on', get: bookedOnOf, none: 'Not known',
+        text: function (v) { return ({ today: 'Today', '7d': 'Last 7 days', '30d': 'Last 30 days', older: 'Older' })[v] || v; }, order: BOOKEDONS, fixed: true },
       // The tabs above the table (Faran 2026-11-12): four lists, one at a time, and All last (the four together).
       tab: { label: 'List', quick: true, get: bucket, order: ['booked', 'needs', 'done', 'nodate'],
         text: function (v) { return ({ booked: 'Booked', needs: 'Needs outcome', done: 'Completed', nodate: 'No date' })[v] || v; } },
@@ -95,6 +111,7 @@ function consultListSpec(ctx) {
     sorts: {
       date: function (r) { return s(r.bookedSlot); },                 // the day, then the time within it
       time: function (r) { return s(r.bookedSlot).slice(11, 16); },   // the time of day
+      bookedOn: function (r) { var ms = Date.parse(s(r.bookedAt)); return isFinite(ms) ? new Date(ms).toISOString() : ''; },   // not known: last both ways
       client: function (r) { return s(r.name).toLowerCase(); },
       service: function (r) { return s(r.service).toLowerCase(); },
       consultant: function (r) { return s(r.consultant).toLowerCase(); },
@@ -107,7 +124,7 @@ function consultListSpec(ctx) {
       outcome: function (r) { return ranked(OUTCOMES, r.outcome); },
       now: function (r) { return r.done ? ranked(NOWS, r.now) : ''; },   // not completed yet: an empty cell — last both ways
     },
-    sortBlanksLast: ['service', 'consultant', 'mode', 'ready', 'outcome', 'now'],
+    sortBlanksLast: ['bookedOn', 'service', 'consultant', 'mode', 'ready', 'outcome', 'now'],
     defaultSort: null,   // the server order: earliest consultation first
     // The Date column's filter (Faran 2026-11-11 — it replaced the Today / This week / This month / All buttons): the
     // consultation's Toronto day, with choices that look ahead. Since 2026-11-12 every tab has its OWN date range
@@ -147,6 +164,8 @@ function consultListOpts(ctx) {
     cols: [
       { id: 'date', label: 'Date', title: 'The consultation day, Toronto time', menu: 'date', date: true, sort: 'date', sortText: ['Earliest first', 'Latest first'], sortDirs: ASC },
       { id: 'time', label: 'Time', title: 'The consultation time, Toronto', menu: 'facet', facets: ['time'], sort: 'time', sortText: ['Earliest in the day first', 'Latest in the day first'], sortDirs: ASC },
+      // "Booked on" (2026-12-23): when the booking was added — the cell's hover says which clue the time comes from
+      { id: 'bookedOn', label: 'Booked on', title: 'When the booking was added, Toronto time', menu: 'facet', facets: ['bookedOn'], sort: 'bookedOn', sortText: ['Newest first', 'Oldest first'], sortDirs: ['desc', 'asc'] },
       // like the Leads list's "Lead" column: the sort, and a pointer to the search box (no list of names to tick)
       { id: 'client', label: 'Client', menu: 'lead', note: 'To filter by client, use the search box above the table (name, phone or email).', sort: 'client', sortText: AZ, sortDirs: ASC },
       { id: 'service', label: 'Service', menu: 'facet', facets: ['service'], sort: 'service', sortText: AZ, sortDirs: ASC },

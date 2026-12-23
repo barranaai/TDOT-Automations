@@ -135,7 +135,7 @@ test('getConsultationsBoard: the two tabs from one snapshot — consultation row
     const b = await portal.getConsultationsBoard({ now: new Date('2026-10-15T16:00:00Z') });   // noon in Toronto, the day before row 2's time
     assert.deepEqual(b.consultations.map((r) => r.id), ['2', '1', '3'], 'earliest first, no date last');
     const r1 = b.consultations[1];
-    assert.deepEqual(r1, { id: '1', name: 'Lead 1', service: 'Study permit', consultant: 'Shafoli Kapur', bookedSlot: '2026-10-20 11:00', meetingType: 'In-person', preConsultSubmitted: true, agreementSent: '2026-10-14', agreementSigned: '2026-10-15', paid: 'app', paidCents: 22600, paidBy: '', paidOn: '', paidVerified: true, outcome: '', followUpDate: '', consultationHeld: '', hasMeeting: false, tier: '', createdAt: '2026-10-01T12:00:00Z', recCode: 'TD-00001', clientId: '', ready: 'ready' });   // + the recording code (2026-11-14): made from the id, display only; + the Ready word (2026-11-20): signed + form in; + the Client ID (2026-11-26, '' = none: the code is typed in Otter)
+    assert.deepEqual(r1, { id: '1', name: 'Lead 1', service: 'Study permit', consultant: 'Shafoli Kapur', bookedSlot: '2026-10-20 11:00', meetingType: 'In-person', preConsultSubmitted: true, agreementSent: '2026-10-14', agreementSigned: '2026-10-15', paid: 'app', paidCents: 22600, paidBy: '', paidOn: '', paidVerified: true, outcome: '', followUpDate: '', consultationHeld: '', hasMeeting: false, tier: '', createdAt: '2026-10-01T12:00:00Z', bookedAt: '', bookedAtFrom: '', recCode: 'TD-00001', clientId: '', ready: 'ready' });   // + the recording code (2026-11-14): made from the id, display only; + the Ready word (2026-11-20): signed + form in; + the Client ID (2026-11-26, '' = none: the code is typed in Otter)
     // the Ready column (2026-11-20): one fixed word on every Consultations row — never a reason, a note or a link
     assert.deepEqual(b.consultations.map((r) => [r.id, r.ready]), [['2', 'notsent'], ['1', 'ready'], ['3', 'notsent']]);
     for (const r of b.consultations) assert.ok(require('../src/utils/consultReady').WORDS.includes(r.ready), 'one of the six words: ' + r.ready);
@@ -251,7 +251,7 @@ test('pages (2026-11-05): Consultations shows consultations only; Retainers & fo
   const q = ac.buildQueueHTML(), r = ac.buildRetainersHTML();
   for (const html of [q, r]) for (const m of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)) new vm.Script(m[1]);
   for (const s of [
-    'id="cq-tabs"', 'id="cq-month"', 'id="cq-table"', '<th>Date</th><th>Time</th><th>Client</th><th>Service</th><th>Consultant</th><th>Mode</th><th>Ready</th><th>Agreement</th><th>Pre-consult</th><th>Paid</th><th>Outcome</th><th>Now</th><th></th></tr>', 'colspan="13"',
+    'id="cq-tabs"', 'id="cq-month"', 'id="cq-table"', '<th>Date</th><th>Time</th><th>Booked on</th><th>Client</th><th>Service</th><th>Consultant</th><th>Mode</th><th>Ready</th><th>Agreement</th><th>Pre-consult</th><th>Paid</th><th>Outcome</th><th>Now</th><th></th></tr>', 'colspan="14"',
     'id="cq-headrow"', 'id="cq-search"', 'id="cq-chips"', 'id="cq-count"', "api: 'ConsultTable'",
     "consultant: { label: 'Consultant', get: function (r) { return s(r.consultant); }, none: 'Unassigned' },",
     "fetch('/api/consultations-board?completed=1'+(force?'&fresh=1':'')", 'id="cq-tabs"', '<a href="/admin/retainers">Retainers &amp; follow-ups</a>', 'id="snap-age"']) assert.ok(q.includes(s), 'consultations: ' + s);
@@ -678,16 +678,16 @@ test('page: four tabs over one table — each consultation under exactly one tab
   const { listCore } = require('../src/routes/listFilters'), S = require('../src/routes/listSpecs');
   const q = require('../src/routes/adminConsultation').buildQueueHTML();
   for (const s of ["bindRowClicks(tb, (tab==='done'||tab==='all')?'?from=consultations':'')", "rows=latestFirst(rows);", "if(st&&st.sort&&st.sort.key&&window.ConsultTable) rows=ConsultTable.core.sortRows(rows,st.sort);", 'id="cq-tabs"', 'id="cq-month"', 'function renderMonthBar(', "MONTH_KEY={ done:'tdot_list_consult_month', all:'tdot_list_consult_month_all' }", "ALLROWS=(d.consultations||[]).concat(d.completed||[]);", '<th>Now</th>',
-    // 13 columns since the Ready column (2026-11-20): Now is the 12th, the delete button the 13th; Ready (the 7th) is hidden on the two past tabs
-    '#cq-table:not(.tab-done):not(.tab-all) th:nth-child(12), #cq-table:not(.tab-done):not(.tab-all) td.c-now { display:none; }', '#cq-table.tab-done th:nth-child(13), #cq-table.tab-done td.c-del { display:none; }',
-    '#cq-table.tab-needs th:nth-child(7), #cq-table.tab-needs td.c-ready, #cq-table.tab-done th:nth-child(7), #cq-table.tab-done td.c-ready { display:none; }',
-    // a little less side space, so the 13-column All tab still fits a 1280px-wide window (measured in a real browser, 2026-11-20)
+    // 14 columns since Booked on (2026-12-23, the 3rd): Now is the 13th, the delete button the 14th; Ready (the 8th) is hidden on the two past tabs
+    '#cq-table:not(.tab-done):not(.tab-all) th:nth-child(13), #cq-table:not(.tab-done):not(.tab-all) td.c-now { display:none; }', '#cq-table.tab-done th:nth-child(14), #cq-table.tab-done td.c-del { display:none; }',
+    '#cq-table.tab-needs th:nth-child(8), #cq-table.tab-needs td.c-ready, #cq-table.tab-done th:nth-child(8), #cq-table.tab-done td.c-ready { display:none; }',
+    // a little less side space, so the All tab still fits a 1280px-wide window (measured in a real browser, 2026-11-20)
     '#cq-table th, #cq-table td { padding-left:10px; padding-right:10px; }']) assert.ok(q.includes(s), s);
   assert.ok(!require('../src/routes/adminConsultation').buildRetainersHTML().includes('#cq-table'), 'the Retainers page has none of the Consultations table rules');
-  for (const gone of ['th:nth-child(11)', 'colspan="12"']) assert.ok(!q.includes(gone), 'gone: ' + gone);
+  for (const gone of ['th:nth-child(11)', 'th:nth-child(12)', 'th:nth-child(7)', 'colspan="12"', 'colspan="13"']) assert.ok(!q.includes(gone), 'gone: ' + gone);
   // the positions in the CSS are the positions of the columns the engine draws, and of the header the page starts with
   const colIds = S.consultListOpts({}).cols.map((c) => c.id);
-  assert.deepEqual([colIds.indexOf('ready') + 1, colIds.indexOf('now') + 1, colIds.indexOf('del') + 1, colIds.length], [7, 12, 13, 13]);
+  assert.deepEqual([colIds.indexOf('bookedOn') + 1, colIds.indexOf('ready') + 1, colIds.indexOf('now') + 1, colIds.indexOf('del') + 1, colIds.length], [3, 8, 13, 14, 14]);
   const staticHead = (q.match(/<tr id="cq-headrow">([\s\S]*?)<\/tr>/)[1].match(/<th>[^<]*<\/th>/g) || []).map((x) => x.replace(/<\/?th>/g, ''));
   assert.deepEqual(staticHead, S.consultListOpts({}).cols.map((c) => c.label), 'the header before the script runs = the columns the engine draws');
   for (const gone of ['function renderDone(', 'id="done-groups"', 'show / hide', 'function consultBucket(']) assert.ok(!q.includes(gone), 'gone: ' + gone);
@@ -750,28 +750,29 @@ test('listTableUi, Consultations tabs: a new browser tab opens on Booked; All is
 });
 
 // 2026-11-12: the row markup, run for real — a doubled quote once broke the delete button's lead id without any test noticing.
-test('page row: 13 cells (Ready is the seventh); the delete button carries the lead id; a completed row has the Now cell and no delete button', () => {
+test('page row: 14 cells (Booked on is the third, Ready the eighth); the delete button carries the lead id; a completed row has the Now cell and no delete button', () => {
   const html = require('../src/routes/adminConsultation').buildQueueHTML();
   const js = html.match(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/i)[1];
   const pick = (name) => { const i = js.indexOf(`function ${name}(`); assert.ok(i >= 0, name); let depth = 0, j = js.indexOf('{', i); for (; j < js.length; j++) { if (js[j] === '{') depth++; else if (js[j] === '}' && --depth === 0) break; } return js.slice(i, j + 1); };
   const ctx = { escHtml: (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'), todayStr: () => '2026-11-12', TDOT_DEL_SVG: '<svg/>', Intl };
   vm.createContext(ctx);
-  vm.runInContext(['qpill', 'paidPill', 'outcomeCell', 'dParts', 'dAdd', 'dLabel', 'dateCell', 'timeCell', 'directPill', 'nowCell', 'readyPill', 'rowHtml'].map(pick).join('\n'), ctx);
+  vm.runInContext(['qpill', 'paidPill', 'outcomeCell', 'dParts', 'dAdd', 'dLabel', 'dateCell', 'timeCell', 'bookedOnCell', 'directPill', 'nowCell', 'readyPill', 'rowHtml'].map(pick).join('\n'), ctx);
   const up = ctx.rowHtml({ id: '77', name: 'A "B"', bookedSlot: '2026-11-12 10:00', adminDelete: true });
-  assert.equal((up.match(/<td/g) || []).length, 13);
+  assert.equal((up.match(/<td/g) || []).length, 14);
   const cellsOf = (h) => h.split('<td').slice(1).map((x) => '<td' + x.replace(/<\/tr>$/, ''));
-  assert.equal(cellsOf(up)[6], '<td class="c-ready"><span class="pill grey">—</span></td>', 'the seventh cell; a row with no Ready word: a dash, no error');
-  assert.equal(cellsOf(up)[5], '<td>—</td>', 'Mode is still the sixth');
-  assert.ok(cellsOf(up)[7].startsWith('<td><span class="pill grey">—</span></td>'), 'Agreement is now the eighth');
+  assert.equal(cellsOf(up)[7], '<td class="c-ready"><span class="pill grey">—</span></td>', 'the eighth cell; a row with no Ready word: a dash, no error');
+  assert.equal(cellsOf(up)[6], '<td>—</td>', 'Mode is the seventh');
+  assert.ok(cellsOf(up)[8].startsWith('<td><span class="pill grey">—</span></td>'), 'Agreement is now the ninth');
+  assert.equal(cellsOf(up)[2], '<td class="c-booked"><span class="muted" title="There is no record of when this booking was added">Not known</span></td>', 'Booked on, the third: not known');
   assert.match(up, /<td class="c-now"><\/td><td class="c-del"><button class="del-btn" type="button" data-del-lead="77" data-del-admin-only="1" title="/);
   const done = ctx.rowHtml({ id: '78', name: 'C', bookedSlot: '2026-10-02 10:00', outcome: 'Retain', done: true, now: 'Retained', nowTone: 'green', caseRef: '2026-EE-004' });
-  assert.equal((done.match(/<td/g) || []).length, 13);
+  assert.equal((done.match(/<td/g) || []).length, 14);
   assert.match(done, /<td class="c-now"><span class="pill green">Retained<\/span> <a class="case-lnk" href="\/admin\/case\/2026-EE-004"/);
   assert.match(done, /<td class="c-del"><\/td><\/tr>$/);
   assert.ok(!done.includes('data-del-lead'));
   // The Ready pill (2026-11-20): the six words, each with its colour and its hover line; the second argument is the row's
   // Ready filter value from the list engine — 'over' (the consultation day has passed) is always a dash.
-  const cell = (row, v) => cellsOf(ctx.rowHtml({ id: '1', name: 'N', bookedSlot: '2026-11-13 10:00', ...row }, v))[6];
+  const cell = (row, v) => cellsOf(ctx.rowHtml({ id: '1', name: 'N', bookedSlot: '2026-11-13 10:00', ...row }, v))[7];
   const pill = (cls, tip, word) => `<td class="c-ready"><span class="pill ${cls}" title="${tip}">${word}</span></td>`;
   assert.equal(cell({ ready: 'ready', agreementSent: '2026-11-01', agreementSigned: '2026-11-02', preConsultSubmitted: true }, 'ready'), pill('green', 'Agreement signed 2026-11-02. Pre-consultation form submitted.', 'Ready'));
   assert.equal(cell({ ready: 'agreement', agreementSent: '2026-11-01', preConsultSubmitted: true }, 'notready'), pill('amber', 'The agreement was sent 2026-11-01 and is not signed yet. The form is in.', 'Missing agreement'));
@@ -787,7 +788,7 @@ test('page row: 13 cells (Ready is the seventh); the delete button carries the l
   assert.equal(cell({ ready: 'both', agreementSent: '"><b>x' }, 'notready'), pill('red', 'Sent &quot;&gt;&lt;b&gt;x. The agreement is not signed and the form is not filled in.', 'Missing both'), 'a date typed by hand in Monday is escaped');
   // the other pills did not move or change: Agreement, Pre-consult, Paid, Outcome follow, as before
   const full = cellsOf(ctx.rowHtml({ id: '1', name: 'N', bookedSlot: '2026-11-13 10:00', meetingType: 'Virtual', ready: 'form', agreementSent: '2026-11-01', agreementSigned: '2026-11-02', paid: 'app', paidCents: 22600, outcome: 'Retain' }, 'notready'));
-  assert.deepEqual(full.slice(5, 11), ['<td>Virtual</td>', pill('amber', 'The agreement is signed (2026-11-02). The pre-consultation form is not filled in yet.', 'Missing form'),
+  assert.deepEqual(full.slice(6, 12), ['<td>Virtual</td>', pill('amber', 'The agreement is signed (2026-11-02). The pre-consultation form is not filled in yet.', 'Missing form'),
     '<td><span class="pill green">Signed 2026-11-02</span></td>', '<td><span class="pill amber">Pending</span></td>', '<td><span class="pill green">Paid (app) $226</span></td>', '<td><span class="pill green">Retain</span></td>']);
 });
 
@@ -907,7 +908,7 @@ function consultPage(rows, store, nowIso, realRows) {
     function escHtml(s){ return String(s==null?'':s); }
     function todayStr(){ return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto'}).format(new Date()); }
     function ssGet(k){ return sessionStorage.getItem(k)||''; } function ssSet(k,v){ sessionStorage.setItem(k,v); }
-    ${realRows ? "var TDOT_DEL_SVG='<svg/>';\n" + pickVar('PAID_LABELS') + '\n' + ['qpill', 'paidPill', 'outcomeCell', 'dAdd', 'dLabel', 'dateCell', 'timeCell', 'directPill', 'nowCell', 'readyPill', 'rowHtml'].map(pick).join('\n') : "function rowHtml(c){ return '['+c.id+']'; }"} function bindRowClicks(){}
+    ${realRows ? "var TDOT_DEL_SVG='<svg/>';\n" + pickVar('PAID_LABELS') + '\n' + ['qpill', 'paidPill', 'outcomeCell', 'dAdd', 'dLabel', 'dateCell', 'timeCell', 'bookedOnCell', 'directPill', 'nowCell', 'readyPill', 'rowHtml'].map(pick).join('\n') : "function rowHtml(c){ return '['+c.id+']'; }"} function bindRowClicks(){}
     var MONTH_PICK={ done:'', all:'' }, MONTH_KEY={ done:'tdot_list_consult_month', all:'tdot_list_consult_month_all' };
     ${pickVar('TAB_TEXT')}
     ${['dParts', 'consultTab', 'monthOf', 'monthLabel', 'tabMonths', 'pickMonth', 'setMonth', 'consultPanelRow', 'renderMonthBar', 'consultOnChange', 'latestFirst', 'consultEmptyMsg', 'renderConsultList'].map(pick).join('\n')}`, ctx);
@@ -1083,45 +1084,45 @@ test('page, run for real — Ready: the pill on Booked / No date / All, a dash f
   const p = consultPage(READY_SAMPLE, {}, '2026-11-12T17:00:00Z', true);
   p.go('booked').run("ConsultTable.core.setDates(ConsultTable.state(),'',''); ConsultTable.apply('filter');");   // every date
   assert.equal(p.tabClass(), 'tab-booked');
-  assert.equal(p.cells(7), 'b1:Ready | b2:Missing both | b3:Missing agreement | b4:Not asked | b5:Missing form | b6:Not sent yet | b7:—', 'the seventh cell, in the order the server sent; a row with no word: a dash');
-  assert.equal(p.cells(6), 'b1:— | b2:— | b3:— | b4:— | b5:— | b6:— | b7:—', 'Mode is still the sixth');
-  assert.equal(p.cells(8), 'b1:Signed 2026-11-02 | b2:Sent 2026-11-10 | b3:Sent 2026-11-10 | b4:— | b5:Signed 2026-11-11 | b6:— | b7:—', 'Agreement, now the eighth, says what it said');
+  assert.equal(p.cells(8), 'b1:Ready | b2:Missing both | b3:Missing agreement | b4:Not asked | b5:Missing form | b6:Not sent yet | b7:—', 'the eighth cell, in the order the server sent; a row with no word: a dash');
+  assert.equal(p.cells(7), 'b1:— | b2:— | b3:— | b4:— | b5:— | b6:— | b7:—', 'Mode is the seventh');
+  assert.equal(p.cells(9), 'b1:Signed 2026-11-02 | b2:Sent 2026-11-10 | b3:Sent 2026-11-10 | b4:— | b5:Signed 2026-11-11 | b6:— | b7:—', 'Agreement, now the ninth, says what it said');
   assert.deepEqual(p.nums(), { booked: 7, needs: 2, done: 2, nodate: 2, all: 13 });
   assert.equal(p.panel('ready'), '["Not ready 4","Ready 1","Not asked 1","Not known 1"]');
   // one tick on "Not ready"
   p.set("st.sel.ready=['notready'];");
-  assert.deepEqual([p.cells(7), p.chips(), p.count()], ['b2:Missing both | b3:Missing agreement | b5:Missing form | b6:Not sent yet', 'Ready: Not ready', '(4 of 7)']);
+  assert.deepEqual([p.cells(8), p.chips(), p.count()], ['b2:Missing both | b3:Missing agreement | b5:Missing form | b6:Not sent yet', 'Ready: Not ready', '(4 of 7)']);
   assert.deepEqual(p.nums(), { booked: 4, needs: 2, done: 2, nodate: 1, all: 5 }, 'Needs outcome and Completed keep their numbers');
   // the day-before check: Date "Tomorrow" on top
   p.dates('2026-11-13', '2026-11-13');
-  assert.deepEqual([p.cells(7), p.chips()], ['b2:Missing both | b3:Missing agreement | b6:Not sent yet', 'Date Nov 13 | Ready: Not ready']);
+  assert.deepEqual([p.cells(8), p.chips()], ['b2:Missing both | b3:Missing agreement | b6:Not sent yet', 'Date Nov 13 | Ready: Not ready']);
   // No date and All keep the choice; All shows only consultations still to happen
-  assert.deepEqual([p.go('nodate').cells(7), p.chips(), p.tabClass()], ['z1:Not sent yet', 'Ready: Not ready', 'tab-nodate']);
-  assert.deepEqual([p.go('all').cells(7), p.chips(), p.tabClass()], ['b5:Missing form | b3:Missing agreement | b2:Missing both | b6:Not sent yet | z1:Not sent yet', 'Ready: Not ready', 'tab-all']);
+  assert.deepEqual([p.go('nodate').cells(8), p.chips(), p.tabClass()], ['z1:Not sent yet', 'Ready: Not ready', 'tab-nodate']);
+  assert.deepEqual([p.go('all').cells(8), p.chips(), p.tabClass()], ['b5:Missing form | b3:Missing agreement | b2:Missing both | b6:Not sent yet | z1:Not sent yet', 'Ready: Not ready', 'tab-all']);
   // opening Needs outcome: the choice comes off (the column is not on view there) — the tab shows what its number said
-  assert.deepEqual([p.go('needs').cells(3), p.chips(), p.tabClass(), p.count()], ['n2:Ida | n1:Hal', '', 'tab-needs', '(2)']);
+  assert.deepEqual([p.go('needs').cells(4), p.chips(), p.tabClass(), p.count()], ['n2:Ida | n1:Hal', '', 'tab-needs', '(2)']);
   assert.equal(JSON.parse(p.store.tdot_list_consultations).sel.ready, undefined, 'and it is not kept');
   assert.deepEqual(p.nums(), { booked: 4, needs: 2, done: 2, nodate: 2, all: 13 });
   assert.equal(p.go('booked').chips(), 'Date Nov 13', 'back on Booked it must be ticked again; the date stayed');
   // …and Completed, with the Ready sort
   p.set("st.sel.ready=['ready']; st.sort={ key:'ready', dir:'asc' };");
   assert.match(p.chips(), /Sorted: Ready \(Not ready first\).*Ready: Ready/);
-  assert.deepEqual([p.go('done').cells(3), p.chips(), p.tabClass()], ['d2:Kai | d1:Jo', '', 'tab-done']);
+  assert.deepEqual([p.go('done').cells(4), p.chips(), p.tabClass()], ['d2:Kai | d1:Jo', '', 'tab-done']);
   assert.equal(p.run('JSON.stringify(ConsultTable.state().sort)'), 'null');
   // All with no filter: every row; a past consultation (Needs outcome, Completed) has a dash whatever its word
   p.go('all');
-  assert.equal(p.cells(7), 'b5:Missing form | b7:— | b4:Not asked | b3:Missing agreement | b2:Missing both | b6:Not sent yet | b1:Ready | n2:— | d2:— | d1:— | n1:— | z1:Not sent yet | z2:Not asked');
+  assert.equal(p.cells(8), 'b5:Missing form | b7:— | b4:Not asked | b3:Missing agreement | b2:Missing both | b6:Not sent yet | b1:Ready | n2:— | d2:— | d1:— | n1:— | z1:Not sent yet | z2:Not asked');
   assert.equal(p.panel('ready'), '["Not ready 5","Ready 1","Not asked 2","Consultation over 4","Not known 1"]');
   p.set("st.sel.ready=['over'];");
-  assert.deepEqual([p.cells(7), p.chips()], ['n2:— | d2:— | d1:— | n1:—', 'Ready: Consultation over']);
+  assert.deepEqual([p.cells(8), p.chips()], ['n2:— | d2:— | d1:— | n1:—', 'Ready: Consultation over']);
   // sorted on All: Not ready first; the dashes last — and last the other way too
   p.set("delete st.sel.ready; st.sort={ key:'ready', dir:'asc' };");
-  assert.equal(p.cells(7).replace(/\w+:/g, ''), 'Missing form | Missing agreement | Missing both | Not sent yet | Not sent yet | Ready | Not asked | Not asked | — | — | — | — | —');
+  assert.equal(p.cells(8).replace(/\w+:/g, ''), 'Missing form | Missing agreement | Missing both | Not sent yet | Not sent yet | Ready | Not asked | Not asked | — | — | — | — | —');
   p.set("st.sort={ key:'ready', dir:'desc' };");
-  assert.equal(p.cells(7).replace(/\w+:/g, ''), 'Not asked | Not asked | Ready | Missing form | Missing agreement | Missing both | Not sent yet | Not sent yet | — | — | — | — | —');
+  assert.equal(p.cells(8).replace(/\w+:/g, ''), 'Not asked | Not asked | Ready | Missing form | Missing agreement | Missing both | Not sent yet | Not sent yet | — | — | — | — | —');
   // an empty list still spans the whole table
   p.go('booked').set("st.sort=null; st.sel.consultant=['Nobody'];");
-  assert.match(p.els.qbody.innerHTML, /^<tr><td colspan="13" class="empty">/);
+  assert.match(p.els.qbody.innerHTML, /^<tr><td colspan="14" class="empty">/);
 });
 
 // Gauri B4 ("only after it is received, everywhere"), Faran 2026-11-20: a plain red "Not paid" in the Paid cell of a
@@ -1135,9 +1136,9 @@ test('page row — Not paid: red for a consultation still to happen and for a pa
   const pick = (name) => { const i = js.indexOf(`function ${name}(`); assert.ok(i >= 0, name); let depth = 0, j = js.indexOf('{', i); for (; j < js.length; j++) { if (js[j] === '{') depth++; else if (js[j] === '}' && --depth === 0) break; } return js.slice(i, j + 1); };
   const ctx = { escHtml: (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'), todayStr: () => '2026-11-12', TDOT_DEL_SVG: '<svg/>', Intl };
   vm.createContext(ctx);
-  vm.runInContext(js.match(/var PAID_LABELS=\{[^}]*\};/)[0] + '\n' + ['qpill', 'paidPill', 'outcomeCell', 'dParts', 'dAdd', 'dLabel', 'dateCell', 'timeCell', 'directPill', 'nowCell', 'readyPill', 'rowHtml'].map(pick).join('\n'), ctx);
-  const cells = (row) => { const h = ctx.rowHtml({ id: '1', name: 'N', ...row }, ''); const c = h.split('<td').slice(1).map((x) => '<td' + x.replace(/<\/tr>$/, '')); assert.equal(c.length, 13); return c; };
-  const paid = (row) => cells(row)[9];   // the tenth cell: Date, Time, Client, Service, Consultant, Mode, Ready, Agreement, Pre-consult, Paid
+  vm.runInContext(js.match(/var PAID_LABELS=\{[^}]*\};/)[0] + '\n' + ['qpill', 'paidPill', 'outcomeCell', 'dParts', 'dAdd', 'dLabel', 'dateCell', 'timeCell', 'bookedOnCell', 'directPill', 'nowCell', 'readyPill', 'rowHtml'].map(pick).join('\n'), ctx);
+  const cells = (row) => { const h = ctx.rowHtml({ id: '1', name: 'N', ...row }, ''); const c = h.split('<td').slice(1).map((x) => '<td' + x.replace(/<\/tr>$/, '')); assert.equal(c.length, 14); return c; };
+  const paid = (row) => cells(row)[10];   // the eleventh cell: Date, Time, Booked on, Client, Service, Consultant, Mode, Ready, Agreement, Pre-consult, Paid
   // still to happen: today, tomorrow, next year — no payment of any kind
   for (const slot of ['2026-11-12 10:00', '2026-11-13 09:00', '2027-01-04 09:00', '2026-11-12']) assert.equal(paid({ bookedSlot: slot }), NOT_PAID, 'still to happen: ' + slot);
   for (const v of ['', null, undefined]) assert.equal(paid({ bookedSlot: '2026-11-13 09:00', paid: v, paidCents: null }), NOT_PAID, 'nothing recorded: ' + String(v));
@@ -1167,8 +1168,8 @@ test('page row — Not paid: red for a consultation still to happen and for a pa
   for (const row of [{ paid: 'waived' }, { paid: 'app' }, { paid: 'cash' }, { paid: 'somethingNew' }]) assert.ok(!paid({ bookedSlot: '2026-11-13 09:00', ...row }).includes('Not paid'), JSON.stringify(row));
   // the mark is one fixed pill: nothing about the client is in it, and no other cell changed
   const a = cells({ bookedSlot: '2026-11-13 09:00', name: 'A "B" <c>', service: 'Study permit' }), b = cells({ bookedSlot: '2026-11-13 09:00', name: 'A "B" <c>', service: 'Study permit', done: true });
-  assert.equal(a[9], NOT_PAID);
-  assert.deepEqual(a.filter((x, i) => ![9, 11, 12].includes(i)), b.filter((x, i) => ![9, 11, 12].includes(i)), 'the same row completed differs only in Paid, Now and the bin');
+  assert.equal(a[10], NOT_PAID);
+  assert.deepEqual(a.filter((x, i) => ![10, 12, 13].includes(i)), b.filter((x, i) => ![10, 12, 13].includes(i)), 'the same row completed differs only in Paid, Now and the bin');
   // where it lives: once, in the Consultations row — the shared pill and the Retainers page do not have it
   assert.equal(html.split('No payment is recorded and the consultation is not marked free').length - 1, 1);
   assert.ok(pick('rowHtml').includes('var unpaid=!c.paid&&!c.done&&!!dParts(String(c.bookedSlot||\'\').slice(0,10));'));
@@ -1190,11 +1191,11 @@ const PAID_SAMPLE = [
 test('page, run for real — Not paid: red on Booked, Needs outcome and All; never on Completed or No date; the Paid filter and every tab number are as before', () => {
   const p = consultPage(PAID_SAMPLE, {}, '2026-11-12T17:00:00Z', true);
   p.go('booked').run("ConsultTable.core.setDates(ConsultTable.state(),'',''); ConsultTable.apply('filter');");   // every date
-  assert.equal(p.cells(10), 'b1:Paid (app) $226 | b2:Not paid | b3:Waived | b4:Not paid');
-  assert.equal(p.go('needs').cells(10), 'n2:Cash $200 | n1:Not paid');
-  assert.equal(p.go('done').cells(10), 'd2:Paid (app) $226 | d1:—', 'a completed consultation with no payment keeps the dash');
-  assert.equal(p.go('nodate').cells(10), 'z1:— | z2:E-transfer $200', 'no date: the dash');
-  assert.equal(p.go('all').cells(10), 'b4:Not paid | b3:Waived | b2:Not paid | b1:Paid (app) $226 | n2:Cash $200 | d2:Paid (app) $226 | d1:— | n1:Not paid | z1:— | z2:E-transfer $200');
+  assert.equal(p.cells(11), 'b1:Paid (app) $226 | b2:Not paid | b3:Waived | b4:Not paid');
+  assert.equal(p.go('needs').cells(11), 'n2:Cash $200 | n1:Not paid');
+  assert.equal(p.go('done').cells(11), 'd2:Paid (app) $226 | d1:—', 'a completed consultation with no payment keeps the dash');
+  assert.equal(p.go('nodate').cells(11), 'z1:— | z2:E-transfer $200', 'no date: the dash');
+  assert.equal(p.go('all').cells(11), 'b4:Not paid | b3:Waived | b2:Not paid | b1:Paid (app) $226 | n2:Cash $200 | d2:Paid (app) $226 | d1:— | n1:Not paid | z1:— | z2:E-transfer $200');
   // red = exactly the rows with a date, not completed, nothing recorded
   const red = (p.els.qbody.innerHTML.split('</tr>').filter((tr) => tr.includes('<span class="pill red" title="No payment is recorded')).map((tr) => tr.match(/data-id="([^"]*)"/)[1])).sort().join();
   assert.equal(red, PAID_SAMPLE.filter((r) => !r.paid && !r.done && r.bookedSlot).map((r) => r.id).sort().join());
@@ -1203,10 +1204,10 @@ test('page, run for real — Not paid: red on Booked, Needs outcome and All; nev
   assert.deepEqual(p.nums(), { booked: 4, needs: 2, done: 2, nodate: 2, all: 10 });
   assert.equal(p.panel('paid'), '["Paid (app) 2","Paid — recorded by staff 2","Waived 1","Not paid 5"]', 'the filter\'s "Not paid" still counts every row with nothing recorded — the completed and no-date ones too');
   p.set("st.sel.paid=['none'];");
-  assert.deepEqual([p.cells(10), p.chips()], ['b4:Not paid | b2:Not paid | d1:— | n1:Not paid | z1:—', 'Paid: Not paid']);
-  assert.equal(p.go('booked').cells(10), 'b2:Not paid | b4:Not paid', 'Booked + the Paid filter "Not paid" = the red rows still to happen');
+  assert.deepEqual([p.cells(11), p.chips()], ['b4:Not paid | b2:Not paid | d1:— | n1:Not paid | z1:—', 'Paid: Not paid']);
+  assert.equal(p.go('booked').cells(11), 'b2:Not paid | b4:Not paid', 'Booked + the Paid filter "Not paid" = the red rows still to happen');
   p.set("delete st.sel.paid; st.sort={ key:'paid', dir:'desc' };");
-  assert.equal(p.go('all').cells(10).replace(/\w+:/g, ''), 'Not paid | Not paid | — | Not paid | — | Waived | Cash $200 | E-transfer $200 | Paid (app) $226 | Paid (app) $226', '"Not paid first" sorts as before');
+  assert.equal(p.go('all').cells(11).replace(/\w+:/g, ''), 'Not paid | Not paid | — | Not paid | — | Waived | Cash $200 | E-transfer $200 | Paid (app) $226 | Paid (app) $226', '"Not paid first" sorts as before');
 });
 
 test('Not paid, from the board to the page: a row paid through the booking link — also the whole-firm free setting — is never red; a waived or staff-recorded fee is never red; nothing recorded is', async () => {
@@ -1232,8 +1233,8 @@ test('Not paid, from the board to the page: a row paid through the booking link 
     const pick = (name) => { const i = js.indexOf(`function ${name}(`); assert.ok(i >= 0, name); let depth = 0, j = js.indexOf('{', i); for (; j < js.length; j++) { if (js[j] === '{') depth++; else if (js[j] === '}' && --depth === 0) break; } return js.slice(i, j + 1); };
     const ctx = { escHtml: (s) => String(s == null ? '' : s), todayStr: () => '2026-11-20', TDOT_DEL_SVG: '<svg/>', Intl };
     vm.createContext(ctx);
-    vm.runInContext(js.match(/var PAID_LABELS=\{[^}]*\};/)[0] + '\n' + ['qpill', 'paidPill', 'outcomeCell', 'dParts', 'dAdd', 'dLabel', 'dateCell', 'timeCell', 'directPill', 'nowCell', 'readyPill', 'rowHtml'].map(pick).join('\n'), ctx);
-    const paidWords = Object.fromEntries(all.map((r) => [r.id, ('<td' + ctx.rowHtml(r, '').split('<td')[10]).replace(/<[^>]+>/g, '')]));
+    vm.runInContext(js.match(/var PAID_LABELS=\{[^}]*\};/)[0] + '\n' + ['qpill', 'paidPill', 'outcomeCell', 'dParts', 'dAdd', 'dLabel', 'dateCell', 'timeCell', 'bookedOnCell', 'directPill', 'nowCell', 'readyPill', 'rowHtml'].map(pick).join('\n'), ctx);
+    const paidWords = Object.fromEntries(all.map((r) => [r.id, ('<td' + ctx.rowHtml(r, '').split('<td')[11]).replace(/<[^>]+>/g, '')]));
     assert.deepEqual(paidWords, { 1: 'Paid (app)', 2: 'Paid (app) $226', 3: 'Waived', 4: 'Invoice $300', 5: 'Not paid', 6: 'Not paid', 7: '—', 8: '—', 9: 'Not paid' });
   } finally { restore.forEach((r) => r()); snap._reset(); }
 });

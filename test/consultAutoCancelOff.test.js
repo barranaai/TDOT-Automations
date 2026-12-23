@@ -104,6 +104,19 @@ test('today\'s leads: every status, tab, list, report number, export row, Needs-
   const fx = require('./helpers/consultCancelFixture');
   const golden = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/consultAutoCancelBase.json'), 'utf8'));
   const got = await fx.compute(path.join(__dirname, '..'));
+  // "Booked on" (approved 2026-12-23) added two keys to every Consultations row: bookedAt + bookedAtFrom. They are a
+  // new column, not a change to anything the golden file holds — taken off here (both strings, both '' or both set),
+  // so every other value is still compared with the untouched base.
+  const dropBookedOn = (v) => {
+    if (Array.isArray(v)) { v.forEach(dropBookedOn); return; }
+    if (!v || typeof v !== 'object') return;
+    if ('bookedAtFrom' in v) {
+      assert.ok(typeof v.bookedAt === 'string' && typeof v.bookedAtFrom === 'string' && (v.bookedAt === '') === (v.bookedAtFrom === ''), 'Booked on: ' + v.bookedAt + ' / ' + v.bookedAtFrom);
+      delete v.bookedAt; delete v.bookedAtFrom;
+    }
+    Object.values(v).forEach(dropBookedOn);
+  };
+  dropBookedOn(got);
   assert.deepEqual(Object.keys(got), Object.keys(golden));
   for (const k of Object.keys(golden)) assert.deepEqual(got[k], golden[k], k);
   // the fixture really covers the states: no lead is Cancelled, and the lists are not empty

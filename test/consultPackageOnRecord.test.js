@@ -318,7 +318,8 @@ test('apply, paid + send: the record first, then the booking on the lead, then O
     assert.equal(stored.package, 'send'); assert.equal(stored.packageNote, undefined);
     const b = w.writes[1].fields;
     assert.deepEqual({ ...b, consultOption: undefined }, { bookingStatus: 'Booked', bookedSlot: `${day(3)} 11:00`, meetingType: 'In-person', assignedConsultant: 'Shermin Teymouri Mofrad', consultationHeld: day(3), consultOption: undefined, bookedBy: 'Melanie' });
-    const opt = JSON.parse(b.consultOption);
+    const { bookedAt, ...opt } = JSON.parse(b.consultOption);
+    assert.ok(!Number.isNaN(Date.parse(bookedAt)), 'Booked on (2026-12-23): the moment it became Booked');
     assert.deepEqual(opt, { invoiceId: 'inv_1', durationMin: 30, feeCents: 12000, variationId: 'VPLVMBZPVKUX32MXMWED6S63', consultant: 'Shermin Teymouri Mofrad', bookedByStaff: true }, 'the length + its standard fee; the old invoice id kept');
     assert.equal(w.autoCalls.length, 1);
     assert.equal(w.autoCalls[0].opts.trigger, 'recorded');

@@ -3242,6 +3242,9 @@ async function writeRecordedBooking(leadId, lead, booking, staffName, lines, { n
     ...(Number.isFinite(opt.feeCents) ? { feeCents: opt.feeCents } : {}),
     ...(opt.variationId ? { variationId: opt.variationId } : {}),
     consultant: booking.consultant, bookedByStaff: true,
+    // "Booked on" (2026-12-23): the moment it became Booked — only when it was not Booked already (a time change or
+    // a payment record saved again keeps the first moment, which rawRest carries).
+    ...(s(lead.bookingStatus) !== 'Booked' ? { bookedAt: new Date().toISOString() } : {}),
     ...(reuse ? { meetingFor: want } : {}),
   };
   const fields = {
@@ -3676,6 +3679,11 @@ function completedConsultation(l, today) {
 }
 
 /** One Consultations row. No email or phone — a list, not a record. */
+function bookedOnFields(l) {
+  const b = require('../utils/consultBookedAt').bookedAtOf(l);
+  return { bookedAt: b.at, bookedAtFrom: b.from };
+}
+
 function consultRow(l, consultPayment) {
   const s = (v) => String(v == null ? '' : v).trim();
   // paid: 'app' (the booking link's Square payment, paidCents incl. HST) | a kind
@@ -3696,6 +3704,8 @@ function consultRow(l, consultPayment) {
     outcome: consultOutcomeText(l.outcome), followUpDate: s(l.followUpDate),   // never the lead-only Webinar: the consultation still needs its outcome
     consultationHeld: s(l.consultationHeld), hasMeeting: !!s(l.meetingLink),
     tier: s(l.tier), createdAt: l.createdAt || '',
+    // "Booked on" (2026-12-23): when the booking was added, and which clue says so (utils/consultBookedAt) — no Monday call.
+    ...bookedOnFields(l),
     recCode: require('../utils/recordingCode').recordingCode(l.id),   // typed as the Otter recording title (2026-11-14); staff pages only
     // the person's Client ID (the Lead Board copy, read with the board): typed in Otter instead of the code when there is one (2026-11-26)
     clientId: require('./clientIdDisplay').shownId((l[require('./leadSnapshot').CONTACT] || {}).clientId || l.clientId),

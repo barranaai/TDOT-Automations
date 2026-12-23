@@ -649,9 +649,10 @@ test('Consultations: Mode, Agreement, Pre-consult, Paid, Outcome and Now sort in
   for (const c of o.cols) {
     if (c.id === 'del') { assert.equal(c.sort, undefined); continue; }
     assert.ok(spec.sorts[c.sort], c.id + ' sorts');
-    assert.deepEqual([c.sortDirs.join(), c.sortText.length, c.sortText.every((t) => t && t[0] === t[0].toUpperCase())], ['asc,desc', 2, true], c.id);
+    // Booked on (2026-12-23) opens newest first, like the Leads list's Received column
+    assert.deepEqual([c.sortDirs.join(), c.sortText.length, c.sortText.every((t) => t && t[0] === t[0].toUpperCase())], [c.id === 'bookedOn' ? 'desc,asc' : 'asc,desc', 2, true], c.id);
   }
-  assert.deepEqual(o.cols.filter((c) => c.sort).map((c) => c.sortText[0]), ['Earliest first', 'Earliest in the day first', 'A → Z', 'A → Z', 'A → Z', 'In-person first', 'Not ready first', 'Signed first', 'Submitted first', 'Paid first', 'Retain first', 'Retained first']);
+  assert.deepEqual(o.cols.filter((c) => c.sort).map((c) => c.sortText[0]), ['Earliest first', 'Earliest in the day first', 'Newest first', 'A → Z', 'A → Z', 'A → Z', 'In-person first', 'Not ready first', 'Signed first', 'Submitted first', 'Paid first', 'Retain first', 'Retained first']);
   // every column but Client and the delete button has a filter; Client points to the search box (like the Leads "Lead" column)
   for (const c of o.cols) if (c.id !== 'del' && c.id !== 'client') assert.ok(c.date || (c.facets && c.facets.length), c.id + ' filters');
   const client = o.cols.find((c) => c.id === 'client');
@@ -917,7 +918,7 @@ test('Consultations, Ready: one value per row — Not ready / Ready / Not asked 
   // the All tab also lists the past rows, under "Consultation over" — never under "Not ready"
   assert.deepEqual(LT.facetCounts(rows, on('all'), 'ready').map((x) => [x.label, x.count]), [['Not ready', 6], ['Ready', 2], ['Not asked', 3], ['Consultation over', 5]]);
   const col = S.consultListOpts({}).cols;
-  assert.deepEqual(col.map((c) => c.id), ['date', 'time', 'client', 'service', 'consultant', 'mode', 'ready', 'agreement', 'preconsult', 'paid', 'outcome', 'now', 'del'], 'after Mode, before Agreement');
+  assert.deepEqual(col.map((c) => c.id), ['date', 'time', 'bookedOn', 'client', 'service', 'consultant', 'mode', 'ready', 'agreement', 'preconsult', 'paid', 'outcome', 'now', 'del'], 'Ready after Mode, before Agreement; Booked on right after Time (2026-12-23)');
   const c = col.find((x) => x.id === 'ready');
   assert.deepEqual(c, { id: 'ready', label: 'Ready', title: 'Signed agreement and filled pre-consultation form — both are needed before the consultation', menu: 'facet', facets: ['ready'], sort: 'ready', sortText: ['Not ready first', 'Not ready last'], sortDirs: ['asc', 'desc'] });
   assert.equal(c.tabs, undefined, 'hidden by the page\'s CSS on the two past tabs, like Now — not by the engine');

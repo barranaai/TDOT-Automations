@@ -77,7 +77,7 @@ test('Retainers & follow-ups page: the table is as before — the same header, t
   for (const name of Object.keys(FX.fn)) assert.equal(pickFn(js, name), fnNow[name], name + (name === 'paidPill' ? ' changed only in the waived hover text' : ' is unchanged'));
   assert.ok(js.includes('function paidPill(c){'));
   // nothing of the Ready column or the red mark is on this page
-  for (const gone of ['readyPill', 'c-ready', 'Not sent yet', 'Missing both', 'Missing agreement', 'Missing form', 'Not asked', 'Consultation over', "label: 'Ready'", 'th:nth-child(7)', 'th:nth-child(12)', 'th:nth-child(13)', 'colspan="13"', 'No payment is recorded', 'cq-table', 'consultOnChange', 'rowHtml'])
+  for (const gone of ['readyPill', 'c-ready', 'Not sent yet', 'Missing both', 'Missing agreement', 'Missing form', 'Not asked', 'Consultation over', "label: 'Ready'", 'th:nth-child(7)', 'th:nth-child(12)', 'th:nth-child(13)', 'th:nth-child(8)', 'th:nth-child(14)', 'colspan="13"', 'colspan="14"', 'bookedOnCell', 'c-booked', 'No payment is recorded', 'cq-table', 'consultOnChange', 'rowHtml'])
     assert.ok(!html.includes(gone), 'not on the Retainers page: ' + gone);
   for (const s of ['colspan="12"', '.tbl-wrap table { min-width:1000px; }', "RETAINERS=(d.retainers||[]).concat(d.retained||[]);"]) assert.ok(html.includes(s), s);
   // the Consultations page has the same shared pills word for word (one paidPill for both lists)
@@ -115,10 +115,13 @@ test('the board answer (/api/consultations-board): a Consultations row gains onl
       for (const list of ['consultations', 'completed']) {
         assert.deepEqual((got[list] || []).map((r) => r.id), (was[list] || []).map((r) => r.id), which + ': the same rows in the same order — ' + list);
         (got[list] || []).forEach((row, i) => {
-          const { ready, clientId, ...rest } = row;
+          const { ready, clientId, bookedAt, bookedAtFrom, ...rest } = row;
           assert.equal(clientId, '', 'the Client ID: none on a frozen lead');
+          // "Booked on" (2026-12-23): an ISO time and its clue, or both '' when not known
+          assert.ok(typeof bookedAt === 'string' && (bookedAt === '' || !Number.isNaN(Date.parse(bookedAt))), 'Booked on: ' + bookedAt);
+          assert.ok(['', 'app', 'direct', 'status', 'hold'].includes(bookedAtFrom) && (bookedAt === '') === (bookedAtFrom === ''), 'its clue: ' + bookedAtFrom);
           assert.deepEqual(rest, withReason(was[list][i]), which + ' ' + list + ' ' + row.id + ': everything else as before');
-          assert.deepEqual(Object.keys(row).filter((k) => !(k in was[list][i])).sort(), row.paid === 'waived' ? ['clientId', 'paidNote', 'ready'] : ['clientId', 'ready'], 'two new keys — three on a waived row');
+          assert.deepEqual(Object.keys(row).filter((k) => !(k in was[list][i])).sort(), row.paid === 'waived' ? ['bookedAt', 'bookedAtFrom', 'clientId', 'paidNote', 'ready'] : ['bookedAt', 'bookedAtFrom', 'clientId', 'ready'], 'four new keys (Booked on: two) — five on a waived row');
           if (row.paid === 'waived') waivedRows++;
           assert.ok(typeof ready === 'string' && WORDS.includes(ready), 'one fixed word: ' + ready);
           consultRows++;

@@ -525,6 +525,15 @@ function parseItem(item) {
   let outcomeAt = '';
   try { outcomeAt = String((oc && oc.value && JSON.parse(oc.value).changed_at) || ''); } catch (_) { /* unreadable value — unknown */ }
   lead.outcomeChangedAt = outcomeAt;
+  // When the Booking Status was last set — the same changed_at, read the same way (the Consultations list's "Booked on"
+  // falls back to it while the status is Booked; utils/consultBookedAt). Set ONLY when this read carried that column
+  // (a trimmed read without it keeps the lead's shape as it was); '' when the value has no time.
+  const bs = (item.column_values || []).find((cv) => cv && cv.id === COLS.bookingStatus);
+  if (bs) {
+    let bookingAt = '';
+    try { bookingAt = String((bs.value && JSON.parse(bs.value).changed_at) || ''); } catch (_) { /* unreadable value — unknown */ }
+    lead.bookingStatusChangedAt = bookingAt;
+  }
   // "Webinar" (Faran 2026-11-11) sits on the Outcome column but is a mark on a LEAD, not a consultation outcome.
   // It is taken off `outcome` HERE — the one place every lead is read — so no reader anywhere (the consultation
   // package, the "set the outcome" nudge, the direct-consultation checks, the retainer hold, the lists) can take it
