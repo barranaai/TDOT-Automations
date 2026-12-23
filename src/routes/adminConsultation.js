@@ -26,6 +26,7 @@ const { consultListSpec, consultListOpts, retainerListSpec, retainerListOpts } =
 const { DQ_CSS, DQ_JS, DQ_BUTTON_HTML, DQ_DONE_HTML, dqFormHtml } = require('./directConsultUi');   // "＋ Direct consultation" (step 2, 2026-11-09)
 const { SEARCH_SELECT_CSS, SEARCH_SELECT_UI_JS } = require('./searchSelectUi');   // search box on its "Case type" list (2026-11-26)
 const { CONSULT_CHECKLIST_CSS, CONSULT_CHECKLIST_HTML, CONSULT_CHECKLIST_JS } = require('./consultChecklistLine');   // the record's checklist line (2026-12-06, switch CONSULT_CHECKLIST)
+const { CONSULT_STATUS_EDIT_BUTTON, CONSULT_STATUS_EDIT_JS } = require('./consultStatusEditBox');   // "✎ Edit" on Case status (2026-12-23, switch CONSULT_STATUS_EDIT)
 
 function escAttr(s) {
   return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -1086,6 +1087,9 @@ function buildDetailHTML(leadId, opts) {
   // Pay-with-agreement (switch PAYMENT_REQUEST_AT_SEND, read at page build): the "Send e-transfer details" button once
   // the agreement is out or when a payment email did not go out, and the walk-in confirm line. Off = not a byte.
   const pasOn = require('../services/payAtSend').enabled();
+  // "✎ Edit" on the Case status card (switch CONSULT_STATUS_EDIT, read at page build): Booking status and the
+  // consultation date. Off = not a byte of the button or the box on the page.
+  const seOn = require('../../config/features').consultStatusEditOn();
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TDOT — Consultation</title><style>
@@ -1392,7 +1396,7 @@ ${buildNavHeader(fromRetainers ? 'retainers' : 'consultations')}
             <button class="btn" id="btn-cp-clear" style="display:none" title="Remove a record made by mistake (the lead keeps a note)">Remove record</button>
           </div>
         </div>
-        <div class="card"><div class="card-t">${I.flag} Case status</div><div id="c-status" class="kvgrid"></div></div>
+        <div class="card${seOn ? ' actions' : ''}"><div class="card-t">${I.flag} Case status${seOn ? ' ' + CONSULT_STATUS_EDIT_BUTTON : ''}</div><div id="c-status" class="kvgrid"></div></div>
         <!-- The client's deadline (team meeting 2026-11-05): asked at retain (Retain & send refuses without it);
              real (its date) or imaginary (the date promised to the client); kept in step with the case row. -->
         <div class="card actions" id="c-dl-card">
@@ -2069,7 +2073,8 @@ function render(d){
     (d.caseDeleted?kv('Case deleted',d.caseDeleted+' — this consultation record was kept; no new case opens by itself (clear “Case deleted” on the lead in Monday to allow one)'):'')+
     (d.direct?kv('Added as','Direct consultation · '+(d.direct.kind||'?')+(d.direct.followUpOf?' (follow-up of lead '+d.direct.followUpOf+')':'')+(d.direct.caseRef?' · case '+d.direct.caseRef:''))+
       kv('In Square',d.direct.inSquare===true?'Yes — the app sends the client no reminders':d.direct.inSquare===false?'No — the app sends the reminders':'')+
-      kv('Added by',d.direct.by):'');
+      kv('Added by',d.direct.by):'');${seOn ? `
+  csEditFill(d);` : ''}
   // RCIC countersign of the retainer: both buttons appear once the CLIENT has
   // signed. After the countersign completes, "Sign retainer as consultant"
   // stays visible but DISABLED (applyRetainerLock owns the disabled state so
@@ -2118,7 +2123,7 @@ function render(d){
   document.getElementById('c-ai').innerHTML=ai||'<div class="notyet">No AI notes on this lead.</div>';
 }
 
-${ckl ? CONSULT_CHECKLIST_JS + '\n' : ''}function load(){
+${ckl ? CONSULT_CHECKLIST_JS + '\n' : ''}${seOn ? CONSULT_STATUS_EDIT_JS + '\n' : ''}function load(){
   var key=getKey(); if(!key) return;
   fetch('/api/consultation/'+encodeURIComponent(LEAD_ID),{headers:{'X-Api-Key':key}})
    .then(function(r){ if(r.status===401||r.status===403){ window.location.href='/admin'; throw new Error('x'); }
@@ -2961,7 +2966,9 @@ function initActions(){
   };
   // Consultation fee: record / change / remove — the dialog collects the facts, doAction posts them.
   document.getElementById('btn-cp-record').onclick=function(){ openConsultPaymentModal(LAST_DETAIL||{}, false); };
-  document.getElementById('btn-cp-clear').onclick=function(){ openConsultPaymentModal(LAST_DETAIL||{}, true); };
+  document.getElementById('btn-cp-clear').onclick=function(){ openConsultPaymentModal(LAST_DETAIL||{}, true); };${seOn ? `
+  // Case status: "✎ Edit" (Booking status + the consultation date) — the box collects, doAction posts.
+  document.getElementById('btn-cs-edit').onclick=function(){ openConsultStatusEdit(LAST_DETAIL||{}); };` : ''}
   // Address box: typed-but-unsaved text survives the re-render every other action
   // triggers (same guard as the invite draft); cleared once the save succeeds.
   document.getElementById('ca-address').addEventListener('input',function(){ ADDR_DIRTY=true; });

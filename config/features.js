@@ -227,6 +227,12 @@ function dateStampsTorontoMode() {
   return v === 'on' ? 'on' : 'off';
 }
 
+/** 'off' | 'on' — the CONSULT_STATUS_EDIT switch ("✎ Edit" on the consultation record's Case status card); anything else is off. */
+function consultStatusEditMode() {
+  const v = String(process.env.CONSULT_STATUS_EDIT == null ? '' : process.env.CONSULT_STATUS_EDIT).trim().toLowerCase();
+  return v === 'on' ? 'on' : 'off';
+}
+
 /** 'off' | 'on' — the CONSULT_CHECKLIST switch; anything else is off. */
 function consultChecklistMode() {
   const v = String(process.env.CONSULT_CHECKLIST == null ? '' : process.env.CONSULT_CHECKLIST).trim().toLowerCase();
@@ -338,6 +344,8 @@ module.exports = {
   dateStampsTorontoOn: () => dateStampsTorontoMode() === 'on',
   // The checklist line on the consultation record, and the name "AI briefing" (2026-12-06). Default OFF.
   consultChecklistMode,
+  consultStatusEditMode,
+  consultStatusEditOn: () => consultStatusEditMode() === 'on',
   consultChecklistOn: () => consultChecklistMode() === 'on',
   // The Leads page "at a glance" work: the tighter urgent rule and the numbers above the list (2026-12-08). Default OFF.
   leadsGlanceMode,
