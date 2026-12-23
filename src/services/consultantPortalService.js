@@ -191,6 +191,9 @@ async function getConsultationDetail(leadId, { actor } = {}) {
     require('./blacklistService').check({ email: lead.email, phone: lead.phone }),   // point 5: the staff-only warning (never throws)
   ]);
 
+  const statusEdit = require('./consultStatusEditService').enabled()
+    ? { on: true, labels: await require('./consultStatusEditService').liveLabels() } : null;
+
   const answers = (preConsult && preConsult.answers) || {};
   const eligibility = (preConsult && preConsult.answers) ? {
     submitted:  true,
@@ -299,6 +302,10 @@ async function getConsultationDetail(leadId, { actor } = {}) {
 
     // The Not Wanted list (point 5): { checked, hit, matchedOn, entries[] } — a staff warning, never a block.
     blacklist,
+
+    // "✎ Edit" on the Case status card (switch CONSULT_STATUS_EDIT): the Booking status choices the box may offer
+    // (null = could not be read, the edit is refused). Off = no field at all, and no labels read.
+    ...(statusEdit ? { statusEdit } : {}),
 
     // The consultation fee (point 4 part 2): paid 'app' = through the booking link;
     // a kind = recorded by staff (cash / e-transfer / invoice / other / waived); '' =
@@ -1241,6 +1248,9 @@ function validateAction(action, value) {
       let o = value; try { if (typeof value === 'string') o = JSON.parse(value); } catch (_) { o = null; }
       return { ok: true, normalized: { again: !!(o && typeof o === 'object' && o.again === true) } };
     }
+    // "✎ Edit" on the Case status card (switch CONSULT_STATUS_EDIT): the shape only — consultStatusEditService.plan checks the rest.
+    case 'editConsultStatus':
+      return require('./consultStatusEditService').readValue(value);
     // Direct consultation (step 2): a wrongly typed time on a hand-added consultation — checked in full by directConsultService.
     case 'changeDirectTime': {
       let o = value; try { if (typeof value === 'string') o = JSON.parse(value); } catch (_) { return { ok: false, error: 'Enter the new date and time.' }; }
@@ -1401,6 +1411,8 @@ const LEAD_PLAN_LOCK_WAIT_MS = 20000;
 async function applyAction({ leadId, action, value, amend = false, staffName = '', actor = null, confirm = false, now = new Date() }) {
   // The Lead plan (Round 2, switch LEAD_QUALIFY): its own door, BEFORE any Monday read — switched off it answers 503.
   if (LEAD_PLAN_ACTIONS.includes(action)) return require('./leadPlanService').handle({ leadId, action, value, actor, now });
+  // "✎ Edit" on the Case status card: switched off it is not there at all — 404 before any Monday read.
+  if (action === 'editConsultStatus' && !require('./consultStatusEditService').enabled()) { const e = new Error('Not found'); e.status = 404; throw e; }
   const who = String(staffName || '').trim().slice(0, 60);
   const v = validateAction(action, value);
   if (!v.ok) { const e = new Error(v.error); e.badRequest = true; throw e; }
@@ -2161,6 +2173,14 @@ async function applyAction({ leadId, action, value, amend = false, staffName = '
 
     case 'changeDirectTime':
       return require('./directConsultService').changeTime({ leadId, lead, value: v.normalized, actor, who });
+
+    // "✎ Edit" on the Case status card (2026-12-23): Booking status and the consultation date, one write + a note.
+    // Under the Record payment lock, so it never races a payment save, and from a fresh read inside it.
+    case 'editConsultStatus':
+      return withRecordLock(leadId, () => require('./consultStatusEditService').apply({
+        leadId, n: v.normalized, who, actor,
+        deps: { leadService, postPortalNote, escHtmlNote, invalidateLeadsQueue: () => module.exports.invalidateLeadsQueue(), consultAgreementService },
+      }));
 
     case 'reissueRetainer': {
       // Void the UN-SIGNED envelope and send a fresh agreement with the

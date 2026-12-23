@@ -106,6 +106,20 @@ test('adminLeads detail with the Lead plan on: emitted scripts parse, no mangled
   }
 });
 
+// "✎ Edit" on the Case status card (2026-12-23): its box script is only on the record page while CONSULT_STATUS_EDIT is on.
+test('adminConsultation detail with CONSULT_STATUS_EDIT on: emitted scripts parse, no mangled regex, the edit box is on the page', () => {
+  const had = Object.prototype.hasOwnProperty.call(process.env, 'CONSULT_STATUS_EDIT'), old = process.env.CONSULT_STATUS_EDIT;
+  process.env.CONSULT_STATUS_EDIT = 'on';
+  try {
+    const html = require('../src/routes/adminConsultation').buildDetailHTML('12345');
+    assertScriptsParse(html, 'consultation detail (status edit on)');
+    assertNoMangledRegexes(html, 'consultation detail (status edit on)');
+    const { CONSULT_STATUS_EDIT_JS } = require('../src/routes/consultStatusEditBox');
+    assert.ok(html.includes(CONSULT_STATUS_EDIT_JS) && html.includes('id="btn-cs-edit"'), 'the edit box script and button are emitted');
+    assert.ok(!CONSULT_STATUS_EDIT_JS.includes('`') && !CONSULT_STATUS_EDIT_JS.includes('${') && !CONSULT_STATUS_EDIT_JS.includes('\\'), 'inside the inline-JS rules');
+  } finally { if (had) process.env.CONSULT_STATUS_EDIT = old; else delete process.env.CONSULT_STATUS_EDIT; }
+});
+
 test('adminConsultation queue + detail: emitted scripts parse', () => {
   const { buildQueueHTML, buildDetailHTML } = require('../src/routes/adminConsultation');
   assertScriptsParse(buildQueueHTML(), 'consultation queue');
