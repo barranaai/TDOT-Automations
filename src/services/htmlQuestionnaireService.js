@@ -869,13 +869,25 @@ function parseCsvLegacy(text) {
 
 /**
  * Look up a Client Master item by case reference number.
- * Returns { itemId, clientName, caseType, caseSubType, accessToken } or null.
+ * Returns { itemId, clientName, caseType, caseSubType, accessToken, sharedCaseRef } or null.
+ *
+ * Two rows can carry the same case number (2026-HC-001, 12-24: a cancelled case
+ * was given a number already in use, before the reuse fix). Up to 10 rows are
+ * read and sorted oldest first, and the OLDEST row — the first holder of the
+ * number — is always the one used, whatever order Monday sends:
+ *  - a client link (opts.token) opens only that row. A link of a later row is
+ *    refused on purpose: the portal's document and questionnaire reads still go
+ *    by case number alone, so letting it in would show it the first holder's
+ *    documents. That client's case needs its own number first;
+ *  - staff get the same row, and `sharedCaseRef` says how many rows share the
+ *    number, so the staff case page can warn instead of hiding it.
  */
-async function lookupCase(caseRef) {
+const SHARED_CASE_REF_READ = 10;
+async function lookupCase(caseRef, opts = {}) {
   const data = await mondayApi.query(
     `query($boardId: ID!, $colId: String!, $val: String!) {
        items_page_by_column_values(
-         limit: 1, board_id: $boardId,
+         limit: ${SHARED_CASE_REF_READ}, board_id: $boardId,
          columns: [{ column_id: $colId, column_values: [$val] }]
        ) {
          items {
@@ -891,19 +903,33 @@ async function lookupCase(caseRef) {
     { boardId: String(clientMasterBoardId), colId: CM.caseRef, val: caseRef }
   );
 
-  const item = data?.items_page_by_column_values?.items?.[0];
-  if (!item) return null;
-
-  const col = (id) => item.column_values.find(c => c.id === id)?.text?.trim() || '';
+  const all = data?.items_page_by_column_values?.items || [];
+  if (!all.length) return null;
+  const colOf = (item, id) => (item.column_values || []).find(c => c.id === id)?.text?.trim() || '';
+  // Only rows whose number is exactly this one; oldest (lowest id) first.
+  const want = String(caseRef == null ? '' : caseRef).trim();
+  const exact = all.filter(it => colOf(it, CM.caseRef) === want);
+  const rows = (exact.length ? exact : all).slice().sort((a, b) => {
+    const x = Number(a.id), y = Number(b.id);
+    return (Number.isFinite(x) && Number.isFinite(y)) ? x - y : String(a.id).localeCompare(String(b.id));
+  });
+  const token = opts && opts.token ? String(opts.token) : '';
+  const item = rows[0];
+  if (rows.length > 1) {
+    const later = token && rows.slice(1).some(it => colOf(it, CM.accessToken) === token);
+    console.warn(`[HtmlQ] case number ${want} is on ${rows.length} Client Master rows (${rows.map(r => r.id).join(', ')}) — using the oldest, ${item.id}${later ? '; a later row\'s client link was refused' : ''}`);
+  }
 
   return {
     itemId:      item.id,
     /* Use the item's display name (same source as the document-upload service)
      * so that questionnaire CSVs land in the same OneDrive folder as documents. */
     clientName:  (item.name || '').trim() || 'Unknown Client',
-    caseType:    col(CM.caseType),
-    caseSubType: col(CM.caseSubType) || null,
-    accessToken: col(CM.accessToken),
+    caseType:    colOf(item, CM.caseType),
+    caseSubType: colOf(item, CM.caseSubType) || null,
+    accessToken: colOf(item, CM.accessToken),
+    // how many Client Master rows carry this number (1 = only this case)
+    sharedCaseRef: rows.length,
   };
 }
 
@@ -1645,7 +1671,7 @@ function formFileForKey(formFiles, formKey) {
 async function validateAccess(caseRef, token, opts = {}) {
   if (!caseRef || !token) throw new Error('Missing case reference or access token.');
 
-  const entry = await lookupCase(caseRef);
+  const entry = await lookupCase(caseRef, { token });
   if (!entry) throw new Error('Case not found.');
 
   if (!entry.accessToken || entry.accessToken !== token) {

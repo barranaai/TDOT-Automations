@@ -203,6 +203,35 @@ async function postWrongSubTypeNote(itemId, caseRef, caseType, subType, valid) {
   } catch (err) { console.warn(`[ChecklistService] wrong-sub-type note failed for ${caseRef}: ${err.message}`); }
 }
 
+// ─── NO document list for this case type ─────────────────────────────────────
+// Live 2026-HC-001 (12-24): "H & C" has no code schema and an empty Template-Board
+// group, so the case reached Document Collection Started with NO checklist rows —
+// silently. The client's portal then had nothing to upload to. Now staff get a
+// note. One note per (case type, sub type): the DCS triggers fire several times
+// in one burst; the newest such note decides, so a change of type notes again.
+const NO_LIST_MARKER = 'checklist-blocked-no-list';
+async function postNoChecklistNote(itemId, caseRef, caseType, subType) {
+  const marker = `${NO_LIST_MARKER}:${subTypeSlug(caseType)}:${subTypeSlug(subType || '')};`;
+  try {
+    const d = await mondayApi.query(
+      `query($ids:[ID!]){ items(ids:$ids){ updates(limit:30){ body } } }`, { ids: [String(itemId)] });
+    const updates = (d?.items?.[0]?.updates) || [];            // newest first
+    const latest = updates.find((u) => String(u.body || '').includes(`${NO_LIST_MARKER}:`));
+    if (latest && String(latest.body || '').includes(marker)) return;
+    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const what = subType ? `“${esc(caseType)}” / “${esc(subType)}”` : `“${esc(caseType)}”`;
+    await mondayApi.query(
+      `mutation($i: ID!, $body: String!){ create_update(item_id: $i, body: $body){ id } }`,
+      { i: String(itemId),
+        body: `⚠️ <b>Document checklist NOT created — the app has no document list for ${what} yet.</b> ` +
+          `The client's portal has nothing to upload to until there is one. ` +
+          `For now, ask the client to email their documents to info@tdotimm.com. ` +
+          `Tell an admin which documents this case type needs; once the list is added, flip <b>Re-seed Checklist → Run</b> on this case (no email goes to the client). ` +
+          `<span style="display:none">${marker}</span>` }
+    );
+  } catch (err) { console.warn(`[ChecklistService] no-list note failed for ${caseRef}: ${err.message}`); }
+}
+
 async function markChecklistApplied(itemId) {
   await mondayApi.query(
     `mutation($boardId: ID!, $itemId: ID!, $colValues: JSON!) {
@@ -461,11 +490,15 @@ async function _doOnDocumentCollectionStarted({ itemId, boardId }) {
     console.log(`[ChecklistService] Found ${templateItems.length} template items for "${caseType}"`);
   } catch (err) {
     console.error(`[ChecklistService] Template lookup failed: ${err.message}`);
+    // No Template-Board group at all for this case type: tell staff (2026-HC-001).
+    // Any other failure (a Monday blip) stays as before.
+    if (/No template group found/i.test(String(err && err.message))) await postNoChecklistNote(itemId, caseRef, caseType, caseSubType);
     return;
   }
 
   if (!templateItems.length) {
     console.warn(`[ChecklistService] No template items found for case type "${caseType}". Nothing to create.`);
+    await postNoChecklistNote(itemId, caseRef, caseType, caseSubType);
     return;
   }
 
@@ -781,4 +814,4 @@ async function noteWorkFoldersFailed(itemId, err) {
 }
 
 module.exports = { onDocumentCollectionStarted, reseedByCaseRef, resumeSeedingAfterSubType,
-  _internal: { variantCheckNote, isSchemaDrivenEnabled, markQuestionnaireApplied, caseTypeHasSubTypeVariants, resumeDeps, knownSubTypeLabels, checkSubTypeKnown, displayedSubTypeLabels } };
+  _internal: { variantCheckNote, isSchemaDrivenEnabled, markQuestionnaireApplied, caseTypeHasSubTypeVariants, resumeDeps, knownSubTypeLabels, checkSubTypeKnown, displayedSubTypeLabels, postNoChecklistNote } };

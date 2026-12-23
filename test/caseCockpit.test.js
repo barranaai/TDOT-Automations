@@ -169,7 +169,7 @@ function cockpitStubs({ sponsorDescribe } = {}) {
 const OVERVIEW_KEYS = [
   'caseRef', 'itemId', 'clientName', 'caseType', 'caseSubType',
   'familyAddTypes',   // the member types the case page may add (2026-10-07)
-  'accessToken', 'cmUnavailable', 'clientEmail', 'manager', 'assignees',
+  'accessToken', 'sharedCaseRef', 'cmUnavailable', 'clientEmail', 'manager', 'assignees',
   'paymentStatus', 'caseStage', 'health', 'slaRisk', 'deadline', 'clientDeadline',
   // document reminders (block 2, 2026-11-06): the stored deadline answer, the board group, the lock, Manual Override
   // (the send gate, review 2026-11-07) and the escalation engine's stamp (a preview warning only), and the Reminders card's facts

@@ -528,6 +528,8 @@ function renderPills(d) {
     pills += '<span class="pill ' + payCls + '"><span class="pk">Payment</span> ' + escHtml(d.paymentStatus) + '</span>';
   }
   pills += '<span class="pill ' + healthCls + '"><span class="pk">Health</span> ' + escHtml(d.health) + '</span>';
+  // Another Client Master row has the same case number (2026-HC-001, 12-24): say so — this page shows the oldest row.
+  if (Number(d.sharedCaseRef) > 1) pills += '<span class="pill red" title="' + escHtml((Number(d.sharedCaseRef) - 1) + ' other Client Master row(s) have this same case number. This page shows the oldest one. Ask an admin to give the other case its own number.') + '"><span class="pk">Case number</span> shared with ' + escHtml(String(Number(d.sharedCaseRef) - 1)) + ' other case' + (Number(d.sharedCaseRef) > 2 ? 's' : '') + '</span>';
   pills += '<span class="pill grey"><span class="pk">Manager</span> ' + escHtml(d.manager) + '</span>';
   if (d.clientDeadline && d.clientDeadline !== 'Not set') pills += '<span class="pill ' + (/^Real/.test(d.clientDeadline) ? 'red' : 'purple') + '"><span class="pk">Client deadline</span> ' + escHtml(d.clientDeadline) + '</span>';
   else pills += '<span class="pill grey"><span class="pk">Client deadline</span> Not set</span>';

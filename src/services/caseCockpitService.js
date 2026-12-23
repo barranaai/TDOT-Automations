@@ -404,11 +404,12 @@ async function readReminderCore(caseRef, { afterLookup } = {}) {
     notes:           cm.notes || [],
     notesLimit:      CM_NOTES_LIMIT,
     _cm: cm, _members: members, _qMembers: qMembers, _rawCaseType: caseType, _rawCaseSubType: caseSubType,
+    _sharedCaseRef: Number(validated.sharedCaseRef) || 1,   // rows carrying this case number (2026-HC-001)
   };
 }
 
 /** The fields readReminderCore adds for its callers only — never part of an answer. */
-const CORE_ONLY = ['_cm', '_members', '_qMembers', '_rawCaseType', '_rawCaseSubType'];
+const CORE_ONLY = ['_cm', '_members', '_qMembers', '_rawCaseType', '_rawCaseSubType', '_sharedCaseRef'];
 
 /**
  * The reminder pop-up's case read (preview and the email view): the gate facts, the email
@@ -494,6 +495,8 @@ async function getCaseOverview(caseRef, opts = {}) {
     // the member types the "Add family member" form may offer (the questionnaire's own list)
     familyAddTypes: require('../../config/questionnaireFormMap').resolveMemberTypes(caseType, caseSubType),
     accessToken,
+    // more than 1 = other Client Master rows carry the same case number: the page warns (2026-HC-001, 12-24)
+    sharedCaseRef:   core._sharedCaseRef || 1,
     // When the Client Master read transiently failed, do NOT present fabricated
     // 'Unpaid / Not Started' defaults as if authoritative — flag it so the
     // cockpit renders an explicit 'unavailable — reload' state for these pills.
