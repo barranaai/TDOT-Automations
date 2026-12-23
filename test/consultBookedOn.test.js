@@ -4,7 +4,7 @@
 //   B1 the app saves consultOption.bookedAt in the same write that sets Booked (no new Monday column); older rows fall
 //      back to the direct-consultation stamp, then Booking Status's last change (only while Booked), then the online
 //      hold worked back; otherwise "Not known". No Monday call of any kind.
-//   B2 it filters (Today / Last 7 days / Last 30 days / Older / Not known, Toronto days) and sorts (blanks last).
+//   B2 it filters (Today / 1 to 6 days ago / 7 to 29 days ago / 30 days ago or more / Not known, Toronto days) and sorts (blanks last).
 //   B3 the column sits right after Time.
 
 const test   = require('node:test');
@@ -173,7 +173,7 @@ test('consultRow (the board answer): bookedAt + bookedAtFrom on every Consultati
 
 /* ── B2: filter and sort ── */
 
-test('the Booked on filter: Today / Last 7 days / Last 30 days / Older / Not known, in Toronto days; the sort newest or oldest first, blanks last', () => {
+test('the Booked on filter: Today / 1 to 6 days ago / 7 to 29 days ago / 30 days ago or more / Not known, in Toronto days; the sort newest or oldest first, blanks last', () => {
   const { listCore } = require('../src/routes/listFilters'), S = require('../src/routes/listSpecs');
   const LT = listCore(S.consultListSpec({ today: () => '2026-12-23' }));
   const at = (iso) => LT.valuesOf('bookedOn', { bookedAt: iso })[0];
@@ -189,7 +189,7 @@ test('the Booked on filter: Today / Last 7 days / Last 30 days / Older / Not kno
   assert.equal(at('soon'), LT.NONE);
   const rows = [{ id: 'a', bookedAt: '2026-12-23T15:00:00Z' }, { id: 'b', bookedAt: '' }, { id: 'c', bookedAt: '2026-11-01T15:00:00Z' }, { id: 'd', bookedAt: '2026-12-20T15:00:00Z' }];
   assert.deepEqual(LT.facetCounts(rows, LT.emptyState(), 'bookedOn').map((x) => [x.label, x.count]),
-    [['Today', 1], ['Last 7 days', 1], ['Last 30 days', 0], ['Older', 1], ['Not known', 1]], 'all five, always, in this order');
+    [['Today', 1], ['1 to 6 days ago', 1], ['7 to 29 days ago', 0], ['30 days ago or more', 1], ['Not known', 1]], 'all five, always, in this order');
   const ids = (rs) => rs.map((r) => r.id).join();
   assert.equal(ids(LT.sortRows(rows, { key: 'bookedOn', dir: 'desc' })), 'a,d,c,b', 'newest first, not known last');
   assert.equal(ids(LT.sortRows(rows, { key: 'bookedOn', dir: 'asc' })), 'c,d,a,b', 'oldest first, not known last');

@@ -102,7 +102,7 @@ function consultListSpec(ctx) {
         text: function (v) { return ({ morning: 'Morning (before 12:00)', afternoon: 'Afternoon (12:00 to 16:59)', evening: 'Evening (17:00 and later)', none: 'No time' })[v] || v; }, order: TIMES, fixed: true },
       // "Booked on" (2026-12-23): when the booking was added — always these four and Not known, in this order.
       bookedOn: { label: 'Booked on', get: bookedOnOf, none: 'Not known',
-        text: function (v) { return ({ today: 'Today', '7d': 'Last 7 days', '30d': 'Last 30 days', older: 'Older' })[v] || v; }, order: BOOKEDONS, fixed: true },
+        text: function (v) { return ({ today: 'Today', '7d': '1 to 6 days ago', '30d': '7 to 29 days ago', older: '30 days ago or more' })[v] || v; }, order: BOOKEDONS, fixed: true },
       // The tabs above the table (Faran 2026-11-12): four lists, one at a time, and All last (the four together).
       tab: { label: 'List', quick: true, get: bucket, order: ['booked', 'needs', 'done', 'nodate'],
         text: function (v) { return ({ booked: 'Booked', needs: 'Needs outcome', done: 'Completed', nodate: 'No date' })[v] || v; } },
