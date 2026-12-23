@@ -159,7 +159,7 @@ async function apply({ leadId, n, who, actor, deps }) {
   await postPortalNote(leadId, `✎ Case status edited by ${escHtmlNote(name)}${signed}: ${parts.join('; ')}. ${SQUARE_LINE}`);
 
   const slotLine = (p.fields.consultationHeld && differsFromSlot(lead, p.fields.consultationHeld))
-    ? ' The Consultations list, reminders and calendar still use the booked time — use Change time to move it.' : '';
+    ? ' The Consultations list, reminders and calendar still use the booked time — move the booked time as well if the consultation moved.' : '';
   return { ok: true, message: `✓ Case status saved. ${SQUARE_LINE}${slotLine}` };
 }
 

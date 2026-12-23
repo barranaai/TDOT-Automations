@@ -39,7 +39,7 @@ function openConsultStatusEdit(d) {
       '<select id="cs-status" style="width:100%;padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:13px;font-family:inherit;box-sizing:border-box">' + opts + '</select>' +
       '<label for="cs-held">Consultation held <span class="paym-muted">(the consultation date)</span></label>' +
       '<input id="cs-held" type="date" value="' + payEsc(curHeld) + '">' +
-      '<div class="paym-warn" id="cs-slot-warn" style="display:none">The Consultations list, reminders and calendar still use the booked time — use Change time to move it.</div>' +
+      '<div class="paym-warn" id="cs-slot-warn" style="display:none">The Consultations list, reminders and calendar still use the booked time — move the booked time as well if the consultation moved.</div>' +
       (v.signedIn
         ? '<div class="paym-muted" style="margin-top:10px">Recorded as <b>' + payEsc(v.name) + '</b> (signed in with Monday).</div>'
         : '<label for="cs-by">Your name</label><input id="cs-by" type="text" maxlength="60" value="' + payEsc(payTypedName()) + '">') +

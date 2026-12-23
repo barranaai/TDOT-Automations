@@ -25,8 +25,8 @@ const { listTableScript, LIST_TABLE_CSS } = require('./listFilters');   // one f
 const { consultListSpec, consultListOpts, retainerListSpec, retainerListOpts } = require('./listSpecs');
 const { DQ_CSS, DQ_JS, DQ_BUTTON_HTML, DQ_DONE_HTML, dqFormHtml } = require('./directConsultUi');   // "＋ Direct consultation" (step 2, 2026-11-09)
 const { SEARCH_SELECT_CSS, SEARCH_SELECT_UI_JS } = require('./searchSelectUi');   // search box on its "Case type" list (2026-11-26)
-const { CONSULT_CHECKLIST_CSS, CONSULT_CHECKLIST_HTML, CONSULT_CHECKLIST_JS } = require('./consultChecklistLine');
-const { CONSULT_STATUS_EDIT_BUTTON, CONSULT_STATUS_EDIT_JS } = require('./consultStatusEditBox');   // "✎ Edit" on Case status (2026-12-23, switch CONSULT_STATUS_EDIT)   // the record's checklist line (2026-12-06, switch CONSULT_CHECKLIST)
+const { CONSULT_CHECKLIST_CSS, CONSULT_CHECKLIST_HTML, CONSULT_CHECKLIST_JS } = require('./consultChecklistLine');   // the record's checklist line (2026-12-06, switch CONSULT_CHECKLIST)
+const { CONSULT_STATUS_EDIT_BUTTON, CONSULT_STATUS_EDIT_JS } = require('./consultStatusEditBox');   // "✎ Edit" on Case status (2026-12-23, switch CONSULT_STATUS_EDIT)
 
 function escAttr(s) {
   return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
