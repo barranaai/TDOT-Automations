@@ -7,6 +7,10 @@
  *   caseType  — label used in "Primary Case Type" dropdown across all boards
  *   subTypes  — labels used in "Case Sub Type" dropdown (empty array = no sub-types)
  *   tbf       — checklist / questionnaire not yet finalised
+ *   docsOutsideApp — documents are collected OUTSIDE the app (Faran 2026-12-24, H & C):
+ *                staff email the client a OneDrive folder link and the checklist by hand;
+ *                the app keeps no checklist, tracks no document progress and has no
+ *                questionnaire for it. Read through isDocsOutsideApp() only.
  */
 
 const CASE_TYPES = [
@@ -28,7 +32,7 @@ const CASE_TYPES = [
   { caseType: 'ETA',                                                            subTypes: [] },
   { caseType: 'Federal PR',                                                     subTypes: ['Non Express Entry - Accompanying Spouse & Child', 'Non Express Entry - Non Accompanying Spouse'] },
   { caseType: 'Francophone Mobility WP',                                        subTypes: [] },
-  { caseType: 'H & C',                                                          subTypes: [], tbf: true },
+  { caseType: 'H & C',                                                          subTypes: [], tbf: true, docsOutsideApp: true }, // Faran 12-24: no checklist in the app — staff share the OneDrive folder + checklist by hand
   { caseType: 'ICAS/WES/IQAS',                                                  subTypes: [], tbf: true },
   { caseType: 'Inland Spousal Sponsorship',                                     subTypes: ['Common Law Partner', 'Marriage'] },
   { caseType: 'Invitation Letter',                                              subTypes: [], tbf: true },
@@ -90,4 +94,14 @@ const SUB_TYPES_BY_CASE = Object.fromEntries(
   CASE_TYPES.map((c) => [c.caseType, c.subTypes])
 );
 
-module.exports = { CASE_TYPES, CASE_TYPE_LABELS, SUB_TYPE_LABELS, SUB_TYPES_BY_CASE };
+/**
+ * Are this case type's documents collected outside the app (no checklist, no
+ * document tracking, no questionnaire)? Matches the live Monday label trimmed,
+ * case-insensitive. Unknown or blank type → false (the normal app flow).
+ */
+const DOCS_OUTSIDE_APP = new Set(CASE_TYPES.filter((c) => c.docsOutsideApp).map((c) => c.caseType.trim().toLowerCase()));
+function isDocsOutsideApp(caseType) {
+  return DOCS_OUTSIDE_APP.has(String(caseType == null ? '' : caseType).trim().toLowerCase());
+}
+
+module.exports = { CASE_TYPES, CASE_TYPE_LABELS, SUB_TYPE_LABELS, SUB_TYPES_BY_CASE, isDocsOutsideApp };
