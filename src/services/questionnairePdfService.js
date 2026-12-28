@@ -63,6 +63,60 @@ function formatTimestamp(iso) {
 
 const clean = (s) => (s == null ? '' : String(s)).replace(/\s+/g, ' ').trim();
 
+// ─── Text pdfkit can always break (the PDF only; stored answers are untouched) ─
+//
+// pdfkit lays out a stretch of text that has NO place where a line may end —
+// one "word" wider than the line — by measuring the whole rest of it again for
+// every line it fills, so the time grows with the SQUARE of its length
+// (measured, pdfkit 0.18: 40,000 characters ≈ 2 s, 80,000 ≈ 9 s, 200,000 ≈
+// 58 s). The build runs in one go, so meanwhile the app answers nobody.
+// Such a stretch is not only an answer typed without spaces: "! ! ! !" or
+// ". . . ." has spaces and still no place to break (a line never ends before
+// "!" "." "," ")", nor after "("), and "!!!!" stays one word even with spaces
+// put into it.
+//
+// So every string handed to pdfkit's layout (PdfDoc, below) passes through
+// breakLongRuns: wherever MAX_UNBROKEN_CHARS characters go by without a place
+// where a line can SURELY end, a line break is put in. "Surely" = a line break
+// already there, or a space with a plain letter or digit (0-9 A-Z a-z) after it
+// and any plain printable character except an opening bracket ( [ { before it
+// (checked against pdfkit's own breaker for every such pair). One more
+// exception: a "-" or "|" before the space counts only when the character
+// before IT is plain too (or it starts the text) — after a Hebrew letter
+// pdfkit's breaker keeps "letter, hyphen, space, next word" in one piece, so
+// "\u05D0- a" over and over is one unbreakable word. Ordinary writing
+// has such a space every few words, so it comes back the very same string — as
+// does any text of MAX_UNBROKEN_CHARS characters or fewer, a web address
+// included. A longer unbroken run only has a line end early once every
+// MAX_UNBROKEN_CHARS characters; no character is added to what is printed.
+const MAX_UNBROKEN_CHARS = 200;
+const isPlainAlnum   = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);   // 0-9 A-Z a-z
+const isBeforeABreak = (c) => c >= 33 && c <= 126 && c !== 40 && c !== 91 && c !== 123;                // ! to ~ except ( [ {
+// the character before the space is "-" or "|" and what stands before THAT is not plain (space to ~)
+const isHyphenAfterOther = (text, j) => (text.charCodeAt(j) === 45 || text.charCodeAt(j) === 124) && j > 0 && !(text.charCodeAt(j - 1) >= 32 && text.charCodeAt(j - 1) <= 126);
+function breakLongRuns(text) {
+  if (typeof text !== 'string' || text.length <= MAX_UNBROKEN_CHARS) return text;
+  let out = '', from = 0, run = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    // a place where a line can surely end: the count starts again
+    if (c === 10 || (c === 32 && i > 0 && isBeforeABreak(text.charCodeAt(i - 1)) && isPlainAlnum(text.charCodeAt(i + 1)) && !isHyphenAfterOther(text, i - 1))) { run = 0; continue; }
+    if (run >= MAX_UNBROKEN_CHARS) {
+      // never between the two halves of one character (a surrogate pair)
+      const insidePair = c >= 0xDC00 && c <= 0xDFFF && text.charCodeAt(i - 1) >= 0xD800 && text.charCodeAt(i - 1) <= 0xDBFF;
+      if (!insidePair) { out += `${text.slice(from, i)}\n`; from = i; run = 0; }
+    }
+    run++;
+  }
+  return from === 0 ? text : out + text.slice(from);
+}
+
+/** The PDF document every questionnaire PDF is drawn on: all text it lays out is breakable (see above). */
+class PdfDoc extends PDFDocument {
+  text(text, ...rest) { return super.text(breakLongRuns(text), ...rest); }
+  heightOfString(text, ...rest) { return super.heightOfString(breakLongRuns(text), ...rest); }
+}
+
 // ─── Layout model (pure; exported for tests) ─────────────────────────────────
 //
 // Input:  saved fields [{ section, label, key, value }]
@@ -607,7 +661,7 @@ function buildCasePdfBuffer({ clientName, caseRef, forms }) {
     try {
       if (!Array.isArray(forms) || !forms.length) throw new Error('buildCasePdfBuffer: no forms');
       const first = forms[0];
-      const doc = new PDFDocument({
+      const doc = new PdfDoc({
         size: 'LETTER', margins: PAGE_MARGINS, bufferPages: true,
         info: {
           Title:    forms.length === 1
@@ -1066,6 +1120,6 @@ async function exportCasePdf({ clientName, caseRef, formFiles = null, formKey = 
 function _pendingDraftKeys() { return [..._draftPending.keys()]; }
 
 // Internal layout helpers, exported for tests only.
-const _internal = { tableLayout, drawTable, HEADING_H, CONTENT_BOTTOM, PAGE_MARGINS };
+const _internal = { tableLayout, drawTable, HEADING_H, CONTENT_BOTTOM, PAGE_MARGINS, breakLongRuns, MAX_UNBROKEN_CHARS, PdfDoc };
 
 module.exports = { _internal, generateAndSaveSubmissionPdf, scheduleDraftPdf, regenerateCasePdfs, exportCasePdf, decideSubmission, parseSubmissionUpdates, splitFormKey, buildPdfBuffer, buildCasePdfBuffer, buildLayoutModel, MAX_GRID_COLS, DRAFT_PDF_THROTTLE_MS, RECENT_WINDOW_MS, LEGACY_PDF_CUTOFF_MS, _pendingDraftKeys };
