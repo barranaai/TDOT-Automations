@@ -1266,9 +1266,14 @@ p{color:#4b5563;font-size:.92rem;line-height:1.7;margin-bottom:.9rem}
 
 // Landing page — also handles ?ref= redirect (works with and without JS)
 router.get('/', (req, res) => {
-  const ref = req.query.ref?.trim();
+  // ?ref= sent twice arrives as a list: the first one is used. A ref that is not text is no ref.
+  const firstRef = Array.isArray(req.query.ref) ? req.query.ref[0] : req.query.ref;
+  const ref = typeof firstRef === 'string' ? firstRef.trim() : '';
   if (ref) return res.redirect(`/documents/${encodeURIComponent(ref)}`);
-  res.send(landingPage(req.query.error || ''));
+  // An error value that cannot be made text (?error[toString]=1) is shown as no message.
+  let error = req.query.error || '';
+  try { String(error); } catch (_) { error = ''; }
+  res.send(landingPage(error));
 });
 
 // Document upload form — the client's link (?t=) or a Monday staff sign-in.

@@ -155,7 +155,7 @@ router.post('/:caseRef/review/:itemId/status', requireStaffAuth, async (req, res
   if (!ACTIONS.includes(action)) {
     return res.status(400).json({ ok: false, error: 'action must be one of ' + ACTIONS.map((a) => `"${a}"`).join(', ') });
   }
-  if (action === 'rework' && !(notes && notes.trim())) {
+  if (action === 'rework' && !(typeof notes === 'string' && notes.trim())) {
     return res.status(400).json({ ok: false, error: 'notes are required for rework' });
   }
   // "Not applicable" (2026-10-02): behind the switch; a reason is required.

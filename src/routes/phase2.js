@@ -47,10 +47,25 @@ const intakeUpload = multer({
   // parts caps prevent memory-exhaustion via flooded multipart bodies.
   limits: { fileSize: 15 * 1024 * 1024, files: 4, fields: 120, fieldSize: 64 * 1024, parts: 140 },
   fileFilter: (req, file, cb) => {
-    const ok = /\.(pdf|jpe?g|png)$/i.test(file.originalname || '');
-    if (!ok) { // dropped files are surfaced to staff in the digest, not lost silently
-      req.body._rejectedUploads = req.body._rejectedUploads || [];
-      req.body._rejectedUploads.push(require('../utils/uploadFilename').decodeUploadFilename(file.originalname) || '(unnamed file)');
+    // This runs inside the upload parser: a throw here is caught by nothing and stops the whole app.
+    // So nothing a form sends is read here, and a throw of any kind means "file not accepted".
+    let ok = false;
+    try {
+      ok = /\.(pdf|jpe?g|png)$/i.test(file.originalname || '');
+      if (!ok) { // dropped files are surfaced to staff in the digest, not lost silently
+        // The names are kept on the request itself, in a list only this filter adds to. At the first
+        // dropped file the form body gets an empty list under the same name (in place of anything a
+        // form field of that name put there), only to mark where the file stood among the form's
+        // fields; the route below puts the real names there.
+        if (!req._rejectedUploads) {
+          req._rejectedUploads = [];
+          delete req.body._rejectedUploads;
+          req.body._rejectedUploads = [];
+        }
+        req._rejectedUploads.push(require('../utils/uploadFilename').decodeUploadFilename(file.originalname) || '(unnamed file)');
+      }
+    } catch (_) {
+      ok = false;
     }
     cb(null, ok);
   },
@@ -108,7 +123,12 @@ router.post('/lead/new', intakeRateLimit,
   }),
   async (req, res) => {
     try {
-      const result = await intakeFormService.processIntakeSubmission(req.body || {}, req.files || {});
+      // The dropped files' names come only from the upload filter's own list. Whatever a form sent
+      // under that name is replaced by it, or removed when no file was dropped.
+      const body = req.body || {};
+      if (req._rejectedUploads && req._rejectedUploads.length) body._rejectedUploads = req._rejectedUploads;
+      else delete body._rejectedUploads;
+      const result = await intakeFormService.processIntakeSubmission(body, req.files || {});
       res.status(result.ok ? 200 : 400).type('html').send(result.html);
     } catch (err) {
       console.error('[Lead] /lead/new POST failed:', err.message);

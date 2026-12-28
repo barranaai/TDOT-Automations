@@ -2985,13 +2985,15 @@ startClock(); checkApiStatus(); load(); // render() hydrates the retainer panel 
 
 // The Consultations page shows consultations only (2026-11-05). The old one-page links keep working:
 // ?tab=retainers, ?outcome=, ?convertLead=, ?newAppFrom= → the Retainers page; ?tab=reporting → the Summary page.
+// A query value as text. One that cannot be made text (?tab[toString]=1) counts as empty.
+const queryText = (v) => { try { return String(v || ''); } catch (_) { return ''; } };
 router.get('/consultations', (req, res) => {
   const q = req.query || {};
   const one = (v) => (Array.isArray(v) ? v[0] : v);
-  const tab = String(one(q.tab) || '');
+  const tab = queryText(one(q.tab));
   if (tab === 'retainers' || q.outcome !== undefined || q.convertLead !== undefined || q.newAppFrom !== undefined) {
     const u = new URLSearchParams();
-    for (const k of ['outcome', 'convertLead', 'newAppFrom']) if (q[k] !== undefined) u.set(k, String(one(q[k]) || ''));
+    for (const k of ['outcome', 'convertLead', 'newAppFrom']) if (q[k] !== undefined) u.set(k, queryText(one(q[k])));
     const qs = u.toString();
     return res.redirect(302, '/admin/retainers' + (qs ? '?' + qs : ''));
   }
@@ -3000,7 +3002,7 @@ router.get('/consultations', (req, res) => {
 });
 router.get('/retainers', (_req, res) => res.type('html').send(buildRetainersHTML()));
 router.get('/consultation/:leadId', (req, res) =>
-  res.type('html').send(buildDetailHTML((req.params.leadId || '').trim(), { from: String((req.query || {}).from || '') === 'retainers' ? 'retainers' : '' })));
+  res.type('html').send(buildDetailHTML((req.params.leadId || '').trim(), { from: queryText((req.query || {}).from) === 'retainers' ? 'retainers' : '' })));
 
 module.exports = router;
 module.exports.buildDetailHTML = buildDetailHTML;

@@ -682,7 +682,9 @@ router.post('/:caseRef/reply-flag', async (req, res) => {
     // Load existing flags, add the reply, save back
     const flags = await review.loadFlags({ clientName, caseRef, formKey: key });
     const flag = flags[fieldKey];
-    if (!flag) {
+    // Only a key the flags file itself holds is a flag. A name every object answers to ("__proto__",
+    // "constructor", "toString") is not one: writing the reply there would put it on every case.
+    if (!flag || !Object.prototype.hasOwnProperty.call(flags, fieldKey)) {
       return res.status(404).json({ error: 'Flag not found for this field.' });
     }
 

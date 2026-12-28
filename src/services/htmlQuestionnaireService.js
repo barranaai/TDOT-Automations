@@ -1848,6 +1848,11 @@ async function saveFormData({ clientName, caseRef, itemId, formKey, fields, comp
 
     const buffer = Buffer.from(toJson(fields, completionPct, recorded, setAside), 'utf8');
 
+    // Counted, and the log line put together, BEFORE anything is written: both throw for answers
+    // (or a percentage) they cannot read, and such a save is refused with nothing written.
+    const filled = fields.filter(f => f.value && f.value.trim()).length;
+    const savedLine = `[HtmlQ] Saved ${fields.length} fields (${filled} non-empty) as JSON for ${caseRef}/${formKey} (${completionPct}%)`;
+
     // Ensure the client folder exists (safe to call even if it was already created)
     await oneDrive.ensureClientFolder({ clientName, caseRef });
 
@@ -1883,8 +1888,7 @@ async function saveFormData({ clientName, caseRef, itemId, formKey, fields, comp
         || (previous.setAside.length > 0) !== (setAside.length > 0));
     noteFormFileWritten({ caseRef, formKey, before: previous ? previous.formFile : null, after: recorded, clearAlways: eraInputsChanged });
 
-    const filled = fields.filter(f => f.value && f.value.trim()).length;
-    console.log(`[HtmlQ] Saved ${fields.length} fields (${filled} non-empty) as JSON for ${caseRef}/${formKey} (${completionPct}%)`);
+    console.log(savedLine);
     if (added) console.warn(`[HtmlQ] ${caseRef}/${formKey}: kept ${added} answer(s) aside that this save had no box for (${setAside.length} held aside in total)`);
   });
 }

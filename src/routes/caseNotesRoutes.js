@@ -115,7 +115,9 @@ async function post(req, res, deps) {
   if (!svc.enabled()) return res.status(404).json(OFF);
   const caseRef = String((req.params && req.params.caseRef) || '').trim();
   const b = (req.body && typeof req.body === 'object') ? req.body : {};
-  const leadId = String(b.leadId == null ? '' : b.leadId).trim();
+  // A leadId that cannot be made text ({"toString":1}) counts as missing: this line runs before the sign-in check.
+  let leadId = '';
+  try { leadId = String(b.leadId == null ? '' : b.leadId).trim(); } catch (_) { leadId = ''; }
   const text = String(typeof b.body === 'string' ? b.body : '').replace(/\r\n?/g, '\n').trim();
   if (!deps.resolveViewer(req)) return res.status(401).json({ ok: false, error: 'Sign in with Monday to add notes.', loginUrl: LOGIN(caseRef) });
   const actor = deps.staffActor(req);
