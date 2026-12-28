@@ -168,10 +168,10 @@ const isCancelledBooking = (lead) => !!lead && String(lead.bookingStatus || '').
 // GET /book/:leadId — show tier-filtered slots (token-protected)
 router.get('/book/:leadId', async (req, res) => {
   const { leadId } = req.params;
-  if (!await leadTokenService.validateToken(leadId, req.query.t)) {
-    return res.status(403).type('html').send('Invalid or expired link.');
-  }
   try {
+    if (!await leadTokenService.validateToken(leadId, req.query.t)) {
+      return res.status(403).type('html').send('Invalid or expired link.');
+    }
     const lead  = await leadService.getLead(leadId);
     // A cancelled consultation: the link is closed (no picker, nothing to pay) — the client writes to the office.
     if (isCancelledBooking(lead)) return res.type('html').send(buildBookingCancelledHtml());
@@ -225,10 +225,10 @@ router.get('/book/:leadId', async (req, res) => {
 // POST /book/:leadId — hold the slot, create Square checkout, redirect to pay
 router.post('/book/:leadId', express.urlencoded({ extended: true }), async (req, res) => {
   const { leadId } = req.params;
-  if (!await leadTokenService.validateToken(leadId, req.query.t)) {
-    return res.status(403).type('html').send('Invalid token');
-  }
   try {
+    if (!await leadTokenService.validateToken(leadId, req.query.t)) {
+      return res.status(403).type('html').send('Invalid token');
+    }
     const { slotDate, slotTime } = req.body;
     if (!slotDate || !slotTime) return res.status(400).type('html').send('Please choose a slot.');
     // In-person, phone, or virtual (defaults to Virtual if missing/invalid).
@@ -601,10 +601,10 @@ function buildBookingDoneHtml(lead, date, time) {
 // GET /consult/:leadId — render the pre-consult form (token-protected)
 router.get('/consult/:leadId', async (req, res) => {
   const { leadId } = req.params;
-  if (!await leadTokenService.validateToken(leadId, req.query.t)) {
-    return res.status(403).type('html').send('Invalid or expired link.');
-  }
   try {
+    if (!await leadTokenService.validateToken(leadId, req.query.t)) {
+      return res.status(403).type('html').send('Invalid or expired link.');
+    }
     const lead = await leadService.getLead(leadId);
     res.type('html').send(await consultationService.buildPreConsultFormHtml(lead));
   } catch (err) {
@@ -616,10 +616,10 @@ router.get('/consult/:leadId', async (req, res) => {
 // POST /consult/:leadId — save pre-consult answers
 router.post('/consult/:leadId', express.urlencoded({ extended: true }), async (req, res) => {
   const { leadId } = req.params;
-  if (!await leadTokenService.validateToken(leadId, req.query.t)) {
-    return res.status(403).type('html').send('Invalid token');
-  }
   try {
+    if (!await leadTokenService.validateToken(leadId, req.query.t)) {
+      return res.status(403).type('html').send('Invalid token');
+    }
     await consultationService.savePreConsultData(leadId, req.body);
     res.redirect(`/consult/${leadId}/thanks`);
   } catch (err) {
@@ -640,10 +640,10 @@ router.get('/consult/:leadId/thanks', (req, res) => {
 // GET /retainer/:leadId — stream the filled retainer PDF (token-protected)
 router.get('/retainer/:leadId', async (req, res) => {
   const { leadId } = req.params;
-  if (!await leadTokenService.validateToken(leadId, req.query.t)) {
-    return res.status(403).type('html').send('Invalid or expired link.');
-  }
   try {
+    if (!await leadTokenService.validateToken(leadId, req.query.t)) {
+      return res.status(403).type('html').send('Invalid or expired link.');
+    }
     const lead = await leadService.getLead(leadId);
     const pdf  = await retainerService2.getRetainerDocument(lead);
     res.type('application/pdf');
@@ -659,10 +659,10 @@ router.get('/retainer/:leadId', async (req, res) => {
 // (token-protected, mirrors /retainer/:leadId).
 router.get('/consult-agreement/:leadId', async (req, res) => {
   const { leadId } = req.params;
-  if (!await leadTokenService.validateToken(leadId, req.query.t)) {
-    return res.status(403).type('html').send('Invalid or expired link.');
-  }
   try {
+    if (!await leadTokenService.validateToken(leadId, req.query.t)) {
+      return res.status(403).type('html').send('Invalid or expired link.');
+    }
     const lead = await leadService.getLead(leadId);
     const pdf  = await require('../services/consultAgreementService').getConsultAgreementDocument(lead);
     res.type('application/pdf');
