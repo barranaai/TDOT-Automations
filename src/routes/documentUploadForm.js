@@ -1393,6 +1393,18 @@ router.post('/:caseRef/reply-note', requireClientOrStaff, async (req, res) => {
   }
 
   try {
+    // The row must be on THIS case (one small read, the one the upload route
+    // makes): a link for one case must never post a note on another case's
+    // row, or on any other Monday item. Stricter than the upload on purpose —
+    // a row Monday does not return, or one with no case number, is refused
+    // too (no such row is ever on a client's page). A read that fails falls to
+    // the catch below: nothing is posted.
+    const row = await getDocumentRow(itemId);
+    const rowCase = row && row.found ? String(row.caseRef || '').trim() : '';
+    if (!rowCase || rowCase.toUpperCase() !== caseRef.toUpperCase()) {
+      return res.status(404).json({ success: false, error: 'That document is not on this case.' });
+    }
+
     // Post the client's reply as a Monday.com comment on the document execution item
     await mondayApi.query(
       `mutation($itemId: ID!, $body: String!) { create_update(item_id: $itemId, body: $body) { id } }`,

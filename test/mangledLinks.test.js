@@ -152,6 +152,13 @@ function world({ caseType = 'TRV', flags = null } = {}) {
         const values = [REF, caseType, '', CODE];
         return { items_page_by_column_values: { items: [{ id: '700000001', name: 'Made Up Person', column_values: ids.map((id, i) => ({ id, text: values[i] === undefined ? '' : values[i] })) }] } };
       }
+      if (/\bitems\(ids: \$ids, limit: 1\)/.test(text) && vars && Array.isArray(vars.ids) && vars.ids.length === 1 && vars.ids[0] === ITEM) {
+        // the read of the one document row (reply-note checks the row is on this case before it posts): the two
+        // columns it asks for, in its order — document status, case number. The made-up row is on the made-up case.
+        const ids = [...((text.match(/column_values\(ids:\s*\[([^\]]*)\]/) || [])[1] || '').matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+        const values = ['Rework Required', REF];
+        return { items: [{ column_values: ids.map((id, i) => ({ id, text: values[i] === undefined ? '' : values[i] })) }] };
+      }
       return { items_page_by_column_values: { items: [] }, items: [] };
     }),
     stub(oneDrive, 'readFile', async (a) => { seen.drive.push({ fn: 'readFile', file: a && a.filename }); return null; }),
