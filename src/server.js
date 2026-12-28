@@ -2641,6 +2641,27 @@ app.post('/api/consultation/:leadId/retainer-agreement-signed', async (req, res)
   }
 });
 
+// Body-parser failures (oversized/malformed JSON) must return an honest
+// status + message, not the default bare 500 the questionnaire surfaced.
+app.use((err, req, res, next) => {
+  // Keep this ABOVE the global error handler: that one answers every error it is handed, so a handler
+  // registered after it never runs (this one sat below it from 2026-08-21 and never took effect).
+  // Only the body reader's own "too large" errors: any other error that merely carries a 413 (an outside
+  // service refusing a file) is a real fault — it goes on to be logged and answered below.
+  if (err && (err.type === 'entity.too.large' || err.type === 'parameters.too.many')) {
+    // The log gets the page, never what opens it — the same rule, letter for letter, as the [Canonical] line
+    // above: a private link carries its token in the path, a mangled link the client's access code.
+    const shown = /^[/.\\]*share(\/|$)/i.test(req.path) ? '/share/…'
+      : req.path.split(/[^\w\-./~]/)[0].replace(/(TDOT|LEAD)-[\w-]*/gi, '$1-…').replace(/[\w-]{20,}/g, '…');
+    console.warn(`[Body] ${req.method} ${shown}: payload too large (${err.length || '?'} bytes)`);
+    return res.status(413).json({ error: 'The form data is too large to save in one request — please contact your consultant.' });
+  }
+  if (err && err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Malformed request body.' });
+  }
+  return next(err);
+});
+
 // ─── Global error handler — catch unhandled route errors gracefully ──────────
 app.use((err, _req, res, next) => {
   // A broken percent-escape in the address (…%E2%80, a lone %): Express could not decode a route's path piece
@@ -2663,19 +2684,6 @@ process.on('unhandledRejection', (reason, promise) => {
 process.on('uncaughtException', (err) => {
   console.error('[Server] Uncaught exception:', errorText(err));
   process.exit(1);
-});
-
-// Body-parser failures (oversized/malformed JSON) must return an honest
-// status + message, not the default bare 500 the questionnaire surfaced.
-app.use((err, req, res, next) => {
-  if (err && (err.type === 'entity.too.large' || err.status === 413)) {
-    console.warn(`[Body] ${req.method} ${req.path}: payload too large (${err.length || '?'} bytes)`);
-    return res.status(413).json({ error: 'The form data is too large to save in one request — please contact your consultant.' });
-  }
-  if (err && err.type === 'entity.parse.failed') {
-    return res.status(400).json({ error: 'Malformed request body.' });
-  }
-  return next(err);
 });
 
 const server = app.listen(PORT, () => {

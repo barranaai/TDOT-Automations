@@ -862,21 +862,21 @@ test('a link with a broken percent-escape is the ordinary 404 and is never logge
   assert.match(m[1], /^\(err, _req, res, next\) => \{\n(?:\s*\/\/[^\n]*\n)*\s*if \(err instanceof URIError && err\.status === 400\) return next\(\);\n\s*console\.error\(/, 'the guard comes before anything is logged');
   const globalHandler = new Function('errorText', `return (${m[1]});`)(require('../src/utils/logSafe').errorText);
   const m2 = /\/\/ Body-parser failures[^\n]*\n[^\n]*\napp\.use\(((?:.|\n)*?\n\})\);\n/.exec(server);
-  assert.ok(m2, 'the body-parser error handler follows it');
+  assert.ok(m2, 'the body-parser error handler comes before it');
   const bodyHandler = new Function(`return (${m2[1]});`)();
-  assert.ok(server.indexOf(m[0]) < server.indexOf(m2[0]));
-  assert.ok(server.indexOf("app.put('/share/questions/:token/answers/:qid'") < server.indexOf(m[0]), 'the routes are registered before it');
+  assert.ok(server.indexOf(m2[0]) < server.indexOf(m[0]), 'body-parser failures are answered BEFORE the catch-all: registered after it they never ran (2026-08-21 to this fix)');
+  assert.ok(server.indexOf("app.put('/share/questions/:token/answers/:qid'") < server.indexOf(m2[0]), 'the routes are registered before both');
 
   const served = [];
-  let afterwards = 0;
+  let before = 0;
   const router = express.Router();
   router.get('/share/questions/:token', (req, res) => { served.push(req.params.token); res.status(200).json({ page: true }); });
   router.get('/share/questions/:token/answers', (req, res) => { served.push(req.params.token); res.status(200).json({ answers: {} }); });
   router.put('/share/questions/:token/answers/:qid', (req, res) => { served.push(req.params.token); res.status(200).json({ ok: true }); });
   router.get('/share/checklist/:token', (req, res) => { served.push(req.params.token); res.status(200).json({ page: true }); });
   router.get('/boom', () => { throw new Error('a real fault'); });
+  router.use((err, req, res, next) => { before++; return bodyHandler(err, req, res, next); });
   router.use(globalHandler);
-  router.use((err, req, res, next) => { afterwards++; return bodyHandler(err, req, res, next); });
 
   const BROKEN = [
     ['GET', `${BASE}%E2%80`], ['GET', `${BASE}%`], ['GET', `${BASE}%zz`], ['GET', `/Share/Questions/${TOKEN}%E2%80`],
@@ -894,7 +894,7 @@ test('a link with a broken percent-escape is the ordinary 404 and is never logge
   });
   assert.deepEqual(lines, [], 'nothing is logged');
   assert.deepEqual(served, [], 'and no handler ran');
-  assert.equal(afterwards, 0, 'the error handler after it is skipped too');
+  assert.equal(before, BROKEN.length, 'the body-parser handler in front saw each one and handed it on untouched');
 
   // a good link is still served, with an escaped piece decoded as before
   const fine = await quiet(async () => {
