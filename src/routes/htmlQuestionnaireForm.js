@@ -103,13 +103,27 @@ function sanitiseFormKey(raw) {
   return String(raw || '').replace(/[^a-zA-Z0-9\-_]/g, '').slice(0, 60);
 }
 
+// String(x) itself throws for a value whose toString is not a function
+// (?formKey[toString]=1) - and a throw in front of a route's try answers nothing.
+function safeText(raw) {
+  try { return String(raw || ''); } catch (_) { return ''; }
+}
+
+// One query value as text. A link that carries a value twice (?t=a&t=a) arrives
+// as a list: the first one is used, as the client portal and the documents page
+// do. Anything that is not text counts as absent - never .trim() it blind.
+function oneText(v) {
+  const first = Array.isArray(v) ? v[0] : v;
+  return typeof first === 'string' ? first : '';
+}
+
 // Only allow a SAME-SITE relative path as the post-login redirect target.
 // Anything absolute (http://…, //evil.com) or protocol-relative is rejected to
 // a safe default — otherwise a crafted /q/auth/monday?returnTo=… link turns
 // the trusted login into an open redirect.
 function safeReturnTo(raw) {
   let v = '';
-  try { v = decodeURIComponent(String(raw || '')); } catch (_) { v = String(raw || ''); }
+  try { v = decodeURIComponent(String(raw || '')); } catch (_) { v = safeText(raw); }
   v = v.trim();
   // Must start with a single '/', not '//' or '/\' (protocol-relative), and
   // carry no scheme. Reject control chars / backslashes.
@@ -287,7 +301,7 @@ router.post('/auth/logout', (req, res) => {
 
 router.get('/:caseRef/review', staffOrAdminKey, async (req, res) => {
   const caseRef = sanitiseCaseRef(req.params.caseRef);
-  const formKey = sanitiseFormKey(req.query.formKey || 'primary');
+  const formKey = sanitiseFormKey(safeText(req.query.formKey || 'primary'));
 
   try {
     if (!(await enforceCaseAccess(req, res, caseRef))) return;
@@ -420,8 +434,8 @@ router.get('/:caseRef/export-pdf', staffOrAdminKey, async (req, res) => {
   const caseRef = sanitiseCaseRef(req.params.caseRef);
   // ?formKey present → exactly that stored form (an empty/invalid value is an error, never "the whole case")
   const rawKey  = req.query.formKey;
-  const formKey = rawKey === undefined ? null : sanitiseFormKey(String(rawKey));
-  if (rawKey !== undefined && (!String(rawKey).trim() || !formKey)) {
+  const formKey = rawKey === undefined ? null : sanitiseFormKey(safeText(rawKey));
+  if (rawKey !== undefined && (!safeText(rawKey).trim() || !formKey)) {
     return res.status(400).type('html').send(svc.buildErrorPage('Unknown form.'));
   }
 
@@ -628,8 +642,8 @@ router.post('/:caseRef/notify-all', requireStaffAuth, async (req, res) => {
 
 router.get('/:caseRef/flags', async (req, res) => {
   const caseRef = sanitiseCaseRef(req.params.caseRef);
-  const token   = (req.query.t       || '').trim();
-  const formKey = sanitiseFormKey(req.query.formKey || 'primary');
+  const token   = oneText(req.query.t).trim();
+  const formKey = sanitiseFormKey(safeText(req.query.formKey || 'primary'));
 
   try {
     const { clientName } = await svc.validateAccess(caseRef, token);
@@ -654,7 +668,7 @@ router.post('/:caseRef/reply-flag', async (req, res) => {
   const caseRef = sanitiseCaseRef(req.params.caseRef);
   const { token, formKey, fieldKey, reply } = req.body || {};
 
-  if (!reply || !reply.trim()) {
+  if (typeof reply !== 'string' || !reply.trim()) {
     return res.status(400).json({ error: 'Reply cannot be empty.' });
   }
   if (!fieldKey) {
@@ -690,8 +704,8 @@ router.post('/:caseRef/reply-flag', async (req, res) => {
 
 router.get('/:caseRef/data', async (req, res) => {
   const caseRef = sanitiseCaseRef(req.params.caseRef);
-  const token   = (req.query.t       || '').trim();
-  const formKey = sanitiseFormKey(req.query.formKey || 'primary');
+  const token   = oneText(req.query.t).trim();
+  const formKey = sanitiseFormKey(safeText(req.query.formKey || 'primary'));
 
   let clientName;
   try {
@@ -815,7 +829,8 @@ router.post('/:caseRef/submit', async (req, res) => {
   // Server-side submission gate — defense in depth. The client also gates
   // the submit button at the same threshold; this enforces it for any
   // request that bypassed the UI (devtools, scripted calls, stale cache).
-  const pct = Number(completionPct) || 0;
+  let pct = 0;
+  try { pct = Number(completionPct) || 0; } catch (_) { /* cannot be made a number: counts as 0 */ }
   if (pct < svc.SUBMIT_THRESHOLD_PCT) {
     return res.status(400).json({
       error:     `Submission requires at least ${svc.SUBMIT_THRESHOLD_PCT}% completion (received ${pct}%). Please complete more fields and try again.`,
@@ -883,7 +898,7 @@ router.post('/:caseRef/submit-all', async (req, res) => {
   // didn't send raw counts (older clients or unusual payloads). The
   // fallback is mathematically less accurate but keeps the gate
   // functional rather than rejecting the request outright.
-  const aggregatePct = (() => {
+  const sumCompletion = () => {
     const totalFields  = memberSubmissions.reduce((s, sub) => s + (Number(sub.total)  || 0), 0);
     const filledFields = memberSubmissions.reduce((s, sub) => s + (Number(sub.filled) || 0), 0);
     if (totalFields > 0) {
@@ -895,7 +910,14 @@ router.post('/:caseRef/submit-all', async (req, res) => {
       .filter(n => Number.isFinite(n));
     if (!pcts.length) return 0;
     return Math.round(pcts.reduce((a, b) => a + b, 0) / pcts.length);
-  })();
+  };
+  // A member the sum cannot read (a null member, a count that cannot be made a
+  // number) is a bad members value — the same answer as above, never a throw
+  // out here before the try (which would answer nothing).
+  let aggregatePct;
+  try { aggregatePct = sumCompletion(); } catch (_) {
+    return res.status(400).json({ error: 'members must be a non-empty array of { formKey, fields, completionPct }' });
+  }
   if (aggregatePct < svc.SUBMIT_THRESHOLD_PCT) {
     return res.status(400).json({
       error:     `Submission requires at least ${svc.SUBMIT_THRESHOLD_PCT}% average completion across all family members (received ${aggregatePct}%). Please complete more fields and try again.`,
@@ -997,7 +1019,7 @@ router.post('/:caseRef/submit-all', async (req, res) => {
 
 router.get('/:caseRef/members', async (req, res) => {
   const caseRef = sanitiseCaseRef(req.params.caseRef);
-  const token   = (req.query.t || '').trim();
+  const token   = oneText(req.query.t).trim();
 
   try {
     const { clientName, caseType, caseSubType, formFiles } = await svc.validateAccess(caseRef, token);
@@ -1093,9 +1115,9 @@ router.post('/:caseRef/remove-member', async (req, res) => {
 
 router.get('/:caseRef', async (req, res) => {
   const caseRef = sanitiseCaseRef(req.params.caseRef);
-  const token   = (req.query.t || '').trim();
-  const fParam  = (req.query.f || '').trim();      // member key: 'primary', 'spouse', 'child-1', or legacy '1'/'2'
-  const formParam = (req.query.form || '').trim();  // 'primary' or 'additional' (which form file for dual-form cases)
+  const token   = oneText(req.query.t).trim();
+  const fParam  = oneText(req.query.f).trim();      // member key: 'primary', 'spouse', 'child-1', or legacy '1'/'2'
+  const formParam = oneText(req.query.form).trim();  // 'primary' or 'additional' (which form file for dual-form cases)
 
   try {
     const { clientName, caseType, caseSubType, formFiles } = await svc.validateAccess(caseRef, token);

@@ -38,9 +38,13 @@ const ALLOWED_EXTENSIONS = new Set([
   '.zip',
 ]);
 
-/** Query/body values can arrive as arrays (?t=a&t=b) — never .trim() blind. */
+/**
+ * Query/body values can arrive as arrays (?t=a&t=b) — never .trim() blind.
+ * String(x) itself throws for a value whose toString is not a function
+ * (?t[toString]=1): such a value counts as absent, like no value at all.
+ */
 function oneStr(v) {
-  return String(Array.isArray(v) ? v[0] : (v == null ? '' : v)).trim();
+  try { return String(Array.isArray(v) ? v[0] : (v == null ? '' : v)).trim(); } catch (_) { return ''; }
 }
 
 // Per-IP rate limit (same sliding-window pattern as POST /lead/new, JSON

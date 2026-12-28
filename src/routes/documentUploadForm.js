@@ -38,7 +38,9 @@ function validateCaseRef(caseRef) {
 }
 
 function validateItemId(itemId) {
-  return itemId && /^\d+$/.test(itemId);
+  // The pattern test turns the value into text first; a value that cannot be
+  // made text ({"toString":1}) throws there, and is simply not a valid id.
+  try { return itemId && /^\d+$/.test(itemId); } catch (_) { return false; }
 }
 
 // ─── Display config ───────────────────────────────────────────────────────────
@@ -1378,7 +1380,7 @@ router.post('/:caseRef/reply-note', requireClientOrStaff, async (req, res) => {
   if (!validateItemId(itemId)) {
     return res.status(400).json({ success: false, error: 'Invalid item ID.' });
   }
-  if (!reply || !reply.trim()) {
+  if (typeof reply !== 'string' || !reply.trim()) {
     return res.status(400).json({ success: false, error: 'Reply text is required.' });
   }
   if (reply.length > MAX_REPLY_LENGTH) {

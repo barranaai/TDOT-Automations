@@ -22,7 +22,11 @@ const mondayApi = require('../services/mondayApi');
 const staffAuth = require('./staffAuth');
 const htmlQ     = require('../services/htmlQuestionnaireService');
 
-const oneStr = (v) => (Array.isArray(v) ? v[0] : v) == null ? '' : String(Array.isArray(v) ? v[0] : v);
+// String(x) itself throws for a value whose toString is not a function
+// (?t[toString]=1): such a value counts as absent, like no value at all.
+const oneStr = (v) => {
+  try { return (Array.isArray(v) ? v[0] : v) == null ? '' : String(Array.isArray(v) ? v[0] : v); } catch (_) { return ''; }
+};
 const safeDecode = (s) => { try { return decodeURIComponent(String(s || '')); } catch (_) { return String(s || ''); } };
 const validCaseRef = (caseRef) => !!caseRef && caseRef.length <= 50 && /^[A-Za-z0-9\- ]+$/.test(caseRef);
 // validateAccess's own refusals — anything else is a backend problem, never shown as a bad link.
