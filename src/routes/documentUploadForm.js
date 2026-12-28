@@ -19,7 +19,7 @@ const upload = multer({
   limits:  { fileSize: uploadLimits.MAX_UPLOAD_BYTES }, // per file
 });
 // Multer errors (file too big etc.) come back as JSON the page can show.
-const uploadSingle = uploadLimits.friendlyUpload(upload.single('file'), 'DocForm upload');
+const uploadSingle = uploadLimits.friendlyUpload(require('../utils/flatFormFields').flatFormFields(upload.single('file')), 'DocForm upload');
 
 const ALLOWED_EXTENSIONS = new Set([
   '.pdf', '.doc', '.docx',

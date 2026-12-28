@@ -2111,11 +2111,11 @@ app.post('/admin/client-ids/probe-record', async (req, res) => {
     namedAdmin: (req, res, what) => resolveNamedAdminViewerOrReject(req, res, what),
     resolveAdmin: (req, res, message) => resolveAdminOrReject(req, res, message),
   };
-  const bfUpload = require('multer')({
+  const bfUpload = require('./utils/flatFormFields').flatFormFields(require('multer')({
     storage: require('multer').memoryStorage(),
     limits: { fileSize: require('./services/clientIdBackfillJobs').MAX_SHEET_BYTES, files: 1 },
     fileFilter: (_req, file, cb) => cb(null, /\.xlsx$/i.test(String(file.originalname || ''))),
-  }).single('sheet');
+  }).single('sheet'));
   app.get('/admin/client-ids/backfill', (req, res) => bfPage.page(req, res, bfDeps));
   app.get('/admin/client-ids/backfill/state', (req, res) => bfPage.state(req, res, bfDeps));
   app.get('/admin/client-ids/backfill/job', (req, res) => bfPage.job(req, res, bfDeps));
@@ -2443,7 +2443,7 @@ app.post('/api/consultation/direct-consult', express.json(), async (req, res) =>
 // The gate runs BEFORE the upload slot and multer, so a refused upload is never buffered.
 {
   const attachRules = require('../config/staffAttachments');
-  const attachUpload = require('multer')({ storage: require('multer').memoryStorage(), limits: { fileSize: attachRules.MAX_FILE_BYTES, files: 1 } }).single('file');
+  const attachUpload = require('./utils/flatFormFields').flatFormFields(require('multer')({ storage: require('multer').memoryStorage(), limits: { fileSize: attachRules.MAX_FILE_BYTES, files: 1 } }).single('file'));
   const upl = require('./utils/uploadLimits');
   app.post('/api/leads/:leadId/attachments', (req, res, next) => {
     if (!/^\d{5,20}$/.test(String(req.params.leadId || ''))) return res.status(400).json({ error: 'Which client? (bad lead id)' });

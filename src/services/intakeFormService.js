@@ -119,6 +119,20 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 // Lead Board "Preferred contact" dropdown labels (a hint, not consent).
 const PREFERRED_CONTACT = ['Email', 'Phone', 'WhatsApp'];
 
+/**
+ * Is this text shaped like an email address? The same answer, for every text, as the pattern this replaced
+ * ( /^[^\s@]+@[^\s@]+\.[^\s@]+$/ ) — but read in one pass. On a long answer made of dots that pattern took
+ * 7 seconds for 64 KB, and far longer when the form sent the email field many times; for that long the app
+ * answered NOBODY (one process serves everyone), on a public form with no sign-in (2026-12-29).
+ * test/intakeEmailCheck.test.js holds the two side by side.
+ */
+function emailShaped(s) {
+  const at = s.indexOf('@');
+  if (at < 1 || s.indexOf('@', at + 1) !== -1 || /\s/.test(s)) return false;   // one "@", not first, no blank anywhere
+  const dot = s.indexOf('.', at + 2);                                          // a "." with something on both sides
+  return dot !== -1 && dot < s.length - 1;
+}
+
 function validateIntake(f) {
   const errors = [];
   const req  = (key, label) => { if (!String(f[key] || '').trim()) errors.push(`${label} is required.`); };
@@ -134,7 +148,7 @@ function validateIntake(f) {
   };
 
   req('fullName', 'Full legal name');
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(f.email || ''))) errors.push('A valid email address is required.');
+  if (!emailShaped(String(f.email || ''))) errors.push('A valid email address is required.');
   req('phone', 'Contact number');
   inEnum('preferredContact', PREFERRED_CONTACT, 'Preferred way to contact you', false);
   req('residentialAddress', 'Residential address');
@@ -862,7 +876,7 @@ function buildIntakeFormHtml() {
 module.exports = {
   buildIntakeFormHtml, processIntakeSubmission, marketingOptInHtml,
   // exported for tests
-  serviceToInterest, serviceToFBlock, validateIntake, buildDigest,
+  serviceToInterest, serviceToFBlock, validateIntake, buildDigest, emailShaped,
   SERVICE_GROUPS, ALL_SERVICES, PREFERRED_CONTACT,
   RELATIONSHIPS,   // the Relationship with TDOT labels, exactly as on the board (the direct consultation writes them — step 2)
 };

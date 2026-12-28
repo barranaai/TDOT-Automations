@@ -85,7 +85,7 @@ function uploadRateLimit(req, res, next) {
 
 // Multer errors (file too big etc.) must come back as the JSON the portal's
 // upload script expects — not fall through to the global 500 handler.
-const uploadSingle = uploadLimits.friendlyUpload(upload.single('file'), '/client upload');
+const uploadSingle = uploadLimits.friendlyUpload(require('../utils/flatFormFields').flatFormFields(upload.single('file')), '/client upload');
 
 /**
  * GET /client/:caseRef

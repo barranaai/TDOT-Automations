@@ -103,10 +103,11 @@ router.get('/lead/new', (req, res) => {
 });
 
 // POST /lead/new — validate, create the lead, archive to OneDrive, AI second opinion
-const intakeUploadFields = intakeUpload.fields([
+// A text field with "[" or "]" in its name counts as not sent (src/utils/flatFormFields.js says why).
+const intakeUploadFields = require('../utils/flatFormFields').flatFormFields(intakeUpload.fields([
   { name: 'enforcementLetterFile', maxCount: 1 }, { name: 'refusalLetterFile', maxCount: 1 },
   { name: 'f9LetterFile', maxCount: 1 }, { name: 'f10LetterFile', maxCount: 1 },
-]);
+]));
 router.post('/lead/new', intakeRateLimit,
   (req, res, next) => intakeUploadFields(req, res, (err) => {
     if (!err) return next();

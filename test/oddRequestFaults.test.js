@@ -322,6 +322,10 @@ function tests() {
         { name: 'the field as a list, no file at all', send: () => ctx.post([['fullName', CLIENT], ['_rejectedUploads[]', 'made-up-name.pdf'], ['email', 'x']]), rejected: null, keys: ['fullName', 'email'] },
         { name: 'the field with an accepted file', send: () => ctx.post([['fullName', CLIENT], ['_rejectedUploads', 'made-up-name.pdf'], GOOD_FILE, ['email', 'x']]), rejected: null, keys: ['fullName', 'email'], files: ['refusalLetterFile=made-up-letter.pdf'] },
         { name: 'the form sent as JSON with the list in it', send: () => ctx.postJson({ fullName: CLIENT, _rejectedUploads: ['made-up-name.pdf'], email: 'x' }), rejected: null, keys: ['fullName', 'email'] },
+        // A plain name sent twice is still a list of the form's own making, and it still reaches the upload filter
+        // (the "[]" spelling above counts as not sent since src/utils/flatFormFields.js).
+        { name: 'the field sent twice (a list) BEFORE the not-accepted file', send: () => ctx.post([['_rejectedUploads', 'made-up-name.pdf'], ['_rejectedUploads', 'made-up-other.pdf'], ['fullName', CLIENT], BAD_FILE, ['email', 'x']]), rejected: ['made-up-notes.exe'], keys: ['fullName', '_rejectedUploads', 'email'] },
+        { name: 'the field sent twice (a list), no file at all', send: () => ctx.post([['fullName', CLIENT], ['_rejectedUploads', 'made-up-name.pdf'], ['_rejectedUploads', 'made-up-other.pdf'], ['email', 'x']]), rejected: null, keys: ['fullName', 'email'] },
       ];
       for (let i = 0; i < cases.length; i++) {
         const c = cases[i];
