@@ -226,9 +226,9 @@ async function main() {
     const cols = await fetchItemColumns(testItemId, [CM.accessToken]);
     const token = cols[CM.accessToken];
     if (token && token.startsWith('TDOT-')) {
-      record('Step 2 — Access Token assigned', true, token);
+      record('Step 2 — Access Token assigned', true, 'a code is on the row (not printed)');
     } else {
-      record('Step 2 — Access Token assigned', false, `Token value: "${token}"`);
+      record('Step 2 — Access Token assigned', false, token ? 'a value is on the row, but it does not start with TDOT-' : 'no value on the row');
     }
   } catch (err) {
     record('Step 2 — Access Token assigned', false, err.message);
@@ -482,7 +482,7 @@ async function main() {
     console.log(`  Case Ref:            ${cols[CM.caseRef]        || '(empty)'}`);
     console.log(`  Case Type:           ${cols[CM.caseType]       || '(empty)'}`);
     console.log(`  Case Stage:          ${cols[CM.caseStage]      || '(empty)'}`);
-    console.log(`  Access Token:        ${cols[CM.accessToken]    || '(empty)'}`);
+    console.log(`  Access Token:        ${cols[CM.accessToken] ? 'present (not printed)' : '(empty)'}`);
     console.log(`  Checklist Applied:   ${cols[CM.checklistApplied] || '(empty)'}`);
     console.log(`  Q Applied:           ${cols[CM.questionnaireApplied] || '(empty)'}`);
     console.log(`  Payment Date:        ${cols[CM.paymentDate]    || '(empty)'}`);

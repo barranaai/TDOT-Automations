@@ -2,6 +2,7 @@ require('dotenv').config();
 const path       = require('path');
 const express    = require('express');
 const cookieParser = require('cookie-parser');
+const { errorText } = require('./utils/logSafe');
 const mondayWebhookRouter       = require('./routes/mondayWebhook');
 const questionnaireFormRouter    = require('./routes/questionnaireForm');
 const documentUploadRouter       = require('./routes/documentUploadForm');
@@ -79,9 +80,16 @@ app.use((req, res, next) => {
   const host = String(req.headers.host || '');
   if (!host || host === CANONICAL_HOST) return next();
   const proto = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim() || 'https';
-  // A private no-sign-in link carries its token in the path: never write it to the log. Routing here ignores
-  // letter case (/Share/… is served too), so this test must as well.
-  console.log(`[Canonical] ${host}${/^\/share\//i.test(req.path) ? '/share/…' : req.originalUrl} → ${CANONICAL_HOST}`);
+  // The log gets the page, never what opens it. A private no-sign-in link carries its token in the path: it
+  // is logged as /share/… (routing here ignores letter case — /Share/… is served too — so this test must as
+  // well). On every other page the code travels after "?" (a client's or a lead's ?t=, the staff ?key=, also
+  // wrapped inside returnTo= and state=), so only the path is logged: cut at the first character a plain path
+  // does not have (a mangled link carries its code after %3F, ";" or "&"), and with anything shaped like a
+  // code, or any unbroken run of 20 or more letters, digits, dashes and underscores, shown as "…".
+  // The visitor is still sent on with the whole address (the redirect below).
+  const shown = /^[/.\\]*share(\/|$)/i.test(req.path) ? '/share/…'
+    : req.path.split(/[^\w\-./~]/)[0].replace(/(TDOT|LEAD)-[\w-]*/gi, '$1-…').replace(/[\w-]{20,}/g, '…');
+  console.log(`[Canonical] ${host}${shown} → ${CANONICAL_HOST}`);
   return res.redirect(302, `${proto}://${CANONICAL_HOST}${req.originalUrl}`);
 });
 
@@ -2639,18 +2647,21 @@ app.use((err, _req, res, next) => {
   // and its message repeats that piece — on a private no-sign-in link, the token. So it is neither logged nor
   // answered 500: it falls through to the ordinary 404, as the same address gets where no route reads a piece.
   if (err instanceof URIError && err.status === 400) return next();
-  console.error('[Server] Unhandled error:', err.stack || err.message || err);
+  console.error('[Server] Unhandled error:', errorText(err));
   if (!res.headersSent) {
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
 // ─── Catch unhandled promise rejections — prevent silent crashes ──────────────
+// Only the error's own words are logged (utils/logSafe), never the error object: a failed request's error
+// carries the request itself — the Monday key in its header, and in its body whatever was being written (a
+// client's access code). The route error handler above follows the same rule.
 process.on('unhandledRejection', (reason, promise) => {
-  console.error('[Server] Unhandled promise rejection:', reason);
+  console.error('[Server] Unhandled promise rejection:', errorText(reason));
 });
 process.on('uncaughtException', (err) => {
-  console.error('[Server] Uncaught exception:', err);
+  console.error('[Server] Uncaught exception:', errorText(err));
   process.exit(1);
 });
 

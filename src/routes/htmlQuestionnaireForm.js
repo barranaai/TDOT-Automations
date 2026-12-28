@@ -27,6 +27,7 @@
 const express  = require('express');
 const axios    = require('axios');
 const serviceHealth = require('../services/serviceHealth');
+const { refForLog } = require('../utils/logSafe');
 const router   = express.Router();
 
 const svc    = require('../services/htmlQuestionnaireService');
@@ -1206,7 +1207,8 @@ router.get('/:caseRef', async (req, res) => {
     }));
 
   } catch (err) {
-    console.error(`[/q] Access error for ${caseRef}:`, err.message);
+    // refForLog: on a link whose "?" was mangled on the way, this piece of the address holds the access code
+    console.error(`[/q] Access error for ${refForLog(caseRef)}:`, err.message);
     if (err.transient) {
       return res.status(503).type('html').send(svc.buildErrorPage(
         'Our document system is temporarily unavailable. Nothing is wrong with your link — please try again in a few minutes.'

@@ -860,7 +860,7 @@ test('a link with a broken percent-escape is the ordinary 404 and is never logge
   const m = /\/\/ ─── Global error handler[^\n]*\napp\.use\(((?:.|\n)*?\n\})\);\n/.exec(server);
   assert.ok(m, 'the global error handler is where it was');
   assert.match(m[1], /^\(err, _req, res, next\) => \{\n(?:\s*\/\/[^\n]*\n)*\s*if \(err instanceof URIError && err\.status === 400\) return next\(\);\n\s*console\.error\(/, 'the guard comes before anything is logged');
-  const globalHandler = new Function(`return (${m[1]});`)();
+  const globalHandler = new Function('errorText', `return (${m[1]});`)(require('../src/utils/logSafe').errorText);
   const m2 = /\/\/ Body-parser failures[^\n]*\n[^\n]*\napp\.use\(((?:.|\n)*?\n\})\);\n/.exec(server);
   assert.ok(m2, 'the body-parser error handler follows it');
   const bodyHandler = new Function(`return (${m2[1]});`)();
@@ -919,7 +919,9 @@ test('a link with a broken percent-escape is the ordinary 404 and is never logge
 
 test('the redirect from the old host name never logs a private link, whatever the letter case of /share/', async () => {
   const server = read('src/server.js');
-  assert.ok(server.includes("console.log(`[Canonical] ${host}${/^\\/share\\//i.test(req.path) ? '/share/…' : req.originalUrl} → ${CANONICAL_HOST}`);"));
+  assert.ok(server.includes("  const shown = /^[/.\\\\]*share(\\/|$)/i.test(req.path) ? '/share/…'\n"
+    + "    : req.path.split(/[^\\w\\-./~]/)[0].replace(/(TDOT|LEAD)-[\\w-]*/gi, '$1-…').replace(/[\\w-]{20,}/g, '…');\n"
+    + "  console.log(`[Canonical] ${host}${shown} → ${CANONICAL_HOST}`);\n"), 'the log line is built from the path only, as pinned here');
   assert.ok(!/app\.(set|enable)\('case sensitive routing'/.test(server), 'routing ignores letter case, so the test must too');
   // the server's OWN middleware, as written, on a canonical host
   const m = /\nconst NO_REDIRECT = [^\n]*\napp\.use\(((?:.|\n)*?\n\})\);\n/.exec(server);
@@ -943,14 +945,15 @@ test('the redirect from the old host name never logs a private link, whatever th
   assert.ok(!lines.join('\n').includes(TOKEN));
   // the upper-case address is one the server really serves
   assert.equal((await throughRouter(router, 'GET', `/Share/Questions/${TOKEN}`, { host: 'app.example.test' })).body.token, TOKEN);
-  // every other page is logged in full, as before — only /share/ itself is left out
+  // every other page is logged by its path — only /share/ itself is left out, and nothing after "?" is ever
+  // logged (that is where a client's access code and the staff key travel: test/accessCodeLog.test.js)
   const others = await quiet(async () => {
     for (const url of ['/shared/x', '/admin/share/questions/answers', '/client/2026-EE-001?a=1']) await throughRouter(router, 'GET', url, old);
   });
   assert.deepEqual(others, [
     '[Canonical] old-name.example.test/shared/x → app.example.test',
     '[Canonical] old-name.example.test/admin/share/questions/answers → app.example.test',
-    '[Canonical] old-name.example.test/client/2026-EE-001?a=1 → app.example.test',
+    '[Canonical] old-name.example.test/client/2026-EE-001 → app.example.test',
   ]);
 });
 

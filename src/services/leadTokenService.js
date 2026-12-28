@@ -40,7 +40,8 @@ async function assignToken(leadId) {
     }
   );
 
-  console.log(`[LeadToken] Assigned ${token} to lead ${leadId}`);
+  // The code itself is never written to the log: with the lead id beside it, it is the lead's whole private link.
+  console.log(`[LeadToken] Assigned a new link code to lead ${leadId}`);
   return token;
 }
 

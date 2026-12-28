@@ -19,6 +19,7 @@ const express   = require('express');
 const multer    = require('multer');
 const router    = express.Router();
 const htmlQ     = require('../services/htmlQuestionnaireService');
+const { refForLog } = require('../utils/logSafe');
 const portalSvc = require('../services/clientPortalService');
 const { tryStaffAuth } = require('../middleware/staffAuth');
 
@@ -131,7 +132,8 @@ router.get('/:caseRef', async (req, res) => {
       : { mode: 'client' });
     return res.type('html').send(html);
   } catch (err) {
-    console.error(`[/client] Error for ${caseRef}:`, err.message);
+    // refForLog: on a link whose "?" was mangled on the way, this piece of the address holds the access code
+    console.error(`[/client] Error for ${refForLog(caseRef)}:`, err.message);
     const status = /token/i.test(err.message) ? 403 : 500;
     return res.status(status).type('html').send(`
       <!DOCTYPE html><html><head><meta charset="UTF-8"><title>Client Portal</title></head>

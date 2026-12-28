@@ -65,7 +65,8 @@ async function main() {
     stale.push({ id: it.id, name: it.name, from: url, to: CANONICAL + parsed.pathname + parsed.search });
   }
   console.log(`Rows: ${rows.length} | stale-host portal links: ${stale.length}`);
-  for (const s of stale.slice(0, 5)) console.log(`  e.g. ${s.name}: ${s.from}\n        → ${s.to}`);
+  // Host and path only: what follows "?" in the link is the client's access code (?t=), which is never printed.
+  for (const s of stale.slice(0, 5)) { const u = new URL(s.from); console.log(`  e.g. ${s.name}: ${u.origin}${u.pathname} → ${CANONICAL}${u.pathname}`); }
   if (!WRITE) { console.log('(Dry-run. Re-run with --write to apply.)'); return; }
 
   let done = 0, failed = 0;

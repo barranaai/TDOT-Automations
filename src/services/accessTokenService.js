@@ -33,7 +33,8 @@ async function assignToken(itemId) {
     }
   );
 
-  console.log(`[AccessToken] Assigned ${token} to item ${itemId}`);
+  // The code itself is never written to the log: with the case number, it opens the client's pages.
+  console.log(`[AccessToken] Assigned a new access code to item ${itemId}`);
   return token;
 }
 
@@ -51,7 +52,7 @@ async function onItemCreated({ itemId }) {
 
     const existing = (data.items[0]?.column_values[0]?.text || '').trim();
     if (existing) {
-      console.log(`[AccessToken] Item ${itemId} already has token "${existing}", skipping`);
+      console.log(`[AccessToken] Item ${itemId} already has an access code, skipping`);
       return;
     }
 
