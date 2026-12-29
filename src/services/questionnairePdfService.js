@@ -823,6 +823,7 @@ async function generateAndSaveSubmissionPdf(params) {
     return;
   }
   try {
+    if (submitted) await _draftOutOfTheWay(`${caseRef}|${formKey}`);
     if (!Array.isArray(fields)) {
       const read = () => oneDrive.readFile({ clientName, caseRef, subfolder: QUESTIONNAIRE_SUBFOLDER, filename: `questionnaire-${caseRef}-${formKey}.json` });
       // one retry: a single storage blip must not lose the PDF (a waiting draft is asked for only once)
@@ -867,12 +868,34 @@ const DRAFT_PDF_THROTTLE_MS = (() => {
   return Number.isFinite(n) && n >= 0 ? n : 5 * 60 * 1000;
 })();
 const _draftPending = new Map(); // "caseRef|formKey" → { timer, params (without the answers) }
+const _draftRunning = new Map(); // "caseRef|formKey" → the draft PDF being made now
+/**
+ * A submission PDF replaces the draft, never the other way round: both have the
+ * same file name, and until 2026-12-29 a draft still waiting from an autosave
+ * came minutes after the submission and put its "In progress — not yet
+ * submitted" cover over it. The waiting draft is dropped; one being made at this
+ * moment is let finish first (but never waited for longer than 30 s).
+ */
+async function _draftOutOfTheWay(key) {
+  const pending = _draftPending.get(key);
+  if (pending) { clearTimeout(pending.timer); _draftPending.delete(key); }
+  const running = _draftRunning.get(key);
+  if (!running) return;
+  let timer;
+  await Promise.race([running, new Promise((r) => { timer = setTimeout(r, 30_000); })]);
+  clearTimeout(timer);
+}
 
 function scheduleDraftPdf(params, { immediate = false } = {}) {
   const key = `${params.caseRef}|${params.formKey}`;
   // Called via module.exports so tests can stub the generator.
-  const run = (p) => module.exports.generateAndSaveSubmissionPdf({ ...p, submitted: false, submittedAt: p.savedAt || new Date().toISOString() })
-    .catch((err) => console.warn(`[QPdf] draft PDF failed for ${key}: ${err.message}`));
+  const run = (p) => {
+    const made = module.exports.generateAndSaveSubmissionPdf({ ...p, submitted: false, submittedAt: p.savedAt || new Date().toISOString() })
+      .catch((err) => console.warn(`[QPdf] draft PDF failed for ${key}: ${err.message}`))
+      .then(() => { if (_draftRunning.get(key) === made) _draftRunning.delete(key); });
+    _draftRunning.set(key, made);
+    return made;
+  };
   const pending = _draftPending.get(key);
   if (immediate) {
     if (pending) { clearTimeout(pending.timer); _draftPending.delete(key); }

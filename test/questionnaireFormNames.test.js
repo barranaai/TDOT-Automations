@@ -140,6 +140,34 @@ test('a storage failure never refuses a client: an unreadable list lets the save
   });
 });
 
+test('a submitted PDF is never replaced by a draft: a waiting one is dropped, one being made finishes first', async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const p = { caseRef: REF, clientName: 'Made Up Person', formLabel: 'F', memberLabel: 'x', completionPct: 90, fields: FIELDS, savedAt: new Date().toISOString() };
+  const schedule = pdfSvc.scheduleDraftPdf;   // the real one: world() replaces it
+  const covers = [];
+  await world({ files: { [file('primary')]: saved('x'), [file('spouse')]: saved('x') } }, async (w) => {
+    const upload = oneDrive.uploadFile;
+    let slow = 0;
+    const log = console.log; console.log = (m) => { const k = /Saved (submission|draft) PDF → questionnaire-2026-TEST-901-(\w+)/.exec(String(m)); if (k) covers.push(`${k[1]} ${k[2]}`); };
+    oneDrive.uploadFile = async (a) => { if (slow) { const ms = slow; slow = 0; await wait(ms); } return upload(a); };
+    try {
+      // autosave, then submit: the waiting draft never comes; another person's own draft still does
+      schedule({ ...p, formKey: 'primary' }); schedule({ ...p, formKey: 'spouse' });
+      await pdfSvc.generateAndSaveSubmissionPdf({ ...p, formKey: 'primary' });
+      await wait(150);
+      assert.deepEqual(covers.splice(0), ['submission primary', 'draft spouse']);
+      // Save Progress, then submit while its draft is still being stored: the submission is stored last
+      slow = 60;
+      schedule({ ...p, formKey: 'primary' }, { immediate: true });
+      await pdfSvc.generateAndSaveSubmissionPdf({ ...p, formKey: 'primary' });
+      assert.deepEqual(covers.splice(0), ['draft primary', 'submission primary']);
+      // a save after the submission makes its draft as before
+      schedule({ ...p, formKey: 'primary' }); await wait(150);
+      assert.deepEqual(covers.splice(0), ['draft primary']);
+    } finally { console.log = log; oneDrive.uploadFile = upload; }
+  });
+});
+
 test('the answers are not held while a draft PDF waits: it is made from the saved file, with the latest details', async () => {
   const made = [];
   const was = pdfSvc.generateAndSaveSubmissionPdf;
