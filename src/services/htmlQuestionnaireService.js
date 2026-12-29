@@ -643,7 +643,14 @@ const _asideText = (v) => (v == null ? '' : String(v)).trim();
 // Section + question label with any " — Row N" suffix removed: the same answer
 // still on the page in the same table column (a row moved up when the client
 // removed one above it) is not lost.
-const _asideSpot = (f) => `${(f && f.section) || ''}\u0001${String((f && f.label) || '').replace(/\s+\u2014\s+Row\s+\d+$/i, '').trim().toLowerCase()}`;
+// The suffix is looked for only where its spaces BEGIN ("(?<!\s)": no space
+// before them). Without that the pattern tried every space of a run as a start
+// and the time grew with the SQUARE of the run: a label of 80,000 spaces and a
+// dash — whatever a save request sent — held the whole app for 10 seconds, a
+// 1 MB one for about 25 minutes, and again on every later save of that form
+// (measured 2026-12-29). What is removed is the same for every label: the
+// leftmost match always began at the first space of its run.
+const _asideSpot = (f) => `${(f && f.section) || ''}\u0001${String((f && f.label) || '').replace(/(?<!\s)\s+\u2014\s+Row\s+\d+$/i, '').trim().toLowerCase()}`;
 const _asideId   = (f) => ((f && f.key) ? `k:${f.key}` : `l:${(f && f.section) || ''}\u0001${(f && f.label) || ''}`);
 /* What makes a kept-aside answer THAT answer. The key alone is not enough: an
    older engine truncated table keys at 90 characters, so every cell of a long

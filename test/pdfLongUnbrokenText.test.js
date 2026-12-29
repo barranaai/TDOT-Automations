@@ -235,7 +235,8 @@ test('source pins: one document class, built in one place; only guarded layout c
   const src = fs.readFileSync(SVC_PATH, 'utf8');
   assert.equal(src.split('new PdfDoc(').length - 1, 1, 'the questionnaire PDF is created in one place, as a PdfDoc');
   assert.ok(!src.includes('new PDFDocument('), 'never a bare pdfkit document');
-  assert.match(src, /class PdfDoc extends PDFDocument \{\s*text\(text, \.\.\.rest\) \{ return super\.text\(breakLongRuns\(text\), \.\.\.rest\); \}\s*heightOfString\(text, \.\.\.rest\) \{ return super\.heightOfString\(breakLongRuns\(text\), \.\.\.rest\); \}\s*\}/);
+  // (the class also has addPage() since 2026-12-29 — the page limit, test/craftedQuestionnaireSave.test.js — which lays out no text)
+  assert.match(src, /class PdfDoc extends PDFDocument \{\s*text\(text, \.\.\.rest\) \{ return super\.text\(breakLongRuns\(text\), \.\.\.rest\); \}\s*heightOfString\(text, \.\.\.rest\) \{ return super\.heightOfString\(breakLongRuns\(text\), \.\.\.rest\); \}\s*addPage\(/);
   // text() and heightOfString() are the guarded calls; widthOfString() measures in one pass and breaks nothing.
   // Any other pdfkit call that lays text out would go round the guard.
   for (const call of ['.list(', '.boundsOfString(', '.table(', '._text(', '.formText(', '.textAnnotation(']) assert.ok(!src.includes(call), `${call} is not guarded`);

@@ -109,6 +109,25 @@ function safeText(raw) {
   try { return String(raw || ''); } catch (_) { return ''; }
 }
 
+// A page saves each answer as plain text: { section, label, key, value }, and
+// the completion as a number. The file is written with every level of nesting
+// on its own indented line, so a request that puts lists INSIDE lists in an
+// answer (or in place of one, or of the completion) is written far larger than
+// it came: 1,000 levels around 100,000 zeros — a 200 KB request — became a
+// 200 MB file and took 730 MB of memory; 490 KB became 504 MB and 1.3 GB
+// (measured 2026-12-29; the whole app waits meanwhile and can run out of
+// memory). No form page sends such a thing: the save routes refuse it before
+// anything is read or written. What is NOT deep is left alone, answered as it
+// always was: an answer whose value is text, a number, true/false or nothing —
+// or ONE plain list or object (a value sent as ["x"] or { a: 1 }) — and a
+// completion sent as [90]. That much is written at most 5.5 times its size.
+const PLAIN_ANSWERS_ERROR = 'fields must be plain answers (text only)';
+const isPlain = (v) => v === null || typeof v !== 'object';
+const eachOf  = (v, ok) => (Array.isArray(v) ? v.every(ok) : Object.keys(v).every((k) => ok(v[k])));
+const isFlat  = (v) => isPlain(v) || eachOf(v, isPlain);          // plain, or one list/object of plain values
+const isPlainAnswer = (f) => isPlain(f) || eachOf(f, isFlat);     // an answer: each of its own values is flat
+const isPlainSave = (fields, completionPct) => isFlat(completionPct) && fields.every(isPlainAnswer);
+
 // One query value as text. A link that carries a value twice (?t=a&t=a) arrives
 // as a list: the first one is used, as the client portal and the documents page
 // do. Anything that is not text counts as absent - never .trim() it blind.
@@ -747,6 +766,7 @@ router.post('/:caseRef/save', async (req, res) => {
   }
 
   try {
+    if (!isPlainSave(fields, completionPct)) return res.status(400).json({ error: PLAIN_ANSWERS_ERROR });
     const { itemId, clientName, formFiles } = await svc.validateAccess(caseRef, token);
     const savedKey = sanitiseFormKey(formKey || 'primary');
     // servedFormFile = the edition the case is served NOW: a save from a page
@@ -842,6 +862,7 @@ router.post('/:caseRef/submit', async (req, res) => {
   }
 
   try {
+    if (!isPlainSave(fields, completionPct)) return res.status(400).json({ error: PLAIN_ANSWERS_ERROR });
     const { itemId, clientName, caseType, caseSubType, formFiles } = await svc.validateAccess(caseRef, token);
 
     const key       = sanitiseFormKey(formKey || 'primary');
@@ -929,6 +950,10 @@ router.post('/:caseRef/submit-all', async (req, res) => {
   }
 
   try {
+    // every member's answers are plain (see isPlainSave) — before anything is read or written
+    for (const sub of memberSubmissions) {
+      if (Array.isArray(sub.fields) && !isPlainSave(sub.fields, sub.completionPct)) return res.status(400).json({ error: PLAIN_ANSWERS_ERROR });
+    }
     const { itemId, clientName, caseType, caseSubType, formFiles } = await svc.validateAccess(caseRef, token);
 
     const formTitle = (formFiles?.primary || '').replace(/^\d+\.\s*/, '').replace(/\s*-\s*Questionnaire?.*$/i, '').trim();

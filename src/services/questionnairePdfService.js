@@ -30,6 +30,7 @@
 const PDFDocument = require('pdfkit');
 const oneDrive    = require('./oneDriveService');
 const { stripLegacyStatutoryPairs, NOT_RECORDED_TEXT } = require('../utils/statutoryLegacy');
+const { MAX_TABLE_KEY_CHARS } = require('../utils/tableKeyLimit');
 
 const QUESTIONNAIRE_SUBFOLDER = 'Questionnaire';
 
@@ -111,10 +112,44 @@ function breakLongRuns(text) {
   return from === 0 ? text : out + text.slice(from);
 }
 
+// ─── No PDF longer than MAX_PDF_PAGES pages ──────────────────────────────────
+//
+// Every page stays in memory until the PDF is finished (the footer needs the
+// page total) and the build runs in one go. A saved form is whatever a request
+// sent — up to 2 MB — and one request could ask for tens of thousands of pages
+// (measured 2026-12-29: 200,000 empty answers, a 600 KB request, ran a 512 MB
+// process out of memory; a table of 1,000 column titles and 1,000 rows, 60 KB,
+// did the same). A filled-in form is 10 to 30 pages and a whole family's case
+// about 200. So:
+//   - the document stops adding pages at MAX_PDF_PAGES: buildCasePdfBuffer
+//     sets stopAtPages, the page that would pass it is refused with PAGE_LIMIT
+//     (wherever it was asked for — our own page breaks or pdfkit's, inside a
+//     long text), and the PDF is finished as it stands, with a line on its
+//     first and last page saying so;
+//   - pdfkit holds what is drawn on a page as thousands of small pieces (up to
+//     0.35 MB a page for a page of table rows); when a page is left they are
+//     joined into one — the same bytes in the PDF, a tenth of the memory.
+const MAX_PDF_PAGES = 1000;
+const PAGE_LIMIT = new Error('questionnaire PDF: page limit reached');
+const CUT_SHORT_TEXT = `This PDF stops at page ${MAX_PDF_PAGES.toLocaleString('en-CA')} — the saved answers are too many to print. The saved answers file holds all of them.`;
+
 /** The PDF document every questionnaire PDF is drawn on: all text it lays out is breakable (see above). */
 class PdfDoc extends PDFDocument {
   text(text, ...rest) { return super.text(breakLongRuns(text), ...rest); }
   heightOfString(text, ...rest) { return super.heightOfString(breakLongRuns(text), ...rest); }
+  addPage(...rest) {
+    if (this.stopAtPages && this.bufferedPageRange().count >= this.stopAtPages) throw PAGE_LIMIT;
+    const drawn = this.page && this.page.content;   // the page being left (none before the first)
+    if (drawn && Array.isArray(drawn.buffer) && drawn.buffer.length > 1) drawn.buffer = [Buffer.concat(drawn.buffer)];
+    return super.addPage(...rest);
+  }
+}
+
+/** A text cut to `max` characters, "…" in place of the rest (never between the two halves of one character). The same string when it fits. */
+function cutTo(text, max) {
+  if (text.length <= max) return text;
+  const last = text.charCodeAt(max - 1);
+  return `${text.slice(0, last >= 0xD800 && last <= 0xDBFF ? max - 1 : max)}…`;
 }
 
 // ─── Layout model (pure; exported for tests) ─────────────────────────────────
@@ -144,6 +179,19 @@ const ROW_RE = /^(.*?)\s+[—–-]\s+Row\s+(\d+)\s*$/i;
 // (A cut that falls earlier leaves no row of that table with an id: all its
 // rows then stay together, as before.)
 const TABLE_ID_RE = /-tbl-(tbl-)?([a-z0-9-]+?)-r\d+(?:-|$)/i;
+// Sizes no form page comes near (measured on the 23 form pages, 170 dynamic
+// tables, 2026-12-29); past them a saved value is treated as below, so that no
+// request can make the build take time or memory out of proportion to its size:
+//   - a table cell's key is at most about 110 characters, the longest column
+//     title 66, the widest table 9 columns;
+//   - a table that would need more than MAX_TABLE_BOXES boxes (rows × columns)
+//     prints as a plain list of the boxes that were saved, "Title — Row N"
+//     each (1,000 column titles and 1,000 rows of one cell each are 2,000 saved
+//     cells but a million boxes);
+//   - a column title is printed up to MAX_COLUMN_TITLE_CHARS characters (it is
+//     printed again for every row or page of its table).
+const MAX_TABLE_BOXES = 20000;
+const MAX_COLUMN_TITLE_CHARS = 1000;
 const MAX_GRID_COLS = 8; // wider tables are rendered as records (one entry = label/value rows); the longest-word rule still guards legibility
 
 function splitPath(section) {
@@ -180,7 +228,10 @@ function tableSubTitle(id, tblShape, memberPrefix = null) {
  * "tbl-" of that shape (the part the sub-title is made from).
  */
 function parseTableId(key) {
-  const m = TABLE_ID_RE.exec(String(key || ''));
+  const k = String(key || '');
+  // not a table cell's key (see MAX_TABLE_KEY_CHARS): the pattern is never run on it
+  if (k.length > MAX_TABLE_KEY_CHARS) return null;
+  const m = TABLE_ID_RE.exec(k);
   if (!m) return null;
   const tblShape = Boolean(m[1]);
   const id = m[2].toLowerCase();
@@ -222,13 +273,19 @@ function buildLayoutModel(fields) {
       const row = m ? parseInt(m[2], 10) : 1;
       if (!open || open.type !== 'table' || open.title !== title || open.tableId !== tableId) {
         flush();
-        open = { type: 'table', title, tableId, tblShape, part, id: parsed ? parsed.id : '', columns: [], rows: [], keys: [] };
+        open = { type: 'table', title, tableId, tblShape, part, id: parsed ? parsed.id : '', columns: [], rows: [], keys: [], colIndex: new Map(), byRow: new Map() };
       }
-      if (!open.columns.includes(col)) open.columns.push(col);
-      while (open.rows.length < row) { open.rows.push([]); open.keys.push([]); }
-      const ci = open.columns.indexOf(col);
-      open.rows[row - 1][ci] = value;
-      open.keys[row - 1][ci] = String(f.key || '');
+      // Only the rows that HAVE a cell are held, by row number, and put in
+      // order below (rows left empty were always dropped there). Until
+      // 2026-12-29 every row up to the number was made here, so one label
+      // "… — Row 100000000" took all the memory and the whole app down. The
+      // column's place is looked up, not searched for (thousands of different
+      // column titles took seconds).
+      let ci = open.colIndex.get(col);
+      if (ci === undefined) { ci = open.columns.length; open.columns.push(col); open.colIndex.set(col, ci); }
+      let cells = open.byRow.get(row);
+      if (!cells) { cells = new Map(); open.byRow.set(row, cells); }
+      cells.set(ci, { value, key: String(f.key || ''), label });
     } else {
       if (!open || open.type !== 'fields' || open.title !== title) {
         flush();
@@ -259,8 +316,10 @@ function buildLayoutModel(fields) {
     }
     (cur ? byPart.get(cur) : lead).push(b);
   }
-  blocks.length = 0; blocks.push(...lead);
-  for (const list of byPart.values()) blocks.push(...list);
+  // (one by one: 200,000 blocks spread into one push() call failed the build)
+  blocks.length = 0;
+  for (const b of lead) blocks.push(b);
+  for (const list of byPart.values()) for (const b of list) blocks.push(b);
 
   // Normalise table rows to full column count; drop rows that are entirely empty.
   // When several tables share one section title, label each with its table name.
@@ -284,17 +343,31 @@ function buildLayoutModel(fields) {
   }
   for (const b of blocks) {
     if (b.type !== 'table') continue;
-    const kept = [];
-    b.rows.forEach((r, i) => {
-      const full = b.columns.map((_, c) => (r[c] == null ? '' : r[c]));
-      if (full.some((c) => c !== '')) kept.push({ row: full, keys: b.columns.map((_, c) => ((b.keys[i] || [])[c] || '')) });
-    });
-    b.rows = kept.map((k) => k.row);
-    b.keys = kept.map((k) => k.keys);   // field keys per cell (staff flags are keyed by field key)
+    const rowNumbers = [...b.byRow.keys()].sort((x, y) => x - y);
+    if (rowNumbers.length * b.columns.length > MAX_TABLE_BOXES) {
+      // more boxes than any real table: a plain list of the saved cells, in row order
+      b.type = 'fields';
+      b.rows = [];
+      for (const n of rowNumbers) {
+        const cells = b.byRow.get(n);
+        for (const c of [...cells.keys()].sort((x, y) => x - y)) b.rows.push({ label: cells.get(c).label, value: cells.get(c).value, key: cells.get(c).key });
+      }
+      delete b.columns; delete b.keys;
+    } else {
+      const kept = [];
+      for (const n of rowNumbers) {
+        const cells = b.byRow.get(n);
+        const full = b.columns.map((_, c) => (cells.has(c) ? cells.get(c).value : ''));
+        if (full.some((c) => c !== '')) kept.push({ row: full, keys: b.columns.map((_, c) => (cells.has(c) ? cells.get(c).key : '')) });
+      }
+      b.rows = kept.map((k) => k.row);
+      b.keys = kept.map((k) => k.keys);   // field keys per cell (staff flags are keyed by field key)
+      b.columns = b.columns.map((c) => cutTo(c, MAX_COLUMN_TITLE_CHARS));
+    }
     const shared = b.tblShape ? titleCount.get(b.title) > 1 : partTitleCount.get(partTitle(b)) > 1;
     const sub = b.id ? tableSubTitle(b.id, b.tblShape, b.tblShape ? null : groupMember.get(partTitle(b))) : '';
     if (shared && sub) b.title = `${b.title} · ${sub}`;
-    delete b.tableId; delete b.id; delete b.tblShape; delete b.part;
+    delete b.tableId; delete b.id; delete b.tblShape; delete b.part; delete b.colIndex; delete b.byRow;
   }
   return blocks;
 }
@@ -470,7 +543,10 @@ function drawFieldRow(doc, label, value, ctx, zebra, flag = null) {
 function tableColumnWidths(doc, columns, rows, totalW) {
   const longestWord = (s, font, size) => {
     doc.font(font).fontSize(size);
-    return Math.max(0, ...String(s || '').split(/\s+/).map((w) => doc.widthOfString(w)));
+    // (word by word: 200,000 words spread into one Math.max() call failed the build)
+    let widest = 0;
+    for (const w of String(s || '').split(/\s+/)) widest = Math.max(widest, doc.widthOfString(w));
+    return widest;
   };
   const fullWidth = (s, font, size) => { doc.font(font).fontSize(size); return doc.widthOfString(String(s || '')); };
   const need = columns.map((c, i) => {
@@ -537,12 +613,19 @@ function drawRecords(doc, block, ctx, flags) {
 
 // How a table prints: 'empty', 'records' (one "Entry N" block per row) or
 // 'grid' (with its column widths). Over MAX_GRID_COLS columns, or words too
-// long for the page width, → records.
+// long for the page width, or a column header taller than MAX_HEADER_H, →
+// records. (The header is printed again at the top of every page of its grid:
+// one taller than the page left no room for a row, so every row took pages of
+// its own — a 100,000-character title with 1,000 rows made 17,000 pages. The
+// tallest header the form pages' own titles can make is 99 pt, whatever the
+// cells hold — measured, and pinned in test/craftedQuestionnaireSaveRealForms.test.js.)
+const MAX_HEADER_H = 330; // half the height a page gives the answers
 function tableLayout(doc, block) {
   if (!block.rows.length) return { kind: 'empty' };
   if (block.columns.length > MAX_GRID_COLS) return { kind: 'records' };
   const widths = tableColumnWidths(doc, block.columns, block.rows, pageWidth(doc));
-  return widths ? { kind: 'grid', widths } : { kind: 'records' };
+  if (!widths || tableHeaderHeight(doc, block.columns, widths) > MAX_HEADER_H) return { kind: 'records' };
+  return { kind: 'grid', widths };
 }
 
 function drawTable(doc, block, ctx, flags = {}) {
@@ -618,8 +701,22 @@ function drawUnmatchedFlags(doc, flags, modelKeys, ctx) {
   doc.y += 8;
 }
 
+// The member's name is printed on every page (the running header) and on the
+// cover, and on a save it is whatever the request said: 300,000 characters of
+// it, or 900,000 line ends, made thousands of pages. It is printed on ONE line
+// (a line end in it becomes a space; nothing else is touched, so a name is
+// printed exactly as before) and up to MAX_MEMBER_LABEL_CHARS characters — the
+// app's own labels are a role ("First parent (principal applicant)") or a
+// person's name.
+const MAX_MEMBER_LABEL_CHARS = 1000;
+function memberLabelText(label) {
+  if (!label) return label;
+  return cutTo(String(label).replace(/[\n\v\f\r\u0085\u2028\u2029]+/g, ' '), MAX_MEMBER_LABEL_CHARS);
+}
+
 function renderFormInto(doc, form, base, first) {
   const blocks = buildLayoutModel(form.fields);
+  const memberLabel = memberLabelText(form.memberLabel);
   const flags  = form.flags && typeof form.flags === 'object' ? form.flags : {};
   const modelKeys = new Set();
   for (const b of blocks) {
@@ -627,11 +724,11 @@ function renderFormInto(doc, form, base, first) {
     if (b.type === 'table') (b.keys || []).forEach((row) => row.forEach((k) => modelKeys.add(k)));
   }
   const submitted = form.submitted !== undefined ? Boolean(form.submitted) : true;
-  const ctx = { clientName: base.clientName, caseRef: base.caseRef, memberLabel: form.memberLabel, submitted,
+  const ctx = { clientName: base.clientName, caseRef: base.caseRef, memberLabel, submitted,
                 editedAt: submitted ? (form.editedAt || null) : null, statusUnknown: !submitted && Boolean(form.statusUnknown) };
   if (!first) doc.addPage();
   drawRunningHeader(doc, ctx);
-  drawCoverBlock(doc, { formLabel: form.formLabel, clientName: base.clientName, caseRef: base.caseRef, memberLabel: form.memberLabel,
+  drawCoverBlock(doc, { formLabel: form.formLabel, clientName: base.clientName, caseRef: base.caseRef, memberLabel,
     completionPct: form.completionPct, submittedAt: form.submittedAt, submitted, editedAt: ctx.editedAt, statusUnknown: ctx.statusUnknown,
     flagsUnavailable: Boolean(form.flagsUnavailable), blocks });
   if (!blocks.length) {
@@ -665,7 +762,7 @@ function buildCasePdfBuffer({ clientName, caseRef, forms }) {
         size: 'LETTER', margins: PAGE_MARGINS, bufferPages: true,
         info: {
           Title:    forms.length === 1
-            ? `Questionnaire — ${caseRef}${first.memberLabel ? ' — ' + first.memberLabel : ''}`
+            ? `Questionnaire — ${caseRef}${first.memberLabel ? ' — ' + memberLabelText(first.memberLabel) : ''}`
             : `Questionnaire — ${caseRef} — ${forms.length} forms`,
           Author:   'TDOT Immigration',
           Subject:  forms.length === 1 ? (first.formLabel || 'Client Questionnaire') : 'Client Questionnaire',
@@ -677,10 +774,24 @@ function buildCasePdfBuffer({ clientName, caseRef, forms }) {
       doc.on('end', () => resolve(Buffer.concat(chunks)));
       doc.on('error', reject);
 
-      forms.forEach((form, i) => renderFormInto(doc, form, { clientName, caseRef }, i === 0));
+      // The answers are drawn up to MAX_PDF_PAGES pages (see there); what is drawn by then is the PDF.
+      let cutShort = false;
+      doc.stopAtPages = MAX_PDF_PAGES;
+      try { forms.forEach((form, i) => renderFormInto(doc, form, { clientName, caseRef }, i === 0)); }
+      catch (err) { if (err !== PAGE_LIMIT) throw err; cutShort = true; }
+      doc.stopAtPages = 0;
 
       const generatedStr = formatTimestamp();
       const range = doc.bufferedPageRange();
+      if (cutShort) {
+        // said on the first page and on the last, in the band between the running header and the answers
+        for (const i of [range.start, range.start + range.count - 1]) {
+          doc.switchToPage(i);
+          doc.save();
+          doc.font('Helvetica-Bold').fontSize(8).fillColor(FLAG_TEXT).text(CUT_SHORT_TEXT, PAGE_MARGINS.left, 46, { lineBreak: false });
+          doc.restore();
+        }
+      }
       for (let i = range.start; i < range.start + range.count; i++) {
         doc.switchToPage(i);
         drawFooter(doc, caseRef, i - range.start + 1, range.count, generatedStr);
@@ -1120,6 +1231,7 @@ async function exportCasePdf({ clientName, caseRef, formFiles = null, formKey = 
 function _pendingDraftKeys() { return [..._draftPending.keys()]; }
 
 // Internal layout helpers, exported for tests only.
-const _internal = { tableLayout, drawTable, HEADING_H, CONTENT_BOTTOM, PAGE_MARGINS, breakLongRuns, MAX_UNBROKEN_CHARS, PdfDoc };
+const _internal = { tableLayout, drawTable, HEADING_H, CONTENT_BOTTOM, PAGE_MARGINS, breakLongRuns, MAX_UNBROKEN_CHARS, PdfDoc,
+  MAX_PDF_PAGES, MAX_TABLE_BOXES, MAX_COLUMN_TITLE_CHARS, MAX_MEMBER_LABEL_CHARS, MAX_HEADER_H, MAX_TABLE_KEY_CHARS, CUT_SHORT_TEXT };
 
 module.exports = { _internal, generateAndSaveSubmissionPdf, scheduleDraftPdf, regenerateCasePdfs, exportCasePdf, decideSubmission, parseSubmissionUpdates, splitFormKey, buildPdfBuffer, buildCasePdfBuffer, buildLayoutModel, MAX_GRID_COLS, DRAFT_PDF_THROTTLE_MS, RECENT_WINDOW_MS, LEGACY_PDF_CUTOFF_MS, _pendingDraftKeys };

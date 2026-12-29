@@ -75,6 +75,7 @@
 
 const htmlQ = require('./htmlQuestionnaireService');
 const { isPlaceholderName } = require('../utils/memberNames');
+const { MAX_TABLE_KEY_CHARS } = require('../utils/tableKeyLimit');
 
 const SEP = ' › ';
 const RECENT_SAVE_MS = 10 * 60 * 1000;
@@ -130,7 +131,8 @@ function memberTableKey(section2, tableId, rowN, header) {
  */
 function rekeyTableCell(f, memberKey) {
   const rowM = /\s\u2014\sRow\s(\d+)$/.exec(String(f.label || ''));
-  const tblM = /-tbl-(.+?)-r(\d+)-/.exec(String(f.key || ''));
+  // a key longer than any table cell's is not one: the pattern is never run on it (see utils/tableKeyLimit)
+  const tblM = String(f.key || '').length > MAX_TABLE_KEY_CHARS ? null : /-tbl-(.+?)-r(\d+)-/.exec(String(f.key || ''));
   if (!rowM || !tblM || rowM[1] !== tblM[2] || !/ › Table$/.test(f.section)) return f.key;
   const header = String(f.label).slice(0, rowM.index);
   const section2 = f.section.replace(/ › Table$/, '');

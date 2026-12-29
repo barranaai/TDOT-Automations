@@ -33,6 +33,7 @@
 
 const htmlQ = require('./htmlQuestionnaireService');
 const { memberTableKey } = require('./questionnaireCarryOverService');
+const { MAX_TABLE_KEY_CHARS } = require('../utils/tableKeyLimit');
 
 const SEP = ' › ';
 const hasValue = (f) => !!f && String(f.value == null ? '' : f.value).trim() !== '';
@@ -167,7 +168,8 @@ function planCrossFormPrefill({ memberFields = [], principalFields = [], memberK
   for (const f of mem) {
     if (used.has(f) || !hasValue(f)) continue;
     let label = String(f.label || '').replace(ROW_RE, '').trim();
-    const tm = /-tbl-(?:[a-z0-9]+-)?([a-z0-9-]+?)-r\d+-/.exec(String(f.key || ''));
+    // a key longer than any table cell's is not one: the pattern is never run on it (see utils/tableKeyLimit)
+    const tm = String(f.key || '').length > MAX_TABLE_KEY_CHARS ? null : /-tbl-(?:[a-z0-9]+-)?([a-z0-9-]+?)-r\d+-/.exec(String(f.key || ''));
     if (tm && ROW_RE.test(String(f.label || ''))) label = `${tm[1].replace(/^dep-/, '')} table: ${label}`;
     if (!unmapped.includes(label)) unmapped.push(label);
   }
