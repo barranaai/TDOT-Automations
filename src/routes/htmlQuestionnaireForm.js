@@ -904,7 +904,8 @@ router.post('/:caseRef/submit', async (req, res) => {
 
 router.post('/:caseRef/submit-all', async (req, res) => {
   const caseRef = sanitiseCaseRef(req.params.caseRef);
-  const { token, members: memberSubmissions } = req.body || {};
+  const { token } = req.body || {};
+  let memberSubmissions = (req.body || {}).members;
 
   if (!Array.isArray(memberSubmissions) || !memberSubmissions.length) {
     return res.status(400).json({ error: 'members must be a non-empty array of { formKey, fields, completionPct }' });
@@ -956,8 +957,13 @@ router.post('/:caseRef/submit-all', async (req, res) => {
   try {
     // every member's answers are plain (see isPlainSave) — before anything is read or written
     for (const sub of memberSubmissions) {
-      if (Array.isArray(sub.fields) && !isPlainSave(sub.fields, sub.completionPct)) return res.status(400).json({ error: PLAIN_ANSWERS_ERROR });
+      // a member without answers would be marked submitted with nothing saved — a page always sends the list
+      if (!Array.isArray(sub.fields)) return res.status(400).json({ error: 'members must be a non-empty array of { formKey, fields, completionPct }' });
+      if (!isPlainSave(sub.fields, sub.completionPct)) return res.status(400).json({ error: PLAIN_ANSWERS_ERROR });
     }
+    // One cleaned name from here on: the submission PDF is named after it too, and
+    // a raw "/../" in it reached another client's folder.
+    memberSubmissions = memberSubmissions.map((sub) => ({ ...sub, formKey: sanitiseFormKey(sub.formKey) }));
     const { itemId, clientName, caseType, caseSubType, formFiles } = await svc.validateAccess(caseRef, token);
 
     const formTitle = (formFiles?.primary || '').replace(/^\d+\.\s*/, '').replace(/\s*-\s*Questionnaire?.*$/i, '').trim();
@@ -980,8 +986,7 @@ router.post('/:caseRef/submit-all', async (req, res) => {
     }
 
     // …and one that names a form this case does not have, the same way: 409, nothing written.
-    await svc.assertFormsOfCase({ clientName, caseRef,
-      formKeys: memberSubmissions.filter((sub) => Array.isArray(sub.fields)).map((sub) => sanitiseFormKey(sub.formKey)) });
+    await svc.assertFormsOfCase({ clientName, caseRef, formKeys: memberSubmissions.map((sub) => sub.formKey) });
 
     // Save each member's form data first — all must succeed before marking submitted
     const saveErrors = [];

@@ -110,6 +110,24 @@ test('a person taken off the case who already has answers can still be saved —
   }
 });
 
+test('submit-all: a member without answers is refused, and no raw name goes on to the submission (nor to its PDF)', async () => {
+  const good = { formKey: 'primary', completionPct: 90, total: 10, filled: 9, fields: FIELDS };
+  await world({ members: ['primary', 'spouse'] }, async (w) => {
+    for (const fields of [undefined, null, 'x', {}]) {
+      for (const formKey of ['spouse', 'primary-flags', '/../../../Another Person - 2026-TEST-777/Questionnaire/questionnaire-2026-TEST-777-primary']) {
+        const out = await w.post('submit-all', { members: [good, { ...good, formKey, fields }] });
+        assert.deepEqual(out, { status: 400, body: { error: 'members must be a non-empty array of { formKey, fields, completionPct }' } });
+      }
+    }
+    assert.deepEqual(await w.all('primary', '/../../x/primary'), REFUSED);
+    assert.deepEqual([w.writes, w.marked], [[], []]);
+    let handed; const was = svc.markAllSubmitted; svc.markAllSubmitted = async (a) => { handed = a.memberSubmissions; };
+    try { assert.equal((await w.all('primary', '/spo/use')).status, 200); } finally { svc.markAllSubmitted = was; }
+    assert.deepEqual(handed.map((m) => m.formKey), ['primary', 'spouse']);
+    assert.deepEqual(handed[0], good, 'everything else is handed on as it was sent');
+  });
+});
+
 test('a storage failure never refuses a client: an unreadable list lets the save through, an unreadable answers file says try again', async () => {
   await world({ down: (f) => f === LIST }, async (w) => {
     assert.equal((await w.save('spouse')).status, 200);
@@ -140,5 +158,11 @@ test('the answers are not held while a draft PDF waits: it is made from the save
   await world({ files: { [file('primary')]: saved('From the file') } }, async (w) => {
     await pdfSvc.generateAndSaveSubmissionPdf({ clientName: 'Made Up Person', caseRef: REF, formKey: 'primary', formLabel: 'F', memberLabel: 'Primary Applicant', completionPct: 20, submitted: false });
     assert.deepEqual([w.reads, w.writes], [[file('primary')], [file('primary', 'pdf')]]);
+  });
+  // one failed read does not lose it
+  let failed = 0;
+  await world({ files: { [file('primary')]: saved('x') }, down: () => failed++ === 0 }, async (w) => {
+    await pdfSvc.generateAndSaveSubmissionPdf({ clientName: 'Made Up Person', caseRef: REF, formKey: 'primary', completionPct: 20, submitted: false });
+    assert.deepEqual(w.writes, [file('primary', 'pdf')]);
   });
 });

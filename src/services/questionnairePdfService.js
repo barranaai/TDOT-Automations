@@ -824,7 +824,9 @@ async function generateAndSaveSubmissionPdf(params) {
   }
   try {
     if (!Array.isArray(fields)) {
-      const jsonBuf = await oneDrive.readFile({ clientName, caseRef, subfolder: QUESTIONNAIRE_SUBFOLDER, filename: `questionnaire-${caseRef}-${formKey}.json` });
+      const read = () => oneDrive.readFile({ clientName, caseRef, subfolder: QUESTIONNAIRE_SUBFOLDER, filename: `questionnaire-${caseRef}-${formKey}.json` });
+      // one retry: a single storage blip must not lose the PDF (a waiting draft is asked for only once)
+      const jsonBuf = await read().catch(() => new Promise((r) => setTimeout(r, 350)).then(read));
       if (!jsonBuf) { console.warn(`[QPdf] No JSON found for ${caseRef}/${formKey} — skipping PDF`); return; }
       const parsed = JSON.parse(jsonBuf.toString('utf8'));
       fields = Array.isArray(parsed) ? parsed : (parsed.fields || []);
