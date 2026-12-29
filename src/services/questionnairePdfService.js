@@ -1234,4 +1234,4 @@ function _pendingDraftKeys() { return [..._draftPending.keys()]; }
 const _internal = { tableLayout, drawTable, HEADING_H, CONTENT_BOTTOM, PAGE_MARGINS, breakLongRuns, MAX_UNBROKEN_CHARS, PdfDoc,
   MAX_PDF_PAGES, MAX_TABLE_BOXES, MAX_COLUMN_TITLE_CHARS, MAX_MEMBER_LABEL_CHARS, MAX_HEADER_H, MAX_TABLE_KEY_CHARS, CUT_SHORT_TEXT };
 
-module.exports = { _internal, generateAndSaveSubmissionPdf, scheduleDraftPdf, regenerateCasePdfs, exportCasePdf, decideSubmission, parseSubmissionUpdates, splitFormKey, buildPdfBuffer, buildCasePdfBuffer, buildLayoutModel, MAX_GRID_COLS, DRAFT_PDF_THROTTLE_MS, RECENT_WINDOW_MS, LEGACY_PDF_CUTOFF_MS, _pendingDraftKeys };
+module.exports = { _internal, PdfDoc, generateAndSaveSubmissionPdf, scheduleDraftPdf, regenerateCasePdfs, exportCasePdf, decideSubmission, parseSubmissionUpdates, splitFormKey, buildPdfBuffer, buildCasePdfBuffer, buildLayoutModel, MAX_GRID_COLS, DRAFT_PDF_THROTTLE_MS, RECENT_WINDOW_MS, LEGACY_PDF_CUTOFF_MS, _pendingDraftKeys };

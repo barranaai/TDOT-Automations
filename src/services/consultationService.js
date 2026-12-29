@@ -1352,7 +1352,9 @@ function buildDossierSections(lead, a, f, fBlock) {
  * box (like a filled-in input) — easy to scan, clean page breaks.
  */
 function buildPreConsultPdf(lead, sections) {
-  const PDFDocument = require('pdfkit');
+  // The pdfkit document whose text can always be broken: one long answer with no
+  // place to end a line froze the whole app while this PDF was built (see PdfDoc).
+  const PDFDocument = require('./questionnairePdfService').PdfDoc;
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ margin: 50, size: 'LETTER' });
     const chunks = [];
