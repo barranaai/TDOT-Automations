@@ -850,16 +850,21 @@ async function generateAndSaveSubmissionPdf(params) {
  * PDF per autosave would churn hundreds of overwrites per session. Instead:
  *   - a MANUAL "Save Progress" (or submit) regenerates immediately, and
  *   - autosaves are THROTTLED per form: the first autosave in a window
- *     schedules one PDF DRAFT_PDF_THROTTLE_MS later, built from the LATEST
- *     fields seen when it fires; later autosaves in the window just refresh
- *     those fields. A manual save flushes and cancels the pending one.
+ *     schedules one PDF DRAFT_PDF_THROTTLE_MS later, built from the answers
+ *     file as it stands when it fires; later autosaves in the window just
+ *     refresh its details (completion, time). A manual save flushes and
+ *     cancels the pending one.
+ * The answers themselves are NOT held while a PDF waits: every save is in the
+ * file before it is scheduled here, and the generator reads the file when it is
+ * given no fields. (Until 2026-12-29 they were: ten 2 MB autosaves of ten forms
+ * held 458 MB for five minutes, thirty ran a 1 GB process out of memory.)
  * Fire-and-forget: never throws, never blocks the JSON save (the truth).
  */
 const DRAFT_PDF_THROTTLE_MS = (() => {
   const n = Number(process.env.DRAFT_PDF_THROTTLE_MS);
   return Number.isFinite(n) && n >= 0 ? n : 5 * 60 * 1000;
 })();
-const _draftPending = new Map(); // "caseRef|formKey" → { timer, params }
+const _draftPending = new Map(); // "caseRef|formKey" → { timer, params (without the answers) }
 
 function scheduleDraftPdf(params, { immediate = false } = {}) {
   const key = `${params.caseRef}|${params.formKey}`;
@@ -871,14 +876,15 @@ function scheduleDraftPdf(params, { immediate = false } = {}) {
     if (pending) { clearTimeout(pending.timer); _draftPending.delete(key); }
     return run(params);
   }
-  if (pending) { pending.params = params; return; }   // keep the window, refresh the fields
+  const waiting = { ...params, fields: undefined };   // read from the file when the PDF is made
+  if (pending) { pending.params = waiting; return; }   // keep the window, refresh the details
   const timer = setTimeout(() => {
     const p = _draftPending.get(key);
     _draftPending.delete(key);
     if (p) run(p.params);
   }, DRAFT_PDF_THROTTLE_MS);
   if (timer.unref) timer.unref();
-  _draftPending.set(key, { timer, params });
+  _draftPending.set(key, { timer, params: waiting });
 }
 
 // ─── One-time regeneration from the JSON truth files (admin-driven) ──────────

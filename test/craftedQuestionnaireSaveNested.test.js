@@ -100,6 +100,8 @@ test('pins: a page\'s own save is stored exactly as before — and one level (a 
     const fields = [{ section: 'Part One \u203a Details', label: 'Full name', key: 'a1', value: 'Made Up Person' },
                     { section: 'Part Two \u203a Jobs \u203a Table', label: 'Employer \u2014 Row 1', key: 'p-tbl-ma-jobs-r1-employer', value: 'Made Up Co' },
                     { section: 'Part Two \u203a Jobs \u203a Table', label: 'From \u2014 Row 1', key: 'p-tbl-ma-jobs-r1-from', value: '' }];
+    // the case's people: a save goes only into a form the case has
+    stored.set('questionnaire-members-2026-TEST-901.json', Buffer.from(JSON.stringify({ members: ['primary', 'spouse', 'child-1', 'odd', 'num', 'list', 'flat'].map((key) => ({ key })) })));
     const save = await post('save', JSON.stringify({ token: 't', formKey: 'primary', completionPct: 40, aggregatePct: 40, manual: true, memberLabel: 'Primary Applicant', fields, formFile: '99. Made Up Form - Questionnaire.html' }));
     const text = stored.get('questionnaire-2026-TEST-901-primary.json').toString('utf8');
     const submit = await post('submit', JSON.stringify({ token: 't', formKey: 'spouse', completionPct: 90, fields }));
@@ -114,7 +116,7 @@ test('pins: a page\'s own save is stored exactly as before — and one level (a 
     // one level, as before: a completion sent as a list of one, an answer sent as a list of plain values
     const listOfOne = await post('submit', JSON.stringify({ token: 't', formKey: 'list', completionPct: [90], fields }));
     const listAnswer = await post('save', JSON.stringify({ token: 't', formKey: 'flat', completionPct: 40, fields: [['a', 1, null, true]] }));
-    return { save, submit, all, odd, numberValue, listValue, objectValue, extraList, listOfOne, listAnswer, text, fields, files: [...stored.keys()].sort() };`, { limitMs: 30000 });
+    return { save, submit, all, odd, numberValue, listValue, objectValue, extraList, listOfOne, listAnswer, text, fields, files: [...stored.keys()].filter((f) => !f.startsWith('questionnaire-members-')).sort() };`, { limitMs: 30000 });
   assert.deepEqual(out.save, { status: 200, answer: { ok: true } });
   assert.deepEqual(out.submit, { status: 200, answer: { ok: true } });
   assert.deepEqual(out.all, { status: 200, answer: { ok: true } });

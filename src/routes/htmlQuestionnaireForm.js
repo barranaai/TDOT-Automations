@@ -769,11 +769,14 @@ router.post('/:caseRef/save', async (req, res) => {
     if (!isPlainSave(fields, completionPct)) return res.status(400).json({ error: PLAIN_ANSWERS_ERROR });
     const { itemId, clientName, formFiles } = await svc.validateAccess(caseRef, token);
     const savedKey = sanitiseFormKey(formKey || 'primary');
+    // checkForm = the form's name is the request's own: a form this case does not
+    // have is refused with 409 and nothing is written (svc.assertFormsOfCase).
     // servedFormFile = the edition the case is served NOW: a save from a page
     // left open on the OTHER edition, over answers typed on this one, is
     // refused with 409 (svc._isStaleEditionSave). What is RECORDED is still
     // only the validated echo.
     await svc.saveFormData({ clientName, caseRef, itemId, formKey: savedKey, fields, completionPct: completionPct || 0,
+      checkForm: true,
       // The era the client was actually LOOKING at (validated echo) — never a
       // save-time server guess, which can diverge from the served page.
       formFile: svc.validSaveFormFile(formFiles, savedKey, echoedFormFile),
@@ -871,6 +874,7 @@ router.post('/:caseRef/submit', async (req, res) => {
       : (formFiles?.primary || '').replace(/^\d+\.\s*/, '').replace(/\s*-\s*Questionnaire?.*$/i, '').trim();
 
     await svc.saveFormData({ clientName, caseRef, itemId, formKey: key, fields, completionPct: completionPct || 0,
+      checkForm: true,
       formFile: svc.validSaveFormFile(formFiles, key, (req.body || {}).formFile),
       servedFormFile: svc.formFileForKey(formFiles, key) });
     await svc.markSubmitted({ itemId, caseRef, caseType, caseSubType, formKey: key, formLabel: formTitle, completionPct: completionPct || 0, clientName, formFiles });
@@ -974,6 +978,10 @@ router.post('/:caseRef/submit-all', async (req, res) => {
       editionChecked.add(`${echoed}\n${servedNow}`);
       await svc.assertSaveNotStale({ clientName, caseRef, formKey: checkKey, formFile: echoed, servedFormFile: servedNow });
     }
+
+    // …and one that names a form this case does not have, the same way: 409, nothing written.
+    await svc.assertFormsOfCase({ clientName, caseRef,
+      formKeys: memberSubmissions.filter((sub) => Array.isArray(sub.fields)).map((sub) => sanitiseFormKey(sub.formKey)) });
 
     // Save each member's form data first — all must succeed before marking submitted
     const saveErrors = [];

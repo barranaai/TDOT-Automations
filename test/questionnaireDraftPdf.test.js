@@ -4,7 +4,7 @@
 // questionnaire-{caseRef}-{formKey}.pdf is overwritten on each save, so staff
 // see one current PDF per form. Manual saves regenerate immediately; autosaves
 // (every 60s while typing) are THROTTLED to one PDF per window, built from the
-// latest fields — a typing session must not churn hundreds of overwrites.
+// answers file as it then stands — a typing session must not churn hundreds of overwrites.
 
 const test   = require('node:test');
 const assert = require('node:assert/strict');
@@ -30,7 +30,7 @@ test('draft PDF cover states "In progress — not yet submitted" + "Last saved";
   assert.match(src, /\['Status', 'Submitted'\]/, 'submission cover keeps its Submitted rows');
 });
 
-test('scheduleDraftPdf: manual save → immediate; autosaves throttled to ONE PDF per window with the LATEST fields', async () => {
+test('scheduleDraftPdf: manual save → immediate; autosaves throttled to ONE PDF per window, made from the saved file', async () => {
   const svc = freshService(40); // 40ms window for the test
   const calls = [];
   svc.generateAndSaveSubmissionPdf = async (p) => { calls.push(p); };
@@ -41,7 +41,7 @@ test('scheduleDraftPdf: manual save → immediate; autosaves throttled to ONE PD
   assert.equal(calls[0].submitted, false);
   assert.equal(calls[0].submittedAt, 't1', 'draft timestamp = savedAt');
 
-  // three rapid autosaves → one pending window, fields refreshed to the latest
+  // three rapid autosaves → one pending window, its details refreshed to the latest
   svc.scheduleDraftPdf({ caseRef: 'R', formKey: 'primary', fields: [2], savedAt: 't2' });
   svc.scheduleDraftPdf({ caseRef: 'R', formKey: 'primary', fields: [3], savedAt: 't3' });
   svc.scheduleDraftPdf({ caseRef: 'R', formKey: 'primary', fields: [4], savedAt: 't4' });
@@ -49,7 +49,8 @@ test('scheduleDraftPdf: manual save → immediate; autosaves throttled to ONE PD
   assert.equal(calls.length, 1, 'nothing generated inside the window');
   await new Promise((r) => setTimeout(r, 80));
   assert.equal(calls.length, 2, 'exactly ONE PDF after the window');
-  assert.deepEqual(calls[1].fields, [4], 'built from the LATEST autosave');
+  assert.equal(calls[1].fields, undefined, 'the answers are not held while it waits: the generator reads the saved file');
+  assert.equal(calls[1].submittedAt, 't4', 'with the details of the LATEST autosave');
   assert.deepEqual(svc._pendingDraftKeys(), []);
 
   // a pending autosave window is flushed + cancelled by a manual save

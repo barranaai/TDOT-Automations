@@ -1747,6 +1747,69 @@ async function loadFormFile({ clientName, caseRef, formKey }) {
   }
 }
 
+// ─── A client save goes only into a form the case has ───────────────────────
+//
+// The form name in a save comes from the request, and until 2026-12-29 any name
+// was taken: each made-up one left a stray answers file in the client's folder,
+// and "primary-flags" replaced the officer's notes on the answers. A form the
+// case has is one of:
+//   - the principal's own ("primary", "additional", "primary-additional");
+//   - a person on the case's members list, with or without "-additional" (the
+//     page writes that list before it shows anybody's form but the principal's);
+//   - one that already HAS an answers file: whatever was saved before can always
+//     be saved again, so no client is ever locked out of answers they typed.
+// Anything else is a made-up name, or a page still open on a person who was
+// taken off the case before anything was saved for them. It gets the "form was
+// updated — please reload the page" answer (409), and nothing is written.
+// If the members list cannot be read the save goes through, as it always did: a
+// storage blip never costs a client their answers.
+const OWN_FORMS = new Set(['primary', 'additional', 'primary-additional']);
+/**
+ * Can this name never be one of the app's own? "…-flags" is the officer's notes
+ * file, and storage does not tell "Primary" from "primary": either would write
+ * over a real file under another name.
+ */
+const _isForeignName = (formKey) => !formKey || /-flags$/i.test(formKey) || formKey !== String(formKey).toLowerCase();
+async function _hasAnswersFile({ clientName, caseRef, formKey }) {
+  try {
+    for (const filename of [dataFilename(caseRef, formKey), csvFilename(caseRef, formKey)]) {
+      if (await readQFileWithRetry({ clientName, caseRef, subfolder: QUESTIONNAIRE_SUBFOLDER, filename })) return true;
+    }
+    return false;
+  } catch (err) {
+    const e = new Error(`questionnaire storage temporarily unavailable (${err.message})`);
+    e.transient = true;
+    throw e;
+  }
+}
+/**
+ * Throws err.staleEdition (→ 409) unless the case has every one of these forms.
+ * submit-all asks for all its members BEFORE it saves the first one.
+ */
+async function assertFormsOfCase({ clientName, caseRef, formKeys }) {
+  const others = [...new Set(formKeys)].filter((k) => !OWN_FORMS.has(k));
+  if (!others.length) return;
+  const refuse = (formKey) => {
+    console.warn(`[HtmlQ] ${caseRef}/${formKey}: save REFUSED — the case has no such form; nothing was written`);
+    const e = new Error(STALE_EDITION_MESSAGE);
+    e.staleEdition = true;
+    throw e;
+  };
+  const foreign = others.find(_isForeignName);
+  if (foreign !== undefined) refuse(foreign);
+  let listed;
+  try {
+    listed = new Set((await readMembersManifest({ clientName, caseRef }) || []).map((m) => m && m.key));
+  } catch (err) {
+    console.warn(`[HtmlQ] ${caseRef}: members list not readable (${err.message}) — the form name of this save was not checked`);
+    return;
+  }
+  for (const formKey of others) {
+    if (listed.has(formKey) || listed.has(formKey.replace(/-additional$/, ''))) continue;
+    if (!await _hasAnswersFile({ clientName, caseRef, formKey })) refuse(formKey);
+  }
+}
+
 /**
  * Load previously saved questionnaire data for a given form.
  * Reads the JSON file first; falls back to the legacy CSV if JSON is not found.
@@ -1813,8 +1876,11 @@ async function loadFormData({ clientName, caseRef, formKey, refuseUnknownFormFil
  *   servedFormFile: the edition this slot is served NOW (the client save
  *     routes pass it). With it, a save from a page showing the other edition
  *     over answers typed on the served one throws err.staleEdition (→ 409).
+ *   checkForm: the form name came from a client's request — refuse one the
+ *     case does not have (see assertFormsOfCase). The app's own writers (the
+ *     pre-fill, the carry-over) name their forms themselves and do not ask.
  */
-async function saveFormData({ clientName, caseRef, itemId, formKey, fields, completionPct, formFile, servedFormFile }) {
+async function saveFormData({ clientName, caseRef, itemId, formKey, fields, completionPct, formFile, servedFormFile, checkForm = false }) {
   const filename = dataFilename(caseRef, formKey);
   // One save per file at a time (in this process): each save reads the file
   // it replaces, so two overlapping saves must not both build on the same copy.
@@ -1842,6 +1908,10 @@ async function saveFormData({ clientName, caseRef, itemId, formKey, fields, comp
         && await _caseHoldsAnswersOnEdition({ clientName, caseRef, edition: servedFormFile, exceptKey: formKey })) {
       throw _staleEditionError({ caseRef, formKey, echoed: formFile, served: servedFormFile });
     }
+
+    // A form with an answers file needs no look at the members list: the extra
+    // read happens only on the first save of a family member's form.
+    if (checkForm && (!previous || _isForeignName(formKey))) await assertFormsOfCase({ clientName, caseRef, formKeys: [formKey] });
 
     // Era record: the validated echo wins. An ABSENT echo — a page opened
     // before 2026-09-16, when Submit sent none — keeps the file's existing
@@ -7533,6 +7603,7 @@ module.exports = {
   writeRestoredFile,      // the write of an admin restore + its bookkeeping (cache always cleared, also when the write reports a failure)
   formFileForKey,
   validSaveFormFile,
+  assertFormsOfCase,
   loadFormFile,
   loadFormFileMeta,
   readFormFileFull: _readFileForSave,   // { fields, formFile, setAside, savedAt } | null; throws err.transient (the carry-over reads the principal's file through it)

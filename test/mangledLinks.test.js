@@ -170,6 +170,7 @@ function world({ caseType = 'TRV', flags = null } = {}) {
     // answers are on file for the principal applicant's form only
     stub(svc, 'loadFormData', hit('loadFormData', (a) => (a && a.formKey === 'primary' ? [{ section: 'Personal Details', label: 'Family Name', key: 'family_name', value: 'Person' }] : []))),
     stub(svc, 'assertSaveNotStale', hit('assertSaveNotStale')),
+    stub(svc, 'assertFormsOfCase', hit('assertFormsOfCase')),
     stub(svc, 'saveFormData', hit('saveFormData')),
     stub(svc, 'markSubmitted', hit('markSubmitted')),
     stub(svc, 'markAllSubmitted', hit('markAllSubmitted')),
