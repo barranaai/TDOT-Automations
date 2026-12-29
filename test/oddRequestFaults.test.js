@@ -596,7 +596,8 @@ function tests() {
   });
 
   test('3d. submit-all: the one member whose answers cannot be read is not written; the answer is the same 500', async () => {
-    const w = saveWorld({});
+    // (the case has a spouse: a save goes only into a form the case has)
+    const w = saveWorld({ [`questionnaire-members-${CASE}.json`]: JSON.stringify({ members: [{ key: 'primary' }, { key: 'spouse' }] }) });
     let out;
     try {
       await withApp(qApp, async (base) => {
