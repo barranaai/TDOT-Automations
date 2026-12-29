@@ -69,3 +69,21 @@ test('a connection that goes away AFTER it took its place still gives it back (u
   sock.destroyed = true; rs.destroyed = true; rs.emit('close');
   assert.equal(L._inFlightBytes(), 0);
 });
+
+test('the place is given back when the CONNECTION closes, also when the answer side never says so — once, and no listener stays on a reused connection', () => {
+  const socket = Object.assign(new EventEmitter(), { destroyed: false });
+  const r = { headers: { 'content-length': String(50 * MB) }, socket };
+  L.uploadSlot(r, fakeRes(), () => {});
+  assert.equal(L._inFlightBytes(), 50 * MB);
+  socket.emit('close');                       // a second request whose first was never answered
+  assert.equal(L._inFlightBytes(), 0);
+  for (let i = 0; i < 20; i++) {              // twenty uploads, one after another, on one connection
+    const rs = fakeRes();
+    L.uploadSlot(r, rs, () => {});
+    rs.json({ success: true }); rs.emit('close');
+    assert.equal(L._inFlightBytes(), 0);
+    assert.equal(socket.listenerCount('close'), 0);
+  }
+  socket.emit('close');
+  assert.equal(L._inFlightBytes(), 0, 'never given back twice');
+});

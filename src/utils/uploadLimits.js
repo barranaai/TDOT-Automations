@@ -70,9 +70,19 @@ function uploadSlot(req, res, next) {
   if (res.destroyed || (req && req.socket && req.socket.destroyed)) return;
   _inFlightBytes += size;
   let released = false;
-  const release = () => { if (!released) { released = true; _inFlightBytes -= size; } };
+  const socket = req && req.socket && typeof req.socket.once === 'function' ? req.socket : null;
+  const release = () => {
+    if (released) return;
+    released = true;
+    _inFlightBytes -= size;
+    if (socket) socket.removeListener('close', release);   // the connection may go on to carry more requests
+  };
   res.on('finish', release);
   res.on('close', release);   // the client went away mid-upload
+  // An upload sent as the second request on a connection has no connection of
+  // its own until the first is answered: if it closes before that, neither of
+  // the two above ever comes and its place was held until a restart.
+  if (socket) socket.once('close', release);
   next();
 }
 
