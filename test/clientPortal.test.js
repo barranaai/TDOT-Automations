@@ -211,6 +211,15 @@ function uploadHandler() {
   const layer = clientPortalRouter.stack.find((l) => l.route && l.route.path === '/:caseRef/document/:itemId/upload');
   return layer.route.stack[layer.route.stack.length - 1].handle; // final handler (multer skipped; req.file preset)
 }
+// The link check: the route's own step in FRONT of the upload slot and multer (2026-12-28). It answers a
+// refusal itself; next() means the caller may upload.
+function uploadGate() {
+  const layer = clientPortalRouter.stack.find((l) => l.route && l.route.path === '/:caseRef/document/:itemId/upload');
+  const step = layer.route.stack.find((l) => l.handle.name === 'uploadAccess');
+  assert.ok(step, 'the upload route has its link check');
+  return step.handle;
+}
+const mustNotPass = () => assert.fail('a refused caller must not reach the upload slot');
 
 function fakeRes() {
   const res = { statusCode: 200, body: null, headersSent: false };
@@ -229,7 +238,7 @@ test('upload endpoint: rejects a wrong token with 403 before touching documents'
   ];
   try {
     const res = fakeRes();
-    await uploadHandler()({ params: { caseRef: '2026-SP-001', itemId: '11' }, query: { t: 'wrong' }, body: {}, file: GOOD_FILE, cookies: {} }, res);
+    await uploadGate()({ params: { caseRef: '2026-SP-001', itemId: '11' }, query: { t: 'wrong' }, body: {}, file: GOOD_FILE, cookies: {} }, res, mustNotPass);
     assert.equal(res.statusCode, 403);
   } finally { restore.forEach((r) => r()); }
 });
@@ -255,8 +264,8 @@ test('upload endpoint: disallowed file types rejected AFTER auth (no pre-auth pr
   const restoreAuth = stub(htmlQ, 'validateAccess', async () => { throw new Error('Invalid token'); });
   try {
     const res = fakeRes();
-    await uploadHandler()({ params: { caseRef: '2026-SP-001', itemId: '11' }, query: { t: 'wrong' }, body: {},
-      file: { originalname: 'virus.exe', mimetype: 'application/octet-stream', buffer: Buffer.from('x') }, cookies: {} }, res);
+    await uploadGate()({ params: { caseRef: '2026-SP-001', itemId: '11' }, query: { t: 'wrong' }, body: {},
+      file: { originalname: 'virus.exe', mimetype: 'application/octet-stream', buffer: Buffer.from('x') }, cookies: {} }, res, mustNotPass);
     assert.equal(res.statusCode, 403, 'unauthenticated callers cannot probe the extension allowlist');
   } finally { restoreAuth(); }
   // Valid token + bad extension → 400 with the type message.
@@ -304,7 +313,7 @@ test('upload endpoint: duplicate ?t= array never crashes token parsing', async (
   });
   try {
     const res = fakeRes();
-    await uploadHandler()({ params: { caseRef: '2026-SP-001', itemId: '11' }, query: { t: ['a', 'b'] }, body: {}, file: GOOD_FILE, cookies: {} }, res);
+    await uploadGate()({ params: { caseRef: '2026-SP-001', itemId: '11' }, query: { t: ['a', 'b'] }, body: {}, file: GOOD_FILE, cookies: {} }, res, mustNotPass);
     assert.equal(res.statusCode, 403, 'clean 403, not a TypeError 500');
     assert.equal(seenTok, 'a', 'first array value used');
   } finally { restore(); }
@@ -314,8 +323,9 @@ test('upload endpoint: backend outage during auth → 500 "try again", never 403
   const restore = stub(htmlQ, 'validateAccess', async () => { throw new Error('Monday API timeout after 30s'); });
   try {
     const res = fakeRes();
-    await uploadHandler()({ params: { caseRef: '2026-SP-001', itemId: '11' }, query: { t: 'real-token' }, body: {}, file: GOOD_FILE, cookies: {} }, res);
+    await uploadGate()({ params: { caseRef: '2026-SP-001', itemId: '11' }, query: { t: 'real-token' }, body: {}, file: GOOD_FILE, cookies: {} }, res, mustNotPass);
     assert.equal(res.statusCode, 500);
+    assert.equal(res.body.error, 'We could not verify your link just now — please try again in a moment.', 'the check\'s own sentence');
     assert.match(res.body.error, /try again/i, 'transient failure tells the client to retry, not to hunt for a new link');
   } finally { restore(); }
 });
@@ -342,7 +352,7 @@ function multipartReq(fieldName, bytes) {
 }
 
 test('uploadSingle middleware: an over-the-limit body becomes friendly 413 JSON, not a 500', async () => {
-  const wrapper = uploadLayer(2);
+  const wrapper = uploadLayer(3);   // 0 rate limit · 1 link check · 2 upload slot · 3 multer · 4 the handler
   const req = multipartReq('file', Buffer.alloc(require('../src/utils/uploadLimits').MAX_UPLOAD_BYTES + 1024)); // just over the limit
   const res = fakeRes();
   let nexted = false;
@@ -359,7 +369,7 @@ test('uploadSingle middleware: an over-the-limit body becomes friendly 413 JSON,
 });
 
 test('uploadSingle middleware: an unexpected multipart field becomes 400 JSON (all multer errors answered as JSON)', async () => {
-  const wrapper = uploadLayer(2);
+  const wrapper = uploadLayer(3);
   const req = multipartReq('wrongfield', Buffer.from('tiny'));
   const res = fakeRes();
   let nexted = false;

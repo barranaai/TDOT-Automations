@@ -749,11 +749,11 @@ function tests() {
     }
   }
 
-  test('C3. the portal upload (its reader runs BEFORE the code check): a stranger with no code gets today\'s refusal at once', async () => {
+  test('C3. the portal upload (the code check runs BEFORE its reader): a stranger with no code is refused at once, whatever the form holds', async () => {
     const cases = [];
     for (const [what, extra] of SHAPES) {
       cases.push([`no code: ${what}`, '', [...extra, FILE], 403, ACCESS_DENIED, [{ what: 'code check', code: 'none' }], []]);
-      cases.push([`no code, no file: ${what}`, '', extra, 400, NO_FILE, [], []]);
+      cases.push([`no code, no file: ${what}`, '', extra, 403, ACCESS_DENIED, [{ what: 'code check', code: 'none' }], []]);
     }
     // The code field itself, bracketed: not a code.
     cases.push(['the right code inside bracketed names', '', [[`t[${HUGE}]`, CODE], ['t[a]', CODE], ['t[]', CODE], FILE], 403, ACCESS_DENIED, [{ what: 'code check', code: 'none' }], []]);
@@ -764,17 +764,18 @@ function tests() {
     await eachCase(portal, SHAPES.map(([what, extra]) => [`the right code in the address: ${what}`, `?t=${CODE}`, [...extra, FILE, ...extra], 200, SAVED, SAVED_ONCE, []]));
   });
 
-  test('C5. the portal upload, as before: the page\'s own request, the code as a form field, a wrong code, no file, a wrong kind of file', async () => {
+  test('C5. the portal upload: the page\'s own request, the code as a form field (no longer read), a wrong code, no file, a wrong kind of file', async () => {
     await eachCase(portal, [
       ['the page\'s own request: the code in the address, the file and nothing else', `?t=${CODE}`, [FILE], 200, SAVED, SAVED_ONCE, []],
-      ['the code as a plain form field', '', [['t', CODE], FILE], 200, SAVED, SAVED_ONCE, []],
-      ['the code as a plain form field after the file, with other plain fields', '', [A, FILE, ['t', CODE], Z], 200, SAVED, SAVED_ONCE, []],
+      ['the code as a plain form field', '', [['t', CODE], FILE], 403, ACCESS_DENIED, [{ what: 'code check', code: 'none' }], []],
+      ['the code as a plain form field after the file, with other plain fields', '', [A, FILE, ['t', CODE], Z], 403, ACCESS_DENIED, [{ what: 'code check', code: 'none' }], []],
+      ['the code in the address, the file and other plain fields', `?t=${CODE}`, [A, FILE, ['t', CODE], Z], 200, SAVED, SAVED_ONCE, []],
       ['no code', '', [FILE], 403, ACCESS_DENIED, [{ what: 'code check', code: 'none' }], []],
       ['a wrong code', '?t=made-up-wrong-code', [FILE], 403, ACCESS_DENIED, [{ what: 'code check', code: 'wrong' }], []],
-      ['a wrong code as a form field', '', [['t', 'made-up-wrong-code'], FILE], 403, ACCESS_DENIED, [{ what: 'code check', code: 'wrong' }], []],
-      ['the right code, no file', `?t=${CODE}`, [A], 400, NO_FILE, [], []],
+      ['a wrong code as a form field', '', [['t', 'made-up-wrong-code'], FILE], 403, ACCESS_DENIED, [{ what: 'code check', code: 'none' }], []],
+      ['the right code, no file', `?t=${CODE}`, [A], 400, NO_FILE, [{ what: 'code check', code: 'right' }], []],
       ['the right code, a file of a kind not allowed', `?t=${CODE}`, [['file', { filename: 'made-up.exe' }]], 400, { success: false, error: 'File type ".exe" is not allowed.' }, [{ what: 'code check', code: 'right' }], []],
-      ['the right code, a second file', `?t=${CODE}`, [FILE, FILE], 400, { success: false, error: 'There was a problem with that upload — please try again.' }, [], ['[/client upload] multer error: LIMIT_UNEXPECTED_FILE']],
+      ['the right code, a second file', `?t=${CODE}`, [FILE, FILE], 400, { success: false, error: 'There was a problem with that upload — please try again.' }, [{ what: 'code check', code: 'right' }], ['[/client upload] multer error: LIMIT_UNEXPECTED_FILE']],
     ]);
   });
 

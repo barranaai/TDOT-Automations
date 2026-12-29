@@ -31,7 +31,8 @@ test('the limit is 50 MB, in one place', () => {
 
 test('both routes take an upload slot BEFORE multer buffers the body', () => {
   const portal = fs.readFileSync(require.resolve('../src/routes/clientPortal.js'), 'utf8');
-  assert.match(portal, /uploadRateLimit, uploadLimits\.uploadSlot, uploadSingle,/);
+  // the access check comes first here too (2026-12-28): a stranger never takes a slot, let alone buffers a body
+  assert.match(portal, /'\/:caseRef\/document\/:itemId\/upload', uploadRateLimit, uploadAccess, uploadLimits\.uploadSlot, uploadSingle,/);
   const docs = fs.readFileSync(require.resolve('../src/routes/documentUploadForm.js'), 'utf8');
   // the access check comes first (2026-10-31): a stranger never takes a slot, let alone buffers a body
   assert.match(docs, /'\/:caseRef\/upload\/:itemId', requireClientOrStaff, uploadLimits\.uploadSlot, uploadSingle,/);

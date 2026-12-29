@@ -30,7 +30,7 @@ function sanitiseCaseRef(s) {
 // Upload constraints — identical to the standalone /documents page, so both
 // entry points accept exactly the same files.
 const uploadLimits = require('../utils/uploadLimits');
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: uploadLimits.MAX_UPLOAD_BYTES } });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: uploadLimits.MAX_UPLOAD_BYTES, ...uploadLimits.FORM_FIELD_LIMITS } });
 const ALLOWED_EXTENSIONS = new Set([
   '.pdf', '.doc', '.docx',
   '.jpg', '.jpeg', '.png', '.heic', '.webp',
@@ -48,10 +48,9 @@ function oneStr(v) {
 }
 
 // Per-IP rate limit (same sliding-window pattern as POST /lead/new, JSON
-// flavour). Multer buffers the whole body into memory BEFORE any in-handler
-// auth can run, so this limiter is the practical guard against
-// unauthenticated spray of large bodies (uploadSlot below caps how many
-// may be buffered at once).
+// flavour). It runs first: the link check behind it (uploadAccess) is a
+// Monday read for any request that carries a code, so this limiter is what
+// bounds the reads a stranger can cause here.
 //
 // Key on the LAST X-Forwarded-For entry: Render's proxy APPENDS the true
 // peer IP, so the last hop is proxy-attested — the FIRST entry is whatever
@@ -86,6 +85,44 @@ function uploadRateLimit(req, res, next) {
 // Multer errors (file too big etc.) must come back as the JSON the portal's
 // upload script expects — not fall through to the global 500 handler.
 const uploadSingle = uploadLimits.friendlyUpload(require('../utils/flatFormFields').flatFormFields(upload.single('file')), '/client upload');
+
+/**
+ * Who is uploading — asked BEFORE the upload slot and the upload parser, as
+ * the documents page does (requireClientOrStaff), so a stranger never holds
+ * a share of the in-flight budget and never has a byte buffered. Until
+ * 2026-12-29 this check ran in the handler, after the whole body had been
+ * read: two connections that declared a full-size file and then sent nothing
+ * held the whole budget and every real upload was told "busy".
+ *
+ * A staff cookie, or the case's code in the ADDRESS (?t=) — where the portal
+ * page has always sent it. A code sent only as a form field is no longer
+ * read: it would be known only after the body. Same answers and the same log
+ * line as the check gave in the handler.
+ */
+async function uploadAccess(req, res, next) {
+  // Already full: "busy" as it has always been answered — before the link
+  // check, so a busy upload (which the page re-sends by itself, up to 8
+  // times) costs no Monday read and is not turned into "could not verify"
+  // when Monday is slow. The slot behind still decides for real.
+  if (uploadLimits.busyNow(req)) return res.status(503).json({ success: false, error: uploadLimits.BUSY_MESSAGE, retriable: true });
+  const caseRef = sanitiseCaseRef(req.params.caseRef);
+  const token   = oneStr(req.query.t);
+  try {
+    // Staff cookie OR the case's client token — same rule as the page.
+    // Auth-only: an upload must not fail on questionnaire-era storage reads.
+    if (!tryStaffAuth(req)) await htmlQ.validateAccess(caseRef, token, { skipFormVersioning: true });
+  } catch (err) {
+    // Distinguish a bad token from a Monday hiccup (same rule as the GET):
+    // a transient backend failure must say "try again", not send a legitimate
+    // client hunting for a newer link.
+    if (/token|not found|no such case|missing/i.test(err.message || '')) {
+      return res.status(403).json({ success: false, error: 'Access denied — please use the most recent link from your case officer.' });
+    }
+    console.error(`[/client upload] auth backend error for ${caseRef}:`, err.message);
+    return res.status(500).json({ success: false, error: 'We could not verify your link just now — please try again in a moment.' });
+  }
+  next();
+}
 
 /**
  * GET /client/:caseRef
@@ -244,34 +281,20 @@ const _lastResendAt = new Map();   // itemId → last successful re-send (this p
  * Token-gated document upload from the portal's Documents card. Reuses the
  * exact upload machinery of the standalone /documents page (OneDrive write +
  * mark Received + housekeeping), with two protections that page lacks:
- *   1. the caller must hold the case's access token (or a staff cookie);
+ *   1. the caller must hold the case's access token in the address (or a
+ *      staff cookie) — checked before a byte of the file is taken;
  *   2. the target item must BELONG to this case — a valid token for your own
  *      case can never push files onto another case's checklist row.
  */
-router.post('/:caseRef/document/:itemId/upload', uploadRateLimit, uploadLimits.uploadSlot, uploadSingle, async (req, res) => {
+router.post('/:caseRef/document/:itemId/upload', uploadRateLimit, uploadAccess, uploadLimits.uploadSlot, uploadSingle, async (req, res) => {
+  // The caller is already known (uploadAccess, in front): nothing — not the
+  // item id, not the file, not the extension — is answered before that check.
   const caseRef = sanitiseCaseRef(req.params.caseRef);
   const itemId  = oneStr(req.params.itemId);
-  const token   = oneStr(req.query.t) || oneStr(req.body && req.body.t);
   const file    = req.file;
 
   if (!/^\d+$/.test(itemId)) return res.status(400).json({ success: false, error: 'Invalid item id.' });
   if (!file)                 return res.status(400).json({ success: false, error: 'No file provided.' });
-
-  try {
-    // Auth FIRST: staff cookie OR the case's client token — same rule as the
-    // page. Nothing (not even the extension check) is answered pre-auth.
-    // Auth-only: an upload must not fail on questionnaire-era storage reads.
-    if (!tryStaffAuth(req)) await htmlQ.validateAccess(caseRef, token, { skipFormVersioning: true });
-  } catch (err) {
-    // Distinguish a bad token from a Monday hiccup (same rule as the GET):
-    // a transient backend failure must say "try again", not send a legitimate
-    // client hunting for a newer link.
-    if (/token|not found|no such case|missing/i.test(err.message || '')) {
-      return res.status(403).json({ success: false, error: 'Access denied — please use the most recent link from your case officer.' });
-    }
-    console.error(`[/client upload] auth backend error for ${caseRef}:`, err.message);
-    return res.status(500).json({ success: false, error: 'We could not verify your link just now — please try again in a moment.' });
-  }
 
   const ext = path.extname(file.originalname || '').toLowerCase();
   if (!ALLOWED_EXTENSIONS.has(ext)) {

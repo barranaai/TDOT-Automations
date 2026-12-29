@@ -768,9 +768,10 @@ test('14. POST /client/:caseRef/document/:itemId/upload: a code that cannot be m
   assert.equal(noCodeWithFile.out.status, 403, 'no code, a file');
   same(noCodeWithFile.out.body, { success: false, error: GATE_BAD_CODE }, 'no code, a file: today\'s sentence');
   assert.equal(noCodeWithFile.out.uploadBytesHeld, 0, 'no code, a file: the upload\'s place is given back');
+  // the link check runs before the upload is read (2026-12-28): without a code nothing else is answered first
   const noCodeNoFile = await go(portalRouter, 'post', path, { ...base });
-  assert.equal(noCodeNoFile.out.status, 400, 'no code, no file');
-  same(noCodeNoFile.out.body, { success: false, error: 'No file provided.' }, 'no code, no file: today\'s sentence');
+  assert.equal(noCodeNoFile.out.status, 403, 'no code, no file');
+  same(noCodeNoFile.out.body, { success: false, error: GATE_BAD_CODE }, 'no code, no file: the refusal a missing code gets');
 
   const shapes = [];
   for (const [kind, k] of Object.entries(unreadable('t'))) {
@@ -793,11 +794,14 @@ test('14. POST /client/:caseRef/document/:itemId/upload: a code that cannot be m
   const right = await go(portalRouter, 'post', path, { ...base, query: `t=${CODE}`, file: file() });
   const rightAndField = await go(portalRouter, 'post', path, { ...base, query: `t=${CODE}`, bodyObj: fieldObject(), file: file() });
   assertSameAs(rightAndField, right, 'the portal upload — the right code in the address and a form field named t[x]', 'the same upload without that field');
-  // and unreadable in the address falls back to the form field, as an address with no code does
+  // a code sent only as a form field is no longer read (2026-12-28: the check runs before the form is read, so a
+  // stranger never holds an upload's place) — it is refused exactly like no code, with or without an unreadable ?t=
   const fieldCode = await go(portalRouter, 'post', path, { ...base, body: J({ t: CODE }), file: file() });
+  assertSameAs(fieldCode, noCodeWithFile, 'the portal upload — the right code only as a form field', 'the same upload with no code');
+  assertNothingBehind(fieldCode.seen, 'the portal upload — the right code only as a form field');
   const oddAndFieldCode = await go(portalRouter, 'post', path, { ...base, query: 't[toString]=1', body: J({ t: CODE }), file: file() });
   assertSameAs(oddAndFieldCode, fieldCode, 'the portal upload — ?t[toString]=1 with the right code as a form field', 'the same upload with only the form field');
-  assert.ok(fieldCode.seen.reached.some((r) => r.name === 'getCaseDocuments'), 'the right code as a form field passes the check, as before');
+  assert.ok(right.seen.reached.some((r) => r.name === 'getCaseDocuments'), 'the right code in the address passes the check, as before');
 });
 
 /* ── ordinary requests: exactly as before ── */

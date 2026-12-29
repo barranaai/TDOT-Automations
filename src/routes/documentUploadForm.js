@@ -16,7 +16,7 @@ const staffAuth = require('../middleware/staffAuth');              // a Monday s
 const uploadLimits = require('../utils/uploadLimits');
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits:  { fileSize: uploadLimits.MAX_UPLOAD_BYTES }, // per file
+  limits:  { fileSize: uploadLimits.MAX_UPLOAD_BYTES, ...uploadLimits.FORM_FIELD_LIMITS }, // per file; a few short text fields at most
 });
 // Multer errors (file too big etc.) come back as JSON the page can show.
 const uploadSingle = uploadLimits.friendlyUpload(require('../utils/flatFormFields').flatFormFields(upload.single('file')), 'DocForm upload');
